@@ -60,12 +60,17 @@ manage_backup_restore() {
 
   _menu_title "$(_menu_t manage_backup_select)"
   printf '  %s: %s\n\n' "$(_menu_t manage_backup_source)" "$BACKUP_SOURCE_DIR"
-  printf '  %-4s %-42s %-9s %-19s %-9s\n' "No." "Name" "Size" "Date (UTC)" "Format"
+  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "No." "Name" "Size" "Date (UTC)" "Format" "$(_menu_t manage_backup_check_short)"
   for i in "${!archives[@]}"; do
     archive="${archives[$i]}"
     size="$(du -h -- "$archive" | awk '{print $1}')"
     modified="$(date -u -r "$archive" '+%Y-%m-%d %H:%M:%S')"
-    printf '  %-4s %-42s %-9s %-19s %-9s\n' "$((i + 1))" "$(basename -- "$archive")" "$size" "$modified" "tar.gz"
+    if python3 "$ROOT_DIR/lib/backup_archive.py" "$archive" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config" >/dev/null 2>&1; then
+      validation="$(_menu_t manage_backup_valid)"
+    else
+      validation="$(_menu_t manage_backup_invalid)"
+    fi
+    printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "$((i + 1))" "$(basename -- "$archive")" "$size" "$modified" "tar.gz" "$validation"
   done
   printf '  0. %s\n\n' "$(_menu_t back)"
   choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
