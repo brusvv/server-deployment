@@ -1,6 +1,6 @@
 # MTProto network model
 
-См. подробную схему и таблицу портов в [основном документе](../../../../docs/mtproto-networking.md).
+См. подробную схему и таблицу портов в [основном документе](../../../mtproto-networking.md).
 
 Основные правила:
 - Telegram client подключается к публичному MTProto frontend на B.
