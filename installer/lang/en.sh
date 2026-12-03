@@ -51,6 +51,7 @@ declare -gA MENU_TEXT=(
   [manage_title]="SERVER MANAGEMENT"
   [manage_backup_create]="Create a backup"
   [manage_backup_list]="List backups"
+  [manage_backup_check_short]="Check"
   [manage_backup_source]="Archive directory:"
   [manage_backup_details]="BACKUP ARCHIVE DETAILS"
   [manage_backup_valid]="Valid"
