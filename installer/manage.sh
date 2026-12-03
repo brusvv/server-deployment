@@ -46,7 +46,7 @@ manage_run() {
 
 manage_backup_restore() {
   local -a archives=()
-  local archive choice selected size modified validation
+  local archive choice selected size modified validation i
   shopt -s nullglob
   for archive in "$BACKUP_SOURCE_DIR"/*.tar.gz; do
     [[ -f "$archive" && ! -L "$archive" ]] && archives+=("$archive")
