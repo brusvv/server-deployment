@@ -1,0 +1,7 @@
+# Quality and validation
+
+- [INSTALLER_VALIDATION_PLAN.md](INSTALLER_VALIDATION_PLAN.md) — test matrix for the four installation paths, CLI, backup and safety cases.
+- [TEST_LIFECYCLE_AND_STATUS.md](TEST_LIFECYCLE_AND_STATUS.md) — canonical lifecycle, result and evidence labels.
+- [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) — template for recording a test run against an exact commit.
+
+A green CI run proves only its automated scope. It does not prove live VPS installation, two-node routing or restore success.
