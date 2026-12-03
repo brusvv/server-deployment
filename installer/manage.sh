@@ -46,25 +46,53 @@ manage_run() {
 
 manage_backup_restore() {
   local -a archives=()
-  local choice
+  local archive choice selected size modified validation
   shopt -s nullglob
-  archives=("$BACKUP_DIR"/server-deployment-*.tar.gz)
+  for archive in "$BACKUP_SOURCE_DIR"/*.tar.gz; do
+    [[ -f "$archive" && ! -L "$archive" ]] && archives+=("$archive")
+  done
   shopt -u nullglob
   if (("${#archives[@]}" == 0)); then
-    _menu_warn "$(_menu_t manage_no_backups)"
+    _menu_warn "$(_menu_t manage_no_backups): $BACKUP_SOURCE_DIR"
     manage_pause
     return 0
   fi
+
   _menu_title "$(_menu_t manage_backup_select)"
+  printf '  %s: %s\n\n' "$(_menu_t manage_backup_source)" "$BACKUP_SOURCE_DIR"
+  printf '  %-4s %-42s %-9s %-19s %-9s\n' "No." "Name" "Size" "Date (UTC)" "Format"
   for i in "${!archives[@]}"; do
-    printf '  %d. %s\n' "$((i + 1))" "$(basename -- "${archives[$i]}")"
+    archive="${archives[$i]}"
+    size="$(du -h -- "$archive" | awk '{print $1}')"
+    modified="$(date -u -r "$archive" '+%Y-%m-%d %H:%M:%S')"
+    printf '  %-4s %-42s %-9s %-19s %-9s\n' "$((i + 1))" "$(basename -- "$archive")" "$size" "$modified" "tar.gz"
   done
   printf '  0. %s\n\n' "$(_menu_t back)"
   choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
   [[ "$choice" =~ ^[0-9]+$ ]] || { _menu_warn "$(_menu_t manage_invalid)"; manage_pause; return 0; }
   (( choice == 0 )) && return 0
   (( choice >= 1 && choice <= ${#archives[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; manage_pause; return 0; }
-  manage_run "$(_menu_t manage_backup_restore)" bash "$ROOT_DIR/modules/07-backup.sh" restore "${archives[$((choice - 1))]}"
+
+  selected="${archives[$((choice - 1))]}"
+  size="$(du -h -- "$selected" | awk '{print $1}')"
+  modified="$(date -u -r "$selected" '+%Y-%m-%d %H:%M:%S')"
+  _menu_title "$(_menu_t manage_backup_details)"
+  printf '  Name: %s\n  Size: %s\n  Date (UTC): %s\n  Format: tar.gz\n' "$(basename -- "$selected")" "$size" "$modified"
+  if python3 "$ROOT_DIR/lib/backup_archive.py" "$selected" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config"; then
+    validation="$(_menu_t manage_backup_valid)"
+  else
+    _menu_warn "$(_menu_t manage_backup_invalid)"
+    manage_pause
+    return 0
+  fi
+  printf '  %s: %s\n\n' "$(_menu_t manage_backup_validation)" "$validation"
+  printf '  %s\n' "$(_menu_t manage_backup_restore_notice)"
+  choice="$(installer_menu_read "  $(_menu_t manage_backup_continue) [1/0]: ")" || return 0
+  case "$choice" in
+    1) manage_run "$(_menu_t manage_backup_restore)" bash "$ROOT_DIR/modules/07-backup.sh" restore "$selected" ;;
+    0) return 0 ;;
+    *) _menu_warn "$(_menu_t manage_invalid)"; manage_pause ;;
+  esac
 }
 
 manage_audit() {
