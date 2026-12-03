@@ -410,7 +410,7 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `lib/` — shared shell/Python logic.
 - `checks/` — read-only audits and guarded eGamesAPI adapters.
 - `tests/` — regression tests.
-- `docs/` — topology and implementation notes.
+- `docs/` — [structured documentation index](docs/README.md), architecture, workstreams, validation plans and historical baselines.
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
