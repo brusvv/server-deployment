@@ -24,8 +24,10 @@ bash tests/common-logging.sh
 bash tests/stage-logging.sh
 bash tests/mtproxyl-installer-guard.sh
 bash tests/backup-dry-run.sh
-bash tests/backup-restore-safety.sh
-bash tests/bootstrap-refresh.sh
+echo "Running backup restore safety tests"
+timeout 120s bash tests/backup-restore-safety.sh
+echo "Running bootstrap refresh tests"
+timeout 120s bash tests/bootstrap-refresh.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/warp-masque.py
