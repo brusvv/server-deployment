@@ -1,23 +1,23 @@
-# Документация server-deployment
+# server-deployment documentation
 
-Документы сгруппированы по назначению. Начинайте с раздела, соответствующего текущей задаче.
+Стартовая точка для навигации по технической документации проекта. Документы разделены по роли: текущее состояние, архитектура, функциональные направления, эксплуатация, качество и история.
 
-- [01 — Проект](01_project/README.md) — текущий статус, цели, принятые решения и план работ.
-- [02 — Архитектура](02_architecture/README.md) — структура установщика, профили, стадии и контракты модулей.
-- [03 — Направления работ](03_workstreams/README.md) — Remnawave, каскад, сетевые интеграции, резервное копирование и миграция пользователей.
-- [04 — Платформа](04_platform/README.md) — конфигурация, Git-ветки, установка, запуск и эксплуатация.
-- [05 — Качество](05_quality/README.md) — тестовая стратегия, матрица проверок, приёмка и статус свидетельств.
-- [06 — История](06_history/README.md) — исторические baseline, аудиты веток, решения и журнал изменений.
+- [01 — Project](01_project/README.md) — roadmap, status, scope and acceptance criteria.
+- [02 — Architecture](02_architecture/README.md) — installer architecture, source index and configuration contract.
+- [03 — Workstreams](03_workstreams/README.md) — Remnawave profiles, cascade, MTProto, backups and user migration.
+- [04 — Platform](04_platform/README.md) — branch workflow, installation/runtime and backup operations.
+- [05 — Quality](05_quality/README.md) — validation plan, test lifecycle and evidence template.
+- [06 — History](06_history/README.md) — branch audit, decisions and dated baseline.
 
-## Правила документации
+## Documentation conventions
 
-1. Текущий статус хранится в одном месте — `01_project/ROADMAP_AND_STATUS.md`. Не дублируйте меняющиеся статусы во множестве документов.
-2. Спецификация описывает требуемое поведение; архитектура — границы компонентов; план тестирования — как проверять; отчёт о приёмке — что реально проверено.
-3. Не называйте функцию реализованной только потому, что она описана в плане или проверяется статическим тестом.
-4. Каждый результат PASS должен ссылаться на точный commit, окружение, команду/сценарий и лог либо run.
-5. Разделяйте статические проверки, локальные тесты, mocked-интеграцию, disposable-VM и реальную эксплуатационную приёмку.
-6. Исторические сведения сохраняйте с датой и SHA. Они не переопределяют текущий статус.
-7. Секреты, токены, UUID подписок, приватные ключи и реальные конфигурации серверов в Git не добавлять.
-8. Не создавайте README в каждой вложенной папке. Добавляйте навигационный README на крупных уровнях, если это облегчает навигацию.
-9. Команды и пути в документации должны соответствовать текущему коду выбранной ветки. Для функций из другой ветки явно указывайте ветку и статус интеграции.
-10. Изменения документов не должны незаметно менять исходники, конфигурацию или поведение установщика.
+1. Current status belongs in one roadmap; specs, architecture, validation plans and evidence have separate jobs.
+2. A documented idea is not an implemented feature. Verify source and tests before changing status.
+3. PASS must identify exact commit, environment, command/probe, date and log or workflow.
+4. Keep static, local regression, mocked, disposable-VM, two-VPS and live acceptance evidence separate.
+5. Preserve historical notes with a date and exact source SHA; do not promote old evidence to current status.
+6. Use repository-relative links and update indexes when files move.
+7. Never commit server secrets, API tokens, private keys, subscription UUIDs or real private configuration.
+8. Do not claim project tar archives contain PostgreSQL or Docker volume data.
+9. Feature-branch functionality must be labelled with its source branch until selectively integrated.
+10. Documentation-only changes must not silently modify source, installer behavior or deployment configuration.
