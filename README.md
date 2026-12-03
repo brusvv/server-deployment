@@ -6,7 +6,7 @@ Safety-first deployment helpers and integration adapters for a Remnawave two-nod
 
 ## Branch and scope
 
-This README describes **`feature/menu-redesign`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
+This README describes **`feature/backup-restore-integration`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
 
 The target topology is:
 
@@ -368,13 +368,24 @@ Do not commit live `.env` files, domain inventories that reveal infrastructure, 
 
 ## Backups
 
-The project backup stage supports:
+Project backups are application/configuration file archives, not full VPS or database backups. The management menu and CLI support separate archive output and browse directories:
 
-- Create: `sudo ./install.sh --run --stage backup`
-- List: `sudo env SD_ROOT=/opt/server-deployment bash /opt/server-deployment/modules/07-backup.sh list`
-- Restore: `sudo env SD_ROOT=/opt/server-deployment bash /opt/server-deployment/modules/07-backup.sh restore /var/backups/server-deployment/archive.tar.gz`
+- Create archive: `sudo ./install.sh backup create`
+- List and validate archives: `sudo ./install.sh backup list`
+- Validate one archive without restoring: `sudo ./install.sh backup validate /path/to/archive.tar.gz`
+- Restore one archive: `sudo ./install.sh backup restore /path/to/archive.tar.gz`
+- Interactive management: `sudo ./manage.sh` → Create / List / Restore backup
 
-Use the actual checkout path if it is not `/opt/server-deployment`. Restoration requires confirmation and may overwrite existing files inside the configured backup roots. Before extraction, the restore command validates every archive member: absolute/traversal paths, paths outside the configured roots, duplicate entries, symbolic/hard links, special files and empty archives are rejected. Extraction does not restore archived ownership or privileged permission bits. The default backup directory is `/var/backups/server-deployment`. Archives are created with restrictive permissions. Maintain a separate provider snapshot or off-server backup for critical data.
+Configure the directories in `config/services.env`:
+
+- `BACKUP_DIR` — destination for newly created archives and pre-restore safety copies.
+- `BACKUP_SOURCE_DIR` — directory scanned for archives to inspect and restore. It defaults to `BACKUP_DIR`; set it to a separate mount or archive repository when desired.
+
+The archive inventory reports number, filename, size, modification date (UTC), format and structural validation status. The manager displays the selected archive's metadata and validates it before offering a separate restore-confirmation step. Selecting an archive never starts extraction. The restore command validates it again immediately before the explicit confirmation.
+
+Creation uses unique names, restrictive directory/file permissions and deduplicates nested configured paths. Restore rejects traversal, out-of-scope paths, duplicate entries, unsafe symbolic/hard links, special files, privileged permission bits and unsafe existing destination symlinks. A pre-restore archive is created in `BACKUP_DIR` before extraction. Extraction does not restore archived ownership or privileged permission bits, restart services, restore Docker volumes or databases, or validate application health. If extraction fails, the pre-restore archive is retained for manual recovery; the filesystem may be partially restored.
+
+The default directories are both `/var/backups/server-deployment`. The backup scope is the configured Remnawave, MTProxyL/HAProxy and repository config paths. It excludes Docker named volumes, PostgreSQL/Valkey data, `/etc/letsencrypt`, full `/etc`, firewall state and the VPS disk. Maintain provider snapshots and independent database/volume backups, and perform restore drills on disposable VMs.
 
 ## Single-VPS testing
 
