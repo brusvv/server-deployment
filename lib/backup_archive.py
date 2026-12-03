@@ -18,6 +18,10 @@ def _inside(path: str, root: str) -> bool:
 
 
 def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
+    archive_path = Path(archive)
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ArchiveValidationError("Backup archive must be a regular, non-symlink file")
+
     roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
     roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
     if not roots:
