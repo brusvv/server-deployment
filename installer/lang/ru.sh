@@ -51,6 +51,7 @@ declare -gA MENU_TEXT=(
   [manage_title]="УПРАВЛЕНИЕ СЕРВЕРОМ"
   [manage_backup_create]="Создать резервную копию"
   [manage_backup_list]="Список резервных копий"
+  [manage_backup_check_short]="Проверка"
   [manage_backup_source]="Каталог архивов:"
   [manage_backup_details]="СВЕДЕНИЯ О РЕЗЕРВНОЙ КОПИИ"
   [manage_backup_valid]="Проверка пройдена"
