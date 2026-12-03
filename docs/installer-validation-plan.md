@@ -45,7 +45,10 @@ The suite covers:
 - Preflight domain validation rejects malformed hostnames and case-insensitive duplicates in the SNI/WEB and redirect lists; redirect hostnames are also included in DNS checks. A hostname may intentionally appear in both lists.
 - Preflight port validation rejects malformed/out-of-range public ports, duplicate HTTP/HTTPS ports and bridge/public-port collisions. If `ss` is unavailable before the System stage installs `iproute2`, preflight reports that occupancy checks were skipped rather than claiming ports are free.
 - Bridge-settings wizard is exercised in normal and `--dry-run` modes; the test stubs Python to prove the writer uses only the base shell utilities.
-- Backup-stage dry-run reports the planned paths without creating a backup directory or archive.\n- Backup archive validation rejects traversal, out-of-scope paths, unsafe symlinks, hard links, special files, privileged permission bits and pre-existing destination symlinks.\n- Backup creation produces unique archives, deduplicates nested configured paths and enforces restrictive permissions. Restore validates before confirmation, creates a pre-restore archive, extracts files only and retains the pre-restore copy if extraction fails.\n- Backup output (`BACKUP_DIR`) and archive browse source (`BACKUP_SOURCE_DIR`) can be configured independently; archive inventory reports name, size, UTC date, format and structural validation status. Selecting an archive in the management UI does not restore it.
+- Backup-stage dry-run reports the planned paths without creating a backup directory or archive.
+- Backup archive validation rejects traversal, out-of-scope paths, unsafe symlinks, hard links, special files, privileged permission bits and pre-existing destination symlinks.
+- Backup creation produces unique archives, deduplicates nested configured paths and enforces restrictive permissions. Restore validates before confirmation, creates a pre-restore archive, extracts files only and retains the pre-restore copy if extraction fails.
+- Backup output (`BACKUP_DIR`) and archive browse source (`BACKUP_SOURCE_DIR`) can be configured independently; archive inventory reports name, size, UTC date, format and structural validation status. Selecting an archive in the management UI does not restore it.
 
 These tests do not execute privileged package installation or the external eGamesAPI installer.
 
@@ -106,10 +109,16 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 | `sudo ./install.sh --configure-bridge` | Change only local bridge settings after confirmation; no live bridge mutation |
 | `sudo ./install.sh --dry-run --configure-bridge` | Show the bridge choices but do not write the local config or create a backup |
 | `sudo ./install.sh --run --dry-run --stage backup` | Report which paths would be backed up; do not create an archive |
-| `sudo ./install.sh --run --stage NAME` | Execute exactly one named stage with its own confirmation/safety gates |\n| `sudo ./install.sh backup create` | Create a unique project-file archive in `BACKUP_DIR` |\n| `sudo ./install.sh backup list` | Inspect archives in `BACKUP_SOURCE_DIR` and report structural validation |\n| `sudo ./install.sh backup validate ARCHIVE` | Validate one archive without extracting it |\n| `sudo ./install.sh backup restore ARCHIVE` | Validate, request explicit confirmation, create pre-restore backup, then extract configured files |
+| `sudo ./install.sh --run --stage NAME` | Execute exactly one named stage with its own confirmation/safety gates |
+| `sudo ./install.sh backup create` | Create a unique project-file archive in `BACKUP_DIR` |
+| `sudo ./install.sh backup list` | Inspect archives in `BACKUP_SOURCE_DIR` and report structural validation |
+| `sudo ./install.sh backup validate ARCHIVE` | Validate one archive without extracting it |
+| `sudo ./install.sh backup restore ARCHIVE` | Validate, request explicit confirmation, create pre-restore backup, then extract configured files |
 | `sudo ./install.sh --run` | Legacy all-stage flow with the bridge-settings prompt; not the profile menu |
 
-Test bootstrap against a fresh directory, an existing checkout on the requested branch, an existing checkout on a different branch, a dirty checkout, a clean fast-forward update, a diverged history and a non-repository path at `SD_INSTALL_DIR`.\n\nFor backup restore, use disposable filesystems only. Configure separate output and browse directories, verify list metadata and validation status, select an archive without confirming restore and verify no files change, then perform an explicitly confirmed restore. Verify the pre-restore archive is created in `BACKUP_DIR` and that no Docker volume/database data is claimed to be restored.
+Test bootstrap against a fresh directory, an existing checkout on the requested branch, an existing checkout on a different branch, a dirty checkout, a clean fast-forward update, a diverged history and a non-repository path at `SD_INSTALL_DIR`.
+
+For backup restore, use disposable filesystems only. Configure separate output and browse directories, verify list metadata and validation status, select an archive without confirming restore and verify no files change, then perform an explicitly confirmed restore. Verify the pre-restore archive is created in `BACKUP_DIR` and that no Docker volume/database data is claimed to be restored.
 
 ## 5. Stop conditions
 
