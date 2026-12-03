@@ -6,7 +6,7 @@ Safety-first deployment helpers and integration adapters for a Remnawave two-nod
 
 ## Branch and scope
 
-This README describes **`feature/backup-restore-integration`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
+This README describes **`feature/remnawave-fingerprint-hardening`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
 
 The target topology is:
 
