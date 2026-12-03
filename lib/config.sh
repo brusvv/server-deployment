@@ -9,6 +9,7 @@ load_config(){
   # shellcheck disable=SC1090
   source "$file"
  done
+ # Backup archives can be written and browsed independently. Existing setups\n # retain the historical single-directory behavior unless overridden.\n BACKUP_SOURCE_DIR="${BACKUP_SOURCE_DIR:-${BACKUP_DIR:-/var/backups/server-deployment}}"
  # Backward compatibility for existing domains.env files.
  if [[ -z "${REMNAWAVE_SNI_DOMAINS:-}" ]]; then
   REMNAWAVE_SNI_DOMAINS="${PANEL_DOMAIN:-} ${SUBSCRIPTION_DOMAIN:-} ${SELFSTEAL_DOMAIN:-} ${REMNAWAVE_EXTRA_DOMAINS:-}"
