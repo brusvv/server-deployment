@@ -82,7 +82,7 @@ list_backups() {
     ((index += 1))
     size="$(du -h -- "$archive" | awk '{print $1}')"
     modified="$(date -u -r "$archive" '+%Y-%m-%d %H:%M:%S')"
-    format="${archive##*.}"
+    format="tar.gz"
     if python3 "$SD_ROOT/lib/backup_archive.py" "$archive" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config" >/dev/null 2>&1; then
       validation="VALID"
     else
