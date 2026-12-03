@@ -1,6 +1,6 @@
 # Installer validation plan
 
-Branch: `feature/remnawave-fingerprint-hardening`
+Branch: `feature/backup-restore-integration`
 
 This plan separates automated repository tests from real host integration tests. A green CI run proves the mocked menu/dispatcher and local regression tests; it does not prove that eGamesAPI, Docker, Panel, Xray, MTProxyL or HAProxy can be deployed successfully on a live VPS.
 
