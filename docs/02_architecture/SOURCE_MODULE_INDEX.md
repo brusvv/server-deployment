@@ -1,0 +1,70 @@
+# Карта исходников и модулей
+
+## Entry points
+
+| Файл | Назначение |
+|---|---|
+| `install.sh` | Bootstrap и CLI |
+| `manage.sh` | Wrapper интерактивного управления |
+| `installer/menu.sh` | Меню установки |
+| `installer/main.sh` | Запуск выбранного профиля |
+
+## Profiles
+
+| Файл | Роль |
+|---|---|
+| `profiles/remnawave-standard/profile.sh` | Standard Panel + local Node |
+| `profiles/remnawave-extended/profile.sh` | Extended single-host |
+| `profiles/remnawave-cascade/entry.sh` | VPS A / Entry |
+| `profiles/remnawave-cascade/exit-panel.sh` | VPS B / Panel + Exit |
+
+## Modules
+
+| Файл | Назначение |
+|---|---|
+| `modules/00-preflight.sh` | Проверки перед установкой |
+| `modules/01-system.sh` | Базовые системные пакеты и каталоги |
+| `modules/02-remnawave.sh` | Запуск eGamesAPI и post-install audit/hardening |
+| `modules/03-network-adapter.sh` | Guided network adapter |
+| `modules/04-mtproxyl.sh` | Локальный MTProxyL installer hand-off |
+| `modules/05-haproxy.sh` | HAProxy adapter |
+| `modules/06-validation.sh` | Итоговые проверки |
+| `modules/07-backup.sh` | Project archive create/list/validate/restore |
+| `modules/08-warp-masque.sh` | WARP/MASQUE integration |
+
+## Libraries
+
+| Файл | Назначение |
+|---|---|
+| `lib/common.sh` | Logging, confirmation, backup helper |
+| `lib/config.sh` | Загрузка и валидация конфигурации |
+| `lib/backup_archive.py` | Проверка безопасности tar archive перед privileged restore |
+| `lib/haproxy_config.py` | Обработка HAProxy конфигурации |
+| `lib/warp_masque.py` | WARP/MASQUE logic |
+
+## Checks
+
+| Файл | Назначение |
+|---|---|
+| `checks/cascade-audit.sh` | Read-only inventory A/B |
+| `checks/remnawave-container-audit.sh` | Проверка контейнеров и health |
+| `checks/remnawave-nginx-hardening.sh` | Nginx version hardening |
+| `checks/egamesapi-local-exit-compat.py` | Same-box Exit compatibility patch |
+| `checks/egamesapi-bridge-adapters.sh` | Bridge config/port/direct-mode adapter |
+
+## Test entry points
+
+| Файл | Проверяемая область |
+|---|---|
+| `tests/shellcheck.sh` | Центральный shell/Python regression runner |
+| `tests/installer-profiles.sh` | Состав профилей, required/optional stage контракт |
+| `tests/backup-dry-run.sh` | Dry-run backup |
+| `tests/backup-restore-safety.sh` | Restore safety |
+| `tests/backup-archive-validation.py` | Archive traversal/link/type safety |
+| `tests/remnawave-container-audit.sh` | Container audit |
+| `tests/remnawave-nginx-hardening.sh` | Nginx hardening |
+| `tests/egamesapi-local-exit-compat.sh` | Compatibility patcher |
+| `tests/egamesapi-bridge-adapters.sh` | Bridge adapters |
+| `tests/installer-orchestration.py` | Menu/dispatcher pseudo-terminal matrix |
+
+> Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
