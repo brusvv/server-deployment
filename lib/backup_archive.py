@@ -74,7 +74,7 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
 
             normalized.append((member, name))
 
-        for _, name in normalized:
+        for member, name in normalized:
             parts = name.split("/")
             for index in range(1, len(parts)):
                 parent = "/".join(parts[:index])
