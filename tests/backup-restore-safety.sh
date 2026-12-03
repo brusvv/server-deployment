@@ -39,7 +39,7 @@ run_backup create
 archive_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
 [[ "$archive_count" -eq 2 ]] || { echo "Expected two uniquely named backups, found $archive_count" >&2; exit 1; }
 archive="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | sort | head -n1)"
-cp "$archive" "$tmp/archive-source/imported.tar.gz"
+as_root cp "$archive" "$tmp/archive-source/imported.tar.gz"
 list_output="$(run_backup list)"
 grep -q "Archive source: $tmp/archive-source" <<<"$list_output"
 grep -q "imported.tar.gz" <<<"$list_output"
