@@ -211,13 +211,7 @@ remnawave_users_migrate() (
     target_host="${target_url#https://}"
     target_host="${target_host//[^A-Za-z0-9._-]/_}"
     journal_dir="/var/lib/server-deployment/migrations"
-    if ! install -d -m 700 "$journal_dir"; then
-        err "Не удалось создать каталог журнала миграции"; return 1
-    fi
     journal="$journal_dir/remnawave-users-${target_host}.jsonl"
-    if ! touch "$journal" || ! chmod 600 "$journal"; then
-        err "Не удалось подготовить журнал миграции"; return 1
-    fi
 
     echo ""
     echo "  Будет создано пользователей: $user_count"
@@ -245,6 +239,14 @@ remnawave_users_migrate() (
     warn "Целевые пользователи не перезаписываются. При совпадении уникальных полей API отклонит создание."
     read -rp "  Для запуска введите yes: " confirm < /dev/tty
     [ "$confirm" = "yes" ] || { info "Отменено, изменений нет"; return 0; }
+
+    # Do not create the journal directory/file during dry-run or cancellation.
+    if ! install -d -m 700 "$journal_dir"; then
+        err "Не удалось создать каталог журнала миграции"; return 1
+    fi
+    if ! touch "$journal" || ! chmod 600 "$journal"; then
+        err "Не удалось подготовить журнал миграции"; return 1
+    fi
 
     local created=0 skipped=0 errors=0 journal_errors=0 timestamp result_status
     while IFS= read -r line; do
