@@ -1,9 +1,9 @@
-# Направления работ
+# Workstreams
 
-- [Remnawave installation](remnawave/README.md) — профили установки, Panel/Node и post-install hardening.
-- [Cascade bridge](cascade/README.md) — архитектура A→B, routing policy, eGamesAPI adapters и ограничения.
-- [MTProto / Telemt](mtproto/README.md) — отдельный MTProto service path и port ownership.
-- [Backup and restore](backup/README.md) — файловые архивы проекта, проверка и безопасное восстановление.
-- [User migration](user-migration/README.md) — состояние отдельной ветки переноса пользователей и связанные ограничения.
+- [Remnawave installation](remnawave/README.md) — profiles, Panel/Node and post-install hardening.
+- [Cascade bridge](cascade/README.md) — A/B topology, routing policy, adapters and limitations.
+- [MTProto / Telemt](mtproto/README.md) — separate proxy network path and port ownership.
+- [Backup and restore](backup/README.md) — project filesystem archives and restore limits.
+- [User migration](user-migration/README.md) — status in a separate feature branch.
 
-В каждом направлении отделяйте спецификацию от статуса реализации и от фактических acceptance results.
+Each workstream distinguishes intended design, actual implementation and acceptance evidence.
