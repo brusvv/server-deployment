@@ -42,7 +42,7 @@
 |---|---|---|---|
 | Синтаксис и стиль | ShellCheck, `bash -n`, `py_compile` в `tests/ci-fast.sh` | Активный | Статические ошибки shell/Python |
 | Профили установки | `tests/installer-profiles.sh` | Активный | Контракт состава стадий профилей, optional/required и отдельные source assertions |
-| Меню и диспетчер | `tests/installer-orchestration.py` | Активный | PTY-сценарии меню, Standard/Extended/Cascade, остановка при ошибке обязательной стадии, пропуск optional stages, language selector и bridge wizard |
+| Меню и диспетчер | `tests/installer-orchestration.py`, `tests/installer-system-guard.py` | Активный | PTY-сценарии меню, Standard/Extended/Cascade, остановка при ошибке обязательной стадии, пропуск optional stages, language selector, bridge wizard и отказ от обязательной системной подготовки без запуска команд |
 | Backup dry-run | `tests/backup-dry-run.sh` | Отработанный, оставить в CI | Dry-run не создаёт backup каталог |
 | Backup/Restore | `tests/backup-restore-safety.sh` | Активный | Создание нескольких архивов, list, restore, pre-restore backup, права каталогов, запрет опасных путей/симлинков |
 | Archive validator | `tests/backup-archive-validation.py` (canonical), `checks/backup-archive-tests.py` (compatibility shim) | Активный; дальнейшее расширение требуется | Единый suite объединяет traversal, absolute/outside paths, duplicate/empty archive, hardlink/symlink, SUID/SGID, writes-through-link и destination symlink cases |
@@ -73,7 +73,7 @@
 
 **Integration/local job** (`tests/ci-integration.sh`):
 
-- `installer-orchestration.py` (PTY).
+- `installer-orchestration.py` (PTY) и `installer-system-guard.py` (реальный system-stage prompt с fake `apt-get`/`install`).
 - eGamesAPI local Exit и bridge adapter/integration tests.
 - Container audit и Nginx hardening (mocked Docker/config).
 - Common/stage logging и MTProxyL installer guard.
@@ -177,4 +177,9 @@ The PTY orchestration coverage is split into focused modules under `tests/orches
 
 ## Installer profile declarations and source contracts
 
-`tests/installer-profiles.sh` now checks only the four profile stage declarations. Critical source-text contracts (mandatory-stage fail-closed behavior, pinned eGamesAPI revision, TTY hand-off, HAProxy backend checks and legacy backup-before-system ordering) live in `tests/installer-contracts.py` and run in the fast suite. This improves failure diagnostics and makes the remaining source-level evidence explicit; it is **not** a behavioral test replacement. Both entries remain `needs_update` until the brittle source assertions are replaced by executable contracts and disposable-VM acceptance.
+`tests/installer-profiles.sh` now checks only the four profile stage declarations. The mandatory system-preparation decline is now exercised at runtime by `tests/installer-system-guard.py`: the real module runs in a PTY with fake `apt-get`/`install`, and declining must stop before either command. Remaining source-text contracts (pinned eGamesAPI revision, TTY hand-off, HAProxy backend checks and legacy backup-before-system ordering) live in `tests/installer-contracts.py` and run in the fast suite. This improves failure diagnostics and makes the remaining source-level evidence explicit; it is **not** a behavioral test replacement. Both entries remain `needs_update` until the brittle source assertions are replaced by executable contracts and disposable-VM acceptance.
+
+
+## Mandatory system-stage decline regression
+
+`tests/installer-system-guard.py` copies the real `modules/01-system.sh` and `lib/common.sh` into a temporary fixture, runs the module in `SD_MODE=run` through a PTY, and supplies `n`. Fake `apt-get` and `install` commands record any invocation. The expected result is exit code 1 with the explicit decline message and no command log. This verifies the fail-closed path without changing the host; it does not test successful package installation or the full Ubuntu setup.
