@@ -48,7 +48,7 @@ def run_case(payload: bytes, expected: str) -> None:
 
 def main() -> None:
     run_case("н\n".encode(), "ACCEPTED")
-    run_case(b"x\\x7fy\n", "ACCEPTED")
+    run_case(b"x\x7fy\n", "ACCEPTED")
     run_case("т\n".encode(), "DECLINED")
     print("Installer confirmation UX regressions passed.")
 
