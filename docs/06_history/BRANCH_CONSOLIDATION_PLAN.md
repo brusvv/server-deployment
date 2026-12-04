@@ -3,7 +3,7 @@
 Дата подготовки: 2026-12-04  
 Репозиторий: `brusvv/server-deployment`  
 Рабочая ветка документа: `docs/structured-documentation`  
-HEAD после документального аудита: `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff`
+HEAD перед последним обновлением плана: `67ed00918b8cb221e3b81ab8074145cf73eac1dc`
 
 ## 1. Цель
 
@@ -23,7 +23,7 @@ HEAD после документального аудита: `a634a724ab756a0acf
 | Основная линия | `feature/remnawave-cascade-bridge` | `455ec8058e3890008e9aaeb0d56040c552b1a10d` |
 | Основная линия | `feature/remnawave-fingerprint-hardening` | `8f42937b75534109db790ac8cad50553035adf22` |
 | Основная линия | `feature/backup-restore-integration` | `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` |
-| Документация | `docs/structured-documentation` | `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff` |
+| Документация | `docs/structured-documentation` | `67ed00918b8cb221e3b81ab8074145cf73eac1dc` |
 | Отдельная функция | `feature/remnawave-user-migration` | `ef586b1afbb64c78a2085c9c330c125f65849e51` |
 | Backup fixes | `fix/backup-restore-bootstrap-safety` | `788d2fa6df51ca703a478767bc5aa37c52d4345c` |
 | Backup fixes | `fix/backup-restore-bootstrap-safety-clean` | `a6d78197ddf987a64d28acefd0fa0a9d1bab3234` |
@@ -276,7 +276,7 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 - WARP HEAD `0fd628cc594d556ff102be17ba08f5c6ed1a745c`: два успешных workflow run (#503 и #393), включая ShellCheck, shell/Python/HAProxy regression и WARP unit tests.
 - Backup final HEAD `09ebd1f9846ffbcb53755bc0aca5516157bb74d1`: два успешных run (#457 и #347); тесты проходят для собственного snapshot, но код не подходит как замена текущему backup baseline.
 - User migration HEAD `ef586b1afbb64c78a2085c9c330c125f65849e51`: run #472 успешен, но migration-specific tests отсутствуют.
-- Точный текущий docs HEAD `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff`: GitHub API не вернул workflow runs. CI PASS не подтверждён.
+- Точный docs HEAD `67ed00918b8cb221e3b81ab8074145cf73eac1dc`: GitHub API не вернул workflow runs. CI PASS не подтверждён. Integration baseline HEAD `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` имел cancelled run #520; повторный запуск job запрошен и на момент обновления находится в очереди.
 
 ### Текущий статус фаз
 
