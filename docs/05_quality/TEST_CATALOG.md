@@ -168,3 +168,8 @@ tests/
 - Реальные VPS, Panel API, Cloudflare registration, клиентский трафик и restore на disposable VM здесь не проверялись.
 
 Поэтому для текущего baseline результат набора следует считать `NOT_RUN` до появления свежего workflow с conclusion `success` и отдельной acceptance evidence для сценариев, которые CI не покрывает.
+
+
+## Installer orchestration decomposition
+
+The PTY orchestration coverage is split into focused modules under `tests/orchestration/`: `profiles.py` (profile flows and stage failure), `language_selector.py` (language preference), `management_menu.py` (English/Russian menu smoke tests), and `bridge_wizard.py` (bridge configuration and dry-run). `tests/installer-orchestration.py` remains the single compatibility entrypoint used by CI. This is a structural refactor; scenario assertions are retained.
