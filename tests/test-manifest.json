@@ -4,9 +4,9 @@
   "baseline": "feature/backup-restore-integration",
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
-    "result": "NOT_RUN",
-    "scope": "Pending CI after expanding eGamesAPI and MTProxyL TTY hand-off regressions to cover operator decline and external installer exit-code propagation.",
-    "last_verified_sha": "91db2bb5c702cd4e08e600bbfef57451627210c4"
+    "result": "PASS",
+    "scope": "GitHub Actions fast/static and integration/filesystem suites; run #47264818147 on exact HEAD a0aa9645a672125b6c38d84d99c4e936de3629f8. Includes PTY eGamesAPI mandatory-decline and external-installer exit propagation, MTProxyL external-installer exit propagation, HAProxy readiness and prior regression coverage. No live VPS/VM acceptance.",
+    "last_verified_sha": "a0aa9645a672125b6c38d84d99c4e936de3629f8"
   },
   "tests": [
     {
