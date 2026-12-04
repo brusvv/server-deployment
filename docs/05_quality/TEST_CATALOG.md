@@ -57,7 +57,7 @@
 | MTProxyL hand-off | `tests/mtproxyl-installer-guard.sh` | Активный | Отказ от относительного/символьного/невалидного installer path и безопасный optional skip |
 | Bootstrap refresh | `tests/bootstrap-refresh.sh` | Активный | Локальный Git fixture: fast-forward, dirty tree, неверная ветка, diverged history |
 | Cascade config | `tests/cascade-config.sh` | Активный | Загрузка и валидация bridge-параметров и зарезервированных портов |
-| WARP/MASQUE | `tests/warp-masque.py` | Активный | Unit-level формирование outbound/routing и валидация входных данных; live egress не проверяет |
+| WARP/MASQUE | `tests/warp-masque.py` | Активный | Outbound/routing, safe opt-in/skip (включая русскую раскладку, EOF и invalid input), local Panel API URL/header policy, secure 0600 credential storage и secret-safe read-only Config Profile inspection; live registration/egress не проверяет |
 
 ## Разделение по рабочим группам
 
@@ -120,7 +120,7 @@ Acceptance suites должны запускаться отдельно от бы
 2. **Installer orchestration — разнести по сценариям.** Сейчас большой Python-файл проверяет меню, языки, bridge wizard и профили. Разделить логически на модули, сохранив один агрегирующий entrypoint.
 3. **HAProxy tests — добавить настоящий parser.** Fixture assertions оставить быстрыми; добавить отдельную проверку `haproxy -c` на целевой версии. Не считать grep по конфигу эквивалентом валидности HAProxy.
 4. **Profile tests — уменьшить хрупкость source grep.** Проверки состава стадий оставить, а контрактные проверки переносить на исполняемые функции/fixtures там, где это возможно.
-5. **WARP tests — синхронизировать с веткой `fix/warp-local-panel-api`.** Текущий baseline unit test покрывает формирование MASQUE outbound и routing. В WARP ветке есть дополнительные тесты local Panel API, безопасных forwarded headers, хранения токена 0600, read-only inspection и safe decline. Их следует перенести вместе с соответствующей реализацией, не отдельно от неё.
+5. **WARP tests — selective port выполнен.** В candidate перенесены local Panel API URL validation, loopback-only forwarded headers, token storage 0600, secret-safe read-only Config Profile inspection и safe opt-in/skip. Unit tests не выполняют реальную Cloudflare registration и не доказывают routed egress; это остаётся live acceptance.
 6. **eGamesAPI tests — зафиксировать upstream contract.** Сейчас есть source-level и mock coverage; добавить версионированные fixtures API/модуля и периодический compatibility smoke.
 7. **Migration — тестировать до переноса функции.** Нужны тесты SQL schema fixtures, duplicate/conflict detection, dry-run, payload validation, API partial failure и журналирования.
 
@@ -200,3 +200,13 @@ This PASS applies only to the exact SHA above and the two GitHub Actions jobs. I
 
 
 The candidate was rechecked after the audit documents were added and indexed. Run [#47248040304](https://github.com/brusvv/server-deployment/actions/runs/47248040304) passed both jobs on exact SHA `c63ff3c95f2406ba8d2d544458315b3427866b90`. The machine-readable manifest's `run_status.last_verified_sha` points to this run. This is CI-only evidence, not VM/two-node/live acceptance.
+
+
+## Актуальное CI evidence — 04.12.2026
+
+GitHub Actions run [#47257133708](https://github.com/brusvv/server-deployment/actions/runs/47257133708) завершился успешно на точном HEAD SHA `a217516726114b8c758945e515dbc3a14637ad81`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+
+Машиночитаемый `tests/test-manifest.json` обновлён на этот SHA. Результат подтверждает только два CI job; disposable Ubuntu, live eGamesAPI/Panel, Cloudflare registration, real WARP egress и two-node Cascade остаются отдельными acceptance задачами.
