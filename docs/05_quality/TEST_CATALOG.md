@@ -204,7 +204,7 @@ The candidate was rechecked after the audit documents were added and indexed. Ru
 
 ## Актуальное CI evidence — 04.12.2026
 
-GitHub Actions run [#47257133708](https://github.com/brusvv/server-deployment/actions/runs/47257133708) завершился успешно на точном HEAD SHA `a217516726114b8c758945e515dbc3a14637ad81`:
+GitHub Actions run [#47257277144](https://github.com/brusvv/server-deployment/actions/runs/47257133708) завершился успешно на точном HEAD SHA `bedca2ad760db72f9bbd79062f218f77f536702d`:
 
 - Fast and static regressions — success.
 - Integration and filesystem regressions — success.
