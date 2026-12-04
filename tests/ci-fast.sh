@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$ROOT"
+
+echo "== Static checks =="
+if command -v shellcheck >/dev/null 2>&1; then
+  find . -type f -name '*.sh' -print0 | xargs -0 shellcheck
+else
+  echo "ShellCheck is required for CI-fast" >&2
+  exit 1
+fi
+
+find . -type f -name '*.sh' -print0 | while IFS= read -r -d '' file; do
+  bash -n "$file"
+done
+
+python3 -m py_compile \
+  lib/backup_archive.py \
+  lib/haproxy_config.py \
+  lib/warp_masque.py \
+  checks/egamesapi-local-exit-compat.py \
+  checks/egamesapi-bridge-integration.py \
+  checks/backup-archive-tests.py \
+  tests/backup-archive-validation.py \
+  tests/installer-orchestration.py \
+  tests/warp-masque.py
+
+echo "== Fast unit and configuration regressions =="
+python3 checks/backup-archive-tests.py
+python3 tests/backup-archive-validation.py
+bash tests/port-discovery.sh
+bash tests/ports-validation.sh
+bash tests/domain-validation.sh
+bash tests/cascade-config.sh
+bash tests/installer-profiles.sh
+python3 tests/warp-masque.py
+
+echo "Fast/static suite passed."
