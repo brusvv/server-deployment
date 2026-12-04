@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Validate whitespace-separated DNS hostnames and reject case-insensitive duplicates.
 validate_domain_list() {
-  local label="$1" raw="$2" domain normalized
+  local label="$1" raw="$2" allow_all="${3:-0}" domain normalized
   local -a domains=()
   local -A seen=()
   read -r -a domains <<< "$raw"
+  if [[ "$allow_all" == 1 && "${#domains[@]}" -eq 1 && "${domains[0],,}" == "all" ]]; then
+    return 0
+  fi
   for domain in "${domains[@]}"; do
     [[ "$domain" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]] ||
       die "Invalid domain in $label: $domain"
