@@ -3,7 +3,7 @@
 Дата подготовки: 2026-12-04  
 Репозиторий: `brusvv/server-deployment`  
 Рабочая ветка документа: `docs/structured-documentation`  
-HEAD при подготовке плана: `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0`
+HEAD после документального аудита: `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff`
 
 ## 1. Цель
 
@@ -23,7 +23,7 @@ HEAD при подготовке плана: `7f2cdf2ad7f88122db8fa39b92a03b9f50
 | Основная линия | `feature/remnawave-cascade-bridge` | `455ec8058e3890008e9aaeb0d56040c552b1a10d` |
 | Основная линия | `feature/remnawave-fingerprint-hardening` | `8f42937b75534109db790ac8cad50553035adf22` |
 | Основная линия | `feature/backup-restore-integration` | `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` |
-| Документация | `docs/structured-documentation` | `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0` |
+| Документация | `docs/structured-documentation` | `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff` |
 | Отдельная функция | `feature/remnawave-user-migration` | `ef586b1afbb64c78a2085c9c330c125f65849e51` |
 | Backup fixes | `fix/backup-restore-bootstrap-safety` | `788d2fa6df51ca703a478767bc5aa37c52d4345c` |
 | Backup fixes | `fix/backup-restore-bootstrap-safety-clean` | `a6d78197ddf987a64d28acefd0fa0a9d1bab3234` |
@@ -248,3 +248,44 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 |---|---|---|---|
 | 2026-12-04 | Подготовка плана | План создан; кодовые слияния и удаление веток не выполнялись | `docs/structured-documentation` |
 
+
+
+## 10. Фактический результат аудита (2026-12-04)
+
+Текущая проверенная точка:
+- В репозитории по-прежнему 15 веток.
+- `docs/structured-documentation` — прямой потомок `feature/backup-restore-integration`, на 59 коммитов впереди и 0 позади. Diff к baseline: 35 файлов, из них корневой README изменён и 34 документа добавлены; исходники и тесты не изменены.
+- Все 40 Markdown-файлов документационной ветки проверены на относительные локальные ссылки: broken links не обнаружены.
+- В `SOURCE_MODULE_INDEX.md` 52 уникальных пути: 50 существуют в baseline, 2 migration-only пути намеренно отмечены как отсутствующие в baseline.
+- Корневой README документационной ветки исправлен: описание теперь привязано к `feature/backup-restore-integration`, команды bootstrap не используют несуществующую `feature/menu-redesign`.
+- Полная детализация и доказательства: `DOCUMENTATION_AUDIT.md`.
+
+### Обновлённая оценка групп веток
+
+| Группа | Результат аудита | Решение для консолидации |
+|---|---|---|
+| Основная feature-линия до `feature/backup-restore-integration` | Все ветки — предки текущего baseline | Не выполнять повторные merge; после утверждения target можно закрывать как поглощённые |
+| `docs/structured-documentation` | Документационный потомок baseline, исходники/тесты не меняет | Кандидат на новый reviewed integration/release target после CI |
+| WARP: 3 ветки | Есть два функциональных блока: безопасный optional prompt / catch-all redirect и local Panel API + read-only inspection; HEAD имеет успешные CI run #503 и #393 | Не merge всей ветки; selective port отдельными изменениями и live Panel/HAProxy acceptance |
+| Backup/Restore: 4 ветки | Большинство исправлений уже есть в baseline; поздний snapshot уступает baseline по функциям списка/валидации и флагам tar extraction | Не merge ни одной целиком; оставить baseline |
+| User migration | 479-строчная реализация и модуль без dedicated tests; API/schema coupling и partial Apply без rollback | Оставить отдельной feature; тесты и disposable Panel до selective port |
+| `main` | Два main-only коммита: README scope и bootstrap/config export; поведение bootstrap уже реализовано в baseline | Не merge main в feature line; после утверждения target — fast-forward main |
+
+### CI статус
+
+- WARP HEAD `0fd628cc594d556ff102be17ba08f5c6ed1a745c`: два успешных workflow run (#503 и #393), включая ShellCheck, shell/Python/HAProxy regression и WARP unit tests.
+- Backup final HEAD `09ebd1f9846ffbcb53755bc0aca5516157bb74d1`: два успешных run (#457 и #347); тесты проходят для собственного snapshot, но код не подходит как замена текущему backup baseline.
+- User migration HEAD `ef586b1afbb64c78a2085c9c330c125f65849e51`: run #472 успешен, но migration-specific tests отсутствуют.
+- Точный текущий docs HEAD `a634a724ab756a0acfdd6f9c59a7f3b79fc2b8ff`: GitHub API не вернул workflow runs. CI PASS не подтверждён.
+
+### Текущий статус фаз
+
+- Фаза 0 — inventory/ancestry: **выполнена для 15 refs**.
+- Фаза 1 — документация: **частично выполнена** (документационная ветка, README identities, ссылки, source index и ключевые branch docs сверены; полная тематическая сверка всех historical docs ещё требует завершения).
+- Фаза 2 — source/tests: **частично выполнена** (профили, source index, WARP, backup fixes, migration и CI evidence проверены; live acceptance не выполнен).
+- Фаза 3 — target branch: **предварительно** рекомендовать `docs/structured-documentation` как target после CI и финального review.
+- Фазы 4–6 — merge, cleanup и final acceptance: **не начинались**. Ни одна ветка не слита и не удалена.
+
+### Следующий безопасный шаг
+
+Сначала получить CI на точном docs HEAD (или эквивалентном merge candidate), затем подготовить отдельный WARP candidate PR/branch, не меняя backup baseline. User migration держать вне релизной линии. Только после проверки этих кандидатов можно fast-forward `main` и закрывать поглощённые предковые ветки. Удаление refs требует отдельного подтверждения владельца.
