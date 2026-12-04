@@ -4,9 +4,9 @@
   "baseline": "feature/backup-restore-integration",
   "candidate_branch": "fix/egamesapi-prefill",
   "run_status": {
-    "result": "PENDING",
-    "scope": "Optional Xray SNI separation, localized eGamesAPI prompts/domain prefill and regression coverage.",
-    "last_verified_sha": ""
+    "result": "PASS",
+    "scope": "Optional Xray SNI separation, localized eGamesAPI prompts/domain prefill, HAProxy isolated regression and self-removal DELETE confirmation; GitHub Actions fast/static and integration/filesystem suites.",
+    "last_verified_sha": "05c0ee3494b1c929f8f00d877bbd57afb25dfc80"
   },
   "tests": [
     {
