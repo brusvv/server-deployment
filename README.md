@@ -6,7 +6,7 @@ Safety-first deployment helpers and integration adapters for a Remnawave two-nod
 
 ## Branch and scope
 
-This README describes **`feature/remnawave-fingerprint-hardening`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
+This README describes the source baseline inherited from **`feature/backup-restore-integration`**. The `docs/structured-documentation` branch adds documentation only; it is not a separate installer release. This baseline supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
 
 The target topology is:
 
@@ -102,7 +102,7 @@ Do not assume A and B have a private network. Verify provider support, routes an
 
 ## Install this branch
 
-The bootstrap defaults to `main`. To bootstrap this feature branch from a terminal, set `SD_GIT_REF=feature/menu-redesign`; the bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
+The bootstrap defaults to `main`. To bootstrap the source baseline documented here, set `SD_GIT_REF=feature/backup-restore-integration`; the bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. The documentation-only branch `docs/structured-documentation` is not the deployment target. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
 
 ```bash
 apt-get update
