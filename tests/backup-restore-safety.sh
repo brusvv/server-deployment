@@ -7,12 +7,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+as_root() {
+  if [[ "$EUID" == 0 ]]; then "$@"; else sudo -n "$@"; fi
+}
+
+write_services_config() {
+  local config_file="$tmp/services.env"
+  cat > "$config_file"
+  as_root install -m 0644 "$config_file" "$fixture/config/services.env"
+}
+
 fixture="$tmp/fixture"
 mkdir -p "$fixture/lib" "$fixture/config" "$tmp/remnawave" "$tmp/mtproxyl" "$tmp/archive-source"
 cp "$ROOT/modules/07-backup.sh" "$fixture/backup.sh"
 cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/backup_archive.py" "$fixture/lib/"
 : > "$fixture/config/ports.env"
-cat > "$fixture/config/services.env" <<EOF
+write_services_config <<EOF
 REMNAWAVE_DIR="$tmp/remnawave"
 MTProxyL_DIR="$tmp/mtproxyl"
 HAPROXY_CONFIG="$tmp/mtproxyl/haproxy.cfg"
@@ -23,9 +33,6 @@ EOF
 printf 'original\n' > "$tmp/remnawave/marker"
 printf 'haproxy\n' > "$tmp/mtproxyl/haproxy.cfg"
 
-as_root() {
-  if [[ "$EUID" == 0 ]]; then "$@"; else sudo -n "$@"; fi
-}
 run_backup() {
   if [[ "$EUID" == 0 ]]; then
     env SD_ROOT="$fixture" SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash "$fixture/backup.sh" "$@"
@@ -56,7 +63,7 @@ as_root find "$tmp/backups" -maxdepth 1 -type f -name 'pre-restore-*.tar.gz' | g
 }
 [[ "$(as_root stat -c '%a' "$tmp/backups")" == "700" ]] || { echo "Backup directory permissions are not 0700" >&2; exit 1; }
 
-cat > "$fixture/config/services.env" <<EOF
+write_services_config <<EOF
 REMNAWAVE_DIR="$tmp/remnawave"
 MTProxyL_DIR="$tmp/mtproxyl"
 HAPROXY_CONFIG="$tmp/mtproxyl/haproxy.cfg"
@@ -70,7 +77,7 @@ if run_backup create >"$tmp/nested-backup.out" 2>&1; then
 fi
 grep -q "BACKUP_DIR must not be inside a path being backed up" "$tmp/nested-backup.out"
 
-cat > "$fixture/config/services.env" <<EOF
+write_services_config <<EOF
 REMNAWAVE_DIR="/"
 MTProxyL_DIR="$tmp/mtproxyl"
 HAPROXY_CONFIG="$tmp/mtproxyl/haproxy.cfg"
@@ -86,7 +93,7 @@ grep -q "absolute non-root path" "$tmp/root-backup.out"
 
 mkdir -p "$tmp/backups-target"
 ln -s "$tmp/backups-target" "$tmp/backups-link"
-cat > "$fixture/config/services.env" <<EOF
+write_services_config <<EOF
 REMNAWAVE_DIR="$tmp/remnawave"
 MTProxyL_DIR="$tmp/mtproxyl"
 HAPROXY_CONFIG="$tmp/mtproxyl/haproxy.cfg"
