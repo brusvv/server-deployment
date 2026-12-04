@@ -176,3 +176,46 @@ fix/warp-skip-and-redirect-all
 - В корневом README обнаружена и исправлена неверная branch identity: он называл `feature/remnawave-fingerprint-hardening`, а команды установки ссылались на `feature/menu-redesign`. Теперь README явно описывает baseline `feature/backup-restore-integration` и предупреждает, что `docs/structured-documentation` — документационная ветка, не deployment target.
 
 Это проверка существования файлов и Markdown-ссылок, а не подтверждение корректности каждого технического утверждения или успешности установки.
+
+
+## 10. WARP branch family — content audit (2026-12-04)
+
+### Ancestry and divergence
+
+The WARP refs are a linear chain:
+
+```text
+fix/warp-skip-and-redirect-all
+  └── test/warp-positive-path
+       └── fix/warp-local-panel-api
+```
+
+- First → second: 1 commit, only `tests/warp-masque.py` (+7 lines).
+- Second → third: 18 commits; the final step adds local Remnawave API support, WARP tests/config and the dated single-VM HAProxy audit.
+- Against `feature/backup-restore-integration`, the first ref is 3 commits ahead / 88 behind; the final ref is 22 ahead / 88 behind. Their merge base is `52ac98c7893109dcc15a83ebbf5a0ed6f20d85bc`.
+- Final WARP-vs-baseline comparison reports 15 changed files. This is not a clean fast-forward candidate and must not be merged as a whole.
+
+### Functional changes worth preserving
+
+1. **Safe optional-stage prompt.** The WARP setup prompt accepts English and Russian keyboard-layout answers, handles EOF/Unicode decode errors as a safe skip, and returns the optional-stage skipped code. Unit tests mock `enable_flow` and assert it is not called on decline, undecodable input or invalid-then-decline input.
+2. **Catch-all HTTP redirect.** `HTTP_REDIRECT_DOMAINS=all` is accepted only as the sole redirect value (case-insensitive). The HAProxy patch redirects every request on the HTTP frontend except ACME HTTP-01 challenges. The validator rejects `all` as an SNI/WEB hostname and rejects mixing it with explicit redirect hosts. Domain and port-discovery tests cover these cases.
+3. **Local Remnawave Backend API.** `WARP_MASQUE_PANEL_API_URL` defaults to `http://127.0.0.1:3000`. URL validation allows plain HTTP only for loopback and HTTPS for remote Panels; rejects embedded credentials, paths, query strings and fragments. Forwarded headers are added only for loopback calls. The API token is stored in the root-managed state file using the existing secure-write path (0600 file / 0700 directory).
+4. **Read-only profile inspection.** The WARP menu adds structural Config Profile inspection. It prints names/tags/routing metadata but does not print private keys or raw secrets. Tests use a fixture containing sentinel secrets and verify they do not appear in output.
+
+### Risks and evidence limits
+
+- WARP tests mock Panel calls and the registration/enable flow. They do not prove compatibility against a live Remnawave Backend, successful Cloudflare registration, actual Xray routing or real WARP egress.
+- Two GitHub Actions runs for WARP HEAD `0fd628cc594d556ff102be17ba08f5c6ed1a745c` completed successfully: run #503 (`shellcheck`) and run #393 (`shell-and-haproxy-tests`). Logs include successful domain validation, eGamesAPI bridge tests, HAProxy regression checks and WARP unit tests. This is CI/local regression evidence only, not live acceptance.
+- `README.md` on the WARP branch still identifies itself as `feature/remnawave-fingerprint-hardening`; do not copy it over the integration README.
+- `docs/haproxy-single-node-audit.md` is a dated 2026-11-26 disposable-VM snapshot with operator observations and later design notes (including DLC/template ideas). Preserve it as historical evidence if needed; do not treat its listener state or recommendations as current universal instructions.
+- Two changes in `modules/05-haproxy.sh` and `tests/egamesapi-bridge-integration.sh` are ShellCheck annotation edits, not functional changes.
+
+### Integration recommendation
+
+Do not merge the WARP branch wholesale. Port/review the functional pieces as separate changes against the current integration target:
+
+- safe WARP optional prompt + regression tests;
+- `HTTP_REDIRECT_DOMAINS=all` + domain validation + HAProxy patch + port-discovery tests;
+- local Panel API validation/headers + secret-safe inspection + unit tests.
+
+Keep the dated VM audit separate. Before accepting the local API adapter, run a disposable Remnawave 3.x Panel test and verify the actual ProxyCheckMiddleware behavior. Before accepting catch-all redirect, validate the generated config with the exact deployed HAProxy binary and test ACME HTTP-01.
