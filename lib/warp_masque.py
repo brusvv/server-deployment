@@ -153,7 +153,7 @@ def jwt_role(token):
         return None
 
 def create_panel_api_token(url, local):
-    print("\\nRemnawave administrator authorization is required to create an API token.")
+    print("\nRemnawave administrator authorization is required to create an API token.")
     username = input("Panel administrator login: ").strip()
     password = getpass.getpass("Panel administrator password (hidden): ")
     if not username or not password:
