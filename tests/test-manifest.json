@@ -247,6 +247,21 @@
       "notes": "Covers outbound/routing and input validation; local Panel API and real Cloudflare/egress checks are not in baseline test."
     },
     {
+      "id": "installer-system-guard",
+      "path": "tests/installer-system-guard.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "python3",
+        "pty",
+        "bash",
+        "sudo"
+      ],
+      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must exit non-zero before either command runs."
+    },
+    {
       "id": "installer-source-contracts",
       "path": "tests/installer-contracts.py",
       "area": "installer",
