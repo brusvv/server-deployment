@@ -168,38 +168,39 @@ Lifecycle — классификация зрелости/назначения �
 
 ## 7. Актуальный план работ (обновлён 04.12.2026)
 
-Порядок скорректирован по фактическому состоянию candidate и последнему CI run. Работать последовательно; не начинать следующий кодовый перенос до выяснения причины падения текущего fast job.
+Порядок скорректирован по результатам CI и выборочного переноса WARP. Не выполнять следующий функциональный перенос, пока текущий candidate не имеет подтверждённого CI на точном HEAD.
 
-**P0 — 1. Разобрать и исправить CI на точном HEAD**
-- Проверяемая точка: `test/ci-suite-separation`, SHA `7faaee99faed199a9e7ee9be1060bc233ac9a29a`.
-- Run [#47250512940](https://github.com/brusvv/server-deployment/actions/runs/47250512940): `Integration and filesystem regressions` — success; `Fast and static regressions` — failure.
-- Лог fast job обрывается на `tests/domain-validation.sh`: вложенный Bash пытается source-ить `/home/runner/work/server-deployment/lib/common.sh`, файла по этому пути нет. Найти источник неверного `SD_ROOT`/рабочего пути, исправить тест или его вызов по фактической структуре репозитория и добавить проверку корректного root path.
-- После исправления запустить оба CI job на новом точном SHA; проверить полный лог, а не только итоговый статус.
-- Не делать новых функциональных переносов до получения результата.
+**P0 — 1. CI на точном HEAD — выполнено для текущей точки**
+- Candidate: `test/ci-suite-separation`, SHA `69a165013a2ea3caba4bbce39687660d2c00dd9e`.
+- Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/47256832793): `Fast and static regressions` — success; `Integration and filesystem regressions` — success.
+- Предыдущее падение на SHA `7faaee99` было вызвано неверно экранированными shell expansions в `tests/domain-validation.sh`; исправлено в коммите `fb811260`.
+- WARP safe opt-in, local Panel API и Config Profile inspection добавлены после этого исправления; итоговый CI на SHA `69a1650` включает эти изменения.
+- При следующих изменениях проверять новый точный HEAD; успех run #47256832793 не переносится на будущие SHA.
 
-**P0 — 2. Закончить аудит оставшихся веток**
-- Полностью сравнить содержимое `test/warp-positive-path` с candidate и обеими WARP fix-ветками.
-- Провести полный diff/code review всех трёх оставшихся Backup/Restore fix refs, не ограничиваться ancestry и PR #4.
-- Для `fix/warp-local-panel-api` выполнить построчный review всех 22 уникальных коммитов и сопоставить тесты с текущим candidate; не переносить ветку целиком.
-- Перепроверить HEAD, ahead/behind, unique commits и PR state непосредственно перед любым решением о консолидации.
+**P0 — 2. Завершить аудит веток**
+- Backup/Restore safety/final refs сравнены по ключевым backup, archive, manager и regression files. Candidate выглядит функционально более поздним; полный review всех unique commits не завершён.
+- Проверить оставшиеся уникальные изменения в `fix/backup-restore-bootstrap-safety`, `fix/backup-restore-bootstrap-safety-clean`, `fix/backup-restore-bootstrap-final` и `fix/backup-restore-bootstrap-clean-final` перед окончательным disposition.
+- Для `fix/warp-local-panel-api` завершить review остальных unique commits; environment-specific HAProxy audit оставить отдельно, пока не решено, переносить ли его в историческую документацию.
+- Перед любым cleanup повторно получить HEAD, ahead/behind, unique commits и PR state.
 
-**P0 — 3. Усилить автоматизированную проверку установщика**
+**P0 — 3. Реальная установка на disposable Ubuntu**
+- Standard: Panel + Node, eGamesAPI, Docker health, Nginx hardening и публичные headers.
+- Extended: adapter, MTProxyL, HAProxy, WARP/MASQUE; отдельно фиксировать skip/manual/installed.
+- Backup/Restore: create/list/validate/restore, fault injection и recovery.
+- Cascade A и B: подтвердить фактическую границу host preparation/B-side Panel + Exit, затем отдельным двухузловым стендом проверить A → B, TCP/UDP, routing, firewall и egress.
+- Не использовать production VPS. Без disposable VM/two-node стенда эти пункты остаются BLOCKED.
+
+**P0 — 4. Усилить автоматизированную проверку установщика**
 - Перевести оставшиеся brittle source-text assertions в поведенческие тесты.
 - Проверить обязательные/optional stages, отказ, EOF, ошибки и повторный запуск.
 - Проверить TTY hand-off для eGamesAPI/MTProxyL и отсутствие секретов в persistent logs.
 - Проверить HAProxy backend readiness, candidate validation, reload и rollback.
 - Проверить domain validation для SNI/WEB, redirect hostname и sentinel `all`.
 
-**P0 — 4. Реальная установка на disposable Ubuntu**
-- Standard: Panel + Node, eGamesAPI, Docker health, Nginx hardening и публичные headers.
-- Extended: adapter, MTProxyL, HAProxy, WARP/MASQUE; отдельно фиксировать skip/manual/installed.
-- Backup/Restore: create/list/validate/restore, fault injection и recovery.
-- Cascade A и B: сначала проверить, что текущие профили дают только host preparation и B-side Panel + Exit; затем отдельным двухузловым стендом проверить реальный A → B bridge, TCP/UDP, routing, firewall и egress.
-- Не использовать production VPS. До выделения disposable VM/two-node стенда эти пункты остаются BLOCKED, а не PASS.
-
-**P1 — 5. Выборочный WARP local Panel API**
-- После CI green и полного review решить, переносить ли URL validation, loopback-only HTTP/forwarded headers, secure token handling и read-only Config Profile inspection.
-- Переносить код и тесты одним небольшим patch; live Remnawave 3.x API acceptance — отдельный критерий.
+**P1 — 5. WARP local Panel API — выборочный перенос выполнен**
+- Перенесены loopback/HTTPS URL policy, запрет credentials/path/query/fragment, forwarded headers только для loopback, безопасное хранение токена и read-only Config Profile inspection.
+- Добавлены unit tests и документация; CI green на SHA `69a1650`.
+- Осталась live acceptance на disposable Remnawave 3.x Panel: local Backend API, remote HTTPS proxy, чтение Config Profiles, отказ несовместимого API и проверка отсутствия изменений при read-only inspect.
 
 **P1 — 6. Migration branch**
 - Оставить `feature/remnawave-user-migration` изолированной.
@@ -348,16 +349,40 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `feature/remnawave-fingerprint-hardening` | Проверена как baseline | Проверялись связанные installer/fingerprint изменения и документация; live HTTP header acceptance отсутствует. |
 | `feature/backup-restore-integration` | Проверена как backup baseline | Текущая реализация сравнивалась с PR #4; disposable filesystem/fault-injection acceptance отсутствует. |
 | `feature/remnawave-user-migration` | Частично проверена | Изучены основные сценарии, credential/journal handling и риски partial Apply; полный построчный аудит и API/schema tests не выполнены. |
-| `fix/backup-restore-bootstrap-safety` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
-| `fix/backup-restore-bootstrap-safety-clean` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
-| `fix/backup-restore-bootstrap-final` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
-| `fix/backup-restore-bootstrap-clean-final` | Частично проверена | Сравнены 12 unique commits, PR #4 и ключевые backup files; полный review всех уникальных изменений ещё нужен. |
-| `fix/warp-skip-and-redirect-all` | Проверена частично; один блок перенесён | Изучен и перенесён catch-all redirect с тестами. Остальные изменения ветки не считаются перенесёнными/проверенными автоматически. |
-| `test/warp-positive-path` | Не проверена | Требуется сравнить уникальные изменения и тестовые сценарии с обеими WARP fix-ветками и candidate. |
-| `fix/warp-local-panel-api` | Частично проверена | Предварительно изучены URL validation, loopback policy, token handling и Config Profile inspection; полный review 22 unique commits и совместимости с candidate не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре, CI не green | Изучены изменения CI, manifest, PTY orchestration, backup tests и selective WARP port. На SHA `7faaee99faed199a9e7ee9be1060bc233ac9a29a` integration job PASS, fast job FAIL; причина зафиксирована в плане работ. |
+| `fix/backup-restore-bootstrap-safety` | Частично проверена сравнением ключевых файлов | Сверены backup module, archive validator, bootstrap, adapters, ports и logging tests. Candidate содержит те же adapter/port/logging tests и более позднюю обвязку; уникального улучшения, требующего переноса, не найдено. Полный review 39 unique commits не выполнен. |
+| `fix/backup-restore-bootstrap-safety-clean` | Частично проверена по ключевым файлам | Сверены archive validator, backup stage, manager и safety/bootstrap tests; candidate реализует более поздний функциональный набор. Полный review 14 unique commits не выполнен. |
+| `fix/backup-restore-bootstrap-final` | Частично проверена по ключевым файлам | Сверены archive validator, backup stage, manager и regression tests; candidate содержит более поздние проверки и restore flow. Полный review 24 unique commits не выполнен. |
+| `fix/backup-restore-bootstrap-clean-final` | Частично проверена по ключевым файлам | Сверены archive validator, backup stage, manager, safety/bootstrap tests и PR #4. Candidate сохраняет symlink-ancestor protection, regular-file archive check, отдельный `BACKUP_SOURCE_DIR`, безопасные tar flags и более полный CLI. Полный review 12 unique commits не выполнен. |
+| `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
+| `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
+| `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests и selective WARP ports. На SHA `69a165013a2ea3caba4bbce39687660d2c00dd9e` оба CI job завершились success (run #47256832793). |
 
 **Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Три Backup/Restore safety/final ветки и `test/warp-positive-path` остаются без проверки содержимого; несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
 
 **Свежие refs:** список получен из GitHub API 04.12.2026. HEAD SHA каждого ref сохранён в ответе инвентаризации, но перед следующими решениями необходимо обновить snapshot, так как refs могут измениться.
 
+
+
+## 15. Дополнение к матрице: WARP/Backup review и CI (04.12.2026)
+
+### WARP
+
+- Из `test/warp-positive-path` выборочно перенесены safe opt-in flow и tests: English/Russian yes/no, retry invalid input, EOF/Unicode decode safe skip, affirmative path с замоканным `enable_flow`.
+- Из `fix/warp-local-panel-api` перенесены `is_loopback_host`, `normalize_panel_url`, `panel_headers`, обновлённые `panel_call`/`configure_panel`, read-only `inspect_profile`, пункт меню и тесты. Конфиг по умолчанию использует `http://127.0.0.1:3000`; remote Panel требует HTTPS. Forwarded headers добавляются только для loopback. Тесты проверяют отсутствие secret fields в выводе inspect и права 0600 на сохранённом credential file.
+- Не переносился файл `docs/haproxy-single-node-audit.md`: это подробный snapshot конкретной тестовой VM от 26.11.2026, а не универсальная инструкция. Его можно отдельно архивировать/адаптировать после сверки с актуальным состоянием проекта.
+
+### Backup/Restore branch family
+
+- Сверены ключевые файлы всех четырёх backup fix refs с candidate: archive validator, backup stage, manager, safety tests и bootstrap tests; для старшей safety-ветки дополнительно сверены adapters, ports и logging tests.
+- В текущем candidate уже присутствуют защита от записи внутрь archive-created symlink, проверка существующего archive как regular non-symlink file, проверка symlink в destination parents, отдельный `BACKUP_SOURCE_DIR`, CLI validate и extraction flags `--no-same-owner --no-same-permissions --no-overwrite-dir`.
+- В сравниваемых backup fix snapshots не обнаружено более полного набора, который следовало бы переносить целиком. Старые backup implementations не заменяют текущую.
+- Это focused file review, не полный line-by-line audit каждого unique commit; ветки остаются сохранены.
+
+### Exact-HEAD CI
+
+Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/47256832793) на SHA `69a165013a2ea3caba4bbce39687660d2c00dd9e` завершился success:
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+
+Логи подтверждают выполнение WARP MASQUE unit tests, unified backup archive validation, domain validation, HAProxy discovery, installer PTY orchestration, system decline guard, eGamesAPI adapters, Nginx hardening, container audit, logging, MTProxyL guard, backup create/restore и bootstrap refresh tests. Это не live Panel API, disposable VPS или two-node cascade acceptance.
