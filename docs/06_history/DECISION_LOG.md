@@ -20,3 +20,8 @@
 | 2026-12-04 | Replace the mandatory system-stage decline source assertion with a PTY runtime regression | Fake apt-get/install commands prove that declining does not begin system modifications; successful install and VM acceptance remain out of scope | Adopted |
 
 | 2026-12-04 | Record successful fast/integration CI for the candidate and its documentation update | PASS is scoped to exact SHA `c63ff3c95f2406ba8d2d544458315b3427866b90` and run #47248040304; no VM/two-node/live acceptance implied | Adopted |
+| 2026-12-04 | Считать Backup/Restore PR #5 уже представленным в candidate ancestry; не переносить повторно | `feature/backup-restore-integration` — предок `test/ci-suite-separation`; PR #5 открыт, но его HEAD не добавляет уникальных коммитов относительно candidate | Adopted |
+| 2026-12-04 | Не вливать PR #4 / `fix/backup-restore-bootstrap-clean-final` целиком | 12 unique commits на fix-ветке, но её snapshot уступает candidate по BACKUP_SOURCE_DIR, validation/inventory, extraction flags и полноте тестов | Adopted |
+| 2026-12-04 | Разбирать WARP ветки по отдельным функциональным изменениям | `fix/warp-skip-and-redirect-all`: 3 unique commits; `fix/warp-local-panel-api`: 22 unique commits; переносить код только вместе с тестами и не merge-ить ветки целиком | In progress |
+| 2026-12-04 | Сохранить User Migration отдельной веткой | 23 unique commits относительно общего предка candidate; нет доказательств безопасного partial-apply/recovery на live API | Adopted |
+| 2026-12-04 | Зафиксировать повторный CI PASS на актуальном candidate | Exact SHA `ac417a8cabc1fe173b784907e6c0bc4e166c0f9`, run #47248760909, оба job success; не означает VM/two-node/live acceptance | Adopted |
