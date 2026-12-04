@@ -357,7 +357,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
 | `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests и selective WARP ports. На SHA `88102e800fab3e3d4a5a86e2b8974afebef10abe` оба CI job завершились success (run #47257401147). |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports и MTProxyL TTY hand-off. На SHA `21e1716f97c1db303f4ea148ece41b8ef6cf9690` оба CI job завершились success (run #47258661307). |
 
 **Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Все четыре Backup/Restore fix refs и `test/warp-positive-path` проверены по ключевым файлам/функциональным изменениям; полный аудит всех уникальных коммитов Backup/Restore ещё не выполнен. `feature/remnawave-user-migration` изучена по основному коду и документации, но не имеет тестового/схемного подтверждения. Несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
 
@@ -434,4 +434,25 @@ Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/4725
 
 ### Текущий CI evidence
 
-Run [#47257401147](https://github.com/brusvv/server-deployment/actions/runs/47257401147) завершился success на SHA `88102e800fab3e3d4a5a86e2b8974afebef10abe`: оба job (fast/static и integration/filesystem) — success. Этот результат подтверждает текущий CI, но не live migration API, disposable Ubuntu или two-node acceptance.
+Run [#47258661307](https://github.com/brusvv/server-deployment/actions/runs/47258661307) завершился success на SHA `21e1716f97c1db303f4ea148ece41b8ef6cf9690`: оба job (fast/static и integration/filesystem) — success. В integration log подтверждён вывод `MTProxyL TTY hand-off behavioral tests passed.` Этот результат подтверждает CI/PTY regression, но не live migration API, disposable Ubuntu или two-node acceptance.
+
+
+## 17. MTProxyL/eGamesAPI controlling TTY guard (04.12.2026)
+
+### Проблема
+
+Старое условие `[[ -r /dev/tty && -w /dev/tty ]]` проверяло доступность device node по правам, но не факт наличия controlling terminal. В headless процессе проверка могла пройти, после чего redirection `> /dev/tty` завершался ошибкой. Это создавало ложное обещание безопасного hand-off и не давало точного отказа до запуска внешнего установщика.
+
+### Исправление
+
+В `modules/02-remnawave.sh` и `modules/04-mtproxyl.sh` проверка заменена на реальную попытку открыть `/dev/tty` в subshell до запуска внешнего процесса. При отсутствии controlling TTY стадия завершает работу с явным отказом; внешний installer не запускается. Вывод внешнего установщика по-прежнему направляется напрямую в TTY, а не в persistent run log.
+
+### Поведенческая регрессия
+
+Добавлен `tests/mtproxyl-tty-handoff.py` и включён в integration suite. Он запускает реальный MTProxyL stage с fake installer:
+- в PTY fake installer подтверждает, что stdout является TTY, и маркер появляется в PTY transcript;
+- без controlling TTY стадия завершается ошибкой до создания marker-файла — fake installer не исполняется.
+
+Это не запускает upstream MTProxyL installer и не выполняет сетевых/системных изменений. eGamesAPI использует тот же guard, но его полный fake-Git/bootstrap hand-off acceptance остаётся отдельной задачей.
+
+CI run [#47258661307](https://github.com/brusvv/server-deployment/actions/runs/47258661307) на exact SHA `21e1716f97c1db303f4ea148ece41b8ef6cf9690`: fast/static — success; integration/filesystem — success. Integration log содержит явное подтверждение MTProxyL PTY test.
