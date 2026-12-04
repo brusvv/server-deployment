@@ -173,3 +173,8 @@ tests/
 ## Installer orchestration decomposition
 
 The PTY orchestration coverage is split into focused modules under `tests/orchestration/`: `profiles.py` (profile flows and stage failure), `language_selector.py` (language preference), `management_menu.py` (English/Russian menu smoke tests), and `bridge_wizard.py` (bridge configuration and dry-run). `tests/installer-orchestration.py` remains the single compatibility entrypoint used by CI. This is a structural refactor; scenario assertions are retained.
+
+
+## Installer profile declarations and source contracts
+
+`tests/installer-profiles.sh` now checks only the four profile stage declarations. Critical source-text contracts (mandatory-stage fail-closed behavior, pinned eGamesAPI revision, TTY hand-off, HAProxy backend checks and legacy backup-before-system ordering) live in `tests/installer-contracts.py` and run in the fast suite. This improves failure diagnostics and makes the remaining source-level evidence explicit; it is **not** a behavioral test replacement. Both entries remain `needs_update` until the brittle source assertions are replaced by executable contracts and disposable-VM acceptance.
