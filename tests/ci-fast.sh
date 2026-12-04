@@ -25,6 +25,10 @@ python3 -m py_compile \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
   tests/installer-orchestration.py \
+  tests/orchestration/profiles.py \
+  tests/orchestration/language_selector.py \
+  tests/orchestration/management_menu.py \
+  tests/orchestration/bridge_wizard.py \
   tests/warp-masque.py
 
 echo "== Test manifest integrity =="
