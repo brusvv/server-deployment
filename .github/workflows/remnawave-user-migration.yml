@@ -1,0 +1,43 @@
+name: Remnawave user migration fixtures
+
+on:
+  push:
+    branches:
+      - feature/remnawave-user-migration
+    paths:
+      - "lib/remnawave-users.sh"
+      - "modules/09-remnawave-user-migration.sh"
+      - "tests/remnawave-user-migration-api.py"
+      - "docs/remnawave-user-migration.md"
+      - ".github/workflows/remnawave-user-migration.yml"
+  pull_request:
+    paths:
+      - "lib/remnawave-users.sh"
+      - "modules/09-remnawave-user-migration.sh"
+      - "tests/remnawave-user-migration-api.py"
+      - ".github/workflows/remnawave-user-migration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-api-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install jq
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes jq
+
+      - name: Validate shell syntax
+        run: |
+          bash -n lib/remnawave-users.sh
+          bash -n modules/09-remnawave-user-migration.sh
+
+      - name: Run API fixture and partial-apply recovery tests
+        run: python3 tests/remnawave-user-migration-api.py
