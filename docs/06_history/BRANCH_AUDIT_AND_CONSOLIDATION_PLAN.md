@@ -298,3 +298,40 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 Таким образом, оба CI jobs успешно прошли не только на кодовом candidate `4b26a1f`, но и повторно после добавления документов и индексирования. Это подтверждает CI candidate на SHA `c63ff3c`; VM/two-node/live acceptance остаётся отдельным незакрытым этапом.
 
 Никакие feature refs не перемещались, merge в `main` и удаление веток не выполнялись.
+
+## 13. Повторная проверка PR и selective WARP port (04.12.2026)
+
+### Backup/Restore PR disposition
+
+Сравнение candidate `test/ci-suite-separation` с refs GitHub:
+
+- `feature/backup-restore-integration`: HEAD является предком candidate; candidate на 152 коммита впереди, ветка не имеет unique commits относительно candidate. Открытый PR #5 не требует повторного переноса.
+- `fix/backup-restore-bootstrap-clean-final`: общий предок `9f6aeec1756aa239427abaa2b11acac3c4e36dff`; fix-ветка имеет 12 уникальных коммитов, candidate — 244. PR #4 открыт, mergeable=false на момент проверки.
+- Сравнение файлов показало, что PR #4 содержит более ранний backup module/manager snapshot. Candidate сохраняет дополнительные меры: отдельный `BACKUP_SOURCE_DIR`, проверки output и browse каталогов, отказ от symlink-каталогов, более полный archive inventory/validation, безопасные extraction flags `--no-same-owner --no-same-permissions --no-overwrite-dir` и расширенные тесты. Повторно переносить эти старые версии не следует.
+
+**Решение:** PR #5 уже представлен в ancestry candidate; PR #4 не вливать целиком. Не закрывать оба PR автоматически: состояние PR не менялось, закрытие/cleanup остаётся отдельным действием после финального target approval.
+
+### WARP selective port: catch-all HTTP redirect
+
+Из `fix/warp-skip-and-redirect-all` перенесён только функциональный блок `HTTP_REDIRECT_DOMAINS=all`, без merge ветки. Изменены:
+
+- `lib/domain-validation.sh`: разрешает `all` только как единственное значение redirect list; SNI/WEB по-прежнему требуют hostname.
+- `modules/00-preflight.sh`: передаёт allow-all только валидатору redirect allowlist.
+- `checks/domains.sh`: не пытается разрешать sentinel `all` через DNS.
+- `lib/haproxy_config.py`: генерирует catch-all redirect для всех Host, но сохраняет исключение ACME HTTP-01.
+- `tests/domain-validation.sh` и `tests/port-discovery.sh`: добавлены проверки sole-value, mixed-value rejection, SNI rejection, DNS skip, catch-all HAProxy rule и ACME backend.
+- `config/domains.env.example`, README и installer validation plan документируют политику.
+
+Это выборочный перенос трёх-коммитной ветки. Остальные её изменения не считаются перенесёнными автоматически. Следующий шаг — дождаться exact-HEAD CI и проверить логи; затем отдельно решать local Panel API/Config Profile inspection из `fix/warp-local-panel-api`.
+
+### User Migration disposition
+
+`feature/remnawave-user-migration` имеет 23 unique commits относительно общего предка candidate. Код выполняет предварительную валидацию пользователей, squad mapping, duplicate checks и reconciliation целевых пользователей до первого POST; токен передаётся через защищённый временный curl config, журнал ограничен правами 0700/0600.
+
+Но Apply может завершиться частично: созданные записи остаются на целевой панели, автоматического rollback нет. При ошибке API или журнала скрипт останавливается и сообщает partial migration. Read-only related-data audit не мигрирует связанные таблицы. Отдельных migration tests и live API/schema acceptance в ветке не обнаружено.
+
+**Решение:** не переносить migration в installer candidate до появления API fixtures, тестов partial failure/journal recovery, versioned schema fixtures и документированного восстановления после частичного Apply.
+
+### Остальные ancestry результаты
+
+На момент сравнения `feature/haproxy-port-discovery`, `feature/http-redirect-selfsteal-website` и `feature/remnawave-cascade-bridge` были предками candidate. `fix/warp-skip-and-redirect-all` имеет 3 unique commits; `fix/warp-local-panel-api` — 22 unique commits; `feature/remnawave-user-migration` — 23 unique commits. WARP local API и migration остаются разными блоками и не должны переноситься одним merge.
