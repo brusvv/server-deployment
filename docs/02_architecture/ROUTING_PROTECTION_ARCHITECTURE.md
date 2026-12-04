@@ -487,3 +487,113 @@ Archive does not include the DLC checkout `/root/dlc/data`, `ru.zone`, server ba
 Переносить нужно **весь функциональный охват** исходного комплекта — пять subscription formats, DLC includes и suffix/exact semantics, ручные domains/CIDRs, server allow exceptions, RU domain/IP protection, независимый nftables слой, все router export формы и ручной curated list. При этом текущие ошибки и чрезмерно широкие изменения чужих правил не должны становиться частью нового проекта.
 
 Новый модуль должен обеспечить прежние полезные сценарии, но управлять ими через валидируемые Routing Profiles, изолированные списки, точечные операции, backups, dry-run/read-back и полноценные тесты. До реализации и подтверждения тестами этот документ фиксирует план, а не статус готовой функции.
+
+## 13. Точный инвентарь исходных данных
+
+Этот раздел фиксирует литералы из исходного кода. При переносе их следует сверять с архивными SHA из раздела 11. Это **исходный инвентарь**, а не подтверждение того, что все записи корректны или актуальны на текущую дату.
+
+### 13.1 `whitelist.py` — списки и параметры
+
+`DLC_TAGS` — все 33 тега, в исходном порядке:
+
+```python
+DLC_TAGS = [
+    "youtube", "meta", "whatsapp", "telegram", "discord", "twitter",
+    "linkedin", "signal", "soundcloud", "patreon", "medium",
+    "rutracker", "bbc", "speedtest", "category-ai-!cn", "openai",
+    "anthropic", "notion", "jetbrains", "docker", "canva", "slack",
+    "atlassian", "intel", "dell", "hp", "cisco", "oracle", "netflix",
+    "spotify", "disney", "hbo", "supercell",
+]
+```
+
+Комментарии в исходнике также являются частью контекста: Viber намеренно исключён, потому что он не работал в конкретном сценарии автора; Miro отсутствует в DLC и покрывается ручными доменами.
+
+`EXTRA_DOMAINS` — все 35 доменов:
+
+```python
+EXTRA_DOMAINS = [
+    "gemini.google.com", "aistudio.google.com", "googleapis.com",
+    "gstatic.com", "googleusercontent.com", "clients6.google.com",
+    "home-connect.com", "singlekey-id.com", "bosch-home.com",
+    "bsh-group.com", "spaceship.com", "spaceship.dev", "spacemail.com",
+    "spaceship-cdn.com", "api.revved.com",
+    "miro.com", "miroapp.com",
+    "kinogo.ec", "kinogo.biz", "kinogo.la", "kinogo.zone",
+    "kinogo.no", "kinogo.is", "kinogo.ai", "kinogo.moi",
+    "lordfilm.bar", "lordfilm.pics", "lordfilm.free", "lordfilmx13.ink",
+    "lfx.rest", "image.tmdb.org", "lordserial.fun", "lordserial.mobi",
+    "lordserial-2026.click", "lordserial.su",
+]
+```
+
+`EXTRA_CIDRS` — все 9 Telegram IPv4 сетей из кода:
+
+```text
+91.108.4.0/22
+91.108.8.0/22
+91.108.12.0/22
+91.108.16.0/22
+91.108.20.0/22
+91.108.56.0/22
+91.105.192.0/23
+149.154.160.0/20
+185.76.151.0/24
+```
+
+Другие literal-параметры клиентского whitelist:
+
+- `GEOIP = []` — в текущем коде новые GEOIP proxy rules выключены по решению автора.
+- `GEOIP_ALL = [telegram, google, facebook, twitter, netflix]` — сохраняется для поиска/удаления правил прошлых поколений.
+- `PROXY_TAG = proxy` и `DIRECT_TAG = direct`.
+- DLC root: `/root/dlc/data`.
+- Управляемые YAML markers: `# rw-whitelist-start/end`; legacy markers: `# rw-ru-direct-start/end`.
+- Пять placeholder Subscription Template UUID: `TPL_XRAY`, `TPL_SING`, `TPL_MIHOMO`, `TPL_STASH`, `TPL_CLASH`. Реальные UUID не включены в архив.
+
+### 13.2 `server_bh.py` — RU зоны и исключения
+
+Точный массив `RU_DOMAINS` из исходника:
+
+```python
+RU_DOMAINS = [
+    "geosite:category-ru",
+    "domain:ru", "domain:su", "domain:xn--p1ai",
+    "domain:moscow", "domain:xn--80adxhks", "domain:tatar",
+    "domain:xn--p1acf", "domain:xn--d1acj3b",
+]
+```
+
+Точный массив `ALLOW_DOMAINS` — 16 исключений в исходном порядке:
+
+```python
+ALLOW_DOMAINS = [
+    "google.ru", "youtube.ru", "blogspot.ru", "googlevideo.ru",
+    "googleusercontent.ru", "gstatic.ru", "ggpht.ru", "googleapis.ru",
+    "ytimg.ru", "lordserial.su", "bosch-home.ru", "dell.ru",
+    "dell.com.ru", "disney.ru", "intel.ru", "jetbrains.ru",
+]
+```
+
+Исходник использует `MARK_DOMAIN = domain:ru`, `MARK_ALLOW = google.ru`, `BLOCK` и `DIRECT` tags. Важно: фактические элементы `ALLOW_DOMAINS` не имеют префикса `domain:`, хотя комментарий в коде описывает suffix matching. Это расхождение зафиксировано выше и не должно исправляться потерей самих 16 исключений.
+
+### 13.3 Функциональный инвентарь Python-файлов
+
+| Файл | Функции/entry point в исходнике | Обязательная область parity |
+|---|---|---|
+| `whitelist.py` | `expand_dlc`, `call`, `patch_tpl`, `_is_ours_rule`, `build_xray`, `build_sing`, `build_yaml`, `main` | DLC recursion, API GET/PATCH, ownership/filtering, 5 render targets, dry-run/apply and reporting |
+| `server_bh.py` | `call`, `main` | Config Profile GET, rule cleanup/merge, ordered allow + domain/IP block, dry-run/PATCH |
+| `gen_ru_guard.py` | top-level generator (no named function) | ru.zone parse/validation, CIDR collapse, nftables file generation |
+| `router_list.py` | top-level export (no named function) | flat export, grouped tag export, MOVIES group, manual domains and Telegram CIDR |
+| `router-curated.txt` | static data file | exact preservation of all category headings, domains and CIDR; not regenerable from DLC alone |
+
+### 13.4 `router-curated.txt` — отдельный источник
+
+- В исходном файле 187 строк всего: 169 непустых строк данных и строки заголовков/комментариев.
+- Он содержит отдельные группы Кино, Telegram CIDR, YouTube/Google CIDR, YouTube/Google domains, Meta, остальные сервисы и ручные домены.
+- В нём присутствуют девять Google/YouTube CIDR из runbook, которых нет в `whitelist.py:EXTRA_CIDRS`.
+- Файл нельзя пересоздавать только из `DLC_TAGS` и `EXTRA_DOMAINS`: это приведёт к потере ручных групп и отдельных CIDR.
+- Контрольная сумма оригинала: `6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96`. При миграции в `config/routing/lists/router/curated.txt` требуется побайтовая сверка или осознанный diff с сохранением истории.
+
+### 13.5 Правило parity для будущих изменений
+
+Перед закрытием миграции каждый literal-набор и renderer должен иметь test fixture, а результаты — manifest/diff against this inventory. Ни один элемент не удаляется из списков только потому, что он отсутствует в другом источнике (например, в DLC или runbook). Различия между кодом, runbook и curated-файлом остаются явными до отдельного решения о нормализации.
