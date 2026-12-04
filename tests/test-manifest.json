@@ -248,7 +248,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage with fake Git/Docker/check scripts and a fake pinned installer; verifies TTY attachment, headless refusal, mandatory-stage decline before Git activity, successful post-install checks, and exact propagation of a failing installer exit code without running post-install checks."
+      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout that includes the exact language/reader anchors; verifies TTY attachment, configured language and all three domain prefill variables are passed without prompts, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
     },
     {
       "id": "mtproxyl-tty-handoff",
