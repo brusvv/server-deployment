@@ -234,3 +234,5 @@ Exact-HEAD CI evidence for HAProxy backend readiness: [run #47259205501](https:/
 ## HAProxy stage readiness fail-closed acceptance
 
 `tests/haproxy-stage-readiness.py` runs the real HAProxy stage in a PTY against a valid MTProxyL config fixture and fake `ss`, `systemctl`, and HAProxy binary. With backend listeners absent, the stage must return optional-skip status 10, save a mode-0600 pending plan, leave the active config byte-for-byte unchanged and never reload HAProxy. A headless invocation must fail before creating the plan. This is mocked integration, not a real HAProxy parser/service acceptance.
+
+Exact-HEAD CI evidence for HAProxy stage readiness: [run #47259780906](https://github.com/brusvv/server-deployment/actions/runs/47259780906) passed both jobs on `91db2bb5c702cd4e08e600bbfef57451627210c4`; the integration log explicitly confirms the fail-closed PTY test.

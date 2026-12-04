@@ -357,7 +357,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
 | `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL/eGamesAPI TTY hand-off и HAProxy backend listener readiness. На SHA `81aa1d563c53002177b8e69ed31f439a39fbba53` оба CI job завершились success (run #47259319501). |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL/eGamesAPI TTY hand-off и HAProxy backend readiness/stage readiness. На SHA `91db2bb5c702cd4e08e600bbfef57451627210c4` оба CI job завершились success (run #47259780906). |
 
 **Сводка:** 16 refs инвентаризированы. Backup/Restore family и User Migration изучены по истории unique commits и ключевым функциональным diff; User Migration не имеет тестового/схемного подтверждения. `fix/warp-local-panel-api` и WARP positive path изучены по основной реализации и selective port. Несколько ancestry-веток проверены только на включение в candidate, а не построчно. Ни один из этих статусов не является разрешением на merge или удаление.
 
@@ -477,3 +477,12 @@ Exact-HEAD CI [#47259205501](https://github.com/brusvv/server-deployment/actions
 В `main` были два unique commits относительно candidate: stdin bootstrap support/config export и пояснение, что remote bootstrap по умолчанию использует `main`, если `SD_GIT_REF` не задан. Проверка показала, что runtime-код уже присутствует в candidate: stdin entrypoint клонирует requested ref и re-executes local checkout; `load_config` экспортирует значения для child stages.
 
 Полезное описание добавлено в candidate README без неверного утверждения, что пользователь обязательно запускает `main`: default ref — `main`, для этой ветки требуется явный `SD_GIT_REF`/локальный checkout. Это documentation-only selective port; `main` не изменялась.
+
+
+## 21. HAProxy stage readiness fail-closed behavioral regression
+
+В `modules/05-haproxy.sh` заменена проверка `[[ -r /dev/tty && -w /dev/tty ]]` на фактическую попытку открыть `/dev/tty` в subshell. Как и у eGamesAPI/MTProxyL, проверка прав device node сама по себе не доказывает наличие controlling terminal.
+
+Добавлен `tests/haproxy-stage-readiness.py`: запускает реальную HAProxy stage в PTY с валидным HAProxy fixture, fake `ss`, `systemctl` и executable HAProxy stub. При отсутствии backend listeners ожидается exit 10, pending plan с правами 0600, неизменённый active config и отсутствие systemd reload. Дополнительно проверяется headless запуск: он должен отказать до создания pending plan.
+
+Run [#47259780906](https://github.com/brusvv/server-deployment/actions/runs/47259780906) на exact SHA `91db2bb5c702cd4e08e600bbfef57451627210c4`: fast/static — success; integration/filesystem — success. Лог содержит `HAProxy stage readiness/rollback guard tests passed.` Это mocked stage acceptance; live HAProxy parser/service/ACME acceptance остаётся на disposable Ubuntu VM.
