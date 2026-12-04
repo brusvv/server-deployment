@@ -5,6 +5,7 @@ cd "$ROOT"
 
 echo "== Installer orchestration =="
 python3 tests/installer-orchestration.py
+python3 tests/installer-system-guard.py
 
 echo "== eGamesAPI integration adapters =="
 bash tests/egamesapi-local-exit-compat.sh
