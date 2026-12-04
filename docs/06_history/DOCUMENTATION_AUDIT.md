@@ -171,7 +171,7 @@ fix/warp-skip-and-redirect-all
 
 Проверка завершена на дереве `docs/structured-documentation` / commit `2082e1784a607423be8af41f76bf4fce77728c8a`:
 
-- Все 37 файлов, перечисленных в `SOURCE_MODULE_INDEX.md`, существуют в source baseline `feature/backup-restore-integration`.
+- Из 52 путей, перечисленных в `SOURCE_MODULE_INDEX.md`, 50 существуют в source baseline `feature/backup-restore-integration`. Два отсутствующих пути (`modules/09-remnawave-user-migration.sh`, `lib/remnawave-users.sh`) намеренно отмечены как реализация из отдельной ветки `feature/remnawave-user-migration`, не входящая в baseline.
 - Все 40 Markdown-файлов в `docs/` проверены на относительные Markdown-ссылки: неразрешённых локальных ссылок не обнаружено.
 - В корневом README обнаружена и исправлена неверная branch identity: он называл `feature/remnawave-fingerprint-hardening`, а команды установки ссылались на `feature/menu-redesign`. Теперь README явно описывает baseline `feature/backup-restore-integration` и предупреждает, что `docs/structured-documentation` — документационная ветка, не deployment target.
 
