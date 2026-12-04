@@ -22,8 +22,12 @@ python3 -m py_compile \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   tests/backup-archive-validation.py \
+  tests/validate-test-manifest.py \
   tests/installer-orchestration.py \
   tests/warp-masque.py
+
+echo "== Test manifest integrity =="
+python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="
 python3 tests/backup-archive-validation.py
