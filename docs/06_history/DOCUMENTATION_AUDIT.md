@@ -338,3 +338,22 @@ Do not merge `main` into the feature baseline merely to preserve those two commi
 The exact `feature/backup-restore-integration` HEAD `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` had workflow run #520 (`shell checks`) cancelled. Its job reached the regression-test step, but that step was cancelled; this is not a PASS.
 
 A rerun of the cancelled job was requested through GitHub Actions and is currently queued. Its result must be checked before calling the source baseline green. The latest documentation-only commit checked (`5a33f35e61b3574226f06261950062041ddbda4c`) has no workflow run returned by GitHub. Thus neither the source baseline rerun nor the documentation branch currently has a confirmed successful CI run for the final audited state.
+
+
+## 15. Test-infrastructure follow-up (2026-12-04)
+
+The follow-up work is isolated in `test/ci-suite-separation`, based on `docs/structured-documentation`. It is a candidate for test-infrastructure review, not an approved release target.
+
+### Changes recorded in the candidate
+
+- CI now defines separate `fast-static` and `integration-regression` jobs; `tests/shellcheck.sh` remains a local compatibility aggregator.
+- `tests/test-manifest.json` records 20 tests and 11 missing acceptance requirements. Current lifecycle counts are 9 active, 8 completed and 3 needs_update; suite counts are 8 fast and 12 integration.
+- Archive validation cases are consolidated in `tests/backup-archive-validation.py`; `checks/backup-archive-tests.py` remains a compatibility shim.
+- Installer PTY orchestration is split into four focused modules, while `tests/installer-orchestration.py` remains the CI entrypoint.
+- `tests/installer-profiles.sh` now checks profile stage declarations only. Static source contracts are isolated in `tests/installer-contracts.py`.
+
+### Evidence boundary
+
+No workflow run or status check was returned for the latest candidate commit when checked. Local test execution was not performed in this session. These changes therefore have **no PASS claim**. The source-contract suite remains static evidence and is classified `needs_update`; the candidate still lacks disposable Ubuntu, two-node Cascade, live API and real egress acceptance.
+
+No source feature branch was merged, no branch ref was moved, and no branch was deleted during this follow-up.
