@@ -10,8 +10,8 @@ printf 'Project directory: %s\n' "$ROOT_DIR"
 printf 'Logs: /var/log/server-deployment\nState: /var/lib/server-deployment\n'
 printf 'Backups: /var/backups/server-deployment (will be PRESERVED)\n'
 printf '\nInstalled services and Docker data will NOT be touched.\n'
-read -r -p "Type REMOVE-SCRIPT to remove only Server Deployment files: " answer </dev/tty
-[[ "$answer" == REMOVE-SCRIPT ]] || { echo "Cancelled."; exit 0; }
+read -r -p "Type DELETE to remove only Server Deployment files: " answer </dev/tty
+[[ "$answer" == DELETE ]] || { echo "Cancelled."; exit 0; }
 [[ "$ROOT_DIR" == /opt/server-deployment ]] || {
   printf 'Refusing to remove non-default project path automatically. Remove manually: %s\n' "$ROOT_DIR" >&2
   exit 1
