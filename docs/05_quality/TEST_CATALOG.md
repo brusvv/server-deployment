@@ -210,3 +210,8 @@ GitHub Actions run [#47257277144](https://github.com/brusvv/server-deployment/ac
 - Integration and filesystem regressions — success.
 
 Машиночитаемый `tests/test-manifest.json` обновлён на этот SHA. Результат подтверждает только два CI job; disposable Ubuntu, live eGamesAPI/Panel, Cloudflare registration, real WARP egress и two-node Cascade остаются отдельными acceptance задачами.
+
+
+## MTProxyL TTY hand-off behavioral coverage
+
+`tests/mtproxyl-tty-handoff.py` executes the real `modules/04-mtproxyl.sh` against a fake local installer in a pseudo-terminal. It asserts that the external installer sees a TTY and that the stage refuses to execute it when no controlling TTY is available. The external installer is a fixture and performs no network or service changes. This is a behavioral regression, not a full upstream MTProxyL installer acceptance.

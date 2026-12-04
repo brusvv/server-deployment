@@ -20,6 +20,7 @@ echo "== Logging and installer hand-off =="
 bash tests/common-logging.sh
 bash tests/stage-logging.sh
 bash tests/mtproxyl-installer-guard.sh
+python3 tests/mtproxyl-tty-handoff.py
 
 echo "== Backup/Restore and bootstrap =="
 bash tests/backup-dry-run.sh
