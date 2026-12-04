@@ -161,22 +161,22 @@ remnawave_users_migrate() (
                 --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
                 --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
                 --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
-                def same_if_sent($key):
+                def same_if_sent($key; $source; $target):
                     (($source | has($key)) | not) or ($target[$key] == $source[$key]);
                 .response as $target |
-                same_if_sent("username") and
-                same_if_sent("shortUuid") and
-                same_if_sent("vlessUuid") and
-                same_if_sent("trojanPassword") and
-                same_if_sent("ssPassword") and
-                same_if_sent("status") and
-                same_if_sent("trafficLimitBytes") and
-                same_if_sent("trafficLimitStrategy") and
-                same_if_sent("telegramId") and
-                same_if_sent("email") and
-                same_if_sent("description") and
-                same_if_sent("tag") and
-                same_if_sent("hwidDeviceLimit") and
+                same_if_sent("username"; $source; $target) and
+                same_if_sent("shortUuid"; $source; $target) and
+                same_if_sent("vlessUuid"; $source; $target) and
+                same_if_sent("trojanPassword"; $source; $target) and
+                same_if_sent("ssPassword"; $source; $target) and
+                same_if_sent("status"; $source; $target) and
+                same_if_sent("trafficLimitBytes"; $source; $target) and
+                same_if_sent("trafficLimitStrategy"; $source; $target) and
+                same_if_sent("telegramId"; $source; $target) and
+                same_if_sent("email"; $source; $target) and
+                same_if_sent("description"; $source; $target) and
+                same_if_sent("tag"; $source; $target) and
+                same_if_sent("hwidDeviceLimit"; $source; $target) and
                 ($source_expire_ms == $target_expire_ms) and
                 ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
                 ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
