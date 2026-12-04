@@ -12,6 +12,7 @@ def prepare(tmp):
     (root / "checks").mkdir()
     (root / "modules").mkdir()
     (root / "bin").mkdir()
+    shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
