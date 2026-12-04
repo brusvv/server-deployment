@@ -266,3 +266,21 @@ Lifecycle — классификация зрелости/назначения �
 
 ---
 *История веток и CI в разделах выше отражает результаты исходного аудита и последующих проверок на указанных SHA. Она не заменяет повторную проверку refs и CI перед merge/cleanup.*
+
+
+## 11. Первый успешный CI-кандидат (2026-12-04)
+
+GitHub Actions run [#47247894476](https://github.com/brusvv/server-deployment/actions/runs/47247894476) завершился успешно на точном SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a`:
+
+- `Fast and static regressions`: success;
+- `Integration and filesystem regressions`: success.
+
+Перед успешным запуском run #47247647323 выявил две проблемы тестовой инфраструктуры. Исправлено:
+- `require_order()` в `tests/installer-contracts.py`: поиск фрагментов теперь последовательный, поэтому повторяющийся `exit 10` не приводит к ложному падению HAProxy contract;
+- `tests/backup-restore-safety.sh`: запись последующих конфигурационных fixtures выполняется через privileged helper, поскольку restore корректно восстанавливает root ownership.
+
+В успешном integration log видны прохождение PTY orchestration и `installer-system-guard.py`, eGamesAPI adapters, Nginx/container checks, logging, MTProxyL guard, Backup/Restore create/list/restore safety и bootstrap refresh. Fast log подтверждает ShellCheck, manifest validation (21 tests / 11 required coverage items), archive validation, port/domain/cascade tests, installer source contracts и WARP/MASQUE unit tests.
+
+Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a`. Это не означает PASS для последующих documentation-only commits и не заменяет disposable Ubuntu, two-node Cascade, live API, real egress или production acceptance.
+
+Кандидат остаётся отдельной test-infrastructure веткой. Merge в `main`, selective WARP port и удаление refs не выполнялись.
