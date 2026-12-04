@@ -210,7 +210,7 @@ remnawave_users_migrate() (
     local target_host journal_dir journal
     target_host="${target_url#https://}"
     target_host="${target_host//[^A-Za-z0-9._-]/_}"
-    journal_dir="/var/lib/server-deployment/migrations"
+    journal_dir="${REMNAWAVE_MIGRATION_JOURNAL_DIR:-/var/lib/server-deployment/migrations}"
     journal="$journal_dir/remnawave-users-${target_host}.jsonl"
 
     echo ""
