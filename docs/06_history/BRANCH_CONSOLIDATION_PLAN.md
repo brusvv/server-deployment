@@ -289,3 +289,62 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 ### Следующий безопасный шаг
 
 Сначала получить CI на точном docs HEAD (или эквивалентном merge candidate), затем подготовить отдельный WARP candidate PR/branch, не меняя backup baseline. User migration держать вне релизной линии. Только после проверки этих кандидатов можно fast-forward `main` и закрывать поглощённые предковые ветки. Удаление refs требует отдельного подтверждения владельца.
+
+
+## 15. Обновление плана после разделения CI и аудита тестов (2026-12-04)
+
+### Рабочая ветка-кандидат
+
+Для изолированной подготовки тестов создана ветка `test/ci-suite-separation` от `docs/structured-documentation`.
+
+- [Ветка-кандидат](https://github.com/brusvv/server-deployment/tree/test/ci-suite-separation)
+- Она предназначена для изменений тестовой инфраструктуры и пока **не является утверждённой release/integration веткой**.
+- `main`, `feature/backup-restore-integration`, `docs/structured-documentation` и остальные feature/fix refs не перемещались.
+- Merge и удаление веток не выполнялись.
+
+### Что уже сделано в кандидате
+
+1. CI разделён на два независимых job: `fast-static` и `integration-regression`. Старый `tests/shellcheck.sh` сохранён как локальный агрегатор.
+2. Добавлен машиночитаемый `tests/test-manifest.json` и валидатор связности реестра с CI runners.
+3. Два набора archive validation объединены в `tests/backup-archive-validation.py`; старый путь `checks/backup-archive-tests.py` оставлен compatibility shim. Уникальные проверки symlink/SUID/hardlink не выброшены.
+4. PTY orchestration разбит на `tests/orchestration/profiles.py`, `language_selector.py`, `management_menu.py`, `bridge_wizard.py`. Старый `tests/installer-orchestration.py` сохранён как единая точка входа.
+5. Проверки профилей и source-text contracts разделены: `tests/installer-profiles.sh` проверяет stage declarations, `tests/installer-contracts.py` — статические контракты критичных участков. Последние всё ещё являются source-level evidence, а не поведенческими тестами.
+
+### Текущий инвентарь тестов
+
+По manifest в кандидате: **20 тестовых записей** и **11 требований к недостающему acceptance coverage**. Lifecycle — 9 active, 8 completed, 3 needs_update; распределение runner — 8 fast и 12 integration. Lifecycle означает зрелость/роль теста, а не результат последнего запуска.
+
+Общий результат запуска в manifest остаётся `NOT_RUN`. Для последнего проверенного SHA GitHub не вернул workflow runs или status checks; локальный запуск в этой сессии не выполнялся. Нельзя трактовать добавление теста в CI как доказательство его успешного прохождения.
+
+### Что остаётся до принятия кандидата
+
+- Получить успешные оба CI jobs на точном HEAD кандидата и изучить логи, а не только общий conclusion.
+- Перевести наиболее хрупкие source-text assertions в поведенческие проверки; в особенности отказ/ошибки обязательных и необязательных этапов, eGamesAPI/MTProxyL hand-off и HAProxy backend readiness.
+- Добавить disposable Ubuntu acceptance для Standard и Extended.
+- Добавить Backup/Restore fault injection на disposable filesystem/VM.
+- Добавить двухузловой Cascade A → B acceptance с проверкой реального клиентского трафика.
+- Сохранить отдельные live acceptance для HAProxy/ACME, eGamesAPI, MTProxyL, WARP/Cloudflare egress и fingerprint HTTP headers.
+
+### Обновлённый порядок консолидации
+
+1. Завершить тестовую инфраструктуру на `test/ci-suite-separation`, добиться воспроизводимого CI и review.
+2. Утвердить, должна ли эта ветка быть отдельным test-infra PR поверх документационной ветки или изменения нужно перенести в отдельную финальную integration candidate. До решения не сливать её в `main`.
+3. После зелёного CI проверить/портировать WARP функциональные блоки выборочно: optional prompt; `HTTP_REDIRECT_DOMAINS=all`; local Panel API и read-only profile inspection. Не выполнять merge WARP-ветки целиком.
+4. Backup/Restore fix-ветки не сливать целиком: baseline функциональнее. Любые будущие исправления делать отдельными небольшими patches поверх проверенной версии.
+5. User migration оставить отдельной до появления API/schema fixtures, mocked API tests, fault injection и recovery runbook.
+6. Только после успешной интеграционной и VM/two-node приёмки утвердить target SHA; затем подготовить fast-forward `main`.
+7. Удаление поглощённых refs — отдельный этап после проверки unique commits, PR state и сохранения финальных SHA; требуется отдельное подтверждение владельца.
+
+### Статусы фаз
+
+| Фаза | Статус на 2026-12-04 |
+|---|---|
+| 0. Inventory и ancestry 15 исходных refs | Выполнена на момент исходного аудита; список refs нужно обновить перед cleanup |
+| 1. Документационная сверка | Частично выполнена; исторические документы сверены не полностью |
+| 2. Source/test audit | Частично выполнена; добавлена классификация тестов, live acceptance отсутствует |
+| 3. Выбор integration target | Предварительный кандидат — документационная линия; окончательное решение отложено до CI/review |
+| 4. Контролируемые merge/port | Не начиналась; WARP только запланирован к selective port |
+| 5. Сокращение refs | Не начиналась; ничего не удалено |
+| 6. Финальная приёмка | Не начиналась; нет PASS на точном candidate SHA и нет VM/two-node evidence |
+
+**Правило статусов:** `PASS` ставится только для конкретного SHA и конкретного окружения при наличии результата CI/acceptance. `NOT_RUN`, `BLOCKED`, `SKIPPED` и `FAIL` не заменяются оценкой готовности по коду или наличию тестов.
