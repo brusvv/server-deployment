@@ -203,7 +203,7 @@ Lifecycle — классификация зрелости/назначения �
 
 **P1 — 6. Migration branch**
 - Оставить `feature/remnawave-user-migration` изолированной. Не переносить её `manage.sh`: он заменяет существующий интерфейс и не интегрирован в текущий multilingual `installer/manage.sh`.
-- До интеграции подготовить pinned Remnawave API/schema fixtures, payload validation tests (включая timestamps и numeric bounds), duplicate/conflict tests, target reconciliation tests, partial-Apply failure/retry, journal recovery и concurrency guard.
+- Fixture-backed API tests теперь добавлены на отдельной ветке и проходят CI: dry-run, partial Apply, reconciliation/retry, conflict, missing squad и journal permissions. До интеграции всё ещё нужны pinned/versioned schema fixtures с реальной версией Remnawave, timestamp/numeric-bound matrix, concurrency guard и live Panel acceptance.
 - Адаптировать entrypoint к текущему manager и языковым каталогам, добавить PTY tests. Related-data transfer не реализовывать без отдельной схемы ID remapping и тестов.
 - Только после этих шагов провести live API acceptance на disposable Panels; частичный Apply остаётся необратимым и должен быть явно отражён в UX/runbook.
 
@@ -325,11 +325,13 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 
 ### User Migration disposition
 
-`feature/remnawave-user-migration` имеет 23 unique commits относительно общего предка candidate. Код выполняет предварительную валидацию пользователей, squad mapping, duplicate checks и reconciliation целевых пользователей до первого POST; токен передаётся через защищённый временный curl config, журнал ограничен правами 0700/0600.
+`feature/remnawave-user-migration` сейчас имеет 34 unique commits относительно общего предка candidate (405 commits behind candidate). Код выполняет предварительную валидацию пользователей, squad mapping, duplicate checks и reconciliation целевых пользователей до первого POST; токен передаётся через защищённый временный curl config, журнал ограничен правами 0700/0600.
 
-Но Apply может завершиться частично: созданные записи остаются на целевой панели, автоматического rollback нет. При ошибке API или журнала скрипт останавливается и сообщает partial migration. Read-only related-data audit не мигрирует связанные таблицы. Отдельных migration tests и live API/schema acceptance в ветке не обнаружено.
+На ветке добавлены API fixture tests и отдельный CI workflow. Они покрывают dry-run, partial Apply, reconciliation/retry, conflict, missing squad и права/очистку временных файлов. Во время тестирования исправлена jq scope ошибка в exact reconciliation helper.
 
-**Решение:** не переносить migration в installer candidate до появления API fixtures, тестов partial failure/journal recovery, versioned schema fixtures и документированного восстановления после частичного Apply.
+Ограничения сохраняются: Apply может завершиться частично, созданные записи не откатываются автоматически; related-data audit не переносит traffic, HWID, node usage или subscription history. Live API/schema acceptance отсутствует.
+
+**Решение:** не переносить migration в installer candidate целиком. Сначала адаптировать только проверенные части к современному manager, закрепить versioned upstream API/schema contract, concurrency behavior и live disposable-Panel acceptance.
 
 ### Остальные ancestry результаты
 
@@ -349,7 +351,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `feature/remnawave-cascade-bridge` | Проверена по ancestry и функциональному контексту | Проверена ancestry и описаны ручные/автоматические границы каскада; реальная двухузловая приёмка не проводилась. |
 | `feature/remnawave-fingerprint-hardening` | Проверена как baseline | Проверялись связанные installer/fingerprint изменения и документация; live HTTP header acceptance отсутствует. |
 | `feature/backup-restore-integration` | Проверена как backup baseline | Текущая реализация сравнивалась с PR #4; disposable filesystem/fault-injection acceptance отсутствует. |
-| `feature/remnawave-user-migration` | История и основной код изучены; функционально не принята | Проверены 23 unique commits по subjects/ключевым diff, 479 строк migration library, module entrypoint, README/guide, preflight, payload mapping, squad mapping, exact reconciliation, dry-run/apply, journal и read-only related audit. Не хватает тестов, API/schema fixtures и live API acceptance; integration в текущий manager потребует адаптации, поскольку branch `manage.sh` заменяет современный `installer/manage.sh`. |
+| `feature/remnawave-user-migration` | Fixture-backed API tests PASS; production acceptance не пройдена | 34 unique commits относительно candidate common base. Проверены library, module, README/guide, preflight, payload mapping, squad mapping, dry-run/apply, journal и read-only related audit. Добавлены API fixtures для partial Apply/retry, conflict, missing squad и journal security; workflow #47265781173 PASS на SHA `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`. Live API/schema acceptance и manager integration ещё нужны; legacy `manage.sh` не переносить. |
 | `fix/backup-restore-bootstrap-safety` | История и функциональные diff-группы проверены | Просмотрены все 39 unique commit subjects и substantive diff groups: archive validator, create/restore, race window, bootstrap refresh, manager, test/CI additions. Candidate функционально новее; уникального поведения для переноса не выявлено. Не выполнялся буквальный построчный review каждого повторяющегося documentation/test commit. |
 | `fix/backup-restore-bootstrap-safety-clean` | История и функциональные diff-группы проверены | Просмотрены 14 unique commit subjects и substantive diffs по privileged modes, destination symlink и acceptance tests; эти защиты есть в candidate. Перенос не требуется. |
 | `fix/backup-restore-bootstrap-final` | История и функциональные diff-группы проверены | Просмотрены 24 unique commit subjects и substantive diffs по root/nested destinations, symlinked backup destination, recovery messaging, deduplication и tests/docs; candidate содержит соответствующие меры и более полный restore flow. |
@@ -359,7 +361,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
 | `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL/eGamesAPI TTY hand-off и HAProxy backend readiness/stage readiness. На SHA `91db2bb5c702cd4e08e600bbfef57451627210c4` оба CI job завершились success (run #47259780906). |
 
-**Сводка:** 16 refs инвентаризированы. Backup/Restore family и User Migration изучены по истории unique commits и ключевым функциональным diff; User Migration не имеет тестового/схемного подтверждения. `fix/warp-local-panel-api` и WARP positive path изучены по основной реализации и selective port. Несколько ancestry-веток проверены только на включение в candidate, а не построчно. Ни один из этих статусов не является разрешением на merge или удаление.
+**Сводка:** исходная инвентаризация охватывала 16 refs. Backup/Restore family и User Migration изучены по истории unique commits и ключевым функциональным diff. Для User Migration теперь есть fixture-backed API regression на отдельной feature-ветке, но нет live API/schema acceptance. `fix/warp-local-panel-api` и WARP positive path изучены по основной реализации и selective port. Несколько ancestry-веток проверены только на включение в candidate, а не построчно. Ни один из этих статусов не является разрешением на merge или удаление.
 
 **Свежие refs:** список получен из GitHub API 04.12.2026. HEAD SHA каждого ref сохранён в ответе инвентаризации, но перед следующими решениями необходимо обновить snapshot, так как refs могут измениться.
 
@@ -425,12 +427,12 @@ Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/4725
 Ограничения/риски, которые не следует скрывать:
 - Apply не транзакционный и не откатывает уже созданные записи при последующем API/journal failure. Код корректно останавливается и оставляет журнал/частичный результат для ручной сверки; это не rollback.
 - Нет отдельного lock от двух одновременных запусков. Перед live acceptance нужен concurrency test и, вероятно, lock на target host/journal.
-- В preflight нет dedicated fixture suite и закреплённого API schema contract. Не все timestamp поля проходят одинаковую предварительную валидацию до первого POST; нужно покрыть date parsing/serialization и поведение API fixture.
+- На отдельной migration-ветке теперь есть dedicated fixture suite, но он пока использует контролируемый API mock, а не pinned schema snapshot живой версии Panel. Timestamp parsing/serialization, numeric bounds и API version drift требуют дополнительных versioned fixtures и compatibility tests.
 - Проверка source duplicate IDs охватывает username/shortUuid/vlessUuid; уникальность Trojan/SS credential fields должна быть сверена с реальными API/DB constraints и зафиксирована в fixtures.
 - Ветка добавляет свой legacy `manage.sh`, который перезаписывает структуру текущего manager. В candidate используется `installer/manage.sh` с языковым меню; миграцию надо интегрировать отдельным пунктом и переводами, а не заменять файл целиком.
 - Related-data audit проверяет соответствия пользователей и нод и orphan counts, но перенос связанных таблиц (traffic, HWID, node usage, subscription history) не реализован. Для этого требуется отдельный ID remapping design.
 
-Решение: оставить ветку отдельно. Сначала добавить API/schema fixtures и поведенческие тесты; только затем адаптировать manager integration. Не объявлять migration ready for production.
+Решение: оставить ветку отдельно. Fixture-backed поведенческие тесты добавлены и проходят CI; следующий шаг — versioned API/schema fixtures и concurrency/fault tests, затем адаптация manager integration. Не объявлять migration ready for production.
 
 ### Текущий CI evidence
 
@@ -486,3 +488,20 @@ Exact-HEAD CI [#47259205501](https://github.com/brusvv/server-deployment/actions
 Добавлен `tests/haproxy-stage-readiness.py`: запускает реальную HAProxy stage в PTY с валидным HAProxy fixture, fake `ss`, `systemctl` и executable HAProxy stub. При отсутствии backend listeners ожидается exit 10, pending plan с правами 0600, неизменённый active config и отсутствие systemd reload. Дополнительно проверяется headless запуск: он должен отказать до создания pending plan.
 
 Run [#47259780906](https://github.com/brusvv/server-deployment/actions/runs/47259780906) на exact SHA `91db2bb5c702cd4e08e600bbfef57451627210c4`: fast/static — success; integration/filesystem — success. Лог содержит `HAProxy stage readiness/rollback guard tests passed.` Это mocked stage acceptance; live HAProxy parser/service/ACME acceptance остаётся на disposable Ubuntu VM.
+
+
+## 18. User Migration API fixtures и exact-reconciliation fix (04.12.2026)
+
+На `feature/remnawave-user-migration` добавлены:
+- `tests/remnawave-user-migration-api.py` — запуск реальной Bash-функции в PTY с fake Docker/curl и контролируемыми API fixtures;
+- `.github/workflows/remnawave-user-migration.yml` — отдельный workflow;
+- `REMNAWAVE_MIGRATION_JOURNAL_DIR` — безопасное переопределение каталога журнала для изолированных тестов (default не меняется);
+- обновлённый README с правильным именем feature branch и без дублированного migration bullet.
+
+Тестовый сценарий подтверждает: Dry-run не делает POST и не создаёт journal; partial Apply сохраняет успешную запись и фиксирует ошибку; повторный Apply reconciles совпадающего пользователя и повторяет только неуспешный; конфликт данных и отсутствие squad блокируют новые POST; journal и curl config имеют ограниченные права, временный config удаляется.
+
+Во время тестирования обнаружена и исправлена production-ошибка: jq helper `same_if_sent` ссылался на `$target` из внешнего scope, хотя jq не захватывает такую переменную в определении функции. Теперь `$source` и `$target` передаются helper явно. Это восстановило корректную проверку совпадения существующей записи после partial Apply.
+
+Текущая migration branch HEAD: `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`. Fixture workflow [#47265781173](https://github.com/brusvv/server-deployment/actions/runs/47265781173) и shell checks [#47265781335](https://github.com/brusvv/server-deployment/actions/runs/47265781335) завершились success на этом SHA. Relative comparison с `test/ci-suite-separation`: 34 commits ahead / 405 behind; branch остаётся изолированной, merge не выполнялся.
+
+Это подтверждает mocked API behavior, но не совместимость с конкретной версией Remnawave API, не миграцию связанных таблиц и не production readiness. Автоматического rollback частичного Apply по-прежнему нет.
