@@ -40,7 +40,7 @@
 
 | Область | Текущие тесты | Состояние | Что доказывают |
 |---|---|---|---|
-| Синтаксис и стиль | ShellCheck, `bash -n`, `py_compile` в `tests/shellcheck.sh` | Активный | Статические ошибки shell/Python |
+| Синтаксис и стиль | ShellCheck, `bash -n`, `py_compile` в `tests/ci-fast.sh` | Активный | Статические ошибки shell/Python |
 | Профили установки | `tests/installer-profiles.sh` | Активный | Контракт состава стадий профилей, optional/required и отдельные source assertions |
 | Меню и диспетчер | `tests/installer-orchestration.py` | Активный | PTY-сценарии меню, Standard/Extended/Cascade, остановка при ошибке обязательной стадии, пропуск optional stages, language selector и bridge wizard |
 | Backup dry-run | `tests/backup-dry-run.sh` | Отработанный, оставить в CI | Dry-run не создаёт backup каталог |
@@ -63,20 +63,23 @@
 
 ### 1. Активные — запускать в CI на каждый PR/push
 
-Сохранить в обязательном быстром наборе:
+**Fast/static job** (`tests/ci-fast.sh`):
 
 - ShellCheck, `bash -n`, `py_compile`.
-- `installer-profiles.sh` (быстрый набор).
+- `installer-profiles.sh`.
 - `domain-validation.sh`, `ports-validation.sh`, `port-discovery.sh`.
-- `installer-orchestration.py` (интеграционный набор: PTY).
-- eGamesAPI local Exit и bridge adapter/integration tests (интеграционный набор).
-- Container audit и Nginx hardening (mocked integration).
-- Common/stage logging и MTProxyL installer guard.
-- Bootstrap refresh и Backup/Restore safety.
-- Backup dry-run и оба archive validator test files (пока без объединения).
+- Оба archive validator test files (до объединения).
 - WARP/MASQUE unit tests и cascade config.
 
-Это проверки быстрые, детерминированные и не должны требовать доступа к реальным VPS/API.
+**Integration/local job** (`tests/ci-integration.sh`):
+
+- `installer-orchestration.py` (PTY).
+- eGamesAPI local Exit и bridge adapter/integration tests.
+- Container audit и Nginx hardening (mocked Docker/config).
+- Common/stage logging и MTProxyL installer guard.
+- Backup dry-run, Backup/Restore safety и bootstrap refresh.
+
+Оба задания должны быть обязательными для PR. Они не требуют доступа к реальным VPS/API; их прохождение само по себе не подтверждает live acceptance.
 
 ### 2. Требуется проекту — добавить отдельные acceptance suites
 
