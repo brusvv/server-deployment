@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 run_validation() {
-  local sni="$1" web="$2" redirects="$3" allow_all="\${4:-0}"
+  local sni="$1" web="$2" redirects="$3" allow_all="${4:-0}"
   SD_ROOT="$ROOT" SNI="$sni" WEB="$web" REDIRECTS="$redirects" ALLOW_ALL="$allow_all" bash -c '
     set -Eeuo pipefail
     source "$SD_ROOT/lib/common.sh"
