@@ -26,6 +26,7 @@ python3 -m py_compile \
   tests/validate-test-manifest.py \
   tests/installer-contracts.py \
   tests/installer-system-guard.py \
+  tests/egamesapi-prefill.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
   tests/orchestration/language_selector.py \
@@ -44,6 +45,7 @@ bash tests/domain-validation.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
+python3 tests/egamesapi-prefill.py
 python3 tests/warp-masque.py
 
 echo "Fast/static suite passed."
