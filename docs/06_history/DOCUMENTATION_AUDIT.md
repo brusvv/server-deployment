@@ -331,3 +331,10 @@ Therefore the two main-only commits do not require a separate merge. The main RE
 ### Integration recommendation
 
 Do not merge `main` into the feature baseline merely to preserve those two commits: their installer behavior is already represented in the current code. Once the final integration target is approved, fast-forward `main` to that reviewed target rather than attempting to merge the old `main` history into the newer feature chain. This is a proposal only; no ref was moved.
+
+
+## 14. CI evidence for the current integration baseline (2026-12-04)
+
+The exact `feature/backup-restore-integration` HEAD `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` had workflow run #520 (`shell checks`) cancelled. Its job reached the regression-test step, but that step was cancelled; this is not a PASS.
+
+A rerun of the cancelled job was requested through GitHub Actions and is currently queued. Its result must be checked before calling the source baseline green. The exact documentation HEAD checked most recently (`0c437ddeb89c223bcd35f91507795e89168005eb`) has no workflow run returned by GitHub. Thus neither the source baseline rerun nor the documentation branch currently has a confirmed successful CI run for the final audited state.
