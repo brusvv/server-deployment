@@ -245,6 +245,18 @@
         "python3"
       ],
       "notes": "Covers outbound/routing and input validation; local Panel API and real Cloudflare/egress checks are not in baseline test."
+    },
+    {
+      "id": "installer-source-contracts",
+      "path": "tests/installer-contracts.py",
+      "area": "installer",
+      "lifecycle": "needs_update",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
     }
   ],
   "required_coverage": [
