@@ -87,6 +87,18 @@ if grep -Fq 'http-request deny deny_status 404 unless' "$tmp_all"; then
 fi
 rm -f "$tmp_all"
 
+# The catch-all sentinel must be the only redirect-list token.
+PYTHONPATH="$ROOT/lib" python3 - <<'PY'
+from haproxy_config import parse_domain_list
+assert parse_domain_list("ALL", "HTTP redirect", allow_empty=True, allow_all=True) == ["all"]
+try:
+    parse_domain_list("all example.org", "HTTP redirect", allow_empty=True, allow_all=True)
+except ValueError:
+    pass
+else:
+    raise AssertionError("mixed catch-all and hostname list was accepted")
+PY
+
 grep -Fq 'backend mtproxyl_acme' "$tmp"
 grep -Fq 'server acme 127.0.0.1:18080' "$tmp"
 grep -Fq 'default_backend mtproxyl_web_backend' "$tmp"
