@@ -1,0 +1,267 @@
+# Аудит веток и план консолидации
+
+**Дата актуализации:** 4 декабря 2026  
+**Репозиторий:** `brusvv/server-deployment`  
+**Рабочая ветка:** `test/ci-suite-separation`
+
+> Этот документ фиксирует исходный аудит веток и актуальный план безопасной консолидации. Количество refs в первоначальной инвентаризации — исторический снимок. Перед любым cleanup список веток, SHA, PR state и уникальные коммиты необходимо получить заново.
+
+## 1. Цель и принципы
+
+Цель — сократить число активных веток без потери уникальных изменений, согласовать документацию с кодом, выбрать проверенную интеграционную линию и выполнить контролируемую консолидацию.
+
+До выполнения критериев приёмки:
+
+- не сливать ветки автоматически;
+- не удалять refs и не переписывать историю;
+- не считать наличие теста или его включение в CI доказательством PASS;
+- фиксировать результаты только для конкретного commit SHA и окружения;
+- отличать автоматизированную часть каскада от ручных операций в eGamesAPI.
+
+## 2. Исходный аудит веток
+
+На момент исходной инвентаризации было обнаружено 15 refs.
+
+**Основная линия:**
+- `main`
+- `feature/haproxy-port-discovery`
+- `feature/http-redirect-selfsteal-website`
+- `feature/remnawave-cascade-bridge`
+- `feature/remnawave-fingerprint-hardening`
+- `feature/backup-restore-integration`
+- `docs/structured-documentation`
+
+**Отдельная функция:** `feature/remnawave-user-migration`.
+
+**Backup/Restore:**
+- `fix/backup-restore-bootstrap-safety`
+- `fix/backup-restore-bootstrap-safety-clean`
+- `fix/backup-restore-bootstrap-final`
+- `fix/backup-restore-bootstrap-clean-final`
+
+**WARP:**
+- `fix/warp-skip-and-redirect-all`
+- `test/warp-positive-path`
+- `fix/warp-local-panel-api`
+
+Основная ancestry-цепочка подтверждена:
+
+`cae9894` → `feature/haproxy-port-discovery` → `feature/http-redirect-selfsteal-website` → `feature/remnawave-cascade-bridge` → `feature/remnawave-fingerprint-hardening` → `feature/backup-restore-integration` → `docs/structured-documentation`.
+
+WARP и Backup/Restore fix-серии расходятся с основной линией. Их нельзя сливать по названию или суффиксу ветки. User migration — отдельная функциональная ветка на базе каскадной линии.
+
+Перед финальной очисткой необходимо заново получить полный список refs, HEAD SHA, ahead/behind, PR state и уникальные коммиты: первоначальные 15 refs — исторический снимок, а не гарантия текущего числа веток.
+
+## 3. Выводы по группам
+
+### 3.1. Основная feature-линия
+
+Ветки до `feature/backup-restore-integration` являются предками интеграционной линии. Повторно сливать их не нужно, если актуальная ancestry и diff-проверка подтверждают полное включение изменений. Закрытие возможно только после проверки unique commits и PR state.
+
+`feature/backup-restore-integration` остаётся исходным кодовым baseline для текущей документационной линии. Это не означает, что она прошла финальную приёмку.
+
+### 3.2. WARP
+
+Три WARP refs образуют последовательность:
+
+`fix/warp-skip-and-redirect-all` → `test/warp-positive-path` → `fix/warp-local-panel-api`.
+
+Полезные изменения для выборочного переноса:
+
+- безопасный отказ от optional WARP stage, включая ввод на русском/английском и обработку EOF/ошибочного ввода;
+- `HTTP_REDIRECT_DOMAINS=all` как единственное значение, с исключением ACME HTTP-01;
+- локальный Remnawave Backend API, проверка URL и ограничение forwarded headers loopback-вызовами;
+- read-only просмотр структуры Config Profile без вывода секретов.
+
+**Решение:** не сливать WARP-ветку целиком. Переносить небольшими patches вместе с тестами. Успешные старые CI runs подтверждают только тесты тех SHA, но не live Panel API, Cloudflare registration, Xray routing или реальный WARP egress.
+
+### 3.3. Backup/Restore
+
+Четыре fix-ветки расходятся и не образуют последовательность, которую нужно сливать одну за другой.
+
+Текущий baseline функциональнее поздних fix snapshots:
+
+- отдельный `BACKUP_SOURCE_DIR`;
+- listing с метаданными и структурным VALID/INVALID;
+- команда `validate ARCHIVE`;
+- более безопасные tar extraction flags: `--no-same-owner`, `--no-same-permissions`, `--no-overwrite-dir`;
+- проверка директорий и архивного файла.
+
+**Решение:** не сливать ни одну backup-fix ветку целиком. Сохранять текущий baseline. Будущие исправления переносить отдельными patches с тестами точных tar flags, symlink и permission behavior.
+
+### 3.4. User migration
+
+Ветка содержит миграционный модуль и библиотеку, но на момент аудита не имела собственных dedicated tests. Есть привязка к PostgreSQL schema и Remnawave API, а частичный Apply не имеет автоматического rollback.
+
+**Решение:** оставить отдельно. До переноса нужны SQL schema fixtures/version detection, mocked API tests, disposable Panel acceptance, fault injection и recovery/reconciliation runbook. Related data (traffic, HWID, node usage, subscription history) не переносить без отдельного дизайна mapping, conflict policy, idempotency и rollback.
+
+### 3.5. main
+
+В `main` были два уникальных коммита после общей точки. Их bootstrap/config behavior уже представлен в текущем integration baseline; README note относится к более старой модели веток.
+
+**Решение:** не вливать старый `main` в feature line ради этих двух коммитов. После утверждения финального integration target рассмотреть fast-forward `main`. Это предложение, а не выполненная операция.
+
+## 4. Документационная сверка
+
+Проверено 40 Markdown-файлов документационной ветки: broken relative links не обнаружены. В `SOURCE_MODULE_INDEX.md` было 52 уникальных пути: 50 присутствовали в baseline, два migration-only пути относились к отдельной ветке. Исправлен корневой README: он должен описывать `feature/backup-restore-integration`, а не устаревшие имена веток.
+
+Проверка ссылок и наличие файлов не заменяют полную проверку утверждений по исходникам. Для каждой функции использовать статусы: `implemented` / `partial-manual` / `planned` / `absent` / `historical` / `needs verification`.
+
+## 5. Тестовая инфраструктура
+
+Создана отдельная ветка `test/ci-suite-separation` на основе `docs/structured-documentation`. Это кандидат для тестовой инфраструктуры, не утверждённая release/integration ветка.
+
+В кандидате:
+
+- CI разделён на `fast-static` и `integration-regression` jobs;
+- `tests/shellcheck.sh` сохранён как локальный агрегатор;
+- создан `tests/test-manifest.json` и валидатор `tests/validate-test-manifest.py`;
+- archive validation объединены в `tests/backup-archive-validation.py`; старый `checks/backup-archive-tests.py` сохранён как compatibility shim;
+- PTY orchestration разделён на `tests/orchestration/profiles.py`, `language_selector.py`, `management_menu.py` и `bridge_wizard.py`;
+- `tests/installer-orchestration.py` сохранён как единая точка входа;
+- `tests/installer-profiles.sh` проверяет stage declarations;
+- статические source contracts выделены в `tests/installer-contracts.py`;
+- добавлен runtime PTY-тест `tests/installer-system-guard.py`, проверяющий, что отказ от обязательной системной подготовки не запускает `apt-get` и `install`.
+
+### Актуальный inventory
+
+По manifest на последней проверенной точке:
+
+| Показатель | Значение |
+|---|---:|
+| Тестовых записей | 21 |
+| Требований к отсутствующему acceptance coverage | 11 |
+| Active | 10 |
+| Completed | 8 |
+| Needs update | 3 |
+| Fast | 8 |
+| Integration | 13 |
+
+Lifecycle — классификация зрелости/назначения теста, а не результат последнего запуска. Source-contract проверки остаются статическими. Они не доказывают поведение установщика и не заменяют disposable VM или live acceptance.
+
+## 6. Текущие ограничения доказательств
+
+Последняя проверенная точка до добавления этих двух документов в репозиторий:
+
+- candidate SHA: `482b76af4ec06fa1bf1444328829c29632f84db6`;
+- сравнение с `docs/structured-documentation`: 58 commits ahead / 0 behind;
+- 23 изменённых файла на момент этого сравнения;
+- GitHub API не вернул workflow run или status check для точного SHA;
+- более ранние runs для этой ветки завершились `cancelled`;
+- локальный clone не состоялся из-за DNS resolution failure для `github.com`;
+- полный локальный запуск fast и integration suite не выполнялся;
+- для нового Python-теста отдельно проверялся синтаксис через `compile()`, что не заменяет запуск самого теста.
+
+Статус кандидата остаётся **NOT_RUN**, а не PASS/FAIL. После добавления документации HEAD изменится; CI необходимо проверить повторно на новом точном HEAD.
+
+Не подтверждены:
+
+- чистая установка Standard/Extended на disposable Ubuntu;
+- реальный трафик Cascade A → B;
+- fault injection при Backup/Restore;
+- `haproxy -c` и ACME HTTP-01 на поддерживаемой версии;
+- live eGamesAPI API compatibility;
+- полный MTProxyL installer hand-off;
+- WARP Panel API, Cloudflare registration и реальный egress;
+- upgrade/re-run/idempotency;
+- live fingerprint HTTP headers.
+
+## 7. Обновлённый порядок работ
+
+**Этап 1. Закончить тестовую инфраструктуру**
+- проверить manifest и оба CI runner;
+- получить CI на точном HEAD;
+- разобрать логи обоих jobs;
+- исправить выявленные ошибки;
+- не менять `main` и исходные feature refs.
+
+**Этап 2. Укрепить тесты установщика**
+- заменить brittle source-text assertions поведенческими проверками;
+- проверить обязательные и optional stages, отказ, ошибки и повторный запуск;
+- проверить TTY hand-off для eGamesAPI/MTProxyL;
+- проверить HAProxy backend readiness и подтверждение port layout.
+
+**Этап 3. Добавить acceptance**
+- P0: Standard и Extended на чистой Ubuntu VM;
+- P0: Backup/Restore fault injection и recovery;
+- P0: Cascade A → B с реальным клиентским трафиком;
+- P1: HAProxy config validation и ACME HTTP-01;
+- P1: eGamesAPI API smoke;
+- P1: MTProxyL hand-off;
+- P1: WARP Panel API и egress;
+- P1: upgrade/re-run/idempotency matrix;
+- P2: migration API/schema suite;
+- P2: live fingerprint/security HTTP checks.
+
+**Этап 4. Выборочно перенести WARP**
+- каждый функциональный блок — отдельным patch/PR;
+- тесты переносить вместе с кодом;
+- live acceptance для Panel API и HAProxy;
+- не выполнять merge всей ветки.
+
+**Этап 5. Утвердить интеграционную линию**
+- определить точный target SHA;
+- проверить diff, ancestry, unique commits и CI;
+- решить, оставить ли `test/ci-suite-separation` отдельным test-infra PR или включить в итоговый candidate;
+- user migration держать отдельно до выполнения критериев безопасности.
+
+**Этап 6. Сократить refs**
+- повторно получить список всех веток;
+- для каждой проверить ahead/behind, unique commits и PR state;
+- сохранить SHA поглощённых/архивируемых веток;
+- закрывать только refs, чьи изменения включены или осознанно отклонены;
+- удаление выполнять только после отдельного подтверждения владельца.
+
+**Этап 7. Финальная приёмка**
+- CI PASS для точного target SHA;
+- VM/two-node acceptance с протоколами и окружением;
+- обновить README, source index, branch audit и decision log;
+- после утверждения target подготовить fast-forward `main`.
+
+## 8. Что не делать
+
+- Не merge-ить четыре Backup/Restore ветки по очереди.
+- Не merge-ить WARP целиком.
+- Не переносить User Migration без API/schema/fault tests.
+- Не считать CI старых SHA доказательством текущего кандидата.
+- Не удалять refs до проверки уникальных коммитов.
+- Не fast-forward `main` до финального target review и acceptance.
+- Не объявлять каскад полностью автоматизированным, пока ручные операции eGamesAPI остаются частью процесса.
+
+## 9. Статус на 04.12.2026
+
+**Выполнено:**
+- первичная инвентаризация и ancestry audit 15 исходных refs;
+- аудит WARP, Backup/Restore fix family, User Migration и `main`;
+- документационная сверка и исправление README;
+- разделение CI, manifest, archive test consolidation;
+- разделение PTY orchestration и source-contract suite;
+- исправление PTY newline в language selector и management menu;
+- добавление runtime guard-теста отказа от обязательной системной подготовки;
+- обновление branch consolidation plan, decision log и documentation audit.
+
+**В процессе:**
+- получение CI результата для точного candidate HEAD;
+- перевод оставшихся source-level contracts в поведенческие тесты;
+- подготовка disposable VM и two-node acceptance.
+
+**Не начиналось:**
+- selective WARP port;
+- merge в `main`;
+- удаление веток;
+- финальная release acceptance.
+
+Ни одна исходная feature/fix ветка не была слита или удалена в рамках этого обновления.
+
+## 10. Ссылки
+
+- [Candidate branch](https://github.com/brusvv/server-deployment/tree/test/ci-suite-separation)
+- [CI workflow](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/.github/workflows/ci.yml)
+- [Test catalog](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/05_quality/TEST_CATALOG.md)
+- [Machine-readable test manifest](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/tests/test-manifest.json)
+- [Branch consolidation plan](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/BRANCH_CONSOLIDATION_PLAN.md)
+- [Branch audit](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/DOCUMENTATION_AUDIT.md)
+- [Decision log](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/DECISION_LOG.md)
+
+---
+*История веток и CI в разделах выше отражает результаты исходного аудита и последующих проверок на указанных SHA. Она не заменяет повторную проверку refs и CI перед merge/cleanup.*
