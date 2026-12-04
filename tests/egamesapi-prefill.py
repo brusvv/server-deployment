@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Regression tests for the temporary eGamesAPI language/domain prefill patch."""
+from __future__ import annotations
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PATCHER = ROOT / "lib" / "egamesapi-prefill.py"
+
+INSTALLER = '''#!/bin/bash
+SCRIPT_VERSION="3.8.4"
+load_language() {
+    if [ -f "$LANG_FILE" ]; then
+        local saved_lang=$(cat "$LANG_FILE")
+    fi
+}
+reading() {
+    read -rp " $(question "$1")" "$2"
+}
+'''
+
+MODULE = '''install_panel_node() {
+    reading "Panel domain" PANEL_DOMAIN
+    reading "Subscription domain" SUB_DOMAIN
+    reading "Node domain" SELFSTEAL_DOMAIN
+}
+'''
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="egamesapi-prefill-test-") as tmp:
+        root = pathlib.Path(tmp)
+        (root / "src" / "caddy").mkdir(parents=True)
+        (root / "src" / "nginx").mkdir(parents=True)
+        (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
+        for backend in ("caddy", "nginx"):
+            (root / "src" / backend / "install_panel_node.sh").write_text(
+                MODULE, encoding="utf-8"
+            )
+
+        result = subprocess.run(
+            [sys.executable, str(PATCHER), str(root)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
+        assert 'if [[ "${SD_LANGUAGE:-}" == "en" || "${SD_LANGUAGE:-}" == "ru" ]]' in patched
+        assert 'set_language "$SD_LANGUAGE"' in patched
+        assert 'preset="${!var:-}"' in patched
+        assert 'printf -v "$var" \'%s\' "$preset"' in patched
+        assert patched.count("reading() {") == 1
+
+        # A changed upstream anchor must fail closed rather than fuzzy-patch.
+        (root / "install_remnawave.sh").write_text(
+            patched.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, str(PATCHER), str(root)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert "expected exactly one patch anchor" in result.stderr
+
+    print("eGamesAPI prefill patch regression passed.")
+
+
+if __name__ == "__main__":
+    main()
