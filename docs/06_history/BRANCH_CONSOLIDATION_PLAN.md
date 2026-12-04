@@ -25,8 +25,6 @@ HEAD при подготовке плана: `7f2cdf2ad7f88122db8fa39b92a03b9f50
 | Основная линия | `feature/backup-restore-integration` | `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` |
 | Документация | `docs/structured-documentation` | `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0` |
 | Отдельная функция | `feature/remnawave-user-migration` | `ef586b1afbb64c78a2085c9c330c125f65849e51` |
-| Отдельная функция | `feature/haproxy-port-discovery` | см. основную линию |
-| Отдельная функция | `feature/http-redirect-selfsteal-website` | см. основную линию |
 | Backup fixes | `fix/backup-restore-bootstrap-safety` | `788d2fa6df51ca703a478767bc5aa37c52d4345c` |
 | Backup fixes | `fix/backup-restore-bootstrap-safety-clean` | `a6d78197ddf987a64d28acefd0fa0a9d1bab3234` |
 | Backup fixes | `fix/backup-restore-bootstrap-final` | `09ebd1f9846ffbcb53755bc0aca5516157bb74d1` |
@@ -240,7 +238,7 @@ GitHub показывает ancestry и merge-base, но не хранит на�
 
 ## 8. Текущий CI статус документационной ветки
 
-Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50bc70f0` (точный SHA: `7f2cdf2ad7f88122db8fa39b92be2a03b9f50bc70f0`) завершился со статусом `cancelled`, а не `success` и не `failure`. Подготовительные шаги прошли; основной regression test step был отменён. Поэтому этот run не является PASS. Повторный CI запуск требуется после завершения документационной сверки/обновлений.
+Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50bc70f0` завершился со статусом `cancelled`, а не `success` и не `failure`. Подготовительные шаги прошли; основной regression test step был отменён. Поэтому этот run не является PASS. Повторный CI запуск требуется после завершения документационной сверки/обновлений.
 
 Ссылка: https://github.com/brusvv/server-deployment/actions/runs/47231743711
 
