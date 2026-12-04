@@ -49,8 +49,10 @@
 | `checks/cascade-audit.sh` | Read-only inventory A/B |
 | `checks/remnawave-container-audit.sh` | Проверка контейнеров и health |
 | `checks/remnawave-nginx-hardening.sh` | Nginx version hardening |
+| `checks/domains.sh`, `checks/ports.sh`, `checks/services.sh` | Domain, port and service preflight helpers |
 | `checks/egamesapi-local-exit-compat.py` | Same-box Exit compatibility patch |
 | `checks/egamesapi-bridge-adapters.sh` | Bridge config/port/direct-mode adapter |
+| `checks/egamesapi-bridge-integration.py` | eGamesAPI bridge integration helper |
 
 ## Test entry points
 
