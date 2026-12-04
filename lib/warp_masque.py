@@ -123,15 +123,57 @@ def panel_call(panel, method, path, body=None):
     url, _ = normalize_panel_url(panel["url"])
     return unwrap(http_json(url + path, method, panel_headers(panel), body))
 
+def jwt_role(token):
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode()))
+        return claims.get("role")
+    except (IndexError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+def create_panel_api_token(url, local):
+    print("\\nRemnawave administrator authorization is required to create an API token.")
+    username = input("Panel administrator login: ").strip()
+    password = getpass.getpass("Panel administrator password (hidden): ")
+    if not username or not password:
+        raise WarpError("Administrator login and password are required to create an API token")
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if local:
+        headers.update({"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https",
+                        "X-Remnawave-Client-Type": "browser"})
+    auth = unwrap(http_json(url + "/api/auth/login", "POST", headers,
+                            {"username": username, "password": password}))
+    jwt = auth.get("accessToken") if isinstance(auth, dict) else None
+    if not jwt or jwt_role(jwt) not in (None, "ADMIN"):
+        raise WarpError("Remnawave login did not return an administrator access token")
+    token_name = "server-deployment-warp-masque"
+    minted = unwrap(http_json(url + "/api/tokens", "POST",
+                              {**headers, "Authorization": "Bearer " + jwt},
+                              {"name": token_name, "expiresInDays": 3650, "scopes": ["*"]}))
+    token = minted.get("token") if isinstance(minted, dict) else None
+    if not token:
+        message = minted.get("message", "unknown API error") if isinstance(minted, dict) else "invalid response"
+        raise WarpError(f"Could not create full-access API token: {message}")
+    print("Full-access Remnawave API token created (10-year expiry).")
+    return token
+
 def configure_panel(cfg):
     p = paths(cfg)
     old = read_json(p["panel"], {})
     default_url = old.get("url") or cfg.get("WARP_MASQUE_PANEL_API_URL", DEFAULTS["WARP_MASQUE_PANEL_API_URL"])
     entered_url = input(f"Remnawave API URL [{default_url}]: ").strip() or default_url
     url, local = normalize_panel_url(entered_url)
-    token = getpass.getpass("Remnawave API token (hidden; blank keeps saved token): ").strip() or old.get("token", "")
+    token = old.get("token", "")
+    if token:
+        panel = {"url": url, "token": token}
+        try:
+            result = panel_call(panel, "GET", "/api/config-profiles")
+        except WarpError:
+            print("Saved API token is invalid or expired; creating a replacement.")
+            token = ""
     if not token:
-        raise WarpError("API token is required")
+        token = create_panel_api_token(url, local)
     panel = {"url": url, "token": token}
     result = panel_call(panel, "GET", "/api/config-profiles")
     if not isinstance(result, dict) or not isinstance(result.get("configProfiles"), list):
