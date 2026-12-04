@@ -3,7 +3,7 @@
 **Репозиторий:** `brusvv/server-deployment`  
 **Снято:** 2026-12-04  
 **Рабочий кандидат:** `test/ci-suite-separation`  
-**HEAD кандидата:** `e4e0e0de6e2041c685328063ad79c91d7087bce3`
+**HEAD кандидата:** `995d4422939aa98ca12fb9995a65564bb8e16b18`
 
 > Это снимок GitHub refs и открытых/закрытых PR на момент проверки. Он не заменяет сравнение ancestry, unique commits и файловых diff. По этому снимку не выполнялись merge, закрытие PR, удаление веток или перемещение refs.
 
@@ -27,7 +27,7 @@
 | `fix/warp-local-panel-api` | `0fd628cc594d556ff102be17ba08f5c6ed1a745c` |
 | `fix/warp-skip-and-redirect-all` | `c2dc8114980a60d528b4443eecbfbc57ffa4ee92` |
 | `main` | `099b32315a513649778a705dc92be6fe608b759a` |
-| `test/ci-suite-separation` | `e4e0e0de6e2041c685328063ad79c91d7087bce3` |
+| `test/ci-suite-separation` | `995d4422939aa98ca12fb9995a65564bb8e16b18` |
 | `test/warp-positive-path` | `c7fcb3ba0ef2798334a24cc70be2be4019c66c5b` |
 
 ## 2. Pull requests
@@ -102,7 +102,7 @@ GitHub API повторно вернул **16 веток**. PR state не изм
 
 ### Текущие рабочие refs
 
-- Candidate `test/ci-suite-separation`: HEAD `e4e0e0de6e2041c685328063ad79c91d7087bce3`. Fast/static и integration/filesystem jobs прошли на exact SHA `57504078d5eef10eb2618c6ef130a5ac4fbb694d` в run [#47265937453](https://github.com/brusvv/server-deployment/actions/runs/47265937453). После него были только документационные изменения и обновление manifest; manifest сохраняет PASS с last_verified_sha `575040...`.
+- Candidate `test/ci-suite-separation`: HEAD `995d4422939aa98ca12fb9995a65564bb8e16b18`. Fast/static и integration/filesystem jobs прошли на exact SHA `995d4422939aa98ca12fb9995a65564bb8e16b18` в run [#47266064674](https://github.com/brusvv/server-deployment/actions/runs/47266064674). После него manifest обновлён документационным коммитом; manifest фиксирует PASS с last_verified_sha `995d442...`.
 - Fingerprint branch `feature/remnawave-fingerprint-hardening`: HEAD `45cd7923e46c250bcd3fb3a3fc26f1078ed8ef48`; исправлены неверные ссылки README на несуществующую `feature/menu-redesign`. Это документационный commit.
 - Migration branch `feature/remnawave-user-migration`: HEAD `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`; добавлены mock API fixtures и отдельный workflow. Run [#47265781173](https://github.com/brusvv/server-deployment/actions/runs/47265781173) и shell checks [#47265781335](https://github.com/brusvv/server-deployment/actions/runs/47265781335) — success на exact HEAD.
 
