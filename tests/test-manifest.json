@@ -215,7 +215,7 @@
       "area": "mtproxyl",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "pseudo_terminal_and_fake_installer",
+      "evidence_level": "pseudo_terminal",
       "requires": [
         "python3",
         "pty",
