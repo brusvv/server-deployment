@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Static source-contract checks for critical installer safety and hand-off behavior.
+
+These checks intentionally remain source-level contracts. They do not replace
+PTY, disposable-VM, or live integration acceptance.
+"""
+from __future__ import annotations
+
+import pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    target = ROOT / path
+    if not target.is_file():
+        raise AssertionError(f"missing source file: {path}")
+    return target.read_text(encoding="utf-8")
+
+
+def require(path: str, fragment: str, reason: str) -> None:
+    source = read(path)
+    if fragment not in source:
+        raise AssertionError(f"{reason}: expected {fragment!r} in {path}")
+
+
+def require_order(path: str, fragments: list[str], reason: str) -> None:
+    source = read(path)
+    positions = []
+    for fragment in fragments:
+        position = source.find(fragment)
+        if position < 0:
+            raise AssertionError(f"{reason}: missing {fragment!r} in {path}")
+        positions.append(position)
+    if positions != sorted(positions):
+        raise AssertionError(f"{reason}: source order is incorrect in {path}")
+
+
+def main() -> None:
+    # Mandatory stages must fail closed when the operator declines.
+    require("modules/01-system.sh", 'die "Required system preparation was declined', "system preparation must be mandatory")
+    require("modules/01-system.sh", "gettext-base python3", "required system packages must remain explicit")
+    require("modules/02-remnawave.sh", 'die "eGamesAPI installation was not confirmed', "eGamesAPI install must be confirmed")
+    require("modules/02-remnawave.sh", 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"', "eGamesAPI revision must stay pinned")
+
+    # Post-install checks and TTY hand-off contracts.
+    require("modules/02-remnawave.sh", "remnawave-container-audit.sh", "Remnawave container audit must be invoked")
+    require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
+    require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
+    require("modules/02-remnawave.sh", 'bash "$installer" > /dev/tty 2>&1', "eGamesAPI installer must receive interactive TTY")
+    require("modules/04-mtproxyl.sh", 'bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1', "MTProxyL installer must receive interactive TTY")
+    require("install.sh", 'bash "$ROOT_DIR/modules/$file" 2>&1 | tee -a "$_log_file"', "stage runner must capture module output")
+    require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
+
+    # HAProxy optionality and backend safety.
+    require("installer/main.sh", "PROFILE_OPTIONAL_STAGES", "profile optional-stage contract must be consumed")
+    require("config/services.env", 'XRAY_LISTENER_REQUIRED="1"', "Xray listener requirement must be explicit")
+    require("modules/05-haproxy.sh", 'check_backend_listener "Xray"', "HAProxy must validate Xray backend")
+    require("modules/05-haproxy.sh", "exit 10", "HAProxy optional skip code must remain explicit")
+    require_order(
+        "modules/05-haproxy.sh",
+        ["if (( READY == 0 )); then", "exit 10"],
+        "unready HAProxy backend must be handled as optional skip",
+    )
+    require("modules/05-haproxy.sh", 'confirm_tty "Apply the selected port layout', "HAProxy port layout must require operator confirmation")
+    require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
+
+    # Legacy all-stage entrypoint must create backup before system mutation.
+    require_order(
+        "install.sh",
+        [
+            'if [[ "$STAGE" == all ]]; then',
+            "run_stage preflight 00-preflight.sh",
+            "run_stage backup 07-backup.sh",
+            "run_stage system 01-system.sh",
+        ],
+        "legacy full-install order must back up before system changes",
+    )
+    print("Installer source contracts passed (static evidence only).")
+
+
+if __name__ == "__main__":
+    main()
