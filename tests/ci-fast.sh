@@ -33,7 +33,8 @@ python3 -m py_compile \
   tests/orchestration/language_selector.py \
   tests/orchestration/management_menu.py \
   tests/orchestration/bridge_wizard.py \
-  tests/warp-masque.py
+  tests/warp-masque.py \
+  tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
@@ -48,6 +49,7 @@ bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/installer-confirmation-ux.py
+python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 
 echo "Fast/static suite passed."
