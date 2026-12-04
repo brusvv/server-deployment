@@ -4,8 +4,8 @@
   "baseline": "feature/backup-restore-integration",
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
-    "result": "PASS",
-    "scope": "GitHub Actions fast/static and integration/filesystem suites; run #47259780906; includes MTProxyL/eGamesAPI TTY, HAProxy backend helper and HAProxy stage readiness PTY regressions",
+    "result": "NOT_RUN",
+    "scope": "Pending CI after expanding eGamesAPI and MTProxyL TTY hand-off regressions to cover operator decline and external installer exit-code propagation.",
     "last_verified_sha": "91db2bb5c702cd4e08e600bbfef57451627210c4"
   },
   "tests": [
@@ -248,7 +248,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage with fake Git/Docker/check scripts and a fake pinned installer; verifies installer stdout is a TTY and headless execution fails before the installer runs."
+      "notes": "Executes the real eGamesAPI stage with fake Git/Docker/check scripts and a fake pinned installer; verifies TTY attachment, headless refusal, mandatory-stage decline before Git activity, successful post-install checks, and exact propagation of a failing installer exit code without running post-install checks."
     },
     {
       "id": "mtproxyl-tty-handoff",
@@ -262,7 +262,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real MTProxyL stage with a fake installer in a PTY; confirms installer stdout is attached to the TTY and that non-TTY execution fails closed before side effects."
+      "notes": "Executes the real MTProxyL stage with a fake installer in a PTY; confirms installer stdout is attached to the TTY, headless execution fails closed before side effects, and a failing installer exit code is propagated unchanged."
     },
     {
       "id": "bootstrap-refresh",
