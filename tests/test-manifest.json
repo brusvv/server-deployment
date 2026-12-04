@@ -5,8 +5,8 @@
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
     "result": "PASS",
-    "scope": "GitHub Actions run #47266064674 on exact HEAD 995d4422939aa98ca12fb9995a65564bb8e16b18. Fast/static and integration/filesystem jobs both succeeded. Includes installer contracts, PTY orchestration, eGamesAPI/MTProxyL external-installer failure propagation, HAProxy readiness, Backup/Restore, WARP and updated audit documentation. User Migration API fixtures remain isolated on feature/remnawave-user-migration. No live VPS/VM acceptance.",
-    "last_verified_sha": "995d4422939aa98ca12fb9995a65564bb8e16b18"
+    "scope": "GitHub Actions run #47266147351 on exact HEAD 71ec19939f434f5cce3c508ed8e0ea9d055270d5. Fast/static and integration/filesystem jobs both succeeded. Includes installer contracts, PTY orchestration, eGamesAPI/MTProxyL external-installer failure propagation, HAProxy readiness, Backup/Restore, WARP and current audit documentation. User Migration API fixtures are independently verified on feature/remnawave-user-migration. No live VPS/VM acceptance.",
+    "last_verified_sha": "71ec19939f434f5cce3c508ed8e0ea9d055270d5"
   },
   "tests": [
     {
