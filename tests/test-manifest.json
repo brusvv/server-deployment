@@ -360,7 +360,7 @@
       "area": "installer",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "static_source_contract",
+      "evidence_level": "static_and_source_contract",
       "requires": [
         "python3"
       ],
