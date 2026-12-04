@@ -30,7 +30,7 @@ warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
-confirm() { [[ "\${TEST_CONFIRM:-yes}" == yes ]]; }
+confirm() { [[ "${TEST_CONFIRM:-yes}" == yes ]]; }
 """, encoding="utf-8")
     (root / "checks" / "remnawave-container-audit.sh").write_text(
         "#!/usr/bin/env bash\nprintf 'container-audit\\n' >> \"$CHECKS_LOG\"\n",
@@ -65,7 +65,7 @@ reading() {
 }
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
-exit "\${FAKE_INSTALLER_EXIT:-0}"
+exit "${FAKE_INSTALLER_EXIT:-0}"
 INSTALLER
   for backend in caddy nginx; do
    cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
