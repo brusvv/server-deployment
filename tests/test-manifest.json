@@ -4,9 +4,9 @@
   "baseline": "feature/backup-restore-integration",
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
-    "result": "NOT_RUN",
-    "scope": "candidate branch; no successful workflow run has been observed",
-    "last_verified_sha": null
+    "result": "PASS",
+    "scope": "GitHub Actions fast-static and integration-regression suites; workflow run #47247894476",
+    "last_verified_sha": "4b26a1fcc07bf49058160f557dad8a18fa6fe50a"
   },
   "tests": [
     {
