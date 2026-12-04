@@ -183,3 +183,17 @@ The PTY orchestration coverage is split into focused modules under `tests/orches
 ## Mandatory system-stage decline regression
 
 `tests/installer-system-guard.py` copies the real `modules/01-system.sh` and `lib/common.sh` into a temporary fixture, runs the module in `SD_MODE=run` through a PTY, and supplies `n`. Fake `apt-get` and `install` commands record any invocation. The expected result is exit code 1 with the explicit decline message and no command log. This verifies the fail-closed path without changing the host; it does not test successful package installation or the full Ubuntu setup.
+
+
+## CI evidence for the candidate branch
+
+GitHub Actions run [#47247894476](https://github.com/brusvv/server-deployment/actions/runs/47247894476) completed successfully for exact SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a`:
+
+- `fast-static`: success — ShellCheck, manifest validation, archive tests, port/domain/cascade checks, installer source contracts and WARP/MASQUE unit tests.
+- `integration-regression`: success — PTY orchestration, mandatory system-stage decline guard, eGamesAPI adapters, Nginx/container checks, logging, MTProxyL guard, Backup/Restore safety and bootstrap refresh.
+
+The run first exposed two test defects, both corrected before this successful run:
+1. `installer-contracts.py` used the first global occurrence of `exit 10`, so the HAProxy ordering assertion matched an earlier optional-prerequisite exit rather than the exit inside the `READY == 0` branch. `require_order` now searches sequentially from the previous match.
+2. `backup-restore-safety.sh` rewrote `config/services.env` as the unprivileged runner after restore had correctly recreated the fixture as root-owned. The test now writes its config fixture through a privileged helper, preserving the restore ownership/mode behavior under test.
+
+This PASS applies only to the exact SHA above and the two GitHub Actions jobs. It is not disposable-VM, live VPS, two-node Cascade, external API, or production acceptance. The manifest records this exact-SHA result separately from test lifecycle.
