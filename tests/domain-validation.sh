@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 run_validation() {
-  local sni="$1" web="$2" redirects="$3" allow_all="${4:-0}"
+  local sni="$1" web="$2" redirects="$3" allow_all="\${4:-0}"
   SD_ROOT="$ROOT" SNI="$sni" WEB="$web" REDIRECTS="$redirects" ALLOW_ALL="$allow_all" bash -c '
     set -Eeuo pipefail
     source "$SD_ROOT/lib/common.sh"
@@ -38,7 +38,6 @@ if run_validation "edge.example.com" "web.example.net" "https://redirect.example
   echo "URL rather than hostname unexpectedly passed" >&2
   exit 1
 fi
-
 if run_validation "edge.example.com" "web.example.net" "all redirect.example.org" 1; then
   echo "'all' mixed with hostnames unexpectedly passed" >&2
   exit 1
@@ -52,18 +51,12 @@ fi
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/getent" <<'SH'
 #!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$GETENT_CALLS"
+printf '%s\n' "$*" >> "$GETENT_CALLS"
 exit 0
 SH
 chmod +x "$tmp/bin/getent"
 GETENT_CALLS="$tmp/getent.calls" SD_ROOT="$ROOT" REMNAWAVE_SNI_DOMAINS="edge.example.com" WEB_DOMAIN="web.example.net" HTTP_REDIRECT_DOMAINS="ALL" PATH="$tmp/bin:$PATH" bash "$ROOT/checks/domains.sh" >/dev/null
-if grep -qi '^ahosts all
-  echo "DNS checker attempted to resolve the all sentinel" >&2
-  exit 1
-fi
-
-echo "Domain syntax, redirect sentinel and DNS validation tests passed."
- "$tmp/getent.calls"; then
+if grep -qi '^ahosts all$' "$tmp/getent.calls"; then
   echo "DNS checker attempted to resolve the all sentinel" >&2
   exit 1
 fi
