@@ -20,6 +20,26 @@ DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-
 class WarpError(RuntimeError):
     pass
 
+def color(code, text):
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+        return "\033[" + code + "m" + str(text) + "\033[0m"
+    return str(text)
+
+def heading(text):
+    print()
+    print(color("1;36", "╭─ " + text))
+    print(color("2", "╰" + "─" * max(8, len(text) + 2)))
+
+def section(text):
+    print()
+    print(color("1;37", text))
+    print(color("2", "─" * max(12, len(text))))
+
+def status(kind, text):
+    styles = {"ok": ("32", "✓"), "info": ("36", "·"), "warn": ("33", "⚠"), "error": ("31", "✗")}
+    code, symbol = styles[kind]
+    print(color(code, symbol + " " + str(text)))
+
 def load_settings():
     cfg = dict(DEFAULTS)
     path = ROOT / "config" / "warp-masque.env"
@@ -155,7 +175,7 @@ def create_panel_api_token(url, local):
     if not token:
         message = minted.get("message", "unknown API error") if isinstance(minted, dict) else "invalid response"
         raise WarpError(f"Could not create full-access API token: {message}")
-    print("Full-access Remnawave API token created (10-year expiry).")
+    status("ok", "Full-access Remnawave API token created (10-year expiry).")
     return token
 
 def configure_panel(cfg):
@@ -200,7 +220,7 @@ def profiles(panel):
 def select_profile(panel):
     rows = profiles(panel)
     if not rows: raise WarpError("No Config Profiles found")
-    print("\nRemnawave Config Profiles:")
+    section("Remnawave Config Profiles")
     for i,row in enumerate(rows,1):
         nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or "no attached nodes"
         print(f"  {i}. {row.get('name')} | {row.get('uuid')} | {nodes}")
@@ -251,7 +271,7 @@ def endpoint_host(value):
     except ValueError: return ""
 
 def register(cfg):
-    print("\nCloudflare WARP MASQUE registration")
+    heading("Cloudflare WARP / MASQUE registration")
     print("The consumer registration endpoint is undocumented and may change.")
     print("Review Cloudflare WARP Terms: https://www.cloudflare.com/application/terms/")
     print("A new device is created; old registrations are not revoked automatically.")
@@ -337,7 +357,7 @@ def inspect_profile(panel, uuid):
     if not isinstance(inbounds, list) or not isinstance(outbounds, list) or not isinstance(rules, list):
         raise WarpError("Config Profile contains an unexpected inbound/outbound/routing structure")
     nodes = profile.get("nodes") or []
-    print("\nConfig Profile read-only inspection")
+    heading("Config Profile — read-only inspection")
     print(f"Name: {profile.get('name', 'unnamed')}")
     print(f"UUID: {profile['uuid']}")
     print(f"Attached Nodes: {len(nodes)}")
@@ -376,7 +396,7 @@ def inspect_profile(panel, uuid):
 def backup_profile(profile,cfg):
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path=paths(cfg)["backup"]/str(profile["uuid"])/f"profile-{stamp}.json"
-    save_json(path,profile); print(f"Profile backup: {path}")
+    save_json(path,profile); status("info", f"Profile backup: {path}")
 
 def confirm_single_node_scope(profile):
     nodes=profile.get("nodes") or []
@@ -490,7 +510,7 @@ def managed_profile(panel,cfg):
     managed=read_json(paths(cfg)["managed"],{})
     rows=[(uuid,item) for uuid,item in managed.items()]
     if not rows: raise WarpError("No managed WARP profiles")
-    print("\nManaged profiles:")
+    section("Managed WARP profiles")
     for i,(uuid,item) in enumerate(rows,1): print(f"  {i}. {item.get('profileName')} | {uuid} | {item.get('transport')} | {item.get('routeMode')}")
     value=input(f"Select [1-{len(rows)}]: ").strip()
     if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError("Invalid selection")
@@ -536,7 +556,7 @@ def probe(cfg):
 
 def menu(cfg):
     while True:
-        print("\n=== Cloudflare WARP / MASQUE ===")
+        heading("Cloudflare WARP / MASQUE manager")
         print("1. Configure Remnawave API")
         print("2. Register / re-register WARP device")
         print("3. Enable / update WARP in Config Profile")
