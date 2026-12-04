@@ -357,3 +357,12 @@ The follow-up work is isolated in `test/ci-suite-separation`, based on `docs/str
 No workflow run or status check was returned for the latest candidate commit when checked. Local test execution was not performed in this session. These changes therefore have **no PASS claim**. The source-contract suite remains static evidence and is classified `needs_update`; the candidate still lacks disposable Ubuntu, two-node Cascade, live API and real egress acceptance.
 
 No source feature branch was merged, no branch ref was moved, and no branch was deleted during this follow-up.
+
+
+## 16. Installer test follow-up (2026-12-04)
+
+On `test/ci-suite-separation`, the language-selector and management-menu PTY tests were corrected to send actual newline characters rather than literal backslash-n sequences.
+
+The mandatory system preparation decline check was moved from a brittle source-text assertion into `tests/installer-system-guard.py`. It executes the real module and common helper in a PTY with fake `apt-get` and `install` commands, asserting that a negative confirmation exits before either command is invoked. The test is registered in the manifest and integration runner. This is runtime evidence for the decline path only; it does not establish successful package installation.
+
+At candidate HEAD `9f3448f986d587b898ea74c72d0b3b8bc4d5e85a`, GitHub returned no workflow run or status check for the exact SHA. Recent runs for older candidate commits were cancelled. A local clone attempt failed because github.com could not be resolved in the execution environment, so no local test run was possible. The candidate remains `NOT_RUN`; no merge or branch deletion was performed.
