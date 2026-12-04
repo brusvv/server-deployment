@@ -9,7 +9,24 @@ readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
 readonly EGAMES_VERSION="3.8.4"
 
-cat <<'EOF'
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  cat <<'EOF'
+Установка Remnawave через eGamesAPI из зафиксированного коммита.
+Для профиля «один сервер» выберите:
+  1. Install Remnawave Components
+  1. Install panel and node on one server
+
+ВНИМАНИЕ: upstream eGamesAPI не рекомендует комбинированный режим Panel + Node
+для production. Для production рекомендуются отдельные режимы Panel-only / Node-only.
+
+Коммит скрипта eGamesAPI зафиксирован, но в генерируемом Compose используются
+изменяемые теги образов (включая backend:3 и latest). При отсутствии встроенных
+модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main; также установщик
+может динамически загрузить установщик Docker. Фиксация коммита не фиксирует эти
+зависимости и теги образов.
+EOF
+else
+  cat <<'EOF'
 eGamesAPI Remnawave Reverse-Proxy will be launched from a pinned source commit.
 For this single-host profile, select:
   1. Install Remnawave Components
@@ -21,35 +38,57 @@ for production. It recommends separate Panel-only / Node-only deployment modes.
 The eGamesAPI script commit is pinned, but its generated Compose file uses mutable
 image tags (including backend:3 and latest tags). It also uses SOURCE_BRANCH=main
 for fallback module/language downloads when bundled files are missing, and may fetch
-Docker's installer dynamically. Actual image IDs and repository digests will be
-recorded after installation; this does not make those tags or fallbacks pinned.
+Docker's installer dynamically. Pinning the script commit does not pin those
+dependencies or image tags.
 EOF
+fi
 
-confirm "I understand the single-server Panel + Node limitation; continue with eGamesAPI?" ||
-  die "eGamesAPI installation was not confirmed."
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  confirm "Понимаю ограничение комбинированной установки Panel + Node; продолжить?" ||
+    die "Установка eGamesAPI не подтверждена."
+else
+  confirm "I understand the single-server Panel + Node limitation; continue with eGamesAPI?" ||
+    die "eGamesAPI installation was not confirmed."
+fi
 
 [[ -r /dev/tty && -w /dev/tty ]] ||
   die "eGamesAPI setup requires an interactive terminal."
 
-# Reuse configured values where available; ask for missing domains once in
-# Server Deployment and pass them into the pinned eGamesAPI combined installer.
+# Reuse configured values; ask only for domains that are still missing.
 read_domain() {
   local prompt="$1" value="${2:-}"
   if [[ -z "$value" ]]; then
     while true; do
       read -r -p "$prompt " value </dev/tty || die "Could not read domain from the terminal."
       [[ -n "$value" ]] && break
-      printf 'A domain value is required.\n' >&2
+      if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+        printf 'Домен обязателен.\n' >&2
+      else
+        printf 'A domain value is required.\n' >&2
+      fi
     done
   else
-    printf 'Using configured value for %s\n' "$prompt" >&2
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      printf 'Используется значение из config/domains.env: %s\n' "$prompt" >&2
+    else
+      printf 'Using configured value for %s\n' "$prompt" >&2
+    fi
   fi
   printf '%s' "$value"
 }
 
-PANEL_DOMAIN="$(read_domain 'Panel domain (e.g. panel.example.com):' "${PANEL_DOMAIN:-}")"
-SUB_DOMAIN="$(read_domain 'Subscription domain (e.g. sub.example.com):' "${SUBSCRIPTION_DOMAIN:-${SUB_DOMAIN:-}}")"
-SELFSTEAL_DOMAIN="$(read_domain 'Node selfsteal domain (e.g. node.example.com):' "${SELFSTEAL_DOMAIN:-}")"
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  PANEL_DOMAIN="$(read_domain 'Домен панели Remnawave (например, panel.example.com):' "${PANEL_DOMAIN:-}")"
+  SUBSCRIPTION_DOMAIN="$(read_domain 'Домен страницы подписок (например, sub.example.com):' "${SUBSCRIPTION_DOMAIN:-${SUB_DOMAIN:-}}")"
+  SELFSTEAL_DOMAIN="$(read_domain 'Домен Node Selfsteal (например, node.example.com):' "${SELFSTEAL_DOMAIN:-}")"
+else
+  PANEL_DOMAIN="$(read_domain 'Panel domain (e.g. panel.example.com):' "${PANEL_DOMAIN:-}")"
+  SUBSCRIPTION_DOMAIN="$(read_domain 'Subscription domain (e.g. sub.example.com):' "${SUBSCRIPTION_DOMAIN:-${SUB_DOMAIN:-}}")"
+  SELFSTEAL_DOMAIN="$(read_domain 'Node Selfsteal domain (e.g. node.example.com):' "${SELFSTEAL_DOMAIN:-}")"
+fi
+# eGamesAPI's combined installer expects SUB_DOMAIN; keep the project-facing
+# name SUBSCRIPTION_DOMAIN in domains.env and bridge it here.
+SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE
 
 have git || die "git is required to retrieve the pinned eGamesAPI source."
