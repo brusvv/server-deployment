@@ -249,7 +249,7 @@ def patch(args):
             insert_at = route[0] if route else default[0]
             block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
         if not route:
-            acl_i = next(i for i, line in enumerate(block) if re.match(r"^\\s*acl\\s+remnawave_sni\\b", line))
+            acl_i = next(i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line))
             block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
     lines[start:end] = block
 
