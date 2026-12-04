@@ -3,7 +3,7 @@
 **Репозиторий:** `brusvv/server-deployment`  
 **Снято:** 2026-12-04  
 **Рабочий кандидат:** `test/ci-suite-separation`  
-**HEAD кандидата:** `71ec19939f434f5cce3c508ed8e0ea9d055270d5`
+**HEAD кандидата:** `990a917a8ec857db04cd67b19cdb73050daa0dfc`
 
 > Это снимок GitHub refs и открытых/закрытых PR на момент проверки. Он не заменяет сравнение ancestry, unique commits и файловых diff. По этому снимку не выполнялись merge, закрытие PR, удаление веток или перемещение refs.
 
@@ -27,7 +27,7 @@
 | `fix/warp-local-panel-api` | `0fd628cc594d556ff102be17ba08f5c6ed1a745c` |
 | `fix/warp-skip-and-redirect-all` | `c2dc8114980a60d528b4443eecbfbc57ffa4ee92` |
 | `main` | `099b32315a513649778a705dc92be6fe608b759a` |
-| `test/ci-suite-separation` | `71ec19939f434f5cce3c508ed8e0ea9d055270d5` |
+| `test/ci-suite-separation` | `990a917a8ec857db04cd67b19cdb73050daa0dfc` |
 | `test/warp-positive-path` | `c7fcb3ba0ef2798334a24cc70be2be4019c66c5b` |
 
 ## 2. Pull requests
@@ -113,3 +113,12 @@ GitHub API повторно вернул **16 веток**. PR state не изм
 ### Ограничения
 
 CI и mock API fixtures не заменяют чистые Ubuntu VM, disposable Remnawave Panel, реальную проверку eGamesAPI, Cloudflare egress, WARP routing или production cascade acceptance. Все эти направления остаются отдельными acceptance задачами.
+
+
+## 8. Branch cleanup assessment — 04.12.2026
+
+Fresh GitHub refs/PR inventory и compare против candidate HEAD `e12ddc68b0d009e23733557f125e562999d65e2d` выполнены. Cleanup matrix находится в `BRANCH_AUDIT_AND_CONSOLIDATION_PLAN.md`, раздел 19.
+
+Краткий итог: четыре ancestry refs (`docs/structured-documentation`, `feature/haproxy-port-discovery`, `feature/http-redirect-selfsteal-website`, `feature/remnawave-cascade-bridge`) имеют 0 unique commits и являются кандидатами на удаление. Backup/Restore refs #1–#3 закрытых PR также можно рассматривать после финальной сверки; #4 и #5 остаются связаны с открытыми PR. WARP, fingerprint и User Migration ветки сохраняются. Ни одна ветка не удалена, PR state не изменён, `main` не изменён.
+
+После cleanup audit commit candidate HEAD: `990a917a8ec857db04cd67b19cdb73050daa0dfc`. Shell checks на предыдущем exact code/docs HEAD `e12ddc68b0d009e23733557f125e562999d65e2d` завершились success в run [#47266266003](https://github.com/brusvv/server-deployment/actions/runs/47266266003). Последний полный fast/static + integration CI подтверждён на `71ec19939f434f5cce3c508ed8e0ea9d055270d5`, run [#47266147351](https://github.com/brusvv/server-deployment/actions/runs/47266147351). Последующий diff документальный; новую полную CI-проверку после cleanup matrix не считать выполненной до отдельного run.
