@@ -25,3 +25,6 @@
 | 2026-12-04 | Разбирать WARP ветки по отдельным функциональным изменениям | `fix/warp-skip-and-redirect-all`: 3 unique commits; `fix/warp-local-panel-api`: 22 unique commits; переносить код только вместе с тестами и не merge-ить ветки целиком | In progress |
 | 2026-12-04 | Сохранить User Migration отдельной веткой | 23 unique commits относительно общего предка candidate; нет доказательств безопасного partial-apply/recovery на live API | Adopted |
 | 2026-12-04 | Зафиксировать повторный CI PASS на актуальном candidate | Exact SHA `ac417a8cabc1fe173b784907e6c0bc4e166c0f9`, run #47248760909, оба job success; не означает VM/two-node/live acceptance | Adopted |
+| 2026-12-04 | Выборочно перенести `HTTP_REDIRECT_DOMAINS=all` из WARP branch | Sentinel разрешён только как единственное значение redirect list; SNI/WEB и ACME HTTP-01 защищены тестами; exact-HEAD CI ещё ожидается | In progress |
+| 2026-12-04 | Не переносить WARP local Panel API и User Migration одним блоком | Local Panel API требует отдельной API/security review; migration имеет partial-apply без rollback и не имеет dedicated tests | Adopted |
+| 2026-12-04 | Не вливать PR #4; PR #5 считать уже включённым в candidate ancestry | #5 branch is ancestor; #4 имеет 12 unique commits, но более старый и менее полный backup snapshot | Adopted |
