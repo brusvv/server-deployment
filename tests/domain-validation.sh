@@ -5,17 +5,18 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
 run_validation() {
-  local sni="$1" web="$2" redirects="$3"
-  SD_ROOT="$ROOT" SNI="$sni" WEB="$web" REDIRECTS="$redirects" bash -c '
+  local sni="$1" web="$2" redirects="$3" allow_all="${4:-0}"
+  SD_ROOT="$ROOT" SNI="$sni" WEB="$web" REDIRECTS="$redirects" ALLOW_ALL="$allow_all" bash -c '
     set -Eeuo pipefail
     source "$SD_ROOT/lib/common.sh"
     source "$SD_ROOT/lib/domain-validation.sh"
     validate_domain_list "Remnawave SNI/WEB" "$SNI $WEB"
-    validate_domain_list "HTTP redirect allowlist" "$REDIRECTS"
+    validate_domain_list "HTTP redirect allowlist" "$REDIRECTS" "$ALLOW_ALL"
   '
 }
 
 run_validation "edge.example.com" "web.example.net" "edge.example.com web.example.net redirect.example.org"
+run_validation "edge.example.com" "web.example.net" "ALL" 1
 
 if run_validation "edge.example.com EDGE.EXAMPLE.COM" "web.example.net" ""; then
   echo "Case-insensitive duplicate in SNI list unexpectedly passed" >&2
@@ -38,4 +39,28 @@ if run_validation "edge.example.com" "web.example.net" "https://redirect.example
   exit 1
 fi
 
-echo "Domain syntax and duplicate validation tests passed."
+if run_validation "edge.example.com" "web.example.net" "all redirect.example.org" 1; then
+  echo "'all' mixed with hostnames unexpectedly passed" >&2
+  exit 1
+fi
+if run_validation "all" "web.example.net" ""; then
+  echo "'all' unexpectedly passed as a Remnawave SNI hostname" >&2
+  exit 1
+fi
+
+# The all-host redirect sentinel is a policy token, not a DNS hostname.
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/getent" <<'SH'
+#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GETENT_CALLS"
+exit 0
+SH
+chmod +x "$tmp/bin/getent"
+GETENT_CALLS="$tmp/getent.calls" SD_ROOT="$ROOT" REMNAWAVE_SNI_DOMAINS="edge.example.com" WEB_DOMAIN="web.example.net" HTTP_REDIRECT_DOMAINS="ALL" PATH="$tmp/bin:$PATH" bash "$ROOT/checks/domains.sh" >/dev/null
+if grep -qi '^ahosts all
+ "$tmp/getent.calls"; then
+  echo "DNS checker attempted to resolve the all sentinel" >&2
+  exit 1
+fi
+
+echo "Domain syntax, redirect sentinel and DNS validation tests passed."
