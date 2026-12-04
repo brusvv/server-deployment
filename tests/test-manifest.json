@@ -398,7 +398,7 @@
       "area": "migration",
       "priority": "P2",
       "evidence_level": "api_schema_fixture",
-      "description": "SQL schema fixtures, conflict handling, dry-run, partial API failure and journal."
+      "description": "Mock API fixture tests for dry-run, partial Apply/retry, reconciliation, conflict, missing squad and journal security now pass on the separate feature branch. Candidate integration still requires versioned upstream Remnawave SQL/API schema fixtures, concurrency coverage and live disposable-Panel acceptance."
     },
     {
       "id": "acceptance-fingerprint",
