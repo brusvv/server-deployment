@@ -5,7 +5,7 @@
   "candidate_branch": "fix/egamesapi-prefill",
   "run_status": {
     "result": "PENDING",
-    "scope": "eGamesAPI language/domain prefill fix and regression tests are being validated on an isolated branch.",
+    "scope": "Optional Xray SNI separation, localized eGamesAPI prompts/domain prefill and regression coverage.",
     "last_verified_sha": ""
   },
   "tests": [
@@ -365,6 +365,19 @@
         "python3"
       ],
       "notes": "Checks that the management menu exposes separate component and self-removal actions, component removal explicitly tears down Compose volumes behind a typed confirmation, and self-removal preserves backups and installed services."
+    },
+    {
+      "id": "haproxy-optional-sni",
+      "path": "tests/haproxy-optional-sni.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
     }
   ],
   "required_coverage": [
