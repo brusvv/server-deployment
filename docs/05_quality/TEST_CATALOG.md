@@ -36,7 +36,7 @@
 
 ## Сводка текущего набора
 
-Все пути ниже относятся к baseline `feature/backup-restore-integration`, унаследованному документационной веткой. Текущие тесты перечислены в `tests/shellcheck.sh`; этот runner — единая точка входа CI.
+Каталог описывает исходный набор baseline `feature/backup-restore-integration` и его разделение в ветке `test/ci-suite-separation`. Теперь CI запускает два задания: `tests/ci-fast.sh` и `tests/ci-integration.sh`. Локальная команда `bash tests/shellcheck.sh` сохраняется как агрегатор обоих наборов. Существующие тестовые файлы пока не перемещались — их пути и внутренние ссылки сохранены.
 
 | Область | Текущие тесты | Состояние | Что доказывают |
 |---|---|---|---|
@@ -66,15 +66,15 @@
 Сохранить в обязательном быстром наборе:
 
 - ShellCheck, `bash -n`, `py_compile`.
-- `installer-profiles.sh` и `installer-orchestration.py`.
+- `installer-profiles.sh` (быстрый набор).
 - `domain-validation.sh`, `ports-validation.sh`, `port-discovery.sh`.
-- eGamesAPI local Exit и bridge adapter/integration tests.
-- Container audit и Nginx hardening.
-- Common/stage logging.
-- MTProxyL installer guard.
-- Bootstrap refresh и cascade config.
-- WARP/MASQUE unit tests.
-- Backup dry-run и archive validation после устранения дублирования.
+- `installer-orchestration.py` (интеграционный набор: PTY).
+- eGamesAPI local Exit и bridge adapter/integration tests (интеграционный набор).
+- Container audit и Nginx hardening (mocked integration).
+- Common/stage logging и MTProxyL installer guard.
+- Bootstrap refresh и Backup/Restore safety.
+- Backup dry-run и оба archive validator test files (пока без объединения).
+- WARP/MASQUE unit tests и cascade config.
 
 Это проверки быстрые, детерминированные и не должны требовать доступа к реальным VPS/API.
 
@@ -123,7 +123,7 @@ Acceptance suites должны запускаться отдельно от бы
 
 ## Предлагаемая структура каталогов
 
-Не перемещать все существующие файлы сразу: `tests/shellcheck.sh` сейчас ссылается на конкретные пути. Сначала ввести manifest и suites, затем переносить файлы небольшими группами с одновременным обновлением runner/CI.
+Первый этап разделения CI уже реализован в `test/ci-suite-separation`: добавлены `tests/ci-fast.sh` и `tests/ci-integration.sh`, workflow запускает их отдельными jobs, а `tests/shellcheck.sh` остался агрегатором. Сами тесты пока не перемещались, чтобы не ломать их относительные пути. Следующий этап — manifest и аккуратное физическое перемещение небольшими группами.
 
 Целевая структура:
 
@@ -134,9 +134,9 @@ tests/
   integration/      # mocked Docker/API, filesystem, adapter transactions
   acceptance/       # disposable VM and two-node scenarios
   fixtures/         # HAProxy, configs, API payloads, fake binaries
+  ci-fast.sh
+  ci-integration.sh
   suites/
-    ci-fast.sh
-    ci-integration.sh
     acceptance-standard.sh
     acceptance-extended.sh
     acceptance-cascade.sh
@@ -147,19 +147,20 @@ tests/
 
 ## Рекомендуемый порядок работ
 
-1. Сохранить текущие пути и поведение runner; завести этот каталог как единый реестр.
-2. Устранить дублирование archive tests и добавить реальные filesystem/tar fault cases.
-3. Выделить быстрый CI suite и убедиться, что он стабильно проходит на текущем baseline.
-4. Разнести большие orchestration tests по логическим модулям без изменения покрытия.
-5. Перенести WARP API tests только вместе с selective port соответствующего кода.
-6. Добавить disposable Ubuntu acceptance для Standard и Extended.
-7. Добавить двухузловой Cascade acceptance и отдельный Backup/Restore fault-injection suite.
-8. После появления достоверных результатов записывать PASS по exact SHA в `ACCEPTANCE_EVIDENCE_TEMPLATE.md`.
+1. Разделить CI на fast/static и integration/local suites, сохранив прежние пути тестов — выполнено в `test/ci-suite-separation`.
+2. Запустить оба новых CI jobs и исправить выявленные ошибки — ожидает результата workflow.
+3. Завести manifest и каталог как единый реестр тестов.
+4. Устранить дублирование archive tests и добавить реальные filesystem/tar fault cases.
+5. Разнести большие orchestration tests по логическим модулям без изменения покрытия.
+6. Перенести WARP API tests только вместе с selective port соответствующего кода.
+7. Добавить disposable Ubuntu acceptance для Standard и Extended.
+8. Добавить двухузловой Cascade acceptance и отдельный Backup/Restore fault-injection suite.
+9. После появления достоверных результатов записывать PASS по exact SHA в `ACCEPTANCE_EVIDENCE_TEMPLATE.md`.
 
 ## Текущие ограничения доказательств
 
-- `tests/shellcheck.sh` показывает, что перечисленные тесты входят в CI runner, но не доказывает их успешное выполнение на текущем коммите.
-- Последние найденные workflow runs для baseline SHA завершились `cancelled`; для документационной ветки отдельный push run в проверенном наборе не найден.
+- Наличие двух jobs в workflow не доказывает их успешное выполнение; результат фиксируется только по конкретному run и SHA.
+- Новая ветка `test/ci-suite-separation` создана для изолированной проверки изменений. До завершения workflow результат новых наборов остаётся `NOT_RUN`.
 - Локальный запуск тестов в этой сессии не выполнялся.
 - Реальные VPS, Panel API, Cloudflare registration, клиентский трафик и restore на disposable VM здесь не проверялись.
 
