@@ -69,8 +69,12 @@
 | `tests/remnawave-nginx-hardening.sh` | Nginx hardening |
 | `tests/egamesapi-local-exit-compat.sh` | Compatibility patcher |
 | `tests/egamesapi-bridge-adapters.sh` | Bridge adapters |
-| `tests/installer-orchestration.py` | Menu/dispatcher pseudo-terminal matrix |
+| `tests/installer-orchestration.py` | Compatibility entrypoint for the menu/dispatcher PTY matrix |
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
+| `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
+| `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
+| `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |
+| `tests/orchestration/bridge_wizard.py` | Bridge wizard configuration and dry-run |
 | `tests/port-discovery.sh`, `tests/ports-validation.sh`, `tests/domain-validation.sh` | Port discovery and domain/port validation |
 | `tests/egamesapi-bridge-integration.sh` | eGamesAPI bridge integration |
 | `tests/common-logging.sh`, `tests/stage-logging.sh` | Shared and stage logging |
