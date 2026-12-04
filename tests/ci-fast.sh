@@ -24,6 +24,7 @@ python3 -m py_compile \
   checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
+  tests/installer-contracts.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
   tests/orchestration/language_selector.py \
