@@ -70,7 +70,8 @@
 | `tests/egamesapi-local-exit-compat.sh` | Compatibility patcher |
 | `tests/egamesapi-bridge-adapters.sh` | Bridge adapters |
 | `tests/installer-orchestration.py` | Compatibility entrypoint for the menu/dispatcher PTY matrix |
-| `tests/installer-contracts.py` | Remaining static source contracts for installer hand-off and safety behavior |\n| `tests/installer-system-guard.py` | PTY regression: declining mandatory system preparation must not invoke apt-get/install |
+| `tests/installer-contracts.py` | Remaining static source contracts for installer hand-off and safety behavior |
+| `tests/installer-system-guard.py` | PTY regression: declining mandatory system preparation must not invoke apt-get/install |
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
