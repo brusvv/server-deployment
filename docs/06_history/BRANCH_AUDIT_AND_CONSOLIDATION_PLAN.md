@@ -171,8 +171,8 @@ Lifecycle — классификация зрелости/назначения �
 Порядок скорректирован по результатам CI и выборочного переноса WARP. Не выполнять следующий функциональный перенос, пока текущий candidate не имеет подтверждённого CI на точном HEAD.
 
 **P0 — 1. CI на точном HEAD — выполнено для текущей точки**
-- Candidate: `test/ci-suite-separation`, SHA `69a165013a2ea3caba4bbce39687660d2c00dd9e`.
-- Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/47256832793): `Fast and static regressions` — success; `Integration and filesystem regressions` — success.
+- Candidate: `test/ci-suite-separation`, SHA `bedca2ad760db72f9bbd79062f218f77f536702d`.
+- Run [#47257277144](https://github.com/brusvv/server-deployment/actions/runs/47256832793): `Fast and static regressions` — success; `Integration and filesystem regressions` — success.
 - Предыдущее падение на SHA `7faaee99` было вызвано неверно экранированными shell expansions в `tests/domain-validation.sh`; исправлено в коммите `fb811260`.
 - WARP safe opt-in, local Panel API и Config Profile inspection добавлены после этого исправления; итоговый CI на SHA `69a1650` включает эти изменения.
 - При следующих изменениях проверять новый точный HEAD; успех run #47256832793 не переносится на будущие SHA.
