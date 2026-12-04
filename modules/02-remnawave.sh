@@ -97,18 +97,3 @@ bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 # The helper backs up the host config, validates it inside the container and reloads
 # only remnawave-nginx; it is idempotent and restores the backup on failure.
 bash "$SD_ROOT/checks/remnawave-nginx-hardening.sh" --apply
-if bash "$installer" > /dev/tty 2>&1; then
-  info "eGamesAPI installer completed; sensitive interactive output was not persisted."
-else
-  status=$?
-  err "eGamesAPI installer failed with exit code $status; review the terminal output (not stored in the run log)."
-  exit "$status"
-fi
-
-have docker || die "eGamesAPI returned without making the Docker CLI available."
-bash "$SD_ROOT/checks/remnawave-container-audit.sh"
-
-# Harden the generated Nginx response before declaring the eGamesAPI stage complete.
-# The helper backs up the host config, validates it inside the container and reloads
-# only remnawave-nginx; it is idempotent and restores the backup on failure.
-bash "$SD_ROOT/checks/remnawave-nginx-hardening.sh" --apply
