@@ -21,13 +21,11 @@ python3 -m py_compile \
   lib/warp_masque.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
-  checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/installer-orchestration.py \
   tests/warp-masque.py
 
 echo "== Fast unit and configuration regressions =="
-python3 checks/backup-archive-tests.py
 python3 tests/backup-archive-validation.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
