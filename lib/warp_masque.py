@@ -165,7 +165,7 @@ def create_panel_api_token(url, local):
     auth = unwrap(http_json(url + "/api/auth/login", "POST", headers,
                             {"username": username, "password": password}))
     jwt = auth.get("accessToken") if isinstance(auth, dict) else None
-    if not jwt or jwt_role(jwt) not in (None, "ADMIN"):
+    if not jwt or jwt_role(jwt) != "ADMIN":
         raise WarpError("Remnawave login did not return an administrator access token")
     token_name = "server-deployment-warp-masque"
     minted = unwrap(http_json(url + "/api/tokens", "POST",
