@@ -305,7 +305,7 @@ No dedicated migration test file is present in the branch tree. The branch has o
 3. **Schema coupling.** The SQL export/audit directly names PostgreSQL tables and columns. Add source-version/schema detection and fixture tests for the exact supported Remnawave DB schema before enabling Apply.
 4. **No rollback for partial Apply.** This is disclosed, but the operator needs a recovery/reconciliation runbook and a disposable target test for timeout-after-success, HTTP error, duplicate conflict, journal write failure and process interruption.
 5. **No full related-data transfer design.** The read-only audit is useful evidence only. Do not add related-table INSERTs until user/node ID mapping, target conflict rules, transactional behavior, idempotency, rollback and backup/restore are designed.
-6. **CI regression.** The branch removes `.github/workflows/shellcheck.yml`. Determine whether it is intentionally superseded by `.github/workflows/ci.yml`; preserve equivalent ShellCheck coverage and confirm the exact job scope before porting.
+6. **Workflow provenance.** The migration branch diff records removal of `.github/workflows/shellcheck.yml` relative to its older merge base. The current integration baseline also has only `.github/workflows/ci.yml`, so this is not an additional workflow-file regression relative to the intended target. Confirm the current `ci.yml` job continues to run ShellCheck before integration.
 
 The branch README also identifies itself as `feature/remnawave-cascade-bridge` and repeats the migration feature bullet. Do not copy its README or management wrapper wholesale.
 
