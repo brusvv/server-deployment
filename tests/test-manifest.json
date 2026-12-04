@@ -329,6 +329,16 @@
       "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
     },
     {
+      "id": "installer-confirmation-ux",
+      "path": "tests/installer-confirmation-ux.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal",
+      "requires": ["python3", "pty", "bash"],
+      "notes": "Checks Backspace editing after an invalid character and accepts Y/N physical keys under both English and Russian keyboard layouts."
+    },
+    {
       "id": "egamesapi-prefill",
       "path": "tests/egamesapi-prefill.py",
       "area": "egamesapi",
