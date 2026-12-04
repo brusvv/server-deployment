@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "repository": "brusvv/server-deployment",
+  "baseline": "feature/backup-restore-integration",
+  "candidate_branch": "test/ci-suite-separation",
+  "run_status": {
+    "result": "NOT_RUN",
+    "scope": "candidate branch; no successful workflow run has been observed",
+    "last_verified_sha": null
+  },
+  "tests": [
+    {
+      "id": "installer-profiles",
+      "path": "tests/installer-profiles.sh",
+      "area": "installer",
+      "lifecycle": "needs_update",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [],
+      "notes": "Keep profile stage assertions; gradually replace brittle source grep with executable contract tests."
+    },
+    {
+      "id": "installer-orchestration",
+      "path": "tests/installer-orchestration.py",
+      "area": "installer",
+      "lifecycle": "needs_update",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty"
+      ],
+      "notes": "Large monolithic PTY test; split into logical modules without reducing coverage."
+    },
+    {
+      "id": "backup-dry-run",
+      "path": "tests/backup-dry-run.sh",
+      "area": "backup",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "local_filesystem",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Stable safety regression; keep in CI."
+    },
+    {
+      "id": "backup-restore-safety",
+      "path": "tests/backup-restore-safety.sh",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_filesystem",
+      "requires": [
+        "bash",
+        "sudo"
+      ],
+      "notes": "Covers create/list/restore and path safety; add failure injection during extraction and recovery."
+    },
+    {
+      "id": "backup-archive-validation",
+      "path": "tests/backup-archive-validation.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem",
+      "requires": [
+        "python3",
+        "tarfile",
+        "symlink_support"
+      ],
+      "notes": "Canonical unified archive validator suite; old checks/backup-archive-tests.py is a compatibility shim."
+    },
+    {
+      "id": "remnawave-container-audit",
+      "path": "tests/remnawave-container-audit.sh",
+      "area": "remnawave",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "mocked_docker",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Fake Docker verifies missing, starting, unhealthy and image digest states; no live Docker deployment."
+    },
+    {
+      "id": "remnawave-nginx-hardening",
+      "path": "tests/remnawave-nginx-hardening.sh",
+      "area": "security",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "mocked_docker_and_filesystem",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Tests server_tokens directive, backup, reload and conflicting directives; add real nginx -t acceptance."
+    },
+    {
+      "id": "egamesapi-local-exit-compat",
+      "path": "tests/egamesapi-local-exit-compat.sh",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Patch/check behavior is covered; upstream compatibility still needs a versioned smoke test."
+    },
+    {
+      "id": "egamesapi-bridge-adapters",
+      "path": "tests/egamesapi-bridge-adapters.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Covers managed adapter and transactional rollback; no real two-node traffic."
+    },
+    {
+      "id": "egamesapi-bridge-integration",
+      "path": "tests/egamesapi-bridge-integration.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Validates bridge configuration and port/mode constraints; add live API and traffic acceptance."
+    },
+    {
+      "id": "port-discovery",
+      "path": "tests/port-discovery.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "HAProxy text discovery and patch idempotency; add haproxy -c against supported versions."
+    },
+    {
+      "id": "ports-validation",
+      "path": "tests/ports-validation.sh",
+      "area": "network",
+      "lifecycle": "completed",
+      "suite": "fast",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Deterministic port validation and missing ss behavior."
+    },
+    {
+      "id": "domain-validation",
+      "path": "tests/domain-validation.sh",
+      "area": "network",
+      "lifecycle": "completed",
+      "suite": "fast",
+      "evidence_level": "local_validation",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Positive/negative domain syntax and duplicate checks."
+    },
+    {
+      "id": "common-logging",
+      "path": "tests/common-logging.sh",
+      "area": "logging",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "bash",
+        "sudo"
+      ],
+      "notes": "Verifies mode behavior, log uniqueness and 0600/0700 permissions."
+    },
+    {
+      "id": "stage-logging",
+      "path": "tests/stage-logging.sh",
+      "area": "logging",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "bash",
+        "sudo"
+      ],
+      "notes": "Verifies stdout/stderr capture and child exit propagation."
+    },
+    {
+      "id": "mtproxyl-installer-guard",
+      "path": "tests/mtproxyl-installer-guard.sh",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Validates local installer path guard; does not execute the full upstream installer."
+    },
+    {
+      "id": "bootstrap-refresh",
+      "path": "tests/bootstrap-refresh.sh",
+      "area": "bootstrap",
+      "lifecycle": "completed",
+      "suite": "integration",
+      "evidence_level": "local_git_fixture",
+      "requires": [
+        "git",
+        "bash"
+      ],
+      "notes": "Bare Git fixture covers fast-forward, dirty tree, wrong branch and divergence."
+    },
+    {
+      "id": "cascade-config",
+      "path": "tests/cascade-config.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Validates bridge config defaults, booleans, ranges and reserved ports."
+    },
+    {
+      "id": "warp-masque",
+      "path": "tests/warp-masque.py",
+      "area": "warp",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Covers outbound/routing and input validation; local Panel API and real Cloudflare/egress checks are not in baseline test."
+    }
+  ],
+  "required_coverage": [
+    {
+      "id": "acceptance-standard-install",
+      "area": "installer",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Clean Standard Panel + Node installation on supported Ubuntu."
+    },
+    {
+      "id": "acceptance-extended-install",
+      "area": "installer",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Extended profile with optional stages both enabled and safely declined."
+    },
+    {
+      "id": "acceptance-cascade-a-b",
+      "area": "cascade",
+      "priority": "P0",
+      "evidence_level": "two_node",
+      "description": "VPS A to VPS B bridge and real client traffic/routing."
+    },
+    {
+      "id": "acceptance-backup-restore-faults",
+      "area": "backup",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Fault injection during extraction/replacement and post-failure recovery."
+    },
+    {
+      "id": "acceptance-haproxy-acme",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "haproxy -c and ACME HTTP-01 behavior on supported HAProxy version."
+    },
+    {
+      "id": "acceptance-egamesapi-api",
+      "area": "egamesapi",
+      "priority": "P1",
+      "evidence_level": "live_api_smoke",
+      "description": "Compatibility smoke against pinned eGamesAPI version."
+    },
+    {
+      "id": "acceptance-mtproxyl-handoff",
+      "area": "mtproxyl",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Full external installer hand-off and side-effect validation."
+    },
+    {
+      "id": "acceptance-warp-panel-egress",
+      "area": "warp",
+      "priority": "P1",
+      "evidence_level": "live_api_and_egress",
+      "description": "Panel API, Cloudflare registration and actual routed egress."
+    },
+    {
+      "id": "acceptance-upgrade-idempotency",
+      "area": "installer",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Repeat install/upgrade matrix for Standard, Extended and Cascade."
+    },
+    {
+      "id": "acceptance-user-migration",
+      "area": "migration",
+      "priority": "P2",
+      "evidence_level": "api_schema_fixture",
+      "description": "SQL schema fixtures, conflict handling, dry-run, partial API failure and journal."
+    },
+    {
+      "id": "acceptance-fingerprint",
+      "area": "security",
+      "priority": "P2",
+      "evidence_level": "live_http",
+      "description": "Actual response headers and secret/fingerprint exposure checks."
+    }
+  ]
+}
