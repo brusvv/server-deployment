@@ -49,12 +49,13 @@
 | Container audit | `tests/remnawave-container-audit.sh` | Активный | Mock Docker: наличие контейнеров, health, ожидание starting, image digest |
 | Nginx hardening | `tests/remnawave-nginx-hardening.sh` | Активный | Mock Docker и конфиг: `server_tokens off`, backup, reload/idempotency, конфликтующие директивы |
 | eGamesAPI local Exit | `tests/egamesapi-local-exit-compat.sh` | Активный | Патчер совместимости, check/apply и сохранение резервной копии |
+| eGamesAPI installer hand-off | `tests/egamesapi-tty-handoff.py` | Активный | PTY-передача терминала, отказ без TTY, отказ оператора до Git-загрузки, передача exit code внешнего установщика и запрет post-install checks после ошибки |
 | eGamesAPI bridge | `tests/egamesapi-bridge-adapters.sh`, `tests/egamesapi-bridge-integration.sh` | Активный | Адаптеры и managed bridge: проверки порта/режима, транзакционный rollback, ограничения конфигурации |
 | HAProxy port discovery | `tests/port-discovery.sh` | Активный | Разбор fixture HAProxy, порты backend/frontend, ACME, redirect ACL, идемпотентность патча |
 | Port validation | `tests/ports-validation.sh` | Активный | Некорректные/занятые/конфликтующие порты, отсутствие `ss` |
 | Domain validation | `tests/domain-validation.sh` | Активный | Синтаксис доменов, дубли без учёта регистра, запрет URL |
 | Logging | `tests/common-logging.sh`, `tests/stage-logging.sh` | Активный | Режимы check/dry-run, уникальность логов, права 0600/0700, вывод стадий и exit code |
-| MTProxyL hand-off | `tests/mtproxyl-installer-guard.sh` | Активный | Отказ от относительного/символьного/невалидного installer path и безопасный optional skip |
+| MTProxyL hand-off | `tests/mtproxyl-installer-guard.sh`, `tests/mtproxyl-tty-handoff.py` | Активный | Проверка локального installer path, optional skip, PTY-передача терминала, headless refusal и точная передача кода ошибки внешнего установщика |
 | Bootstrap refresh | `tests/bootstrap-refresh.sh` | Активный | Локальный Git fixture: fast-forward, dirty tree, неверная ветка, diverged history |
 | Cascade config | `tests/cascade-config.sh` | Активный | Загрузка и валидация bridge-параметров и зарезервированных портов |
 | WARP/MASQUE | `tests/warp-masque.py` | Активный | Outbound/routing, safe opt-in/skip (включая русскую раскладку, EOF и invalid input), local Panel API URL/header policy, secure 0600 credential storage и secret-safe read-only Config Profile inspection; live registration/egress не проверяет |
@@ -76,7 +77,7 @@
 - `installer-orchestration.py` (PTY) и `installer-system-guard.py` (реальный system-stage prompt с fake `apt-get`/`install`).
 - eGamesAPI local Exit и bridge adapter/integration tests.
 - Container audit и Nginx hardening (mocked Docker/config).
-- Common/stage logging и MTProxyL installer guard.
+- Common/stage logging, MTProxyL installer guard, а также PTY hand-off для eGamesAPI и MTProxyL (успешный запуск, отказ без controlling TTY и передача кода ошибки внешнего установщика; для eGamesAPI также проверяется отказ оператора до Git-загрузки).
 - Backup dry-run, Backup/Restore safety и bootstrap refresh.
 
 Оба задания должны быть обязательными для PR. Они не требуют доступа к реальным VPS/API; их прохождение само по себе не подтверждает live acceptance.
@@ -236,3 +237,8 @@ Exact-HEAD CI evidence for HAProxy backend readiness: [run #47259205501](https:/
 `tests/haproxy-stage-readiness.py` runs the real HAProxy stage in a PTY against a valid MTProxyL config fixture and fake `ss`, `systemctl`, and HAProxy binary. With backend listeners absent, the stage must return optional-skip status 10, save a mode-0600 pending plan, leave the active config byte-for-byte unchanged and never reload HAProxy. A headless invocation must fail before creating the plan. This is mocked integration, not a real HAProxy parser/service acceptance.
 
 Exact-HEAD CI evidence for HAProxy stage readiness: [run #47259780906](https://github.com/brusvv/server-deployment/actions/runs/47259780906) passed both jobs on `91db2bb5c702cd4e08e600bbfef57451627210c4`; the integration log explicitly confirms the fail-closed PTY test.
+
+
+## External installer failure propagation
+
+The eGamesAPI and MTProxyL PTY hand-off tests now exercise three distinct outcomes against fake local installers: success, headless refusal before the installer runs, and a child installer returning a non-zero status. The stage must preserve the child's exit code and must not report completion after failure. The eGamesAPI test additionally declines the mandatory stage and verifies that no Git source retrieval begins; after a successful child run it verifies that container and Nginx post-install checks execute, while a failed child run skips both. These are fixture-backed behavioral regressions and do not run the upstream installers or alter a VPS.
