@@ -72,7 +72,11 @@ installer="$work_dir/install_remnawave.sh"
   die "Pinned eGamesAPI checkout is missing the installer or bundled src directory."
 grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
   die "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION."
-head -n 1 "$installer" | grep -q '^#!/bin/bash
+head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
+  die "Downloaded eGamesAPI installer has an unexpected file header."
+python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
+  die "Could not safely prepare eGamesAPI language/domain prefill."
+bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
 
 info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
 info "Choose menu item 1, then item 1 (Panel + Node on one server)."
