@@ -1,0 +1,167 @@
+# Документационный аудит веток — первичный результат
+
+Дата проверки: 2026-12-04  
+Репозиторий: `brusvv/server-deployment`  
+Проверяемая документационная ветка: `docs/structured-documentation`  
+Кодовая база для сравнения: `feature/backup-restore-integration`
+
+## 1. Объём и метод
+
+Проверены:
+- полный список веток GitHub;
+- корневые README основной линии, документационной, миграционной, WARP- и Backup/Restore-веток;
+- документационные индексы и основные документы `docs/structured-documentation`;
+- ancestry и diff-статистика сравнением refs GitHub;
+- workflow run #563 для commit `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0`.
+
+Это первичный аудит документации и истории. Он не является полным построчным аудитом всех исходников, тестов или live-инсталляций.
+
+## 2. Снимок веток
+
+GitHub возвращает 15 веток:
+
+| Группа | Ветка |
+|---|---|
+| Основная | `main` |
+| Основная линия | `feature/haproxy-port-discovery` |
+| Основная линия | `feature/http-redirect-selfsteal-website` |
+| Основная линия | `feature/remnawave-cascade-bridge` |
+| Основная линия | `feature/remnawave-fingerprint-hardening` |
+| Интеграционная | `feature/backup-restore-integration` |
+| Документация | `docs/structured-documentation` |
+| Отдельная функция | `feature/remnawave-user-migration` |
+| Backup fixes | `fix/backup-restore-bootstrap-safety` |
+| Backup fixes | `fix/backup-restore-bootstrap-safety-clean` |
+| Backup fixes | `fix/backup-restore-bootstrap-final` |
+| Backup fixes | `fix/backup-restore-bootstrap-clean-final` |
+| WARP | `fix/warp-skip-and-redirect-all` |
+| WARP | `test/warp-positive-path` |
+| WARP | `fix/warp-local-panel-api` |
+
+## 3. Подтверждённая основная линия
+
+По ancestry GitHub:
+
+```text
+cae9894
+├── main
+└── feature/haproxy-port-discovery
+    └── feature/http-redirect-selfsteal-website
+        └── feature/remnawave-cascade-bridge
+            └── feature/remnawave-fingerprint-hardening
+                └── feature/backup-restore-integration
+                    └── docs/structured-documentation
+```
+
+Документационная ветка — прямой потомок `feature/backup-restore-integration`: сравнение показывает 45 коммитов впереди и 0 позади. В diff между этими ветками 35 файлов: 34 добавлены и 1 изменён (`README.md`). Исходники установщика и тесты в этом diff не менялись.
+
+`main` разошёлся с интеграционной линией от `cae9894`: относительно `feature/backup-restore-integration` у него 2 собственных коммита, а интеграционная линия содержит 420 коммитов, отсутствующих в `main`. В двух собственных изменённых файлах `main` — `README.md` и `install.sh`. Их нужно сохранить и отдельно разобрать при будущем планировании merge.
+
+## 4. Найденные несоответствия README
+
+| Ветка | Наблюдение | Оценка / действие |
+|---|---|---|
+| `main` | README описывает односерверную интеграционную основу | Исторически отдельная линия; не переписывать без решения о целевой архитектуре |
+| `feature/haproxy-port-discovery` | README описывает single-host и discovery активной MTProxyL HAProxy-конфигурации | Содержимое функционально специфично; проверить, что детали уже наследуются интеграционной веткой |
+| `feature/http-redirect-selfsteal-website` | README различает реализованные HTTP→HTTPS redirects и запланированные варианты SelfSteal website | Это полезное различие статусов; сохранить при переносе документации |
+| `feature/remnawave-fingerprint-hardening` | README утверждает, что описывает `feature/menu-redesign` | Устаревшее/ошибочное имя ветки |
+| `feature/backup-restore-integration` | README всё ещё утверждает, что описывает `feature/remnawave-fingerprint-hardening` | Устаревшее имя ветки; README не отражает собственный статус baseline |
+| `docs/structured-documentation` | Корневой README унаследовал то же описание fingerprint-ветки и двухсерверной архитектуры | Критичное несоответствие: документирующая ветка должна явно описывать baseline и указывать границы других workstream |
+| `feature/remnawave-user-migration` | README называет себя описанием `feature/remnawave-cascade-bridge`; пункт о миграции пользователей присутствует дважды | Исправить branch identity и удалить дублирование после проверки полного README |
+| WARP family | README отдельных WARP refs продолжает ссылаться на fingerprint-ветку как на описываемую ветку | Обновить branch identity; не путать происхождение кода и название текущего ref |
+
+### Важная граница архитектуры
+
+README основной линии и README каскадной линии описывают разные deployment scopes. Нельзя механически заменить один другим: нужно выбрать README интеграционной ветки, который описывает именно её текущие профили, а остальные архитектуры вынести в отдельные workstream-документы.
+
+## 5. Ветки миграции, WARP и Backup/Restore
+
+### 5.1 User migration
+
+`feature/remnawave-user-migration` — потомок `feature/remnawave-cascade-bridge`, на 23 коммита впереди. В diff присутствуют:
+- новый `lib/remnawave-users.sh` (479 строк);
+- новый `modules/09-remnawave-user-migration.sh`;
+- новый `docs/remnawave-user-migration.md`;
+- изменения `manage.sh` и README;
+- удаление `.github/workflows/shellcheck.yml`.
+
+Удаление workflow — отдельный блокирующий вопрос для аудита: выяснить причину и восстановить/заменить CI-покрытие до интеграции миграции. Не переносить ветку целиком без ревью миграционного API, DB mapping, конфликтов и rollback.
+
+### 5.2 WARP
+
+Git ancestry подтверждает последовательность:
+
+```text
+fix/warp-skip-and-redirect-all
+    └── test/warp-positive-path
+        └── fix/warp-local-panel-api
+```
+
+Между первой и второй ветками — один коммит, меняющий `tests/warp-masque.py`. Следующая ветка содержит ещё 18 коммитов и расширяет `lib/warp_masque.py`, тесты, конфигурационный пример и документацию.
+
+Последняя WARP-ветка не интегрирована в `feature/backup-restore-integration`: сравнение с ней показывает 22 коммита только со стороны WARP-ветки. Рекомендация: сначала сравнить конечное поведение и тесты, затем перенести единый проверенный change set. Не выполнять три merge подряд без промежуточного анализа.
+
+### 5.3 Backup/Restore fixes
+
+Четыре ветки не являются линейной последовательностью. Сравнения попарно показывают diverged histories:
+- safety ↔ safety-clean: 38/39 коммитов в разные стороны;
+- safety-clean ↔ final: 59/14;
+- final ↔ clean-final: 16/24.
+
+Повторяются изменения в `lib/backup_archive.py`, `modules/07-backup.sh`, `manage.sh`, тестах backup и bootstrap. Вариант `final` дополнительно затрагивает container audit, installer profile tests и stage logging. Нельзя выбирать ветку только по суффиксу `final` и нельзя сливать все четыре автоматически.
+
+Следующий технический шаг: сравнить содержимое ключевых файлов и тестовые утверждения, затем собрать одну кандидатную ветку с минимальным набором нужных исправлений.
+
+## 6. Оценка документации docs/structured-documentation
+
+### Что сделано хорошо
+
+- Документы разделены на project, architecture, workstreams, platform, quality и history.
+- Установщик описан через четыре профиля и реальные ограничения автоматизации.
+- Отделены автоматические действия от ручных операций eGamesAPI.
+- В документации явно сказано, что Cascade A пока только готовит хост, а live A→B bridge автоматически не создаётся.
+- Backup operations корректно отделяет файловые `.tar.gz` архивы от PostgreSQL/Valkey и Docker volumes.
+- План тестирования отделяет CI/local tests от disposable VM, two-VPS и live acceptance.
+- Source index прямо отмечает, что user-migration module отсутствует в baseline.
+
+### Что нужно исправить или подтвердить
+
+1. Корневой README не соответствует назначению документационной ветки и текущей базе `feature/backup-restore-integration`.
+2. В `BRANCH_CONSOLIDATION_PLAN.md` и связанных исторических документах нужно обновить результаты текущего аудита, а не оставлять только предварительные формулировки.
+3. Количества документов расходятся с фактическим diff: GitHub показывает 34 новых файла и 1 изменённый файл относительно integration baseline. Утверждения «33 новых документа» и «38 файлов в docs» требуют пересчёта по полному дереву, а не повторения из старого отчёта.
+4. Утверждения source index о наличии конкретных файлов тестов и модулей нужно закрыть отдельной автоматической проверкой путей.
+5. Все ссылки на исторические документы каскада/MTProto нужно проверить в целевой ветке; ранее уже находились ошибки относительных путей.
+6. Текущие статусы CI должны быть привязаны к точному HEAD. Run #563 для `7f2cdf2` завершился `cancelled`; он не является PASS. Статус другого запуска (#566) в рамках этой проверки не подтверждён.
+
+## 7. Предварительная стратегия консолидации
+
+| Группа | Решение сейчас | Следующее действие |
+|---|---|---|
+| Основная feature-линия до backup integration | Считать ancestry-предками integration baseline | Проверить уникальные коммиты и сохранность изменений; затем можно закрывать как исторические |
+| `docs/structured-documentation` | Оставить | Исправить README, завершить документальную сверку, проверить ссылки и CI |
+| WARP (3 refs) | Свести в один change set | Diff/code/test audit конечной WARP-ветки относительно integration target |
+| Backup fixes (4 refs) | Не сливать напрямую | Сравнить ключевые файлы, patch-equivalence и тесты; выбрать один минимальный набор |
+| User migration | Оставить отдельно | Проверить API/DB safety и удалённый CI workflow; переносить выборочно |
+| `main` | Сохранить независимо | Отдельно разобрать два собственных коммита перед любым merge |
+
+**Запрет до завершения следующих фаз:** не удалять ветки, не делать force-push, не выполнять массовые merge. Для каждой интеграции требуется отдельный diff review и CI на точном merge candidate SHA.
+
+## 8. Следующие действия аудита
+
+1. Исправить корневой README документационной ветки так, чтобы он описывал integration baseline и ссылался на отдельные документы workstreams.
+2. Проверить все относительные ссылки и существование путей из source index.
+3. Сверить README/технические документы с кодом и тестами по каждому workstream.
+4. Провести отдельный content audit WARP и четырёх Backup/Restore веток.
+5. Проверить удаление ShellCheck workflow в migration branch.
+6. После этого утвердить target branch и точный порядок cherry-pick/merge.
+
+## 9. Статус
+
+- Инвентаризация веток: **PASS** — 15 refs найдены.
+- Основная ancestry-линия: **PASS** — подтверждена Git compare.
+- Первичная сверка README: **FINDINGS** — обнаружены ошибки branch identity и scope.
+- Документационная сверка: **IN PROGRESS**.
+- Исходники/тесты всех веток: **NOT COMPLETE**.
+- Live/VM acceptance: **NOT TESTED** этим аудитом.
+- Слияния и удаления: **НЕ ВЫПОЛНЯЛИСЬ**.
+
