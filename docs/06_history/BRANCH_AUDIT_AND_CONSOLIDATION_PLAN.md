@@ -171,15 +171,14 @@ Lifecycle — классификация зрелости/назначения �
 Порядок скорректирован по результатам CI и выборочного переноса WARP. Не выполнять следующий функциональный перенос, пока текущий candidate не имеет подтверждённого CI на точном HEAD.
 
 **P0 — 1. CI на точном HEAD — выполнено для текущей точки**
-- Candidate: `test/ci-suite-separation`, SHA `bedca2ad760db72f9bbd79062f218f77f536702d`.
-- Run [#47257277144](https://github.com/brusvv/server-deployment/actions/runs/47256832793): `Fast and static regressions` — success; `Integration and filesystem regressions` — success.
+- Candidate: `test/ci-suite-separation`, SHA `88102e800fab3e3d4a5a86e2b8974afebef10abe`.
+- Run [#47257401147](https://github.com/brusvv/server-deployment/actions/runs/47257401147): `Fast and static regressions` — success; `Integration and filesystem regressions` — success.
 - Предыдущее падение на SHA `7faaee99` было вызвано неверно экранированными shell expansions в `tests/domain-validation.sh`; исправлено в коммите `fb811260`.
-- WARP safe opt-in, local Panel API и Config Profile inspection добавлены после этого исправления; итоговый CI на SHA `69a1650` включает эти изменения.
-- При следующих изменениях проверять новый точный HEAD; успех run #47256832793 не переносится на будущие SHA.
+- WARP safe opt-in, local Panel API, Config Profile inspection и обновлённые audit/plan docs включены в этот SHA.
+- При следующих изменениях проверять новый точный HEAD; успех run #47257401147 не переносится на будущие SHA.
 
 **P0 — 2. Завершить аудит веток**
-- Backup/Restore safety/final refs сравнены по ключевым backup, archive, manager и regression files. Candidate выглядит функционально более поздним; полный review всех unique commits не завершён.
-- Проверить оставшиеся уникальные изменения в `fix/backup-restore-bootstrap-safety`, `fix/backup-restore-bootstrap-safety-clean`, `fix/backup-restore-bootstrap-final` и `fix/backup-restore-bootstrap-clean-final` перед окончательным disposition.
+- Focused review четырёх Backup/Restore refs выполнен по ключевым файлам. Candidate функционально новее: содержит `validate_backup_directories`/`validate_archive`, `BACKUP_SOURCE_DIR`, более полный manager и archive CLI, regular-file archive guard, extraction flags и дополнительные тесты. Полный review 39/14/24/12 unique commits остаётся незавершённым; проверить остаток коммитов по темам и закрыть disposition без переноса устаревших реализаций.
 - Для `fix/warp-local-panel-api` завершить review остальных unique commits; environment-specific HAProxy audit оставить отдельно, пока не решено, переносить ли его в историческую документацию.
 - Перед любым cleanup повторно получить HEAD, ahead/behind, unique commits и PR state.
 
@@ -203,8 +202,10 @@ Lifecycle — классификация зрелости/назначения �
 - Осталась live acceptance на disposable Remnawave 3.x Panel: local Backend API, remote HTTPS proxy, чтение Config Profiles, отказ несовместимого API и проверка отсутствия изменений при read-only inspect.
 
 **P1 — 6. Migration branch**
-- Оставить `feature/remnawave-user-migration` изолированной.
-- Подготовить API/schema fixtures, duplicate/conflict tests, partial-Apply failure tests, journal recovery и runbook; без них не переносить в installer candidate.
+- Оставить `feature/remnawave-user-migration` изолированной. Не переносить её `manage.sh`: он заменяет существующий интерфейс и не интегрирован в текущий multilingual `installer/manage.sh`.
+- До интеграции подготовить pinned Remnawave API/schema fixtures, payload validation tests (включая timestamps и numeric bounds), duplicate/conflict tests, target reconciliation tests, partial-Apply failure/retry, journal recovery и concurrency guard.
+- Адаптировать entrypoint к текущему manager и языковым каталогам, добавить PTY tests. Related-data transfer не реализовывать без отдельной схемы ID remapping и тестов.
+- Только после этих шагов провести live API acceptance на disposable Panels; частичный Apply остаётся необратимым и должен быть явно отражён в UX/runbook.
 
 **P2 — 7. Интеграционная линия и cleanup**
 - Утвердить точный target SHA после CI и host acceptance.
@@ -348,7 +349,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `feature/remnawave-cascade-bridge` | Проверена по ancestry и функциональному контексту | Проверена ancestry и описаны ручные/автоматические границы каскада; реальная двухузловая приёмка не проводилась. |
 | `feature/remnawave-fingerprint-hardening` | Проверена как baseline | Проверялись связанные installer/fingerprint изменения и документация; live HTTP header acceptance отсутствует. |
 | `feature/backup-restore-integration` | Проверена как backup baseline | Текущая реализация сравнивалась с PR #4; disposable filesystem/fault-injection acceptance отсутствует. |
-| `feature/remnawave-user-migration` | Частично проверена | Изучены основные сценарии, credential/journal handling и риски partial Apply; полный построчный аудит и API/schema tests не выполнены. |
+| `feature/remnawave-user-migration` | Основной код и документация изучены; функционально не принята | Проверены 479 строк migration library, module entrypoint, README/guide, preflight, payload mapping, squad mapping, exact reconciliation, dry-run/apply, journal и read-only related audit. Не хватает тестов, API/schema fixtures и live API acceptance; integration в текущий manager потребует адаптации, поскольку branch `manage.sh` заменяет современный `installer/manage.sh`. |
 | `fix/backup-restore-bootstrap-safety` | Частично проверена сравнением ключевых файлов | Сверены backup module, archive validator, bootstrap, adapters, ports и logging tests. Candidate содержит те же adapter/port/logging tests и более позднюю обвязку; уникального улучшения, требующего переноса, не найдено. Полный review 39 unique commits не выполнен. |
 | `fix/backup-restore-bootstrap-safety-clean` | Частично проверена по ключевым файлам | Сверены archive validator, backup stage, manager и safety/bootstrap tests; candidate реализует более поздний функциональный набор. Полный review 14 unique commits не выполнен. |
 | `fix/backup-restore-bootstrap-final` | Частично проверена по ключевым файлам | Сверены archive validator, backup stage, manager и regression tests; candidate содержит более поздние проверки и restore flow. Полный review 24 unique commits не выполнен. |
@@ -356,9 +357,9 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
 | `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests и selective WARP ports. На SHA `69a165013a2ea3caba4bbce39687660d2c00dd9e` оба CI job завершились success (run #47256832793). |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests и selective WARP ports. На SHA `88102e800fab3e3d4a5a86e2b8974afebef10abe` оба CI job завершились success (run #47257401147). |
 
-**Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Три Backup/Restore safety/final ветки и `test/warp-positive-path` остаются без проверки содержимого; несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
+**Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Все четыре Backup/Restore fix refs и `test/warp-positive-path` проверены по ключевым файлам/функциональным изменениям; полный аудит всех уникальных коммитов Backup/Restore ещё не выполнен. `feature/remnawave-user-migration` изучена по основному коду и документации, но не имеет тестового/схемного подтверждения. Несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
 
 **Свежие refs:** список получен из GitHub API 04.12.2026. HEAD SHA каждого ref сохранён в ответе инвентаризации, но перед следующими решениями необходимо обновить snapshot, так как refs могут измениться.
 
@@ -386,3 +387,51 @@ Run [#47256832793](https://github.com/brusvv/server-deployment/actions/runs/4725
 - Integration and filesystem regressions — success.
 
 Логи подтверждают выполнение WARP MASQUE unit tests, unified backup archive validation, domain validation, HAProxy discovery, installer PTY orchestration, system decline guard, eGamesAPI adapters, Nginx hardening, container audit, logging, MTProxyL guard, backup create/restore и bootstrap refresh tests. Это не live Panel API, disposable VPS или two-node cascade acceptance.
+
+
+## 16. Углублённый Backup/Restore и User Migration review (04.12.2026)
+
+### Backup/Restore family — focused review завершён, полный commit review открыт
+
+Сравнение актуального candidate с четырьмя refs:
+
+| Ref | Unique commits относительно candidate | Вывод focused review |
+|---|---:|---|
+| `fix/backup-restore-bootstrap-safety` | 39 | Candidate содержит более поздний backup stage, archive validator, bootstrap tests и более полный integration surface. Старый manager не соответствует современной структуре. |
+| `fix/backup-restore-bootstrap-safety-clean` | 14 | Те же ранние backup/bootstrap implementations; candidate содержит дополнительную валидацию и разнесённые источники/назначения архивов. |
+| `fix/backup-restore-bootstrap-final` | 24 | Ветка содержит более поздние тексты и тесты в сравнении с safety-clean, но candidate всё равно имеет более полный backup/restore contract. |
+| `fix/backup-restore-bootstrap-clean-final` | 12 | Самая близкая финальная реализация. Её archive-created symlink ancestor check есть и в candidate; переносить этот блок повторно не нужно. |
+
+Подтверждённые отличия candidate:
+- `manage.sh` — тонкий compatibility entrypoint в `installer/manage.sh`; современное меню включает backup create/list/restore, выбор архива, предварительную валидацию, WARP, cascade audit, bridge и validation. Legacy `manage.sh` из backup fix refs не заменяет его без регрессии функций.
+- `modules/07-backup.sh` разделяет проверку каталогов и архива, поддерживает отдельный `BACKUP_SOURCE_DIR`, CLI validate и более полный restore flow. Старые snapshots содержат упрощённый `validate_backup_directory`.
+- `lib/backup_archive.py` в candidate дополнительно проверяет, что входной архив — regular non-symlink file; CLI перехватывает `OSError`/tar errors. В обеих версиях есть path traversal, hardlink, symlink target, special mode, archive-created symlink ancestor и destination symlink checks.
+- Candidate restore использует безопасные tar extraction flags `--no-same-owner --no-same-permissions --no-overwrite-dir`; старый финальный snapshot извлекает через обычный `tar -xzf`.
+- Candidate safety tests расширены проверками root-owned config fixture, backup output/source separation и дополнительными архивными сценариями.
+
+Решение: не cherry-pick/merge backup fix refs целиком. Завершить оставшийся review unique commits по commit subjects и только при обнаружении конкретного пропущенного поведения создавать отдельный regression test/patch. Все refs оставить.
+
+### User Migration — code review и ограничения
+
+Изучены `lib/remnawave-users.sh` (479 строк), `modules/09-remnawave-user-migration.sh`, `manage.sh` и `docs/remnawave-user-migration.md` на branch `feature/remnawave-user-migration`.
+
+Положительные механизмы, подтверждённые кодом:
+- target URL ограничен HTTPS hostname/port; token вводится скрыто через `/dev/tty`, ограничен безопасным алфавитом и передаётся curl через временный config в каталоге 0700/файле 0600; shell variable очищается, временный каталог удаляется trap.
+- Сначала экспортируются и валидируются все исходные пользователи; Internal Squads сопоставляются по точному имени. Есть проверки username/tag, source ID, обязательного expireAt/short UUID, безопасных numeric ranges и длины Trojan/SS passwords.
+- Проверяются дубликаты username, short UUID и VLESS UUID. Перед записью сверяется существующий target username по полям CreateUser и squad membership; если данные отличаются, процесс останавливается. При отсутствии username отдельно проверяется short UUID collision.
+- Dry-run не делает POST и не создаёт journal. Apply требует явного `yes`; JSONL journal использует каталог 0700 и файл 0600, не содержит API token или протокольные credentials. При повторном запуске уже созданные записи могут быть reconciled по точному совпадению полей.
+- Related-data audit выполняет read-only запросы и выводит агрегаты, не выводя значения IP/HWID. Он не переносит related tables.
+
+Ограничения/риски, которые не следует скрывать:
+- Apply не транзакционный и не откатывает уже созданные записи при последующем API/journal failure. Код корректно останавливается и оставляет журнал/частичный результат для ручной сверки; это не rollback.
+- Нет отдельного lock от двух одновременных запусков. Перед live acceptance нужен concurrency test и, вероятно, lock на target host/journal.
+- В preflight нет dedicated fixture suite и закреплённого API schema contract. Не все timestamp поля проходят одинаковую предварительную валидацию до первого POST; нужно покрыть date parsing/serialization и поведение API fixture.
+- Проверка source duplicate IDs охватывает username/shortUuid/vlessUuid; уникальность Trojan/SS credential fields должна быть сверена с реальными API/DB constraints и зафиксирована в fixtures.
+- Ветка добавляет свой legacy `manage.sh`, который перезаписывает структуру текущего manager. В candidate используется `installer/manage.sh` с языковым меню; миграцию надо интегрировать отдельным пунктом и переводами, а не заменять файл целиком.
+- Related-data audit проверяет соответствия пользователей и нод и orphan counts, но перенос связанных таблиц (traffic, HWID, node usage, subscription history) не реализован. Для этого требуется отдельный ID remapping design.
+
+Решение: оставить ветку отдельно. Сначала добавить API/schema fixtures и поведенческие тесты; только затем адаптировать manager integration. Не объявлять migration ready for production.
+
+### Текущий CI evidence
+
+Run [#47257401147](https://github.com/brusvv/server-deployment/actions/runs/47257401147) завершился success на SHA `88102e800fab3e3d4a5a86e2b8974afebef10abe`: оба job (fast/static и integration/filesystem) — success. Этот результат подтверждает текущий CI, но не live migration API, disposable Ubuntu или two-node acceptance.
