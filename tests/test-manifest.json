@@ -5,8 +5,8 @@
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
     "result": "PASS",
-    "scope": "GitHub Actions fast-static and integration-regression suites; latest verified run #47248040304",
-    "last_verified_sha": "c63ff3c95f2406ba8d2d544458315b3427866b90"
+    "scope": "GitHub Actions fast-static and integration-regression suites; run #47257133708",
+    "last_verified_sha": "a217516726114b8c758945e515dbc3a14637ad81"
   },
   "tests": [
     {
@@ -244,7 +244,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Covers outbound/routing and input validation; local Panel API and real Cloudflare/egress checks are not in baseline test."
+      "notes": "Covers outbound/routing, safe opt-in/skip handling, local Panel API URL/header policy, secure credential storage and secret-safe read-only Config Profile inspection. Live Cloudflare registration and actual egress are not covered."
     },
     {
       "id": "installer-system-guard",
