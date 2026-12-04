@@ -6,7 +6,7 @@ Safety-first deployment helpers and integration adapters for a Remnawave two-nod
 
 ## Branch and scope
 
-This README describes **`feature/remnawave-cascade-bridge`**. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
+This README describes **`feature/remnawave-user-migration`**, based on `feature/remnawave-cascade-bridge`. It supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
 
 The target topology is:
 
@@ -41,7 +41,8 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - Optional HTTP → HTTPS redirects and ACME HTTP-01 routing in the HAProxy adapter.
 - Guarded eGamesAPI patchers for the Panel + local Exit topology and the optional bridge toggle/port policy.
 - Optional Cloudflare WARP over Xray MASQUE outbound management through Remnawave Config Profiles.
-- Project-managed backup create/list/restore actions.\n- Remnawave user migration between existing Panels, with a read-only audit of related data.\n- Remnawave user migration between an existing source Panel and an existing target Panel, plus a read-only audit of related data.
+- Project-managed backup create/list/restore actions.
+- Remnawave user migration between an existing source Panel and an existing target Panel, plus a read-only audit of related data.
 
 ### What it does not do automatically
 
@@ -101,14 +102,14 @@ Do not assume A and B have a private network. Verify provider support, routes an
 
 ## Install this branch
 
-The bootstrap defaults to `main`. To bootstrap this feature branch from a terminal, set `SD_GIT_REF=feature/remnawave-cascade-bridge`; the bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
+The bootstrap defaults to `main`. To bootstrap this feature branch from a terminal, set `SD_GIT_REF=feature/remnawave-user-migration`; the bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
 
 ```bash
 apt-get update
 apt-get install -y git
 
 git clone --depth 1 \
-  --branch feature/remnawave-cascade-bridge \
+  --branch feature/remnawave-user-migration \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
