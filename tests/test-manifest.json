@@ -122,6 +122,20 @@
       "notes": "Exercises check_backend_listener against mocked ss output for IPv4, IPv6, wildcard binds, process hints, wrong host/port and missing listener."
     },
     {
+      "id": "haproxy-stage-readiness",
+      "path": "tests/haproxy-stage-readiness.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Runs the real HAProxy stage with a valid config fixture, fake systemctl/ss/haproxy, and unready backends; verifies pending plan save, no active config change/reload, and headless fail-closed behavior."
+    },
+    {
       "id": "egamesapi-bridge-adapters",
       "path": "tests/egamesapi-bridge-adapters.sh",
       "area": "cascade",

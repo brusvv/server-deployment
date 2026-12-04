@@ -81,7 +81,7 @@ if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
  exit 0
 fi
 
-[[ -r /dev/tty && -w /dev/tty ]] || die "Interactive HAProxy setup requires a terminal (/dev/tty). Run this stage from an interactive shell."
+if ! ( : > /dev/tty ) 2>/dev/null; then die "Interactive HAProxy setup requires a terminal (/dev/tty). Run this stage from an interactive shell."; fi
 prompt_value() {
  local name="$1" current="$2" answer
  read -r -p "$name [$current]: " answer </dev/tty

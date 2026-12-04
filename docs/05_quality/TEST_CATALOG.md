@@ -229,3 +229,8 @@ Exact-HEAD CI evidence: [run #47258976789](https://github.com/brusvv/server-depl
 `tests/haproxy-backend-readiness.sh` executes the real `check_backend_listener` helper against controlled `ss` output. It covers IPv4/IPv6 loopback, wildcard binds, process-hint mismatch, wrong host/port and absent listener. This validates endpoint matching logic; the full HAProxy stage, real systemd service reload and `haproxy -c` remain disposable-VM acceptance items.
 
 Exact-HEAD CI evidence for HAProxy backend readiness: [run #47259205501](https://github.com/brusvv/server-deployment/actions/runs/47259205501) passed both jobs on `abe31c776a95ac5aaa50b8b33ef7a689608bba47`.
+
+
+## HAProxy stage readiness fail-closed acceptance
+
+`tests/haproxy-stage-readiness.py` runs the real HAProxy stage in a PTY against a valid MTProxyL config fixture and fake `ss`, `systemctl`, and HAProxy binary. With backend listeners absent, the stage must return optional-skip status 10, save a mode-0600 pending plan, leave the active config byte-for-byte unchanged and never reload HAProxy. A headless invocation must fail before creating the plan. This is mocked integration, not a real HAProxy parser/service acceptance.
