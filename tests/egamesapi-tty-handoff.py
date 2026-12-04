@@ -34,14 +34,31 @@ printf '%s\n' "$*" >> "$GIT_CALL_LOG"
 work="$2"; shift 2
 case "$1" in
  init)
-  mkdir -p "$work/src"
+  mkdir -p "$work/src/caddy" "$work/src/nginx"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
+load_language() {
+    if [ -f "$LANG_FILE" ]; then
+        local saved_lang=$(cat "$LANG_FILE")
+    fi
+}
+reading() {
+    read -rp " $(question "$1")" "$2"
+}
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
 INSTALLER
+  for backend in caddy nginx; do
+   cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
+install_panel_node() {
+    reading "Panel domain" PANEL_DOMAIN
+    reading "Subscription domain" SUB_DOMAIN
+    reading "Node domain" SELFSTEAL_DOMAIN
+}
+MODULE
+  done
   ;;
  rev-parse) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
  remote|checkout) : ;;\n fetch) [[ "$*" == *"93e6631aae5f7bff28eadfc45faab43150cc22c6"* ]] || exit 3 ;;
@@ -86,7 +103,7 @@ def main():
         env = os.environ.copy()
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
                    SD_ASSUME_YES="1", HANDOFF_RESULT=str(result_file), GIT_CALL_LOG=str(tmp / "git-calls.log"),
-                   CHECKS_LOG=str(tmp / "checks.log"), FAKE_INSTALLER_EXIT="0", TEST_CONFIRM="yes",
+                   CHECKS_LOG=str(tmp / "checks.log"), FAKE_INSTALLER_EXIT="0", TEST_CONFIRM="yes",\n                   SD_LANGUAGE="ru", PANEL_DOMAIN="panel.example.com",\n                   SUB_DOMAIN="sub.example.com", SELFSTEAL_DOMAIN="node.example.com",
                    PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""))
         status, output = run_pty(module, env)
         assert status == 0, output
