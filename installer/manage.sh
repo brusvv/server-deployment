@@ -117,6 +117,26 @@ manage_audit() {
   manage_run "$(_menu_t manage_audit)" bash "$ROOT_DIR/checks/cascade-audit.sh" "$role"
 }
 
+manage_uninstall_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_uninstall)" "$(_menu_t manage_select)"
+    _menu_section "$(_menu_t manage_uninstall)"
+    _menu_option '1.' "$(_menu_t manage_uninstall_components)"
+    _menu_option '2.' "$(_menu_t manage_uninstall_self)"
+    printf '\\n  ──────────────────────────────────────────────────────\\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
+      2) bash "$ROOT_DIR/modules/10-uninstall-self.sh"; exit $? ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -130,12 +150,11 @@ manage_menu() {
     _menu_option '5.' "$(_menu_t manage_audit)"
     _menu_option '6.' "$(_menu_t manage_bridge)"
     _menu_option '7.' "$(_menu_t manage_validate)"
-    _menu_option '8.' "$(_menu_t manage_uninstall_components)"
-    _menu_option '9.' "$(_menu_t manage_uninstall_self)"
+    _menu_option '8.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
@@ -144,8 +163,7 @@ manage_menu() {
       5) manage_audit ;;
       6) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
       7) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
-      8) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
-      9) bash "$ROOT_DIR/modules/10-uninstall-self.sh"; exit $? ;;
+      8) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
