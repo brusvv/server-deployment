@@ -42,7 +42,7 @@ if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$
 INSTALLER
   ;;
  rev-parse) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
- remote|fetch|checkout) : ;;
+ remote|checkout) : ;;\n fetch) [[ "$*" == *"93e6631aae5f7bff28eadfc45faab43150cc22c6"* ]] || exit 3 ;;
  *) exit 2 ;;
 esac
 """, encoding="utf-8")
