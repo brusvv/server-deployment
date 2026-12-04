@@ -130,6 +130,8 @@ manage_menu() {
     _menu_option '5.' "$(_menu_t manage_audit)"
     _menu_option '6.' "$(_menu_t manage_bridge)"
     _menu_option '7.' "$(_menu_t manage_validate)"
+    _menu_option '8.' "$(_menu_t manage_uninstall_components)"
+    _menu_option '9.' "$(_menu_t manage_uninstall_self)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
@@ -143,7 +145,7 @@ manage_menu() {
       6) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
       7) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
       8) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
-      9) manage_run "$(_menu_t manage_uninstall_self)" bash "$ROOT_DIR/modules/10-uninstall-self.sh" ;;
+      9) bash "$ROOT_DIR/modules/10-uninstall-self.sh"; exit $? ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
