@@ -23,8 +23,8 @@ def run_management_menu(language: str = "en"):
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
-        (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\\nSS_BRIDGE_PORT="9999"\\n', encoding="utf-8")
-        (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\\n', encoding="utf-8")
+        (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
+        (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
         env = os.environ.copy()
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
@@ -32,7 +32,7 @@ def run_management_menu(language: str = "en"):
             if os.geteuid() != 0:
                 os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
-        os.write(fd, b"0\\n")
+        os.write(fd, b"0\n")
         output = bytearray()
         status = None
         deadline = time.time() + 10
