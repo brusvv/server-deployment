@@ -138,3 +138,18 @@ CI:
 - Run [#47264818147](https://github.com/brusvv/server-deployment/actions/runs/47264818147), exact SHA `a0aa9645a672125b6c38d84d99c4e936de3629f8`: оба job завершились success после обновления каталога тестов.
 
 Manifest фиксирует PASS для последнего exact HEAD из этих запусков. Последующий коммит обновления manifest — документационный; он не меняет исходники или тесты. Это не заменяет disposable Ubuntu acceptance, live eGamesAPI compatibility или полный MTProxyL installer acceptance.
+
+
+## User Migration API fixtures — отдельная feature-ветка
+
+На `feature/remnawave-user-migration` добавлен изолированный mock API fixture suite и workflow. Проверяется реальная Bash migration function в PTY; Docker и HTTP API заменены fake commands, внешние панели и сеть не используются.
+
+Сценарии: dry-run без POST/journal; partial Apply с одним успешным и одним неуспешным POST; повторный Apply с reconciliation уже созданного пользователя и retry только неуспешной записи; target conflict; missing Internal Squad; journal 0700/0600 и очистка временного curl config.
+
+Во время этих тестов выявлен и исправлен дефект exact reconciliation: jq helper ссылался на `$target` из внешнего scope без передачи аргументом. Теперь `$source` и `$target` передаются явно. Это позволяет корректно распознать уже созданную совпадающую запись после partial Apply, не ослабляя conflict checks.
+
+Подтверждение:
+- Fixture workflow [#47265781173](https://github.com/brusvv/server-deployment/actions/runs/47265781173) — success на migration HEAD `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`.
+- Shell checks [#47265781335](https://github.com/brusvv/server-deployment/actions/runs/47265781335) — success на том же SHA.
+
+Migration branch остаётся отдельно: 34 commits ahead / 408 behind относительно candidate. Нет live Panel API/schema acceptance, concurrency guard, manager integration и автоматического rollback частичного Apply. Переносить legacy `manage.sh` нельзя; интеграция должна быть отдельным пунктом современного multilingual manager.
