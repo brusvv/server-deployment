@@ -341,6 +341,7 @@ The manager supports:
 - Routing policy: outbound only, unmatched traffic, or selected domains.
 - Switching between HTTP/2 (`h2`) and HTTP/3 (`h3`).
 - Status and endpoint probe.
+- Read-only structural inspection of a selected Config Profile.
 
 Important limitations and safeguards:
 
@@ -350,11 +351,14 @@ Important limitations and safeguards:
 - Adding the outbound alone does not redirect user traffic; routing must be selected explicitly.
 - Profile changes require exactly one attached Node and a typed confirmation that it is the local VPS Node. The manager cannot independently verify a Node's physical host identity.
 - A full Config Profile backup is created before each profile update; the result is read back and checked.
+- The Panel API defaults to the local Backend at `http://127.0.0.1:3000`. Plain HTTP is accepted only for literal loopback addresses (`localhost`, `127.0.0.0/8`, `::1`); remote Panel URLs must use HTTPS. URL credentials, paths, queries and fragments are rejected.
+- Forwarded proxy headers are added only for loopback Backend requests. They are not spoofed when connecting to a remote HTTPS reverse proxy.
+- The read-only Config Profile inspector prints structural metadata (inbounds, outbounds, routing fields) without raw config values or secrets; it does not modify the profile.
 - API credentials and private keys are stored outside the repository with restrictive permissions. Never commit `config/warp-masque.env`, state files or credentials.
 - The consumer registration API is undocumented/reverse-engineered and may change. Registration requires explicit acknowledgement of Cloudflare's Terms. Re-registering creates a new device; it does not automatically revoke the previous registration.
 - The endpoint probe is not a complete egress test. Verify the actual Xray routing and observed public egress separately.
 
-Optional overrides can be placed in `config/warp-masque.env`; start from `config/warp-masque.env.example`. Check-only mode does not register a device or mutate a Remnawave profile.
+Optional overrides can be placed in `config/warp-masque.env`; start from `config/warp-masque.env.example`. `WARP_MASQUE_PANEL_API_URL` defaults to the local Backend; use an HTTPS URL for a remote Panel. Check-only mode does not register a device or mutate a Remnawave profile.
 
 ## Configuration files
 
