@@ -42,6 +42,7 @@ bash tests/ports-validation.sh
 bash tests/domain-validation.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
+python3 tests/installer-contracts.py
 python3 tests/warp-masque.py
 
 echo "Fast/static suite passed."
