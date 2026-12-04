@@ -4,7 +4,9 @@
 
 - [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md) — первичные результаты сверки README, документации и Git ancestry всех веток.
 - [BRANCH_AUDIT.md](BRANCH_AUDIT.md) — снимок topology веток и рекомендации по выборочному переносу.
-- [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md) — план сверки документации, проверки и консолидации всех веток.
+- [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md) — исторический план сверки документации, проверки и консолидации веток.
+- [BRANCH_AUDIT_AND_CONSOLIDATION_PLAN.md](BRANCH_AUDIT_AND_CONSOLIDATION_PLAN.md) — сводный аудит веток и актуализированный план консолидации, включая тестовую инфраструктуру.
+- [TEST_INFRASTRUCTURE_FOLLOWUP_2026-12-04.md](TEST_INFRASTRUCTURE_FOLLOWUP_2026-12-04.md) — дополнение с результатами последней проверки PTY-тестов, новым system-stage guard и статусом CI.
 - [DECISION_LOG.md](DECISION_LOG.md) — краткий журнал решений и их статуса.
 - [BASELINE_2026-12-03.md](BASELINE_2026-12-03.md) — состояние репозитория перед структурированием docs.
 
