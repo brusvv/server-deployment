@@ -312,3 +312,22 @@ The branch README also identifies itself as `feature/remnawave-cascade-bridge` a
 ### Integration recommendation
 
 Keep user migration separate for now. If the feature is still wanted, port only the migration library/module and a deliberate menu integration into a fresh branch based on the current integration target. Add mocked API tests, SQL fixture/schema tests, and disposable Remnawave end-to-end tests first. Preserve the existing management menu rather than replacing it with the older branch's simplified `manage.sh`. Keep related-data migration deferred.
+
+
+## 13. `main` branch — two-commit provenance check (2026-12-04)
+
+`main` HEAD is `099b32315a513649778a705dc92be6fe608b759a`. It has exactly two commits after common ancestor `cae98947e6f8f19dc8422a3dd7cfa818a0922226`; the current integration baseline is 420 commits ahead and 2 commits behind `main`.
+
+The two main-only commits touch only `README.md` and `install.sh`:
+- README adds a note that the bootstrap tracks `main`, not the separate HTTP redirect/SelfSteal feature branch.
+- install.sh adds stdin/remote-bootstrap handling for invocation without a local `BASH_SOURCE[0]` path and config export to child processes.
+
+The current `feature/backup-restore-integration` already implements the equivalent behavior:
+- `install.sh` detects an empty `BASH_SOURCE[0]`, clones/refreshes the requested branch and re-executes the local copy;
+- `lib/config.sh` uses temporary `set -a` around configuration loading so child stage processes receive config values.
+
+Therefore the two main-only commits do not require a separate merge. The main README scope note is not suitable for the current feature baseline, and `main` has an older workflow layout (`.github/workflows/shellcheck.yml`) while the current baseline uses `.github/workflows/ci.yml`. The current CI workflow has been observed running ShellCheck in the WARP and Backup/Restore branch CI logs.
+
+### Integration recommendation
+
+Do not merge `main` into the feature baseline merely to preserve those two commits: their installer behavior is already represented in the current code. Once the final integration target is approved, fast-forward `main` to that reviewed target rather than attempting to merge the old `main` history into the newer feature chain. This is a proposal only; no ref was moved.
