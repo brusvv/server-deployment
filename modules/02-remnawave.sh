@@ -28,6 +28,30 @@ EOF
 confirm "I understand the single-server Panel + Node limitation; continue with eGamesAPI?" ||
   die "eGamesAPI installation was not confirmed."
 
+[[ -r /dev/tty && -w /dev/tty ]] ||
+  die "eGamesAPI setup requires an interactive terminal."
+
+# Reuse configured values where available; ask for missing domains once in
+# Server Deployment and pass them into the pinned eGamesAPI combined installer.
+read_domain() {
+  local prompt="$1" value="${2:-}"
+  if [[ -z "$value" ]]; then
+    while true; do
+      read -r -p "$prompt " value </dev/tty || die "Could not read domain from the terminal."
+      [[ -n "$value" ]] && break
+      warn "A domain value is required."
+    done
+  else
+    info "$prompt $value"
+  fi
+  printf '%s' "$value"
+}
+
+PANEL_DOMAIN="$(read_domain 'Panel domain (e.g. panel.example.com):' "${PANEL_DOMAIN:-}")"
+SUB_DOMAIN="$(read_domain 'Subscription domain (e.g. sub.example.com):' "${SUBSCRIPTION_DOMAIN:-${SUB_DOMAIN:-}}")"
+SELFSTEAL_DOMAIN="$(read_domain 'Node selfsteal domain (e.g. node.example.com):' "${SELFSTEAL_DOMAIN:-}")"
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE
+
 have git || die "git is required to retrieve the pinned eGamesAPI source."
 
 work_dir="$(mktemp -d /tmp/egamesapi-installer.XXXXXX)"
