@@ -166,57 +166,54 @@ Lifecycle — классификация зрелости/назначения �
 - upgrade/re-run/idempotency;
 - live fingerprint HTTP headers.
 
-## 7. Обновлённый порядок работ
+## 7. Актуальный план работ (обновлён 04.12.2026)
 
-**Этап 1. Закончить тестовую инфраструктуру**
-- проверить manifest и оба CI runner;
-- получить CI на точном HEAD;
-- разобрать логи обоих jobs;
-- исправить выявленные ошибки;
-- не менять `main` и исходные feature refs.
+Порядок скорректирован по фактическому состоянию candidate и последнему CI run. Работать последовательно; не начинать следующий кодовый перенос до выяснения причины падения текущего fast job.
 
-**Этап 2. Укрепить тесты установщика**
-- заменить brittle source-text assertions поведенческими проверками;
-- проверить обязательные и optional stages, отказ, ошибки и повторный запуск;
-- проверить TTY hand-off для eGamesAPI/MTProxyL;
-- проверить HAProxy backend readiness и подтверждение port layout.
+**P0 — 1. Разобрать и исправить CI на точном HEAD**
+- Проверяемая точка: `test/ci-suite-separation`, SHA `7faaee99faed199a9e7ee9be1060bc233ac9a29a`.
+- Run [#47250512940](https://github.com/brusvv/server-deployment/actions/runs/47250512940): `Integration and filesystem regressions` — success; `Fast and static regressions` — failure.
+- Лог fast job обрывается на `tests/domain-validation.sh`: вложенный Bash пытается source-ить `/home/runner/work/server-deployment/lib/common.sh`, файла по этому пути нет. Найти источник неверного `SD_ROOT`/рабочего пути, исправить тест или его вызов по фактической структуре репозитория и добавить проверку корректного root path.
+- После исправления запустить оба CI job на новом точном SHA; проверить полный лог, а не только итоговый статус.
+- Не делать новых функциональных переносов до получения результата.
 
-**Этап 3. Добавить acceptance**
-- P0: Standard и Extended на чистой Ubuntu VM;
-- P0: Backup/Restore fault injection и recovery;
-- P0: Cascade A → B с реальным клиентским трафиком;
-- P1: HAProxy config validation и ACME HTTP-01;
-- P1: eGamesAPI API smoke;
-- P1: MTProxyL hand-off;
-- P1: WARP Panel API и egress;
-- P1: upgrade/re-run/idempotency matrix;
-- P2: migration API/schema suite;
-- P2: live fingerprint/security HTTP checks.
+**P0 — 2. Закончить аудит оставшихся веток**
+- Полностью сравнить содержимое `test/warp-positive-path` с candidate и обеими WARP fix-ветками.
+- Провести полный diff/code review всех трёх оставшихся Backup/Restore fix refs, не ограничиваться ancestry и PR #4.
+- Для `fix/warp-local-panel-api` выполнить построчный review всех 22 уникальных коммитов и сопоставить тесты с текущим candidate; не переносить ветку целиком.
+- Перепроверить HEAD, ahead/behind, unique commits и PR state непосредственно перед любым решением о консолидации.
 
-**Этап 4. Выборочно перенести WARP**
-- каждый функциональный блок — отдельным patch/PR;
-- тесты переносить вместе с кодом;
-- live acceptance для Panel API и HAProxy;
-- не выполнять merge всей ветки.
+**P0 — 3. Усилить автоматизированную проверку установщика**
+- Перевести оставшиеся brittle source-text assertions в поведенческие тесты.
+- Проверить обязательные/optional stages, отказ, EOF, ошибки и повторный запуск.
+- Проверить TTY hand-off для eGamesAPI/MTProxyL и отсутствие секретов в persistent logs.
+- Проверить HAProxy backend readiness, candidate validation, reload и rollback.
+- Проверить domain validation для SNI/WEB, redirect hostname и sentinel `all`.
 
-**Этап 5. Утвердить интеграционную линию**
-- определить точный target SHA;
-- проверить diff, ancestry, unique commits и CI;
-- решить, оставить ли `test/ci-suite-separation` отдельным test-infra PR или включить в итоговый candidate;
-- user migration держать отдельно до выполнения критериев безопасности.
+**P0 — 4. Реальная установка на disposable Ubuntu**
+- Standard: Panel + Node, eGamesAPI, Docker health, Nginx hardening и публичные headers.
+- Extended: adapter, MTProxyL, HAProxy, WARP/MASQUE; отдельно фиксировать skip/manual/installed.
+- Backup/Restore: create/list/validate/restore, fault injection и recovery.
+- Cascade A и B: сначала проверить, что текущие профили дают только host preparation и B-side Panel + Exit; затем отдельным двухузловым стендом проверить реальный A → B bridge, TCP/UDP, routing, firewall и egress.
+- Не использовать production VPS. До выделения disposable VM/two-node стенда эти пункты остаются BLOCKED, а не PASS.
 
-**Этап 6. Сократить refs**
-- повторно получить список всех веток;
-- для каждой проверить ahead/behind, unique commits и PR state;
-- сохранить SHA поглощённых/архивируемых веток;
-- закрывать только refs, чьи изменения включены или осознанно отклонены;
-- удаление выполнять только после отдельного подтверждения владельца.
+**P1 — 5. Выборочный WARP local Panel API**
+- После CI green и полного review решить, переносить ли URL validation, loopback-only HTTP/forwarded headers, secure token handling и read-only Config Profile inspection.
+- Переносить код и тесты одним небольшим patch; live Remnawave 3.x API acceptance — отдельный критерий.
 
-**Этап 7. Финальная приёмка**
-- CI PASS для точного target SHA;
-- VM/two-node acceptance с протоколами и окружением;
-- обновить README, source index, branch audit и decision log;
-- после утверждения target подготовить fast-forward `main`.
+**P1 — 6. Migration branch**
+- Оставить `feature/remnawave-user-migration` изолированной.
+- Подготовить API/schema fixtures, duplicate/conflict tests, partial-Apply failure tests, journal recovery и runbook; без них не переносить в installer candidate.
+
+**P2 — 7. Интеграционная линия и cleanup**
+- Утвердить точный target SHA после CI и host acceptance.
+- Проверить ancestry, unique commits, открытые PR и документацию.
+- Только после отдельного согласования решать fast-forward `main`, закрытие PR или удаление refs. До этого refs сохраняются.
+
+**P2 — 8. Финальная документация**
+- Обновить README, source index, branch matrix, decision log и installer validation plan по фактическому поведению.
+- Приложить точные SHA, CI run IDs, окружения и протоколы VM/two-node acceptance.
+- Не маркировать ручные шаги eGamesAPI/Server Routing как автоматизированные.
 
 ## 8. Что не делать
 
@@ -335,3 +332,32 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 ### Остальные ancestry результаты
 
 На момент сравнения `feature/haproxy-port-discovery`, `feature/http-redirect-selfsteal-website` и `feature/remnawave-cascade-bridge` были предками candidate. `fix/warp-skip-and-redirect-all` имеет 3 unique commits; `fix/warp-local-panel-api` — 22 unique commits; `feature/remnawave-user-migration` — 23 unique commits. WARP local API и migration остаются разными блоками и не должны переноситься одним merge.
+
+
+## 14. Матрица проверки веток (актуально на 04.12.2026)
+
+Матрица основана на свежем списке refs GitHub (16 веток) и выполненном сравнении ancestry/diff. Статусы описывают глубину аудита ветки, а не качество кода и не runtime acceptance.
+
+| Ветка | Статус проверки | Что именно проверено / что осталось |
+|---|---|---|
+| `main` | Частично проверена | Сравнены уникальные коммиты и их смысл относительно integration line; полный повторный code review не проводился. |
+| `docs/structured-documentation` | Проверена как документационная база | Проверены 40 Markdown-файлов, относительные ссылки и source index; runtime-код не является предметом отдельной проверки этой ветки. |
+| `feature/haproxy-port-discovery` | Проверена по ancestry | Подтверждено, что ветка — предок candidate; повторный построчный аудит всей истории не выполнялся. |
+| `feature/http-redirect-selfsteal-website` | Проверена по ancestry | Подтверждено включение в candidate ancestry; отдельная повторная runtime-проверка не проводилась. |
+| `feature/remnawave-cascade-bridge` | Проверена по ancestry и функциональному контексту | Проверена ancestry и описаны ручные/автоматические границы каскада; реальная двухузловая приёмка не проводилась. |
+| `feature/remnawave-fingerprint-hardening` | Проверена как baseline | Проверялись связанные installer/fingerprint изменения и документация; live HTTP header acceptance отсутствует. |
+| `feature/backup-restore-integration` | Проверена как backup baseline | Текущая реализация сравнивалась с PR #4; disposable filesystem/fault-injection acceptance отсутствует. |
+| `feature/remnawave-user-migration` | Частично проверена | Изучены основные сценарии, credential/journal handling и риски partial Apply; полный построчный аудит и API/schema tests не выполнены. |
+| `fix/backup-restore-bootstrap-safety` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
+| `fix/backup-restore-bootstrap-safety-clean` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
+| `fix/backup-restore-bootstrap-final` | Не проверена по коду | Присутствует в инвентаризации; требуется сравнение unique commits и файлов с candidate. |
+| `fix/backup-restore-bootstrap-clean-final` | Частично проверена | Сравнены 12 unique commits, PR #4 и ключевые backup files; полный review всех уникальных изменений ещё нужен. |
+| `fix/warp-skip-and-redirect-all` | Проверена частично; один блок перенесён | Изучен и перенесён catch-all redirect с тестами. Остальные изменения ветки не считаются перенесёнными/проверенными автоматически. |
+| `test/warp-positive-path` | Не проверена | Требуется сравнить уникальные изменения и тестовые сценарии с обеими WARP fix-ветками и candidate. |
+| `fix/warp-local-panel-api` | Частично проверена | Предварительно изучены URL validation, loopback policy, token handling и Config Profile inspection; полный review 22 unique commits и совместимости с candidate не завершён. |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре, CI не green | Изучены изменения CI, manifest, PTY orchestration, backup tests и selective WARP port. На SHA `7faaee99faed199a9e7ee9be1060bc233ac9a29a` integration job PASS, fast job FAIL; причина зафиксирована в плане работ. |
+
+**Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Три Backup/Restore safety/final ветки и `test/warp-positive-path` остаются без проверки содержимого; несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
+
+**Свежие refs:** список получен из GitHub API 04.12.2026. HEAD SHA каждого ref сохранён в ответе инвентаризации, но перед следующими решениями необходимо обновить snapshot, так как refs могут измениться.
+
