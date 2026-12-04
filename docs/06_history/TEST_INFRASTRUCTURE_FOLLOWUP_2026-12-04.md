@@ -121,3 +121,20 @@ Exact SHA: `c63ff3c95f2406ba8d2d544458315b3427866b90`
 - Integration and filesystem regressions — success.
 
 Следовательно, CI прошёл и на документально обновлённой точке кандидата. Manifest обновлён, чтобы `run_status.last_verified_sha` указывал на этот exact SHA. Это подтверждает только два CI jobs; disposable Ubuntu install, Backup/Restore fault-injection, Cascade A → B, live Panel/API, Cloudflare egress и production acceptance ещё не выполнены.
+
+
+## External installer failure propagation — 04.12.2026
+
+Поведенческие PTY-тесты eGamesAPI и MTProxyL расширены:
+
+- eGamesAPI: отказ оператора останавливает обязательную стадию до Git-загрузки; успешный hand-off запускает post-install container/Nginx checks; ненулевой exit code внешнего installer передаётся без изменения, а post-install checks после его ошибки не выполняются.
+- MTProxyL: успешный hand-off сохраняет TTY; ненулевой exit code внешнего installer передаётся без изменения и не маскируется сообщением об успешном завершении.
+- Для обоих hand-off сохраняется отдельная проверка отказа в headless-режиме до запуска внешнего installer.
+
+Тесты используют только fake installers и fake Git/Docker/check commands. Реальные upstream installers, сеть и сервисы VPS не запускаются.
+
+CI:
+- Run [#47264762518](https://github.com/brusvv/server-deployment/actions/runs/47264762518), exact SHA `bac2f46bd428251067bd44aca09c28776458cbae`: оба job завершились success; integration log подтверждает оба PTY hand-off tests.
+- Run [#47264818147](https://github.com/brusvv/server-deployment/actions/runs/47264818147), exact SHA `a0aa9645a672125b6c38d84d99c4e936de3629f8`: оба job завершились success после обновления каталога тестов.
+
+Manifest фиксирует PASS для последнего exact HEAD из этих запусков. Последующий коммит обновления manifest — документационный; он не меняет исходники или тесты. Это не заменяет disposable Ubuntu acceptance, live eGamesAPI compatibility или полный MTProxyL installer acceptance.
