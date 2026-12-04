@@ -127,7 +127,7 @@ Set real hostnames you control:
 
 - `REMNAWAVE_SNI_DOMAINS`: space-separated SNI hostnames routed to Xray.
 - `WEB_DOMAIN`: the separate WEB hostname.
-- `HTTP_REDIRECT_DOMAINS`: optional explicit allowlist for HTTP → HTTPS redirects. Leave empty to preserve the default strict behavior.
+- `HTTP_REDIRECT_DOMAINS`: optional hostname allowlist for HTTP → HTTPS redirects. Leave empty for strict behavior, list hostnames for an allowlist, or set exactly `all` to redirect every HTTP request handled by HAProxy (ACME HTTP-01 remains reachable).
 
 The example hostnames are placeholders and will fail preflight. If `config/domains.env` already exists, preserve it; do not overwrite it with the example file.
 
