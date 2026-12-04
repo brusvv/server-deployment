@@ -2,11 +2,11 @@
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
   "baseline": "feature/backup-restore-integration",
-  "candidate_branch": "test/ci-suite-separation",
+  "candidate_branch": "fix/egamesapi-prefill",
   "run_status": {
-    "result": "PASS",
-    "scope": "GitHub Actions run #47266147351 on exact HEAD 71ec19939f434f5cce3c508ed8e0ea9d055270d5. Fast/static and integration/filesystem jobs both succeeded. Includes installer contracts, PTY orchestration, eGamesAPI/MTProxyL external-installer failure propagation, HAProxy readiness, Backup/Restore, WARP and current audit documentation. User Migration API fixtures are independently verified on feature/remnawave-user-migration. No live VPS/VM acceptance.",
-    "last_verified_sha": "71ec19939f434f5cce3c508ed8e0ea9d055270d5"
+    "result": "PENDING",
+    "scope": "eGamesAPI language/domain prefill fix and regression tests are being validated on an isolated branch.",
+    "last_verified_sha": ""
   },
   "tests": [
     {
@@ -327,6 +327,18 @@
         "python3"
       ],
       "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
+    },
+    {
+      "id": "egamesapi-prefill",
+      "path": "tests/egamesapi-prefill.py",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Applies verified language/domain prefill patches to a disposable fixture; checks exact upstream anchors and fail-closed behavior. Live pinned-upstream PTY acceptance remains required."
     }
   ],
   "required_coverage": [
