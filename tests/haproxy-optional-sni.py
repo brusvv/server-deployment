@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,9 @@ def config_args(source: pathlib.Path, target: pathlib.Path, domains: str) -> lis
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="optional-xray-sni-") as tmp:
         root = pathlib.Path(tmp)
+        # The test runs against an isolated project root; provide the shared
+        # shell libraries there instead of accidentally sourcing missing files.
+        shutil.copytree(ROOT / "lib", root / "lib")
         config_dir = root / "config"
         config_dir.mkdir()
         for filename in ("ports.env", "services.env"):
