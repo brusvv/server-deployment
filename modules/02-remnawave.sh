@@ -72,9 +72,32 @@ installer="$work_dir/install_remnawave.sh"
   die "Pinned eGamesAPI checkout is missing the installer or bundled src directory."
 grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
   die "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION."
-head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
+head -n 1 "$installer" | grep -q '^#!/bin/bash
+
+info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
+info "Choose menu item 1, then item 1 (Panel + Node on one server)."
+if ! ( : > /dev/tty ) 2>/dev/null; then die "The eGamesAPI installer requires a controlling TTY; refusing to run where its generated admin credentials could be captured in logs."; fi
+info "eGamesAPI interactive output is sent directly to the terminal and is not written to the run log because its completion banner contains admin credentials."
+if bash "$installer" > /dev/tty 2>&1; then
+  info "eGamesAPI installer completed; sensitive interactive output was not persisted."
+else
+  status=$?
+  err "eGamesAPI installer failed with exit code $status; review the terminal output (not stored in the run log)."
+  exit "$status"
+fi
+
+have docker || die "eGamesAPI returned without making the Docker CLI available."
+bash "$SD_ROOT/checks/remnawave-container-audit.sh"
+
+# Harden the generated Nginx response before declaring the eGamesAPI stage complete.
+# The helper backs up the host config, validates it inside the container and reloads
+# only remnawave-nginx; it is idempotent and restores the backup on failure.
+bash "$SD_ROOT/checks/remnawave-nginx-hardening.sh" --apply
+ ||
   die "Downloaded eGamesAPI installer has an unexpected file header."
-bash -n "$installer" || die "Pinned eGamesAPI installer failed bash syntax validation."
+python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
+  die "Could not safely prepare eGamesAPI language/domain prefill."
+bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
 
 info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
 info "Choose menu item 1, then item 1 (Panel + Node on one server)."
