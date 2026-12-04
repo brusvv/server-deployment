@@ -197,3 +197,6 @@ The run first exposed two test defects, both corrected before this successful ru
 2. `backup-restore-safety.sh` rewrote `config/services.env` as the unprivileged runner after restore had correctly recreated the fixture as root-owned. The test now writes its config fixture through a privileged helper, preserving the restore ownership/mode behavior under test.
 
 This PASS applies only to the exact SHA above and the two GitHub Actions jobs. It is not disposable-VM, live VPS, two-node Cascade, external API, or production acceptance. The manifest records this exact-SHA result separately from test lifecycle.
+
+
+The candidate was rechecked after the audit documents were added and indexed. Run [#47248040304](https://github.com/brusvv/server-deployment/actions/runs/47248040304) passed both jobs on exact SHA `c63ff3c95f2406ba8d2d544458315b3427866b90`. The machine-readable manifest's `run_status.last_verified_sha` points to this run. This is CI-only evidence, not VM/two-node/live acceptance.
