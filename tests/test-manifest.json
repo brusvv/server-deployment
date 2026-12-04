@@ -5,8 +5,8 @@
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
     "result": "PASS",
-    "scope": "GitHub Actions fast/static and integration/filesystem suites; run #47258661307; includes MTProxyL TTY hand-off PTY regression",
-    "last_verified_sha": "21e1716f97c1db303f4ea148ece41b8ef6cf9690"
+    "scope": "GitHub Actions fast/static and integration/filesystem suites; run #47258976789; includes MTProxyL and eGamesAPI TTY hand-off PTY regressions",
+    "last_verified_sha": "2ecbb9eed96e6a2d776e5f0fdcc06915c335e077"
   },
   "tests": [
     {

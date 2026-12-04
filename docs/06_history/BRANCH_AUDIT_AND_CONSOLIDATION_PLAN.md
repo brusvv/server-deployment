@@ -357,7 +357,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
 | `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports и MTProxyL TTY hand-off. На SHA `21e1716f97c1db303f4ea148ece41b8ef6cf9690` оба CI job завершились success (run #47258661307). |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL и eGamesAPI TTY hand-off. На SHA `2ecbb9eed96e6a2d776e5f0fdcc06915c335e077` оба CI job завершились success (run #47258976789). |
 
 **Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Все четыре Backup/Restore fix refs и `test/warp-positive-path` проверены по ключевым файлам/функциональным изменениям; полный аудит всех уникальных коммитов Backup/Restore ещё не выполнен. `feature/remnawave-user-migration` изучена по основному коду и документации, но не имеет тестового/схемного подтверждения. Несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
 
@@ -449,10 +449,17 @@ Run [#47258661307](https://github.com/brusvv/server-deployment/actions/runs/4725
 
 ### Поведенческая регрессия
 
-Добавлен `tests/mtproxyl-tty-handoff.py` и включён в integration suite. Он запускает реальный MTProxyL stage с fake installer:
+Добавлены `tests/mtproxyl-tty-handoff.py` и `tests/egamesapi-tty-handoff.py`, включены в integration suite. Они запускают реальные MTProxyL/eGamesAPI stages с fake installers и fake Git/Docker/check commands:
 - в PTY fake installer подтверждает, что stdout является TTY, и маркер появляется в PTY transcript;
 - без controlling TTY стадия завершается ошибкой до создания marker-файла — fake installer не исполняется.
 
-Это не запускает upstream MTProxyL installer и не выполняет сетевых/системных изменений. eGamesAPI использует тот же guard, но его полный fake-Git/bootstrap hand-off acceptance остаётся отдельной задачей.
+Это не запускает upstream MTProxyL/eGamesAPI installers и не выполняет сетевых/системных изменений. Fake Git для eGamesAPI дополнительно проверяет, что stage запрашивает закреплённый commit SHA. Две проверки заменили прежние source-text assertions о прямом перенаправлении stdout в `/dev/tty`.
 
 CI run [#47258661307](https://github.com/brusvv/server-deployment/actions/runs/47258661307) на exact SHA `21e1716f97c1db303f4ea148ece41b8ef6cf9690`: fast/static — success; integration/filesystem — success. Integration log содержит явное подтверждение MTProxyL PTY test.
+
+
+## 18. Состояние TTY behavioral tests после eGamesAPI покрытия
+
+`tests/installer-contracts.py` больше не проверяет TTY hand-off через grep по строке перенаправления. Вместо этого оба внешних installer hand-off исполняются в PTY tests с fake upstream components. Это повышает доказательность по сравнению с source assertions, но не заменяет запуск реальных upstream installers на disposable Ubuntu.
+
+Exact-HEAD CI [#47258976789](https://github.com/brusvv/server-deployment/actions/runs/47258976789) на SHA `2ecbb9eed96e6a2d776e5f0fdcc06915c335e077`: оба job success.

@@ -220,3 +220,5 @@ GitHub Actions run [#47257277144](https://github.com/brusvv/server-deployment/ac
 ## eGamesAPI TTY hand-off behavioral coverage
 
 `tests/egamesapi-tty-handoff.py` exercises the real eGamesAPI stage with fake Git/Docker/check commands and a fake installer at the pinned revision contract. It verifies the installer sees a TTY and that headless execution fails before the fake installer runs. No upstream code, network, Docker services or host changes are executed.
+
+Exact-HEAD CI evidence: [run #47258976789](https://github.com/brusvv/server-deployment/actions/runs/47258976789) passed both jobs on `2ecbb9eed96e6a2d776e5f0fdcc06915c335e077`; logs explicitly confirm both MTProxyL and eGamesAPI TTY hand-off behavioral tests.
