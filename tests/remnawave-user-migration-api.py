@@ -122,7 +122,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             write_format = after("-w")
             method = after("-X", "GET")
             data_arg = after("--data-binary")
-            url = args[-1]
+            url = next((arg for arg in reversed(args) if arg.startswith("https://")), "")
             if auth_path:
                 auth_file = pathlib.Path(auth_path)
                 if not auth_file.is_file():
@@ -323,7 +323,7 @@ def main() -> None:
         assert first_status == 1, first_output
         assert "Частичный перенос" in first_output, first_output
         state = json.loads(fx["state"].read_text(encoding="utf-8"))
-        assert list(state["users"]) == ["alice"], state
+        assert list(state["users"]) == ["alice"], {"state": state, "output": first_output, "post_log": fx["post_log"].read_text(encoding="utf-8") if fx["post_log"].exists() else ""}
         journal = fx["journal_dir"] / "remnawave-users-panel.example.test.jsonl"
         assert journal.is_file(), "Apply did not create its operation journal"
         assert stat.S_IMODE(fx["journal_dir"].stat().st_mode) == 0o700
