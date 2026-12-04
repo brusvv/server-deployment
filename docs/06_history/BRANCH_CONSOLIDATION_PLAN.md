@@ -348,3 +348,8 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 | 6. Финальная приёмка | Не начиналась; нет PASS на точном candidate SHA и нет VM/two-node evidence |
 
 **Правило статусов:** `PASS` ставится только для конкретного SHA и конкретного окружения при наличии результата CI/acceptance. `NOT_RUN`, `BLOCKED`, `SKIPPED` и `FAIL` не заменяются оценкой готовности по коду или наличию тестов.
+
+
+### Проверка GitHub для candidate SHA
+
+На момент обновления плана последний проверенный candidate SHA — `715f9202e70c464480757ab4c7597f2bf7d9504e`. Для него GitHub не вернул push workflow runs и commit status checks. Это `NOT_RUN`, а не PASS/FAIL. Разделы 8 и 14 выше сохраняют исторические результаты старых refs и не описывают текущий candidate.
