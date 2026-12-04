@@ -27,6 +27,7 @@ python3 -m py_compile \
   tests/installer-contracts.py \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
+  tests/haproxy-optional-sni.py \
   tests/installer-confirmation-ux.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
@@ -48,6 +49,7 @@ bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+python3 tests/haproxy-optional-sni.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
