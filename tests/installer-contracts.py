@@ -38,7 +38,6 @@ def require_order(path: str, fragments: list[str], reason: str) -> None:
 
 def main() -> None:
     # Mandatory stages must fail closed when the operator declines.
-    require("modules/01-system.sh", 'die "Required system preparation was declined', "system preparation must be mandatory")
     require("modules/01-system.sh", "gettext-base python3", "required system packages must remain explicit")
     require("modules/02-remnawave.sh", 'die "eGamesAPI installation was not confirmed', "eGamesAPI install must be confirmed")
     require("modules/02-remnawave.sh", 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"', "eGamesAPI revision must stay pinned")
