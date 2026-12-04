@@ -93,8 +93,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     curl = bin_dir / "curl"
     curl.write_text(
         textwrap.dedent(
-            r'''\
-            #!/usr/bin/env python3
+            r'''            #!/usr/bin/env python3
             import json
             import os
             import pathlib
