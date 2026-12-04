@@ -38,20 +38,35 @@ with patch.object(wm, "http_json", return_value={"response": {"ok": True}}) as r
     assert args[0] == "http://127.0.0.1:3000/api/config-profiles"
     assert args[2]["X-Forwarded-Proto"] == "https"
 
-# configure_panel defaults to local Backend and stores credentials with 0600 permissions.
+# API-token creation follows eGamesAPI: admin login JWT -> POST /api/tokens,
+# full scopes, then the new token is validated and stored with 0600 permissions.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
-    with patch("builtins.input", return_value=""), patch.object(wm.getpass, "getpass", return_value="test-token"), \
-         patch.object(wm, "panel_call", return_value={"configProfiles": [{"uuid": "profile-1"}]}) as api:
+    admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
+    calls = []
+    def fake_http(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"): return {"response": {"accessToken": admin_jwt}}
+        if url.endswith("/api/tokens"): return {"response": {"token": "new-api-token"}}
+        if url.endswith("/api/config-profiles"): return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
+        raise AssertionError((url, method))
+    with patch("builtins.input", side_effect=["", "admin"]), \\
+         patch.object(wm.getpass, "getpass", return_value="admin-password"), \\
+         patch.object(wm, "http_json", side_effect=fake_http):
         saved = wm.configure_panel(local_cfg)
-    assert saved == {"url": "http://127.0.0.1:3000", "token": "test-token"}
-    api.assert_called_once()
+    assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token"}
+    assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-warp-masque", "expiresInDays": 3650, "scopes": ["*"]}
+    assert mint[2]["Authorization"] == "Bearer " + admin_jwt
+    assert calls[-1][0].endswith("/api/config-profiles")
     stored = wm.paths(local_cfg)["panel"]
     assert json.loads(stored.read_text()) == saved
     assert os.stat(stored).st_mode & 0o777 == 0o600
-
+assert wm.jwt_role(admin_jwt) == "ADMIN"
+assert wm.jwt_role("not-a-jwt") is None
 # Read-only profile inspection validates GET response and never prints raw secrets.
 profile_fixture = {
     "uuid": "profile-uuid", "name": "Fixture", "nodes": [{"name": "Node A", "uuid": "node-uuid"}],
