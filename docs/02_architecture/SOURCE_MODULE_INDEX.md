@@ -60,6 +60,7 @@
 |---|---|
 | `tests/shellcheck.sh` | Local aggregator for all CI suites |
 | `tests/ci-fast.sh`, `tests/ci-integration.sh` | Separate static/fast and integration/local CI suites |
+| `tests/test-manifest.json`, `tests/validate-test-manifest.py` | Machine-readable test inventory and CI membership validator |
 | `tests/installer-profiles.sh` | Состав профилей, required/optional stage контракт |
 | `tests/backup-dry-run.sh` | Dry-run backup |
 | `tests/backup-restore-safety.sh` | Restore safety |
