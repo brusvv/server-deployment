@@ -10,8 +10,7 @@ run_validation() {
     set -Eeuo pipefail
     source "$SD_ROOT/lib/common.sh"
     source "$SD_ROOT/lib/domain-validation.sh"
-    validate_domain_list "Remnawave SNI" "$SNI"
-    validate_domain_list "WEB" "$WEB"
+    validate_domain_list "Remnawave SNI/WEB" "$SNI $WEB"
     validate_domain_list "HTTP redirect allowlist" "$REDIRECTS" "$ALLOW_ALL"
   '
 }
