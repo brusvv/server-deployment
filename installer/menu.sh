@@ -52,8 +52,13 @@ _menu_title() {
   [[ -z "$subtitle" ]] || printf '  %s\n' "$subtitle"
 }
 _menu_status_value() {
-  local label="$1" value="$2" tone="${3:-}"
-  printf '  %-15s ' "$label"
+  local label="$1" value="$2" tone="${3:-}" label_width padding
+  # wc -L measures terminal display columns (not UTF-8 bytes), so Russian
+  # labels align correctly even when the process locale is minimal.
+  label_width="$(printf '%s' "$label" | wc -L)"
+  padding=$((18 - label_width))
+  (( padding < 1 )) && padding=1
+  printf '  %s%*s' "$label" "$padding" ''
   case "$tone" in good) _menu_style '32' ;; warn) _menu_style '33' ;; bad) _menu_style '31' ;; *) _menu_style '2' ;; esac
   printf '%s' "$value"; _menu_reset; printf '\n'
 }
@@ -85,7 +90,7 @@ _menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
 installer_menu_read() {
   local prompt="$1" answer
   [[ -r /dev/tty && -w /dev/tty ]] || return 1
-  read -r -p "$prompt" answer </dev/tty || return 1
+  read -e -r -p "$prompt" answer </dev/tty || return 1
   printf '%s' "$answer"
 }
 
