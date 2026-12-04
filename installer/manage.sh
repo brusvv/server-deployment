@@ -133,7 +133,7 @@ manage_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
@@ -142,6 +142,8 @@ manage_menu() {
       5) manage_audit ;;
       6) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
       7) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      8) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
+      9) manage_run "$(_menu_t manage_uninstall_self)" bash "$ROOT_DIR/modules/10-uninstall-self.sh" ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
