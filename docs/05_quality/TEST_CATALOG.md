@@ -227,3 +227,5 @@ Exact-HEAD CI evidence: [run #47258976789](https://github.com/brusvv/server-depl
 ## HAProxy backend listener readiness
 
 `tests/haproxy-backend-readiness.sh` executes the real `check_backend_listener` helper against controlled `ss` output. It covers IPv4/IPv6 loopback, wildcard binds, process-hint mismatch, wrong host/port and absent listener. This validates endpoint matching logic; the full HAProxy stage, real systemd service reload and `haproxy -c` remain disposable-VM acceptance items.
+
+Exact-HEAD CI evidence for HAProxy backend readiness: [run #47259205501](https://github.com/brusvv/server-deployment/actions/runs/47259205501) passed both jobs on `abe31c776a95ac5aaa50b8b33ef7a689608bba47`.

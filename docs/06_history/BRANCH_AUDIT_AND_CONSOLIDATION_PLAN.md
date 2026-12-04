@@ -357,7 +357,7 @@ Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf4905816
 | `fix/warp-skip-and-redirect-all` | Проверена по функциональным изменениям | Изучены redirect `all` и безопасная обработка optional WARP prompt; оба блока выборочно перенесены с тестами. Ветка целиком не сливалась. |
 | `test/warp-positive-path` | Проверена; полезные изменения перенесены выборочно | Изучены 4 unique commits: общие WARP изменения и отдельный affirmative opt-in test. В candidate перенесены безопасный prompt и mocked tests для yes/no, EOF/Unicode error и invalid input. |
 | `fix/warp-local-panel-api` | Частично проверена; основной API-блок перенесён | Проверены URL validation, loopback policy, forwarded headers, 0600 token storage и secret-safe Config Profile inspection. Код, tests, env example, README и validation plan выборочно перенесены. Не перенесён environment-specific `docs/haproxy-single-node-audit.md`; полный review 22 unique commits не завершён. |
-| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL и eGamesAPI TTY hand-off. На SHA `2ecbb9eed96e6a2d776e5f0fdcc06915c335e077` оба CI job завершились success (run #47258976789). |
+| `test/ci-suite-separation` | Проверена по тестовой инфраструктуре; CI green | Изучены CI, manifest, PTY orchestration, backup tests, WARP ports, MTProxyL/eGamesAPI TTY hand-off и HAProxy backend listener readiness. На SHA `abe31c776a95ac5aaa50b8b33ef7a689608bba47` оба CI job завершились success (run #47259205501). |
 
 **Сводка:** 16 refs инвентаризированы. Полноценный построчный review каждой ветки ещё не завершён. Все четыре Backup/Restore fix refs и `test/warp-positive-path` проверены по ключевым файлам/функциональным изменениям; полный аудит всех уникальных коммитов Backup/Restore ещё не выполнен. `feature/remnawave-user-migration` изучена по основному коду и документации, но не имеет тестового/схемного подтверждения. Несколько ancestry-веток проверены только на включение в candidate. Ни один из этих статусов не является разрешением на merge или удаление.
 
@@ -462,4 +462,11 @@ CI run [#47258661307](https://github.com/brusvv/server-deployment/actions/runs/4
 
 `tests/installer-contracts.py` больше не проверяет TTY hand-off через grep по строке перенаправления. Вместо этого оба внешних installer hand-off исполняются в PTY tests с fake upstream components. Это повышает доказательность по сравнению с source assertions, но не заменяет запуск реальных upstream installers на disposable Ubuntu.
 
-Exact-HEAD CI [#47258976789](https://github.com/brusvv/server-deployment/actions/runs/47258976789) на SHA `2ecbb9eed96e6a2d776e5f0fdcc06915c335e077`: оба job success.
+Exact-HEAD CI [#47259205501](https://github.com/brusvv/server-deployment/actions/runs/47259205501) на SHA `abe31c776a95ac5aaa50b8b33ef7a689608bba47`: оба job success.
+
+
+## 19. HAProxy backend readiness helper regression
+
+Добавлен `tests/haproxy-backend-readiness.sh` в integration suite. Он запускает реальную `check_backend_listener` функцию из `lib/port-discovery.sh` и подменяет только вывод `ss`. Проверяются IPv4 loopback, IPv6 loopback, wildcard bind, правильный process hint, отказ при неверном процессе, host/port mismatch и отсутствующий listener.
+
+Лог run [#47259205501](https://github.com/brusvv/server-deployment/actions/runs/47259205501) содержит `HAProxy backend listener readiness tests passed.` Это подтверждает endpoint/process matching helper, но не весь HAProxy stage, systemd reload, `haproxy -c` или ACME на реальном хосте. Они остаются disposable-VM acceptance.
