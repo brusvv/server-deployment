@@ -68,5 +68,14 @@
 | `tests/egamesapi-local-exit-compat.sh` | Compatibility patcher |
 | `tests/egamesapi-bridge-adapters.sh` | Bridge adapters |
 | `tests/installer-orchestration.py` | Menu/dispatcher pseudo-terminal matrix |
+| `tests/warp-masque.py` | WARP/MASQUE behavior |
+| `tests/port-discovery.sh`, `tests/ports-validation.sh`, `tests/domain-validation.sh` | Port discovery and domain/port validation |
+| `tests/egamesapi-bridge-integration.sh` | eGamesAPI bridge integration |
+| `tests/common-logging.sh`, `tests/stage-logging.sh` | Shared and stage logging |
+| `tests/mtproxyl-installer-guard.sh` | MTProxyL installer safety guard |
+| `tests/bootstrap-refresh.sh` | Bootstrap refresh and branch safety |
+| `tests/cascade-config.sh` | Cascade configuration validation |
+| `checks/backup-archive-tests.py` | Backup archive safety regression helper |
+| `tests/port-discovery.sh` and `tests/ports-validation.sh` | Port checks
 
 > Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
