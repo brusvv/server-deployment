@@ -5,8 +5,8 @@
   "candidate_branch": "test/ci-suite-separation",
   "run_status": {
     "result": "PASS",
-    "scope": "GitHub Actions fast-static and integration-regression suites; run #47257133708",
-    "last_verified_sha": "a217516726114b8c758945e515dbc3a14637ad81"
+    "scope": "GitHub Actions fast-static and integration-regression suites; run #47257277144",
+    "last_verified_sha": "bedca2ad760db72f9bbd79062f218f77f536702d"
   },
   "tests": [
     {
