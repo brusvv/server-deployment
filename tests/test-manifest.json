@@ -30,7 +30,7 @@
         "python3",
         "pty"
       ],
-      "notes": "Large monolithic PTY test; split into logical modules without reducing coverage."
+      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
     },
     {
       "id": "backup-dry-run",
