@@ -21,6 +21,7 @@ python3 -m py_compile \
   lib/warp_masque.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
+  checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
   tests/installer-orchestration.py \
