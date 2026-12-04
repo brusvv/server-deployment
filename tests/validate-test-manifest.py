@@ -22,6 +22,7 @@ EVIDENCE_LEVELS = {
     "local_fixture_and_fault_injection",
     "local_fixture_and_subprocess",
     "local_config_fixture",
+    "local_validation",
     "mocked_commands",
     "mocked_docker",
     "mocked_docker_and_filesystem",
