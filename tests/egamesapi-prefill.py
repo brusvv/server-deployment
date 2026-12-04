@@ -55,6 +55,16 @@ def main() -> None:
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
 
+        # The Server Deployment wrapper must localize its own prompts and map
+        # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
+        wrapper = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
+        assert 'if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]' in wrapper
+        assert "Домен панели Remnawave" in wrapper
+        assert "Домен страницы подписок" in wrapper
+        assert "Домен Node Selfsteal" in wrapper
+        assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
+        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE" in wrapper
+
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(
             patched.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
