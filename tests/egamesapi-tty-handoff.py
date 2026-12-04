@@ -168,7 +168,7 @@ def main():
             ["bash", str(module)], env=env, text=True, capture_output=True, check=False
         )
         assert declined.returncode != 0, declined.stdout + declined.stderr
-        assert "installation was not confirmed" in declined.stderr, declined.stderr
+        assert "Установка eGamesAPI не подтверждена" in declined.stderr, declined.stderr
         assert not git_log.exists(), "eGamesAPI source retrieval started after operator decline"
 
         env["TEST_CONFIRM"] = "yes"
