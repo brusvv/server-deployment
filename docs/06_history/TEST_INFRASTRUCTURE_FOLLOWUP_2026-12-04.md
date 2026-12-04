@@ -107,3 +107,17 @@ Run [#47247647323](https://github.com/brusvv/server-deployment/actions/runs/4724
 - ShellCheck, Python compile, manifest validation, port/domain/cascade checks, installer contracts и WARP/MASQUE unit tests.
 
 Manifest обновлён: `run_status.result = PASS`, `last_verified_sha = 4b26a1fcc07bf49058160f557dad8a18fa6fe50a`. Это доказательство относится только к указанному SHA и этим двум CI jobs. Оно не подтверждает VM/two-node/live acceptance. Более поздние commits требуют собственной CI проверки.
+
+
+## 8. Повторная проверка после публикации документов
+
+После добавления основного плана и этого дополнения в репозиторий, а также после добавления ссылок на них в `docs/06_history/README.md`, выполнен повторный workflow:
+
+[GitHub Actions run #47248040304](https://github.com/brusvv/server-deployment/actions/runs/47248040304)  
+Exact SHA: `c63ff3c95f2406ba8d2d544458315b3427866b90`
+
+Оба jobs завершились успешно:
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+
+Следовательно, CI прошёл и на документально обновлённой точке кандидата. Manifest обновлён, чтобы `run_status.last_verified_sha` указывал на этот exact SHA. Это подтверждает только два CI jobs; disposable Ubuntu install, Backup/Restore fault-injection, Cascade A → B, live Panel/API, Cloudflare egress и production acceptance ещё не выполнены.
