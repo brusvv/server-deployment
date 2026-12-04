@@ -24,3 +24,19 @@ Before importing user migration:
 4. Update module index after integration.
 5. Run CI and disposable Panel/API test.
 6. Keep related-data transfer unimplemented until remapping, transactions, conflict handling and backup are designed.
+
+
+## Current audit update — 2026-12-04
+
+Current documentation branch HEAD: `893938d85248f5d0f0f6bc7a1a5a76f616bdb569` (see the live branch for the latest SHA). The repository still has 15 refs.
+
+The detailed source-by-source findings, ancestry comparisons, CI evidence and integration recommendations are maintained in [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md). The consolidation sequence and phase status are maintained in [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md).
+
+Summary:
+- `docs/structured-documentation` is a direct descendant of `feature/backup-restore-integration`, 59 commits ahead / 0 behind. The diff adds documentation and updates the root README; it does not change source or tests.
+- 40 Markdown files were checked for relative links; none were broken. 50 of 52 indexed source paths exist in the baseline; the two migration-only paths are explicitly identified as external to it.
+- WARP contains functional improvements worth selectively porting, but its branch is 88 commits behind the current baseline and should not be merged wholesale.
+- The four Backup/Restore fix refs should not be merged; the current baseline already contains their bootstrap work and has stronger backup management/extraction safeguards.
+- User migration remains a separate feature pending dedicated API/schema tests and disposable Panel acceptance.
+- The two commits unique to `main` have equivalent bootstrap behavior in the current baseline; do not merge old `main` into the feature line.
+- No branches have been merged, force-pushed, closed or deleted. The docs branch CI has not yet been confirmed for its current HEAD.
