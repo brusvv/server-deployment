@@ -254,7 +254,7 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 
 Текущая проверенная точка:
 - В репозитории по-прежнему 15 веток.
-- `docs/structured-documentation` — прямой потомок `feature/backup-restore-integration`, на 59 коммитов впереди и 0 позади. Diff к baseline: 35 файлов, из них корневой README изменён и 34 документа добавлены; исходники и тесты не изменены.
+- `docs/structured-documentation` — прямой потомок `feature/backup-restore-integration`, на 69 коммитов впереди и 0 позади. Diff к baseline: 36 файлов, из них корневой README изменён и 35 документов добавлены; исходники и тесты не изменены.
 - Все 40 Markdown-файлов документационной ветки проверены на относительные локальные ссылки: broken links не обнаружены.
 - В `SOURCE_MODULE_INDEX.md` 52 уникальных пути: 50 существуют в baseline, 2 migration-only пути намеренно отмечены как отсутствующие в baseline.
 - Корневой README документационной ветки исправлен: описание теперь привязано к `feature/backup-restore-integration`, команды bootstrap не используют несуществующую `feature/menu-redesign`.
