@@ -165,3 +165,14 @@ fix/warp-skip-and-redirect-all
 - Live/VM acceptance: **NOT TESTED** этим аудитом.
 - Слияния и удаления: **НЕ ВЫПОЛНЯЛИСЬ**.
 
+
+
+## Проверка путей и ссылок (2026-12-04)
+
+Проверка завершена на дереве `docs/structured-documentation` / commit `2082e1784a607423be8af41f76bf4fce77728c8a`:
+
+- Все 37 файлов, перечисленных в `SOURCE_MODULE_INDEX.md`, существуют в source baseline `feature/backup-restore-integration`.
+- Все 40 Markdown-файлов в `docs/` проверены на относительные Markdown-ссылки: неразрешённых локальных ссылок не обнаружено.
+- В корневом README обнаружена и исправлена неверная branch identity: он называл `feature/remnawave-fingerprint-hardening`, а команды установки ссылались на `feature/menu-redesign`. Теперь README явно описывает baseline `feature/backup-restore-integration` и предупреждает, что `docs/structured-documentation` — документационная ветка, не deployment target.
+
+Это проверка существования файлов и Markdown-ссылок, а не подтверждение корректности каждого технического утверждения или успешности установки.
