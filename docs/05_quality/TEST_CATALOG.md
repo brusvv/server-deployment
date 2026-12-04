@@ -146,7 +146,7 @@ tests/
     acceptance-backup-restore.sh
 ```
 
-Каждый тест получает запись в manifest: `id`, `path`, `area`, `lifecycle`, `suite`, `evidence_level`, `requires`, `last_verified_sha`, `notes`.
+Машиночитаемый реестр находится в `tests/test-manifest.json`: `id`, `path`, `area`, `lifecycle`, `suite`, `evidence_level`, `requires`, `notes`. `tests/validate-test-manifest.py` проверяет уникальность записей, существование файлов и соответствие suite runner. Результат запуска хранится отдельно от lifecycle; пока нет зелёного CI для кандидата, общий статус — `NOT_RUN`.
 
 ## Рекомендуемый порядок работ
 
