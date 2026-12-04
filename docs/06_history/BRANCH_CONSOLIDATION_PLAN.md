@@ -1,0 +1,252 @@
+# План аудита документации и консолидации веток
+
+Дата подготовки: 2026-12-04  
+Репозиторий: `brusvv/server-deployment`  
+Рабочая ветка документа: `docs/structured-documentation`  
+HEAD при подготовке плана: `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0`
+
+## 1. Цель
+
+Сократить количество активных веток без потери уникальных изменений, устранить расхождения между README/документацией и реальным кодом, определить одну интеграционную линию и подготовить безопасную последовательность слияний.
+
+План не разрешает немедленное удаление или слияние перечисленных веток. Сначала выполняются инвентаризация, сопоставление документации, анализ исходников и тестирование. Каждое слияние — отдельная контролируемая операция с проверкой результата.
+
+## 2. Исходная картина
+
+На момент аудита GitHub возвращает 15 веток:
+
+| Группа | Ветка | HEAD |
+|---|---|---|
+| Основная | `main` | `099b32315a513649778a705dc92be6fe608b759a` |
+| Основная линия | `feature/haproxy-port-discovery` | `9936650d503fb14770e7012635ab99447346921c` |
+| Основная линия | `feature/http-redirect-selfsteal-website` | `9f847e0f6e042d5843a30d354de2db303de7b83d` |
+| Основная линия | `feature/remnawave-cascade-bridge` | `455ec8058e3890008e9aaeb0d56040c552b1a10d` |
+| Основная линия | `feature/remnawave-fingerprint-hardening` | `8f42937b75534109db790ac8cad50553035adf22` |
+| Основная линия | `feature/backup-restore-integration` | `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` |
+| Документация | `docs/structured-documentation` | `7f2cdf2ad7f88122db8fa39b92a03b9f50bc70f0` |
+| Отдельная функция | `feature/remnawave-user-migration` | `ef586b1afbb64c78a2085c9c330c125f65849e51` |
+| Отдельная функция | `feature/haproxy-port-discovery` | см. основную линию |
+| Отдельная функция | `feature/http-redirect-selfsteal-website` | см. основную линию |
+| Backup fixes | `fix/backup-restore-bootstrap-safety` | `788d2fa6df51ca703a478767bc5aa37c52d4345c` |
+| Backup fixes | `fix/backup-restore-bootstrap-safety-clean` | `a6d78197ddf987a64d28acefd0fa0a9d1bab3234` |
+| Backup fixes | `fix/backup-restore-bootstrap-final` | `09ebd1f9846ffbcb53755bc0aca5516157bb74d1` |
+| Backup fixes | `fix/backup-restore-bootstrap-clean-final` | `3f117dc549f0d21dbc67c1ed3f432fa685774a77` |
+| WARP | `fix/warp-skip-and-redirect-all` | `c2dc8114980a60d528b4443eecbfbc57ffa4ee92` |
+| WARP | `test/warp-positive-path` | `c7fcb3ba0ef2798334a24cc70be2be4019c66c5b` |
+| WARP | `fix/warp-local-panel-api` | `0fd628cc594d556ff102be17ba08f5c6ed1a745c` |
+
+> В таблице 15 уникальных веток. Строки «основная линия» и «отдельная функция» описывают роль одной и той же ветки, а не дополнительные refs. Не считать эту таблицу списком веток для удаления.
+
+## 3. Предварительно подтверждённая топология
+
+Сравнение commit ancestry подтверждает основную последовательность:
+
+```text
+общая точка с main: cae9894
+│
+├── main
+│
+└── feature/haproxy-port-discovery
+     └── feature/http-redirect-selfsteal-website
+          └── feature/remnawave-cascade-bridge
+               └── feature/remnawave-fingerprint-hardening
+                    └── feature/backup-restore-integration
+                         └── docs/structured-documentation
+```
+
+Дополнительные линии:
+
+- `feature/remnawave-user-migration` ответвляется от истории каскадной ветки. Её HEAD содержит миграционный функционал, которого нет в backup-integrated baseline.
+- WARP-линия: `fix/warp-skip-and-redirect-all` → `test/warp-positive-path` → `fix/warp-local-panel-api`. Эти refs имеют общий предок в более поздней истории проекта; WARP-изменения нельзя считать автоматически включёнными в backup baseline без проверки конкретного diff.
+- Четыре `fix/backup-restore-bootstrap-*` ветки имеют несколько общих предков и расходятся между собой. Они не образуют одну линейную цепочку. Между ними обнаружены diverged-сравнения; требуется анализ patch/content, а не последовательное слияние всех четырёх.
+
+GitHub показывает ancestry и merge-base, но не хранит надёжное поле «пользователь создал ветку от имени ветки X». Поэтому в отчёте фиксировать подтверждённого общего предка и отношения предок/потомок; не выдавать предполагаемый источник создания за факт.
+
+## 4. Почему начинаем с документации
+
+Первичное чтение README и документации выявило потенциальные рассогласования, которые необходимо проверить по исходникам:
+
+1. README `main` описывает более раннюю односерверную модель и отличается от профилей/каскадной модели в поздних feature-ветках.
+2. README ветки миграции называет себя описанием `feature/remnawave-cascade-bridge`, а не собственной ветки миграции.
+3. В README миграционной ветки повторяется пункт про миграцию пользователей.
+4. Документы установщика в разных ветках имеют разный уровень детализации и разные утверждения о меню, стадиях, backup и acceptance.
+5. Миграция пользователей существует в отдельной ветке; её описание не означает, что реализация присутствует в backup baseline.
+6. Исторические планы и статусы нельзя автоматически переносить в актуальную документацию без проверки исходников и тестов.
+
+Это предварительные находки по сравнению документов. До завершения фаз 1–2 они не являются полным перечнем ошибок и не дают основания для merge.
+
+## 5. Этапы работ и критерии выхода
+
+### Фаза 0 — Зафиксировать исходное состояние
+
+**Действия**
+- Сохранить список веток, HEAD SHA, дату и ссылки на CI.
+- Для каждой ветки зафиксировать merge-base с основной линией и список уникальных коммитов.
+- Проверить открытые PR, статусы CI и незакоммиченные/неперенесённые изменения, если доступны.
+- Не удалять ветки и не переписывать историю.
+
+**Результат:** baseline refs и ancestry matrix.
+
+**Выходной критерий:** у каждой ветки есть зафиксированный HEAD и классификация по назначению.
+
+### Фаза 1 — Сопоставить документацию (первая рабочая фаза)
+
+**Ветки для сравнения**
+- `main`
+- `feature/haproxy-port-discovery`
+- `feature/http-redirect-selfsteal-website`
+- `feature/remnawave-cascade-bridge`
+- `feature/remnawave-fingerprint-hardening`
+- `feature/backup-restore-integration`
+- `feature/remnawave-user-migration`
+- четыре backup-fix ветки
+- три WARP ветки
+
+**Документы для инвентаризации**
+- корневые `README.md` и инструкции установки;
+- `docs/README.md`, если присутствует;
+- installer architecture и installation profiles;
+- cascade bridge plan;
+- fingerprint/hardening notes;
+- backup/restore design and operations;
+- MTProto/Telemt network model;
+- user migration guide;
+- installer validation plan и test inventory;
+- changelog/decision log и комментарии к PR, если они объясняют решение.
+
+**Метод**
+1. Получить перечень документов и SHA blob для каждой ветки.
+2. Сгруппировать документы по теме, а не только по имени файла.
+3. Сравнить текстовые версии и отметить добавления, удаления, противоречия и устаревшие инструкции.
+4. Для каждого фактического утверждения найти соответствующий код, конфиг или тест.
+5. Разделить статусы: implemented, partial/manual, planned, absent, historical, needs verification.
+6. Отметить источник истины и целевую версию документа для каждого workstream.
+
+**Артефакт:** матрица `branch × document × discrepancy × source evidence × action`.
+
+**Выходной критерий:** все существенные функции и ограничения имеют согласованное описание; неизвестные факты явно помечены как NEEDS_VERIFICATION.
+
+### Фаза 2 — Проверить код и тесты относительно документации
+
+Проверить для каждой функции:
+- фактические entry points и модули;
+- зависимости и контракты конфигурации;
+- поведение меню, CLI и bootstrap;
+- предусловия, fail-closed поведение и rollback;
+- соответствующие автоматические тесты;
+- что именно проверяется в CI и что требует VM/two-VPS/live acceptance.
+
+Особое внимание:
+- профили Standard / Extended / Cascade A / Cascade B;
+- eGamesAPI pinning и интеграционные границы;
+- nginx fingerprint hardening;
+- MTProxyL и HAProxy ownership/config adapter;
+- WARP/MASQUE;
+- A→B bridge и ручные действия в eGamesAPI;
+- backup archive vs database/volume backup;
+- user migration и related-data audit.
+
+**Артефакт:** feature matrix с source paths, tests, branch of origin, implementation status, risk и required action.
+
+**Выходной критерий:** ни одно изменение не предлагается к слиянию только на основании README или названия коммита.
+
+### Фаза 3 — Определить целевую интеграционную линию
+
+Предварительная рекомендация — использовать `feature/backup-restore-integration` как кандидата на integration branch, потому что текущая документационная ветка основана на ней и она наследует основную линию cascade/fingerprint.
+
+Но до утверждения проверить:
+- не отстаёт ли она от нужных WARP/Haproxy/redirect изменений;
+- какие коммиты из отдельных веток ещё не включены;
+- нет ли regressions/конфликтов с актуальными исходниками;
+- какие требования должны войти в ближайший release.
+
+`main` не считать автоматически целевой веткой для всех merge: её история разошлась с feature-line и содержит собственные коммиты.
+
+**Артефакт:** утверждённая схема target branch и merge order.
+
+**Выходной критерий:** определена одна интеграционная ветка и описано, что должно попасть в неё, а что остаётся deferred.
+
+### Фаза 4 — Слияния небольшими контролируемыми порциями
+
+Рекомендуемый порядок после прохождения предыдущих фаз:
+
+1. **WARP fixes/tests:** свести три WARP ветки в один проверяемый набор изменений. Учитывать ancestry; не сливать их в случайном порядке. Сначала сравнить итоговый diff с integration target, затем выбрать один PR/merge.
+2. **Backup/Restore fixes:** сопоставить четыре bootstrap-fix ветки по patch-id/изменённым файлам/поведению тестов. Выбрать минимальный набор уникальных исправлений. Не делать merge всех четырёх подряд.
+3. **User migration:** переносить выборочно в integration target после ревью модулей, API-контрактов, связанных таблиц и тестов. Related-data migration не расширять без отдельного дизайна ID mapping, conflict policy, transaction/rollback и backup.
+4. **Остальные уникальные feature changes:** включать только если Phase 1–2 подтвердили актуальность и отсутствие уже включённого эквивалента.
+5. **Документация:** после интеграции кода обновить текущие docs, ссылки, source index и status; исторические документы сохранить с SHA и датой.
+
+Каждое слияние:
+- отдельный PR/коммит;
+- зафиксированный base/head SHA;
+- diff review;
+- CI на merge candidate;
+- локальные regression tests;
+- проверка отсутствия неожиданных изменений;
+- обновление branch audit.
+
+**Выходной критерий:** интеграционная ветка проходит согласованный regression suite, а все уникальные изменения либо включены, либо явно отложены с причиной.
+
+### Фаза 5 — Сократить количество веток
+
+Кандидаты на закрытие/удаление определяются только после доказательства, что их необходимые изменения:
+- уже достижимы из целевой ветки, либо
+- сознательно отклонены и сохранены в issue/decision record, либо
+- сохранены в архивном tag/ref, если нужна историческая точка.
+
+Перед удалением:
+- проверить ahead/behind и unique commits;
+- проверить PR state;
+- проверить, что HEAD не содержит незамещённых изменений;
+- сохранить финальный SHA в branch audit;
+- получить явное подтверждение владельца репозитория, если удаление не было заранее разрешено.
+
+Не удалять `main`, текущую интеграционную ветку, документационную ветку до её принятия, а также ветки с незавершёнными/непроверенными функциями.
+
+### Фаза 6 — Финальная приёмка и схема
+
+- повторно получить полный список веток;
+- сравнить их с планом;
+- обновить roadmap, branch audit, decision log и README;
+- выполнить CI для точного финального SHA;
+- опубликовать схему оставшихся веток и список закрытых/удалённых веток с причинами.
+
+**Целевое состояние:** `main` + одна интеграционная/release ветка при необходимости + только реально активные feature branches. Краткоживущие fix/test branches закрываются после попадания изменений в integration.
+
+## 6. Предварительная стратегия по текущим веткам
+
+| Ветка/группа | Предварительное действие | Условие |
+|---|---|---|
+| `main` | Сохранить; проверить отличающиеся 2 коммита и расхождение с feature-line | Не перезаписывать и не force-push |
+| `feature/backup-restore-integration` | Кандидат на integration target | После аудита уникальных WARP/backup/user migration изменений |
+| `docs/structured-documentation` | Оставить до принятия документации | Проверить и обновить по результатам сверки |
+| `feature/remnawave-user-migration` | Сохранить как отдельную feature до selective port | Проверить исходники и API/DB safety |
+| `fix/backup-restore-bootstrap-*` | Рассматривать как одну fix-серию, не четыре автоматических merge | Сравнить patch/content/test coverage |
+| `fix/warp-*` + `test/warp-positive-path` | Свести в один WARP change set | Проверить уникальные коммиты и регрессии |
+| `feature/haproxy-port-discovery`, `feature/http-redirect-selfsteal-website`, `feature/remnawave-cascade-bridge`, `feature/remnawave-fingerprint-hardening` | Считать историческими предками integration line, если ancestry и diff подтвердят полное включение | Не удалять до проверки unique commits и PR |
+
+## 7. Проверки перед каждым merge
+
+- [ ] Зафиксированы base SHA и head SHA.
+- [ ] Уникальные коммиты и изменённые файлы изучены.
+- [ ] Нет случайного включения секретов, runtime конфигов и локальных данных.
+- [ ] README/docs не обещают отсутствующую автоматизацию.
+- [ ] Сохранены fail-closed и rollback гарантии.
+- [ ] Добавлены/обновлены тесты для нового поведения.
+- [ ] ShellCheck, shell regression, Python tests и профильные tests прошли.
+- [ ] CI относится к точному merge candidate SHA.
+- [ ] При необходимости выполнены disposable VM / two-VPS проверки.
+- [ ] Результат и дальнейшая судьба исходной ветки записаны в branch audit.
+
+## 8. Текущий CI статус документационной ветки
+
+Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50bc70f0` (точный SHA: `7f2cdf2ad7f88122db8fa39b92be2a03b9f50bc70f0`) завершился со статусом `cancelled`, а не `success` и не `failure`. Подготовительные шаги прошли; основной regression test step был отменён. Поэтому этот run не является PASS. Повторный CI запуск требуется после завершения документационной сверки/обновлений.
+
+Ссылка: https://github.com/brusvv/server-deployment/actions/runs/47231743711
+
+## 9. Журнал выполнения
+
+| Дата | Фаза | Результат | Ссылка/commit |
+|---|---|---|---|
+| 2026-12-04 | Подготовка плана | План создан; кодовые слияния и удаление веток не выполнялись | `docs/structured-documentation` |
+
