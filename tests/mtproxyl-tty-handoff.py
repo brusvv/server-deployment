@@ -34,6 +34,7 @@ confirm() { return 0; }
 set -Eeuo pipefail
 printf 'MTProxyL_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
+exit "${HANDOFF_EXIT_CODE:-0}"
 """, encoding="utf-8")
     installer.chmod(0o700)
     return root, module, installer
@@ -73,12 +74,22 @@ def main():
         result_file = tmp / "handoff-result"
         env = os.environ.copy()
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
-                   MTPROXYL_INSTALLER_LOCAL=str(installer), HANDOFF_RESULT=str(result_file))
+                   MTPROXYL_INSTALLER_LOCAL=str(installer), HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
         status, output = run_in_pty(module, env)
         assert status == 0, output
         assert "MTProxyL_HANDOFF_TTY_MARKER" in output, output
         assert result_file.read_text(encoding="utf-8") == "tty"
+
+        # The stage must preserve a failing external installer exit code.
         result_file.unlink()
+        env["HANDOFF_EXIT_CODE"] = "37"
+        failed_status, failed_output = run_in_pty(module, env)
+        assert failed_status == 37, failed_output
+        assert "failed with exit code 37" in failed_output, failed_output
+        assert "completed; interactive output was not persisted" not in failed_output
+        result_file.unlink()
+        env["HANDOFF_EXIT_CODE"] = "0"
+
         no_tty = subprocess.run(["bash", str(module)], env=env, text=True,
                                 capture_output=True, check=False)
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
