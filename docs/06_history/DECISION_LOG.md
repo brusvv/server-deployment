@@ -19,4 +19,4 @@
 | 2026-12-04 | Keep `test/ci-suite-separation` as a test-infrastructure candidate, not the final integration target | No merges/deletions; candidate has no observed successful workflow run or status checks yet | In progress |
 | 2026-12-04 | Replace the mandatory system-stage decline source assertion with a PTY runtime regression | Fake apt-get/install commands prove that declining does not begin system modifications; successful install and VM acceptance remain out of scope | Adopted |
 
-| 2026-12-04 | Record the first successful fast/integration CI candidate | PASS is scoped to exact SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a` and run #47247894476; no VM/two-node/live acceptance implied | Adopted |
+| 2026-12-04 | Record successful fast/integration CI for the candidate and its documentation update | PASS is scoped to exact SHA `c63ff3c95f2406ba8d2d544458315b3427866b90` and run #47248040304; no VM/two-node/live acceptance implied | Adopted |
