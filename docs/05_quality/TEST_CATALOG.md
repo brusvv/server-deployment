@@ -154,7 +154,7 @@ tests/
 2. Запустить оба новых CI jobs и исправить выявленные ошибки — ожидает результата workflow.
 3. Завести manifest и каталог как единый реестр тестов.
 4. Объединить archive tests в единый suite и сохранить старый путь как compatibility shim — выполнено; расширенные filesystem/tar fault cases остаются предметом следующего acceptance этапа.
-5. Разнести большие orchestration tests по логическим модулям без изменения покрытия.
+5. Разнести большие orchestration tests по логическим модулям без изменения покрытия — выполнено; `tests/installer-orchestration.py` сохранён как единый CI entrypoint.
 6. Перенести WARP API tests только вместе с selective port соответствующего кода.
 7. Добавить disposable Ubuntu acceptance для Standard и Extended.
 8. Добавить двухузловой Cascade acceptance и отдельный Backup/Restore fault-injection suite.
