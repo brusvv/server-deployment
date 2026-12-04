@@ -155,7 +155,7 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
-The menu exposes the existing guarded operations: create/list/restore project backups, configure WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure the local Shadowsocks Bridge settings, and run read-only preflight checks. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
+The menu exposes guarded operations: create/list/restore project backups, configure WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, remove installed components, or remove Server Deployment itself. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
 
@@ -425,3 +425,13 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
+
+
+### Uninstallation
+
+The management menu has two separate destructive actions:
+
+- **Remove installed components** stops the detected Remnawave Compose project with `docker compose down --volumes --remove-orphans`, removes configured Remnawave/MTProxyL/HAProxy paths and known MTProxyL/Telemt/HAProxy systemd units, and deletes the Server Deployment WARP/state directory. Docker named volumes and the Panel database are permanently destroyed.
+- **Remove Server Deployment files only** removes the project checkout and its log/state directories. It does not stop or remove Remnawave, MTProxyL, HAProxy, Docker containers or volumes. The backup directory `/var/backups/server-deployment` is preserved.
+
+Both actions require an interactive terminal and a typed confirmation. The component remover intentionally does not flush UFW/nftables rules, uninstall Docker or delete potentially shared Let's Encrypt certificates. Review those host-level resources separately. The project backup does not contain Docker volumes or database contents; create an independent provider snapshot or database backup if those are needed.
