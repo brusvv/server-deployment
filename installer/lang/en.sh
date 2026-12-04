@@ -64,6 +64,7 @@ declare -gA MENU_TEXT=(
   [manage_audit]="Server / cascade audit"
   [manage_bridge]="Configure Shadowsocks Bridge"
   [manage_validate]="Configuration and preflight checks"
+  [manage_uninstall]="Uninstall"
   [manage_uninstall_components]="Remove installed components (including Docker volumes and data)"
   [manage_uninstall_self]="Remove Server Deployment files only (keep installed services)"
   [manage_back]="Back to main menu"
