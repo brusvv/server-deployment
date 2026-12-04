@@ -5,6 +5,7 @@ export SD_ROOT="$ROOT_DIR"
 source "$ROOT_DIR/lib/common.sh"
 source "$ROOT_DIR/lib/config.sh"
 load_config
+: "${MTProxyL_DIR:=/opt/mtproxyl}"
 require_root
 
 [[ -r /dev/tty && -w /dev/tty ]] || die "Component removal requires an interactive terminal."
