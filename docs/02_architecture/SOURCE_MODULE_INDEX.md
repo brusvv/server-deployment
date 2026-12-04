@@ -76,6 +76,5 @@
 | `tests/bootstrap-refresh.sh` | Bootstrap refresh and branch safety |
 | `tests/cascade-config.sh` | Cascade configuration validation |
 | `checks/backup-archive-tests.py` | Backup archive safety regression helper |
-| `tests/port-discovery.sh` and `tests/ports-validation.sh` | Port checks
 
 > Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
