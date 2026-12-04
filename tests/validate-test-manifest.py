@@ -16,6 +16,7 @@ LIFECYCLES = {"active", "required", "completed", "needs_update"}
 EVIDENCE_LEVELS = {
     "static_and_source_contract",
     "pseudo_terminal",
+    "pseudo_terminal_and_fake_commands",
     "local_filesystem",
     "local_filesystem_and_permissions",
     "local_fixture",
