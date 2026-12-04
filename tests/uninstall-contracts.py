@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Source-contract checks for the destructive uninstall menu workflows."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+manage = (ROOT / "installer/manage.sh").read_text()
+components = (ROOT / "modules/09-uninstall-components.sh").read_text()
+self_remove = (ROOT / "modules/10-uninstall-self.sh").read_text()
+
+assert "_menu_option '8.' \"$(_menu_t manage_uninstall_components)\"" in manage
+assert "_menu_option '9.' \"$(_menu_t manage_uninstall_self)\"" in manage
+assert 'docker compose down --volumes --remove-orphans' in components
+assert 'docker-compose down --volumes --remove-orphans' in components
+assert 'Type REMOVE to permanently destroy' in components
+assert 'Type REMOVE-SCRIPT' in self_remove
+assert '/var/backups/server-deployment' in self_remove
+assert 'Installed services and Docker data will NOT be touched.' in self_remove
+assert '/var/backups/server-deployment' not in components.split('rm -rf', 1)[-1]
+print("Uninstall source contracts passed.")
