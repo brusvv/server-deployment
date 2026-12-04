@@ -219,7 +219,7 @@ def patch(args):
         text = handle.read()
     lines = text.splitlines(keepends=True)
 
-    domains = parse_domain_list(args.domains, "Remnawave SNI")
+    domains = parse_domain_list(args.domains, "Remnawave SNI", allow_empty=True)
     redirect_domains = parse_domain_list(args.redirect_domains, "HTTP redirect", allow_empty=True, allow_all=True)
     if args.web_domain.lower() in {domain.lower() for domain in domains}:
         raise ValueError("WEB_DOMAIN must not also appear in REMNAWAVE_SNI_DOMAINS")
@@ -233,19 +233,24 @@ def patch(args):
     default = [i for i, line in enumerate(block) if re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)]
     if len(acl) > 1 or len(route) > 1:
         raise ValueError("duplicate Remnawave ACL or route in frontend mtproxyl_public")
-    if len(web_route) != 1 or len(default) != 1:
-        raise ValueError("expected exactly one WEB SNI route and MTProto default backend")
-    if acl:
-        i = acl[0]
-        indent = re.match(r"^\s*", block[i]).group(0)
-        nl = "\r\n" if block[i].endswith("\r\n") else "\n"
-        block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
+
+    # Empty means no extra Xray SNI routing. Remove stale managed rules
+    # rather than emitting an invalid ACL with an empty match list.
+    if not domains:
+        for index in sorted(acl + route, reverse=True):
+            block.pop(index)
     else:
-        insert_at = route[0] if route else default[0]
-        block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
-    if not route:
-        acl_i = next(i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line))
-        block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
+        if acl:
+            i = acl[0]
+            indent = re.match(r"^\\s*", block[i]).group(0)
+            nl = "\\r\\n" if block[i].endswith("\\r\\n") else "\\n"
+            block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
+        else:
+            insert_at = route[0] if route else default[0]
+            block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\\n")
+        if not route:
+            acl_i = next(i for i, line in enumerate(block) if re.match(r"^\\s*acl\\s+remnawave_sni\\b", line))
+            block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\\n")
     lines[start:end] = block
 
     section = parse_sections(lines)
