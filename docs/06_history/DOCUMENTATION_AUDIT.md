@@ -262,3 +262,53 @@ For `fix/backup-restore-bootstrap-final` HEAD `09ebd1f9846ffbcb53755bc0aca551615
 ### Integration recommendation
 
 **No whole-branch merge is recommended.** The bootstrap refresh protections and core archive safety tests are already present in the integration baseline. Keep the current baseline implementation. If a future change is needed, create a small focused patch against the current baseline and preserve its separate browse directory, validated listing, explicit validate command and restricted tar extraction flags. Before any restore-related merge, add tests that assert the exact extraction flags and exercise symlink/permission behavior on a disposable filesystem.
+
+
+## 12. Remnawave user-migration branch — content audit (2026-12-04)
+
+### Provenance and changed files
+
+`feature/remnawave-user-migration` is based on the cascade line (merge base with the current backup integration baseline: `455ec8058e3890008e9aaeb0d56040c552b1a10d`). Compared with `feature/backup-restore-integration`, it is 23 commits ahead / 202 behind and changes six paths:
+- adds `lib/remnawave-users.sh` (two functions, 479 lines);
+- adds `modules/09-remnawave-user-migration.sh`;
+- adds `docs/remnawave-user-migration.md`;
+- modifies `manage.sh` and `README.md`;
+- removes `.github/workflows/shellcheck.yml`.
+
+No dedicated migration test file is present in the branch tree. The branch has one CI workflow, `.github/workflows/ci.yml`; its HEAD `ef586b1afbb64c78a2085c9c330c125f65849e51` has a successful GitHub Actions run #472 (`shell checks`). This does not constitute migration API or database integration testing.
+
+### What the implementation attempts
+
+- Reads users from the source Panel's PostgreSQL database using a SELECT query.
+- Maps Internal Squads by exact name against the target Panel.
+- Validates all prepared CreateUser payloads before the first write.
+- Checks source duplicate username/short UUID/VLESS UUID identifiers.
+- Checks existing target users by username and short UUID; a username match is reconciled only if all fields sent to CreateUser match, otherwise migration stops.
+- Supports dry-run and an explicit `yes` confirmation before API writes.
+- Creates a restricted JSONL operation journal after confirmation; records created/reconciled/failed outcomes without protocol credentials.
+- Uses a separate read-only audit for related traffic, HWID, node-usage and subscription-history tables. Related rows themselves are explicitly not migrated.
+
+### Safety strengths
+
+- Does not overwrite or delete target users.
+- Does not copy the source database wholesale into the target.
+- Keeps API token out of command-line arguments and uses a temporary curl config with mode 0600 inside a mode-0700 temporary directory.
+- Exports PostgreSQL bigint-like identifiers as strings before JSON conversion and checks numeric API fields against the JavaScript-safe integer range.
+- Validates the full source payload set and checks target conflicts before the first API POST.
+- Stops on partial/ambiguous API outcomes and retains a journal for manual reconciliation.
+- Explicitly documents that partial Apply is not rolled back and that related history/counters/HWID fingerprints/node IDs are not transferred.
+
+### Blocking gaps before integration
+
+1. **No dedicated automated tests.** The 479-line migration library has no unit, mocked-API, fixture-DB or disposable-Panel test suite in this branch. Existing CI success does not exercise this new module.
+2. **No live API compatibility evidence.** The implementation depends on exact Remnawave API routes, payload field names, response shapes and scopes. These need to be verified against the target Remnawave version, not inferred from documentation alone.
+3. **Schema coupling.** The SQL export/audit directly names PostgreSQL tables and columns. Add source-version/schema detection and fixture tests for the exact supported Remnawave DB schema before enabling Apply.
+4. **No rollback for partial Apply.** This is disclosed, but the operator needs a recovery/reconciliation runbook and a disposable target test for timeout-after-success, HTTP error, duplicate conflict, journal write failure and process interruption.
+5. **No full related-data transfer design.** The read-only audit is useful evidence only. Do not add related-table INSERTs until user/node ID mapping, target conflict rules, transactional behavior, idempotency, rollback and backup/restore are designed.
+6. **CI regression.** The branch removes `.github/workflows/shellcheck.yml`. Determine whether it is intentionally superseded by `.github/workflows/ci.yml`; preserve equivalent ShellCheck coverage and confirm the exact job scope before porting.
+
+The branch README also identifies itself as `feature/remnawave-cascade-bridge` and repeats the migration feature bullet. Do not copy its README or management wrapper wholesale.
+
+### Integration recommendation
+
+Keep user migration separate for now. If the feature is still wanted, port only the migration library/module and a deliberate menu integration into a fresh branch based on the current integration target. Add mocked API tests, SQL fixture/schema tests, and disposable Remnawave end-to-end tests first. Preserve the existing management menu rather than replacing it with the older branch's simplified `manage.sh`. Keep related-data migration deferred.
