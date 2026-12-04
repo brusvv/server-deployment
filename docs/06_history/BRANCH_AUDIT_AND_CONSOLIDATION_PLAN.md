@@ -284,3 +284,17 @@ GitHub Actions run [#47247894476](https://github.com/brusvv/server-deployment/ac
 Manifest фиксирует `PASS` только для SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a`. Это не означает PASS для последующих documentation-only commits и не заменяет disposable Ubuntu, two-node Cascade, live API, real egress или production acceptance.
 
 Кандидат остаётся отдельной test-infrastructure веткой. Merge в `main`, selective WARP port и удаление refs не выполнялись.
+
+
+## 12. Повторный CI на документально обновлённом candidate (2026-12-04)
+
+После добавления двух документов аудита, индексации их в `docs/06_history/README.md` и обновления журнала решений GitHub Actions run [#47248040304](https://github.com/brusvv/server-deployment/actions/runs/47248040304) завершился **success** на SHA `c63ff3c95f2406ba8d2d544458315b3427866b90`.
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Сравнение с `docs/structured-documentation` на этой точке: 69 commits ahead / 0 behind, 27 changed files.
+- Manifest фиксирует PASS для exact SHA `c63ff3c95f2406ba8d2d544458315b3427866b90`.
+
+Таким образом, оба CI jobs успешно прошли не только на кодовом candidate `4b26a1f`, но и повторно после добавления документов и индексирования. Это подтверждает CI candidate на SHA `c63ff3c`; VM/two-node/live acceptance остаётся отдельным незакрытым этапом.
+
+Никакие feature refs не перемещались, merge в `main` и удаление веток не выполнялись.
