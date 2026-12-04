@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Fixture-backed API regression for Remnawave user migration.
+
+The test runs the real Bash migration function in a PTY. Docker and curl are
+replaced with deterministic fixtures; jq/date/install are real system tools.
+No live Panel, Docker daemon, or external network is used.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import pty
+import select
+import stat
+import subprocess
+import tempfile
+import textwrap
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+LIBRARY = ROOT / "lib" / "remnawave-users.sh"
+
+
+def user(source_id: str, username: str, short_uuid: str, vless_uuid: str) -> dict:
+    return {
+        "id": source_id,
+        "username": username,
+        "status": "ACTIVE",
+        "short_uuid": short_uuid,
+        "vless_uuid": vless_uuid,
+        "trojan_password": None,
+        "ss_password": None,
+        "traffic_limit_bytes": "1048576",
+        "traffic_limit_strategy": "NO_RESET",
+        "expire_at": "2027-01-01T00:00:00.000Z",
+        "created_at": None,
+        "last_traffic_reset_at": None,
+        "description": "fixture account",
+        "tag": "MIGRATION_TEST",
+        "telegram_id": None,
+        "email": f"{username}@example.test",
+        "hwid_device_limit": "2",
+        "active_squad_names": ["default"],
+    }
+
+
+def write_json(path: pathlib.Path, value: object) -> None:
+    path.write_text(json.dumps(value, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
+    panel = tmp / "source-panel"
+    panel.mkdir()
+    (panel / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+    (panel / ".env").write_text(
+        "POSTGRES_USER=postgres\nPOSTGRES_DB=remnawave\n", encoding="utf-8"
+    )
+
+    fixture_dir = tmp / "fixtures"
+    fixture_dir.mkdir()
+    source_json = fixture_dir / "source.json"
+    squads_json = fixture_dir / "squads.json"
+    state_json = fixture_dir / "target-state.json"
+    post_log = fixture_dir / "post-log.jsonl"
+    auth_log = fixture_dir / "auth-log.jsonl"
+    fail_marker = fixture_dir / "fail-once.marker"
+    journal_dir = tmp / "journal"
+    write_json(
+        source_json,
+        {
+            "users": [
+                user("9007199254740993", "alice", "short-alice", "11111111-1111-4111-8111-111111111111"),
+                user("9007199254740994", "bob", "short-bob", "22222222-2222-4222-8222-222222222222"),
+            ]
+        },
+    )
+    write_json(
+        squads_json,
+        {"response": {"internalSquads": [{"name": "default", "uuid": "squad-default"}]}},
+    )
+    write_json(state_json, {"users": {}})
+
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\nset -Eeuo pipefail\ncat \"$MIGRATION_SOURCE_JSON\"\n",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+
+    curl = bin_dir / "curl"
+    curl.write_text(
+        textwrap.dedent(
+            r'''\
+            #!/usr/bin/env python3
+            import json
+            import os
+            import pathlib
+            import sys
+            import urllib.parse
+
+            args = sys.argv[1:]
+
+            def after(flag, default=None):
+                try:
+                    return args[args.index(flag) + 1]
+                except (ValueError, IndexError):
+                    return default
+
+            def load(path, default):
+                p = pathlib.Path(path)
+                return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
+
+            def save(path, value):
+                if path and path != "/dev/null":
+                    pathlib.Path(path).write_text(json.dumps(value), encoding="utf-8")
+
+            out_path = after("-o")
+            auth_path = after("-K")
+            write_format = after("-w")
+            method = after("-X", "GET")
+            data_arg = after("--data-binary")
+            url = args[-1]
+            if auth_path:
+                auth_file = pathlib.Path(auth_path)
+                if not auth_file.is_file():
+                    sys.exit(97)
+                auth_mode = stat.S_IMODE(auth_file.stat().st_mode)
+                auth_text = auth_file.read_text(encoding="utf-8")
+                with open(os.environ["MIGRATION_AUTH_LOG"], "a", encoding="utf-8") as stream:
+                    stream.write(json.dumps({
+                        "path": str(auth_file),
+                        "mode": auth_mode,
+                        "fixture_token_present": "fixture-token" in auth_text,
+                    }) + "\n")
+                if auth_mode != 0o600 or "Authorization: Bearer fixture-token" not in auth_text:
+                    sys.exit(98)
+
+            state_path = pathlib.Path(os.environ["MIGRATION_STATE_JSON"])
+            state = load(state_path, {"users": {}})
+            parsed = urllib.parse.urlsplit(url)
+            path = parsed.path
+            code = 404
+            response = {"message": "not found"}
+
+            if path.endswith("/api/internal-squads"):
+                code = 200
+                response = load(os.environ["MIGRATION_SQUADS_JSON"], {"response": {"internalSquads": []}})
+            elif "/api/users/by-username/" in path:
+                username = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                record = state["users"].get(username)
+                if record is not None:
+                    code = 200
+                    response = {"response": record}
+            elif "/api/users/by-short-uuid/" in path:
+                short_uuid = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                record = next(
+                    (item for item in state["users"].values() if item.get("shortUuid") == short_uuid),
+                    None,
+                )
+                if record is not None:
+                    code = 200
+                    response = {"response": record}
+            elif method == "POST" and path.endswith("/api/users"):
+                if not data_arg or not data_arg.startswith("@"):
+                    sys.exit(96)
+                payload = json.loads(pathlib.Path(data_arg[1:]).read_text(encoding="utf-8"))
+                username = payload["username"]
+                fail_username = os.environ.get("MIGRATION_FAIL_USERNAME", "")
+                marker = pathlib.Path(os.environ["MIGRATION_FAIL_MARKER"])
+                if username == fail_username and not marker.exists():
+                    marker.write_text("failed once", encoding="utf-8")
+                    code = 500
+                    response = {"message": "injected fixture failure"}
+                else:
+                    numeric_ids = [int(item["id"]) for item in state["users"].values()]
+                    new_id = max(numeric_ids, default=1000) + 1
+                    record = dict(payload)
+                    record["id"] = new_id
+                    record["activeInternalSquads"] = [
+                        {"uuid": value} for value in payload.get("activeInternalSquads", [])
+                    ]
+                    state["users"][username] = record
+                    save(state_path, state)
+                    code = 201
+                    response = {"response": {"id": new_id}}
+                with open(os.environ["MIGRATION_POST_LOG"], "a", encoding="utf-8") as stream:
+                    stream.write(json.dumps({
+                        "username": username,
+                        "status": code,
+                        "payload": payload,
+                    }) + "\n")
+
+            save(out_path, response)
+            if write_format:
+                sys.stdout.write(str(code))
+            sys.exit(0)
+            '''
+        ).lstrip(),
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+
+    wrapper = tmp / "run-migration.sh"
+    wrapper.write_text(
+        """#!/usr/bin/env bash
+set -Eeuo pipefail
+header() { printf '\\n%s\\n' "$1"; }
+info() { printf 'INFO: %s\\n' "$*" >&2; }
+warn() { printf 'WARN: %s\\n' "$*" >&2; }
+err() { printf 'ERROR: %s\\n' "$*" >&2; }
+ok() { printf 'OK: %s\\n' "$*" >&2; }
+source "$MIGRATION_LIBRARY"
+remnawave_users_migrate
+""",
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+
+    env = os.environ.copy()
+    env.update(
+        REMNAWAVE_DIR=str(panel),
+        REMNAWAVE_MIGRATION_JOURNAL_DIR=str(journal_dir),
+        MIGRATION_LIBRARY=str(LIBRARY),
+        MIGRATION_SOURCE_JSON=str(source_json),
+        MIGRATION_SQUADS_JSON=str(squads_json),
+        MIGRATION_STATE_JSON=str(state_json),
+        MIGRATION_POST_LOG=str(post_log),
+        MIGRATION_AUTH_LOG=str(auth_log),
+        MIGRATION_FAIL_MARKER=str(fail_marker),
+        MIGRATION_FAIL_USERNAME="bob",
+        PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
+    )
+    return {
+        "wrapper": wrapper,
+        "source": source_json,
+        "squads": squads_json,
+        "state": state_json,
+        "post_log": post_log,
+        "auth_log": auth_log,
+        "fail_marker": fail_marker,
+        "journal_dir": journal_dir,
+        "env": env,
+        "tmp": tmp,
+    }
+
+
+def run_pty(wrapper: pathlib.Path, env: dict[str, str], input_text: str) -> tuple[int, str]:
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe("bash", ["bash", str(wrapper)], env)
+    os.write(fd, input_text.encode())
+    output = bytearray()
+    deadline = time.monotonic() + 20
+    status = None
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.1)
+        if ready:
+            try:
+                chunk = os.read(fd, 8192)
+                if chunk:
+                    output.extend(chunk)
+            except OSError:
+                pass
+        waited, child_status = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            status = child_status
+            break
+    if status is None:
+        os.kill(pid, 9)
+        _, status = os.waitpid(pid, 0)
+        raise AssertionError("migration PTY test timed out")
+    return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+
+
+def journal_records(path: pathlib.Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="remnawave-user-migration-api-") as directory:
+        tmp = pathlib.Path(directory)
+        fx = prepare(tmp)
+        wrapper = fx["wrapper"]
+        env = dict(fx["env"])
+
+        # Dry-run must validate the fixtures but perform no POST and create no journal.
+        dry_status, dry_output = run_pty(
+            wrapper, env, "https://panel.example.test\nfixture-token\n1\n"
+        )
+        assert dry_status == 0, dry_output
+        assert "Dry-run завершён" in dry_output, dry_output
+        assert not fx["post_log"].exists(), "dry-run issued a user-creation POST"
+        assert not fx["journal_dir"].exists(), "dry-run created the migration journal directory"
+        assert "fixture-token" not in dry_output
+
+        # First Apply: Alice is created, Bob fails once. The successful creation
+        # remains on the target and both outcomes are journaled; no false rollback claim.
+        apply_input = "https://panel.example.test\nfixture-token\n2\nyes\n"
+        first_status, first_output = run_pty(wrapper, env, apply_input)
+        assert first_status == 1, first_output
+        assert "Частичный перенос" in first_output, first_output
+        state = json.loads(fx["state"].read_text(encoding="utf-8"))
+        assert list(state["users"]) == ["alice"], state
+        journal = fx["journal_dir"] / "remnawave-users-panel.example.test.jsonl"
+        assert journal.is_file(), "Apply did not create its operation journal"
+        assert stat.S_IMODE(fx["journal_dir"].stat().st_mode) == 0o700
+        assert stat.S_IMODE(journal.stat().st_mode) == 0o600
+        records = journal_records(journal)
+        assert [record["status"] for record in records] == ["CREATED", "FAILED"], records
+        assert records[0]["source_user_id"] == "9007199254740993", records
+        journal_text = journal.read_text(encoding="utf-8")
+        assert "fixture-token" not in journal_text
+        assert "11111111-1111-4111-8111-111111111111" not in journal_text
+        post_records = [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
+        assert [record["username"] for record in post_records] == ["alice", "bob"], post_records
+        assert all("sourceUserId" not in record["payload"] for record in post_records), post_records
+
+        # Second Apply: exact reconciliation skips Alice; Bob is retried and created.
+        second_status, second_output = run_pty(wrapper, env, apply_input)
+        assert second_status == 0, second_output
+        state = json.loads(fx["state"].read_text(encoding="utf-8"))
+        assert set(state["users"]) == {"alice", "bob"}, state
+        records = journal_records(journal)
+        assert [record["status"] for record in records] == [
+            "CREATED", "FAILED", "RECONCILED", "CREATED"
+        ], records
+        post_records = [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
+        assert [record["username"] for record in post_records] == ["alice", "bob", "bob"], post_records
+
+        # A target-side conflict must fail closed before another POST.
+        state["users"]["alice"]["status"] = "DISABLED"
+        write_json(fx["state"], state)
+        before_posts = len(post_records)
+        conflict_status, conflict_output = run_pty(wrapper, env, apply_input)
+        assert conflict_status == 1, conflict_output
+        assert "данные пользователя отличаются" in conflict_output, conflict_output
+        after_posts = [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
+        assert len(after_posts) == before_posts, "target conflict caused a new POST"
+
+        # Missing target squad is a schema/mapping failure before any write.
+        write_json(fx["squads"], {"response": {"internalSquads": []}})
+        blocked_journal = tmp / "blocked-journal"
+        env["REMNAWAVE_MIGRATION_JOURNAL_DIR"] = str(blocked_journal)
+        blocked_status, blocked_output = run_pty(
+            wrapper, env, "https://panel.example.test\nfixture-token\n1\n"
+        )
+        assert blocked_status == 1, blocked_output
+        assert "не все squad сопоставлены" in blocked_output, blocked_output
+        assert len(after_posts) == len(
+            [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
+        )
+        assert not blocked_journal.exists(), "preflight mapping failure created a journal directory"
+
+        # Curl auth config must be private and removed with the temporary workdir.
+        auth_records = [json.loads(line) for line in fx["auth_log"].read_text(encoding="utf-8").splitlines()]
+        assert auth_records, "no API calls were recorded"
+        assert all(record["mode"] == 0o600 for record in auth_records), auth_records
+        assert all(record["fixture_token_present"] for record in auth_records), auth_records
+        assert all(not pathlib.Path(record["path"]).exists() for record in auth_records), auth_records
+
+    print("Remnawave user-migration API fixture tests passed.")
+
+
+if __name__ == "__main__":
+    main()
