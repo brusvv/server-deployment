@@ -49,6 +49,9 @@ The suite covers:
 - Backup archive validation rejects traversal, out-of-scope paths, unsafe symlinks, hard links, special files, privileged permission bits and pre-existing destination symlinks.
 - Backup creation produces unique archives, deduplicates nested configured paths and enforces restrictive permissions. Restore validates before confirmation, creates a pre-restore archive, extracts files only and retains the pre-restore copy if extraction fails.
 - Backup output (`BACKUP_DIR`) and archive browse source (`BACKUP_SOURCE_DIR`) can be configured independently; archive inventory reports name, size, UTC date, format and structural validation status. Selecting an archive in the management UI does not restore it.
+- WARP Panel API URL validation: local HTTP is accepted only for loopback (`localhost`, IPv4/IPv6 loopback); remote URLs require HTTPS; embedded credentials, non-root paths, query strings and fragments are rejected. Forwarded headers are present only for loopback calls.
+- WARP Panel API tests verify the default local Backend URL, request URL/headers, secure 0600 credential storage, and that read-only Config Profile inspection does not print secret fields or mutate the profile.
+- WARP optional-stage prompt tests cover English/Russian yes/no, invalid input retry, EOF/undecodable input safe skip, non-interactive skip and mocked affirmative opt-in (no real Cloudflare registration in unit tests).
 
 These tests do not execute privileged package installation or the external eGamesAPI installer.
 
@@ -76,7 +79,7 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 3. Test MTProxyL absent, installer path invalid, operator declines, installer succeeds and installer fails.
 4. Test HAProxy absent, wrong systemd unit/config/binary, inactive service, Xray listener missing, other backend listeners missing, invalid candidate, operator declines, successful reload and failed reload/rollback.
 5. A pending HAProxy plan must be reported as **skipped**, not successful; no active config replacement/reload is allowed while backends are not ready.
-6. Test WARP/MASQUE declined, non-interactive default skip, successful registration on a disposable Panel, and registration/profile update failure.
+6. Test WARP/MASQUE declined, non-interactive default skip, English/Russian opt-in and opt-out, invalid input retry, EOF/undecodable input safe skip, and mocked affirmative opt-in. Verify local Backend HTTP works only on loopback, remote Panel requires HTTPS, forwarded headers are absent for remote requests, credentials are stored as 0600, and read-only Config Profile inspection redacts secret values. Then test successful registration on a disposable Panel and registration/profile update failure.
 7. Confirm each optional skip is explicit in the final profile summary and is not represented as a completed deployment.
 
 ### 3.3 Cascade — VPS A / Entry
