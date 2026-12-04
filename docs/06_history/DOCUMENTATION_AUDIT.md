@@ -219,3 +219,46 @@ Do not merge the WARP branch wholesale. Port/review the functional pieces as sep
 - local Panel API validation/headers + secret-safe inspection + unit tests.
 
 Keep the dated VM audit separate. Before accepting the local API adapter, run a disposable Remnawave 3.x Panel test and verify the actual ProxyCheckMiddleware behavior. Before accepting catch-all redirect, validate the generated config with the exact deployed HAProxy binary and test ACME HTTP-01.
+
+
+## 11. Backup/Restore bootstrap-fix family — content audit (2026-12-04)
+
+### What the refs actually contain
+
+The four refs do not form a safe merge sequence. Their ancestry is divergent, and comparison against `feature/backup-restore-integration` reports:
+- `fix/backup-restore-bootstrap-safety`: 39 ahead / 155 behind;
+- `fix/backup-restore-bootstrap-safety-clean`: 14 ahead / 131 behind;
+- `fix/backup-restore-bootstrap-final`: 24 ahead / 96 behind;
+- `fix/backup-restore-bootstrap-clean-final`: 12 ahead / 92 behind.
+
+The two later refs share identical key snapshots for `lib/backup_archive.py`, `modules/07-backup.sh` and `tests/backup-restore-safety.sh`. The two earlier refs also share a simplified backup module. Do not select by branch suffix.
+
+### Comparison with the current integration baseline
+
+The current `feature/backup-restore-integration` already contains the bootstrap refresh protections:
+- `install.sh` on `fix/backup-restore-bootstrap-final` and `...-clean-final` is byte-identical to the integration baseline.
+- `tests/bootstrap-refresh.sh` on `...-clean-final` is byte-identical to the integration baseline. The shorter test on `...-final` omits the mismatched-branch and divergent-history cases that the baseline test covers.
+- The eight archive-validation test cases are already present in the baseline test helper. The later branch's test helper changes formatting/arrangement but adds no new test case names.
+
+The later branch's backup implementation is not a superset of the baseline:
+
+| Area | Integration baseline | Later fix snapshot |
+|---|---|---|
+| Backup browse directory | Separate `BACKUP_SOURCE_DIR` | Lists only `BACKUP_DIR` |
+| Listing | Metadata plus structural VALID/INVALID result | Filename/date listing only |
+| Explicit validation CLI | `validate ARCHIVE` supported | No `validate` action |
+| Restore extraction | `--no-same-owner --no-same-permissions --no-overwrite-dir` | Uses `tar --numeric-owner` without those safeguards |
+| Backup directory checks | Validates both output and browse directories | Validates output directory only |
+| Pre-restore archive | Present | Present |
+
+The later `lib/backup_archive.py` snapshot also drops the explicit regular/non-symlink archive-file check and narrows top-level exception handling from `ArchiveValidationError, OSError, tarfile.TarError` to `ArchiveValidationError`. The baseline contains the stronger checks.
+
+The `manage.sh` in the later fix refs replaces the current thin wrapper to `installer/manage.sh` with an older standalone WARP/Backup menu. It would bypass the richer current management menu (backup browse/restore validation, WARP, A/B audit, bridge settings and preflight). Do not copy it over the baseline wrapper.
+
+### CI evidence and its limits
+
+For `fix/backup-restore-bootstrap-final` HEAD `09ebd1f9846ffbcb53755bc0aca5516157bb74d1`, two GitHub Actions runs completed successfully: run #457 (`shellcheck`) and run #347 (`shell checks`). Logs show the archive validator's eight unit tests, backup create/restore safety test, bootstrap refresh test and the wider shell/Python regression suite. This validates that branch's own snapshot, but does not make its backup module a suitable replacement for the more capable integration baseline. The tests do not establish live restore safety on a production filesystem.
+
+### Integration recommendation
+
+**No whole-branch merge is recommended.** The bootstrap refresh protections and core archive safety tests are already present in the integration baseline. Keep the current baseline implementation. If a future change is needed, create a small focused patch against the current baseline and preserve its separate browse directory, validated listing, explicit validate command and restricted tar extraction flags. Before any restore-related merge, add tests that assert the exact extraction flags and exercise symlink/permission behavior on a disposable filesystem.
