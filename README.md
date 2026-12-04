@@ -5,6 +5,12 @@ Safety-first deployment helpers and integration adapters for a Remnawave two-nod
 > **Status: early development / integration scaffold.** This repository is not a one-command installer for the complete A → B topology. It provides preflight checks, host preparation, guarded integrations, configuration adapters and validation. Upstream eGamesAPI and MTProxyL installers remain operator-supplied, reviewed integration points. Remnawave profile changes for the Shadowsocks bridge are performed through the eGamesAPI Server Routing workflow, not automatically by this repository.
 
 ## Branch and scope
+### Remote bootstrap behavior
+
+The bootstrap defaults to `main`. To install this source baseline, explicitly select the desired branch with `SD_GIT_REF` or clone that branch locally before running the installer. An existing checkout on a different branch is rejected; bootstrap does not silently switch branches.
+
+The remote bootstrap supports both a local checkout and `curl | bash`. When the script is read from standard input, there is no usable local `BASH_SOURCE[0]` path; it clones the requested ref and re-executes the local checkout. Configuration loaded by the top-level installer is exported to child stage processes so modules receive the configured domains, ports and service paths.
+
 
 This README describes the source baseline inherited from **`feature/backup-restore-integration`**. The `docs/structured-documentation` branch adds documentation only; it is not a separate installer release. This baseline supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
 
