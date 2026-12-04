@@ -10,13 +10,15 @@ run_validation() {
     set -Eeuo pipefail
     source "$SD_ROOT/lib/common.sh"
     source "$SD_ROOT/lib/domain-validation.sh"
-    validate_domain_list "Remnawave SNI/WEB" "$SNI $WEB"
+    validate_domain_list "Remnawave SNI" "$SNI"
+    validate_domain_list "WEB" "$WEB"
     validate_domain_list "HTTP redirect allowlist" "$REDIRECTS" "$ALLOW_ALL"
   '
 }
 
 run_validation "edge.example.com" "web.example.net" "edge.example.com web.example.net redirect.example.org"
-run_validation "edge.example.com" "web.example.net" "ALL" 1
+run_validation "" "web.example.net" "ALL" 1
+run_validation "" "web.example.net" ""
 
 if run_validation "edge.example.com EDGE.EXAMPLE.COM" "web.example.net" ""; then
   echo "Case-insensitive duplicate in SNI list unexpectedly passed" >&2
@@ -61,4 +63,4 @@ if grep -qi '^ahosts all$' "$tmp/getent.calls"; then
   exit 1
 fi
 
-echo "Domain syntax, redirect sentinel and DNS validation tests passed."
+echo "Optional SNI, domain syntax, redirect sentinel and DNS validation tests passed."
