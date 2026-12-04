@@ -210,6 +210,20 @@
       "notes": "Validates local installer path guard; does not execute the full upstream installer."
     },
     {
+      "id": "egamesapi-tty-handoff",
+      "path": "tests/egamesapi-tty-handoff.py",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Executes the real eGamesAPI stage with fake Git/Docker/check scripts and a fake pinned installer; verifies installer stdout is a TTY and headless execution fails before the installer runs."
+    },
+    {
       "id": "mtproxyl-tty-handoff",
       "path": "tests/mtproxyl-tty-handoff.py",
       "area": "mtproxyl",

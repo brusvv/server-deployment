@@ -215,3 +215,8 @@ GitHub Actions run [#47257277144](https://github.com/brusvv/server-deployment/ac
 ## MTProxyL TTY hand-off behavioral coverage
 
 `tests/mtproxyl-tty-handoff.py` executes the real `modules/04-mtproxyl.sh` against a fake local installer in a pseudo-terminal. It asserts that the external installer sees a TTY and that the stage refuses to execute it when no controlling TTY is available. The external installer is a fixture and performs no network or service changes. This is a behavioral regression, not a full upstream MTProxyL installer acceptance.
+
+
+## eGamesAPI TTY hand-off behavioral coverage
+
+`tests/egamesapi-tty-handoff.py` exercises the real eGamesAPI stage with fake Git/Docker/check commands and a fake installer at the pinned revision contract. It verifies the installer sees a TTY and that headless execution fails before the fake installer runs. No upstream code, network, Docker services or host changes are executed.

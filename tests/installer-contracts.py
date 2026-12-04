@@ -44,8 +44,6 @@ def main() -> None:
     require("modules/02-remnawave.sh", "remnawave-container-audit.sh", "Remnawave container audit must be invoked")
     require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
-    require("modules/02-remnawave.sh", 'bash "$installer" > /dev/tty 2>&1', "eGamesAPI installer must receive interactive TTY")
-    require("modules/04-mtproxyl.sh", 'bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1', "MTProxyL installer must receive interactive TTY")
     require("install.sh", 'bash "$ROOT_DIR/modules/$file" 2>&1 | tee -a "$_log_file"', "stage runner must capture module output")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
 
