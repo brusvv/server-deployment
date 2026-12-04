@@ -98,6 +98,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             import json
             import os
             import pathlib
+            import stat
             import sys
             import urllib.parse
 
