@@ -33,7 +33,7 @@ The documentation branch has continued to receive audit-only commits since the o
 The detailed source-by-source findings, ancestry comparisons, CI evidence and integration recommendations are maintained in [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md). The consolidation sequence and phase status are maintained in [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md).
 
 Summary:
-- `docs/structured-documentation` is a direct descendant of `feature/backup-restore-integration`, 59 commits ahead / 0 behind. The diff adds documentation and updates the root README; it does not change source or tests.
+- `docs/structured-documentation` is a direct descendant of `feature/backup-restore-integration`, 69 commits ahead / 0 behind. The diff adds documentation and updates the root README; it does not change source or tests.
 - 40 Markdown files were checked for relative links; none were broken. 50 of 52 indexed source paths exist in the baseline; the two migration-only paths are explicitly identified as external to it.
 - WARP contains functional improvements worth selectively porting, but its branch is 88 commits behind the current baseline and should not be merged wholesale.
 - The four Backup/Restore fix refs should not be merged; the current baseline already contains their bootstrap work and has stronger backup management/extraction safeguards.
