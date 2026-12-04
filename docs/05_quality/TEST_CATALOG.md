@@ -96,7 +96,7 @@
 | P1 | MTProxyL real installer hand-off | Guard тестирует локальный файл, а не весь внешний installer и его побочные эффекты |
 | P1 | WARP Panel API + Cloudflare registration + egress | Unit tests мокают API/enable flow и не доказывают реальную регистрацию/маршрутизацию |
 | P1 | Upgrade/re-run/idempotency matrix | Нет полного цикла повторного запуска каждого профиля на уже настроенном хосте |
-| P2 | User migration API/schema suite | В migration branch нет специализированных unit/mock/fixture/live тестов |
+| P2 | User migration API/schema suite | Fixture-backed API regression есть на отдельной migration branch; versioned upstream schema fixtures, live Panel compatibility и candidate integration ещё отсутствуют |
 | P2 | Security/fingerprint acceptance | Проверить фактические HTTP headers, nginx response, отсутствие служебных заголовков и утечек секретов |
 
 Acceptance suites должны запускаться отдельно от быстрого CI: по расписанию, вручную или перед релизом. Нужны точные версии Ubuntu, Remnawave/eGamesAPI, HAProxy, MTProxyL и Xray, а также обезличенные логи.
@@ -123,7 +123,7 @@ Acceptance suites должны запускаться отдельно от бы
 4. **Profile tests — уменьшить хрупкость source grep.** Проверки состава стадий оставить, а контрактные проверки переносить на исполняемые функции/fixtures там, где это возможно.
 5. **WARP tests — selective port выполнен.** В candidate перенесены local Panel API URL validation, loopback-only forwarded headers, token storage 0600, secret-safe read-only Config Profile inspection и safe opt-in/skip. Unit tests не выполняют реальную Cloudflare registration и не доказывают routed egress; это остаётся live acceptance.
 6. **eGamesAPI tests — зафиксировать upstream contract.** Сейчас есть source-level и mock coverage; добавить версионированные fixtures API/модуля и периодический compatibility smoke.
-7. **Migration — тестировать до переноса функции.** Нужны тесты SQL schema fixtures, duplicate/conflict detection, dry-run, payload validation, API partial failure и журналирования.
+7. **Migration — fixture tests добавлены отдельно.** На `feature/remnawave-user-migration` проходят mock API tests для dry-run, partial Apply/retry, reconciliation, conflict, missing squad и journal permissions. До переноса всё ещё нужны versioned upstream SQL/API schema fixtures, timestamp/numeric-bound matrix, concurrency/fault coverage и live disposable Panel acceptance.
 
 ## Предлагаемая структура каталогов
 
