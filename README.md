@@ -155,7 +155,7 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
-The menu exposes guarded operations: create/list/restore project backups, configure WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, remove installed components, or remove Server Deployment itself. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
+The menu exposes guarded operations: create/list/restore project backups, configure WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and an **Uninstall** submenu with two separate actions: remove installed components or remove Server Deployment files only. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
 
