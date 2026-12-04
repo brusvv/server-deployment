@@ -61,7 +61,7 @@
 | `tests/shellcheck.sh` | Local aggregator for all CI suites |
 | `tests/ci-fast.sh`, `tests/ci-integration.sh` | Separate static/fast and integration/local CI suites |
 | `tests/test-manifest.json`, `tests/validate-test-manifest.py` | Machine-readable test inventory and CI membership validator |
-| `tests/installer-profiles.sh` | Состав профилей, required/optional stage контракт |
+| `tests/installer-profiles.sh` | Stage declarations четырёх профилей |
 | `tests/backup-dry-run.sh` | Dry-run backup |
 | `tests/backup-restore-safety.sh` | Restore safety |
 | `tests/backup-archive-validation.py` | Archive traversal/link/type safety |
@@ -70,6 +70,7 @@
 | `tests/egamesapi-local-exit-compat.sh` | Compatibility patcher |
 | `tests/egamesapi-bridge-adapters.sh` | Bridge adapters |
 | `tests/installer-orchestration.py` | Compatibility entrypoint for the menu/dispatcher PTY matrix |
+| `tests/installer-contracts.py` | Static source contracts for critical installer hand-off and safety behavior |
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
