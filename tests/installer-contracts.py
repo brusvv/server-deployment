@@ -26,14 +26,12 @@ def require(path: str, fragment: str, reason: str) -> None:
 
 def require_order(path: str, fragments: list[str], reason: str) -> None:
     source = read(path)
-    positions = []
+    cursor = 0
     for fragment in fragments:
-        position = source.find(fragment)
+        position = source.find(fragment, cursor)
         if position < 0:
-            raise AssertionError(f"{reason}: missing {fragment!r} in {path}")
-        positions.append(position)
-    if positions != sorted(positions):
-        raise AssertionError(f"{reason}: source order is incorrect in {path}")
+            raise AssertionError(f"{reason}: missing or out of order {fragment!r} in {path}")
+        cursor = position + len(fragment)
 
 
 def main() -> None:
