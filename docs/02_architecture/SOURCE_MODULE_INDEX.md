@@ -58,7 +58,8 @@
 
 | Файл | Проверяемая область |
 |---|---|
-| `tests/shellcheck.sh` | Центральный shell/Python regression runner |
+| `tests/shellcheck.sh` | Local aggregator for all CI suites |
+| `tests/ci-fast.sh`, `tests/ci-integration.sh` | Separate static/fast and integration/local CI suites |
 | `tests/installer-profiles.sh` | Состав профилей, required/optional stage контракт |
 | `tests/backup-dry-run.sh` | Dry-run backup |
 | `tests/backup-restore-safety.sh` | Restore safety |
@@ -75,6 +76,6 @@
 | `tests/mtproxyl-installer-guard.sh` | MTProxyL installer safety guard |
 | `tests/bootstrap-refresh.sh` | Bootstrap refresh and branch safety |
 | `tests/cascade-config.sh` | Cascade configuration validation |
-| `checks/backup-archive-tests.py` | Backup archive safety regression helper |
+| `checks/backup-archive-tests.py` | Compatibility shim to canonical `tests/backup-archive-validation.py` suite |
 
 > Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
