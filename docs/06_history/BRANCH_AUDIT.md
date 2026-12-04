@@ -28,7 +28,7 @@ Before importing user migration:
 
 ## Current audit update — 2026-12-04
 
-Current documentation branch HEAD: `893938d85248f5d0f0f6bc7a1a5a76f616bdb569` (see the live branch for the latest SHA). The repository still has 15 refs.
+The documentation branch has continued to receive audit-only commits since the original 2026-12-03 snapshot; use the live `docs/structured-documentation` ref for its current HEAD. The repository still has 15 refs.
 
 The detailed source-by-source findings, ancestry comparisons, CI evidence and integration recommendations are maintained in [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md). The consolidation sequence and phase status are maintained in [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md).
 
