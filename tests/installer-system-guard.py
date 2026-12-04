@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Runtime regression for the mandatory system-preparation confirmation."""
+from __future__ import annotations
+
+import os
+import pathlib
+import pty
+import shutil
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def run_decline() -> None:
+    with tempfile.TemporaryDirectory(prefix="installer-system-guard-") as tmp:
+        fixture = pathlib.Path(tmp)
+        (fixture / "lib").mkdir()
+        (fixture / "modules").mkdir()
+        fake_bin = fixture / "bin"
+        fake_bin.mkdir()
+
+        shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
+        shutil.copy(ROOT / "modules" / "01-system.sh", fixture / "modules" / "01-system.sh")
+
+        command_log = fixture / "commands.log"
+        for command in ("apt-get", "install"):
+            executable = fake_bin / command
+            executable.write_text(
+                f"""#!/usr/bin/env bash
+printf '%s\\n' '{command}' >> "$COMMAND_LOG"
+""",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+
+        env = os.environ.copy()
+        env.update(
+            SD_ROOT=str(fixture),
+            SD_MODE="run",
+            SD_DRY_RUN="0",
+            SD_ASSUME_YES="0",
+            COMMAND_LOG=str(command_log),
+            PATH=str(fake_bin) + os.pathsep + env.get("PATH", ""),
+        )
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            command = ["bash", str(fixture / "modules" / "01-system.sh")]
+            if os.geteuid() != 0:
+                command = [
+                    "sudo", "-n", "env",
+                    f"SD_ROOT={fixture}",
+                    "SD_MODE=run",
+                    "SD_DRY_RUN=0",
+                    "SD_ASSUME_YES=0",
+                    f"COMMAND_LOG={command_log}",
+                    f"PATH={env['PATH']}",
+                    *command,
+                ]
+            os.execvpe(command[0], command, env)
+
+        os.write(fd, b"n\n")
+        output = bytearray()
+        status = None
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                chunk = os.read(fd, 4096)
+                if chunk:
+                    output.extend(chunk)
+            except OSError:
+                pass
+            waited, child_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = child_status
+                break
+            time.sleep(0.02)
+
+        if status is None:
+            os.kill(pid, 9)
+            _, status = os.waitpid(pid, 0)
+            raise AssertionError("system-stage confirmation timed out")
+
+        rendered = bytes(output).decode(errors="replace")
+        assert os.waitstatus_to_exitcode(status) == 1, rendered
+        assert "Required system preparation was declined" in rendered, rendered
+        assert not command_log.exists(), (
+            "declining mandatory preparation must not run apt-get or create directories",
+            command_log.read_text(encoding="utf-8") if command_log.exists() else "",
+        )
+
+
+def main() -> None:
+    run_decline()
+    print("Mandatory system-stage decline regression passed.")
+
+
+if __name__ == "__main__":
+    main()
