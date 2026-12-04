@@ -370,7 +370,9 @@ Optional overrides can be placed in `config/warp-masque.env`; start from `config
 
 | File | Purpose |
 |---|---|
-| `config/domains.env` | Host-specific SNI, WEB and optional redirect domains; create locally from the example |
+| `config/domains.env` | Remnawave Panel / Subscription / Selfsteal domains, WEB domain, optional extra Xray SNI names and HTTP redirect policy; create locally from the example |
+
+`PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are consumed by the eGamesAPI Panel + Node installer and are not automatically routed to Xray. `WEB_DOMAIN` has its own WEB SNI route. `REMNAWAVE_SNI_DOMAINS` is an optional, independent list of additional SNI names routed to the Xray backend; leave it empty when no extra Xray names are needed. Existing `domains.env` files that explicitly list the three application domains under `REMNAWAVE_SNI_DOMAINS` must be edited manually to remove those entries.
 | `config/ports.env` | Public/internal ports and optional A/B bridge settings |
 | `config/services.env` | Service paths, systemd unit, binary and process-name hints |
 | `config/warp-masque.env` | Optional WARP overrides; create locally from the example |
