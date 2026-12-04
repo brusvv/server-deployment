@@ -242,15 +242,15 @@ def patch(args):
     else:
         if acl:
             i = acl[0]
-            indent = re.match(r"^\\s*", block[i]).group(0)
-            nl = "\\r\\n" if block[i].endswith("\\r\\n") else "\\n"
+            indent = re.match(r"^\s*", block[i]).group(0)
+            nl = "\r\n" if block[i].endswith("\r\n") else "\n"
             block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
         else:
             insert_at = route[0] if route else default[0]
-            block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\\n")
+            block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
         if not route:
             acl_i = next(i for i, line in enumerate(block) if re.match(r"^\\s*acl\\s+remnawave_sni\\b", line))
-            block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\\n")
+            block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
     lines[start:end] = block
 
     section = parse_sections(lines)
