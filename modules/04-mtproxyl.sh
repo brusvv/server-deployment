@@ -11,7 +11,7 @@ if [[ -n "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
  bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
  if confirm "Run reviewed local MTProxyL installer?"; then
-  [[ -r /dev/tty && -w /dev/tty ]] || die "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs."
+  if ! ( : > /dev/tty ) 2>/dev/null; then die "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs."; fi
   info "MTProxyL installer output is sent directly to the terminal and is not written to the run log."
   if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
    info "MTProxyL installer completed; interactive output was not persisted."
