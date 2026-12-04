@@ -184,7 +184,7 @@ def configure_panel(cfg):
     default_url = old.get("url") or cfg.get("WARP_MASQUE_PANEL_API_URL", DEFAULTS["WARP_MASQUE_PANEL_API_URL"])
     entered_url = input(f"Remnawave API URL [{default_url}]: ").strip() or default_url
     url, local = normalize_panel_url(entered_url)
-    token = old.get("token", "")
+    token = old.get("token", "") if old.get("tokenSource") == "server-deployment" else ""
     if token:
         panel = {"url": url, "token": token}
         try:
@@ -194,7 +194,7 @@ def configure_panel(cfg):
             token = ""
     if not token:
         token = create_panel_api_token(url, local)
-    panel = {"url": url, "token": token}
+    panel = {"url": url, "token": token, "tokenSource": "server-deployment"}
     result = panel_call(panel, "GET", "/api/config-profiles")
     if not isinstance(result, dict) or not isinstance(result.get("configProfiles"), list):
         raise WarpError("Panel API response is incompatible; expected response.configProfiles")
