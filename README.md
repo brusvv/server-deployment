@@ -313,7 +313,8 @@ If a backend is not ready, Xray is not listening on the configured loopback endp
 Redirects are opt-in through `HTTP_REDIRECT_DOMAINS` in `config/domains.env`:
 
 - Only explicitly listed Host values receive same-host HTTP → HTTPS redirects.
-- Unknown Host values receive 404.
+- Unknown Host values receive 404 in hostname-allowlist mode.
+- Set `HTTP_REDIRECT_DOMAINS="all"` to redirect every HTTP request handled by this HAProxy frontend, regardless of Host; ACME HTTP-01 paths remain excluded from redirect and are routed to the webroot backend.
 - ACME HTTP-01 requests under `/.well-known/acme-challenge/` bypass redirects and are sent to the configured webroot backend.
 - The default webroot endpoint is `127.0.0.1:18080` (`ACME_WEBROOT_HOST` / `ACME_WEBROOT_PORT`).
 - The webroot service must already be listening when redirects are enabled.
