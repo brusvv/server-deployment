@@ -116,7 +116,7 @@ Acceptance suites должны запускаться отдельно от бы
 
 ### 4. Требуют актуализации
 
-1. **Archive tests — объединить.** Сравнить наборы кейсов двух файлов, оставить один канонический suite и расширить его проверками реальной распаковки с tar flags, владельцами, правами, симлинками назначения и частичным отказом. Старый путь `checks/backup-archive-tests.py` оставлен как compatibility shim; отдельный запуск исключён из CI, чтобы не выполнять один и тот же suite дважды.
+1. **Archive tests — расширить acceptance.** Два набора объединены в `tests/backup-archive-validation.py`; `checks/backup-archive-tests.py` оставлен compatibility shim. Следующий шаг — проверка реальной распаковки с tar flags, владельцами, правами и fault injection; unit validator не заменяет restore acceptance.
 2. **Installer orchestration — разнести по сценариям.** Сейчас большой Python-файл проверяет меню, языки, bridge wizard и профили. Разделить логически на модули, сохранив один агрегирующий entrypoint.
 3. **HAProxy tests — добавить настоящий parser.** Fixture assertions оставить быстрыми; добавить отдельную проверку `haproxy -c` на целевой версии. Не считать grep по конфигу эквивалентом валидности HAProxy.
 4. **Profile tests — уменьшить хрупкость source grep.** Проверки состава стадий оставить, а контрактные проверки переносить на исполняемые функции/fixtures там, где это возможно.
