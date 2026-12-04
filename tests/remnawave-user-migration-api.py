@@ -247,12 +247,16 @@ remnawave_users_migrate
     }
 
 
-def run_pty(wrapper: pathlib.Path, env: dict[str, str], input_text: str) -> tuple[int, str]:
+def run_pty(
+    wrapper: pathlib.Path,
+    env: dict[str, str],
+    input_steps: list[tuple[str, str]],
+) -> tuple[int, str]:
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe("bash", ["bash", str(wrapper)], env)
-    os.write(fd, input_text.encode())
     output = bytearray()
+    step_index = 0
     deadline = time.monotonic() + 20
     status = None
     while time.monotonic() < deadline:
@@ -264,6 +268,12 @@ def run_pty(wrapper: pathlib.Path, env: dict[str, str], input_text: str) -> tupl
                     output.extend(chunk)
             except OSError:
                 pass
+        rendered = output.decode(errors="replace")
+        if step_index < len(input_steps):
+            prompt, response = input_steps[step_index]
+            if prompt in rendered:
+                os.write(fd, response.encode())
+                step_index += 1
         waited, child_status = os.waitpid(pid, os.WNOHANG)
         if waited == pid:
             status = child_status
@@ -273,7 +283,6 @@ def run_pty(wrapper: pathlib.Path, env: dict[str, str], input_text: str) -> tupl
         _, status = os.waitpid(pid, 0)
         raise AssertionError("migration PTY test timed out")
     return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
-
 
 def journal_records(path: pathlib.Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
@@ -288,7 +297,13 @@ def main() -> None:
 
         # Dry-run must validate the fixtures but perform no POST and create no journal.
         dry_status, dry_output = run_pty(
-            wrapper, env, "https://panel.example.test\nfixture-token\n1\n"
+            wrapper,
+            env,
+            [
+                ("URL целевой панели", "https://panel.example.test\n"),
+                ("API token", "fixture-token\n"),
+                ("Выберите режим", "1\n"),
+            ],
         )
         assert dry_status == 0, dry_output
         assert "Dry-run завершён" in dry_output, dry_output
@@ -298,8 +313,13 @@ def main() -> None:
 
         # First Apply: Alice is created, Bob fails once. The successful creation
         # remains on the target and both outcomes are journaled; no false rollback claim.
-        apply_input = "https://panel.example.test\nfixture-token\n2\nyes\n"
-        first_status, first_output = run_pty(wrapper, env, apply_input)
+        apply_steps = [
+            ("URL целевой панели", "https://panel.example.test\n"),
+            ("API token", "fixture-token\n"),
+            ("Выберите режим", "2\n"),
+            ("Для запуска введите yes", "yes\n"),
+        ]
+        first_status, first_output = run_pty(wrapper, env, apply_steps)
         assert first_status == 1, first_output
         assert "Частичный перенос" in first_output, first_output
         state = json.loads(fx["state"].read_text(encoding="utf-8"))
@@ -319,7 +339,7 @@ def main() -> None:
         assert all("sourceUserId" not in record["payload"] for record in post_records), post_records
 
         # Second Apply: exact reconciliation skips Alice; Bob is retried and created.
-        second_status, second_output = run_pty(wrapper, env, apply_input)
+        second_status, second_output = run_pty(wrapper, env, apply_steps)
         assert second_status == 0, second_output
         state = json.loads(fx["state"].read_text(encoding="utf-8"))
         assert set(state["users"]) == {"alice", "bob"}, state
@@ -334,7 +354,7 @@ def main() -> None:
         state["users"]["alice"]["status"] = "DISABLED"
         write_json(fx["state"], state)
         before_posts = len(post_records)
-        conflict_status, conflict_output = run_pty(wrapper, env, apply_input)
+        conflict_status, conflict_output = run_pty(wrapper, env, apply_steps)
         assert conflict_status == 1, conflict_output
         assert "данные пользователя отличаются" in conflict_output, conflict_output
         after_posts = [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
@@ -345,7 +365,12 @@ def main() -> None:
         blocked_journal = tmp / "blocked-journal"
         env["REMNAWAVE_MIGRATION_JOURNAL_DIR"] = str(blocked_journal)
         blocked_status, blocked_output = run_pty(
-            wrapper, env, "https://panel.example.test\nfixture-token\n1\n"
+            wrapper,
+            env,
+            [
+                ("URL целевой панели", "https://panel.example.test\n"),
+                ("API token", "fixture-token\n"),
+            ]
         )
         assert blocked_status == 1, blocked_output
         assert "не все squad сопоставлены" in blocked_output, blocked_output
