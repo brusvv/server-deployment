@@ -353,3 +353,35 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 ### Проверка GitHub для candidate SHA
 
 На момент обновления плана последний проверенный candidate SHA — `715f9202e70c464480757ab4c7597f2bf7d9504e`. Для него GitHub не вернул push workflow runs и commit status checks. Это `NOT_RUN`, а не PASS/FAIL. Разделы 8 и 14 выше сохраняют исторические результаты старых refs и не описывают текущий candidate.
+
+
+## 16. Поведенческое покрытие installer guard и повторная проверка CI (2026-12-04)
+
+### Новые изменения тестов
+
+После повторного чтения PTY-модулей обнаружены буквальные последовательности `\\n` в тестовом вводе `language_selector.py` и `management_menu.py`. Они заменены на реальные newline в передаваемых байтах и fixture-файлах.
+
+Отдельно добавлен `tests/installer-system-guard.py`:
+- запускает реальный `modules/01-system.sh` с реальным `lib/common.sh` в PTY;
+- отвечает `n` на обязательное подтверждение;
+- подменяет `apt-get` и `install` fake-командами, которые записывают факт вызова;
+- ожидает exit code 1, сообщение об отказе и отсутствие вызовов обеих команд.
+
+Проверка добавлена в integration runner, а её синтаксис — в fast py_compile. Статическое требование к строке отказа удалено из `installer-contracts.py`; остальные source-text contracts пока сохранены.
+
+### Обновлённый инвентарь
+
+- Manifest: **21 тестовая запись**, 11 недостающих acceptance требований.
+- Lifecycle: **10 active**, 8 completed, 3 needs_update.
+- Suites: **8 fast**, 13 integration.
+- Новый тест имеет evidence level `pseudo_terminal_and_fake_commands`; это локальный runtime regression для негативного пути, не проверка успешной установки пакетов и не disposable-VM acceptance.
+
+### Текущая точка и ограничения
+
+- Candidate HEAD: `9f3448f986d587b898ea74c72d0b3b8bc4d5e85a`.
+- Сравнение с `docs/structured-documentation`: 54 commits ahead / 0 behind; 22 changed files.
+- Для exact HEAD GitHub API не вернул workflow run или status check. Последние найденные workflow runs для более ранних SHA завершились `cancelled`; они не доказывают прохождение текущего кандидата.
+- Локальный `git clone` не состоялся из-за DNS resolution failure для github.com, поэтому локальный запуск тестов не выполнялся.
+- Manifest run status остаётся `NOT_RUN`; ни один тест не помечен PASS по текущему SHA.
+
+Слияний, перемещений других refs и удалений веток не выполнялось. Следующий шаг — добиться одного завершённого CI run именно на актуальном HEAD, затем изучить job logs и исправить фактические ошибки до перехода к disposable Ubuntu acceptance.
