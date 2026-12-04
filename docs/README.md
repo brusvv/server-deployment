@@ -6,7 +6,7 @@
 - [02 — Architecture](02_architecture/README.md) — installer architecture, source index and configuration contract.
 - [03 — Workstreams](03_workstreams/README.md) — Remnawave profiles, cascade, MTProto, backups and user migration.
 - [04 — Platform](04_platform/README.md) — branch workflow, installation/runtime and backup operations.
-- [05 — Quality](05_quality/README.md) — validation plan, test lifecycle and evidence template.
+- [05 — Quality](05_quality/README.md) — validation plan, test catalog, lifecycle and evidence template.
 - [06 — History](06_history/README.md) — branch audit, decisions and dated baseline.
 
 ## Documentation conventions
