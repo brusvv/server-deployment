@@ -505,3 +505,62 @@ Run [#47259780906](https://github.com/brusvv/server-deployment/actions/runs/4725
 Текущая migration branch HEAD: `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`. Fixture workflow [#47265781173](https://github.com/brusvv/server-deployment/actions/runs/47265781173) и shell checks [#47265781335](https://github.com/brusvv/server-deployment/actions/runs/47265781335) завершились success на этом SHA. Relative comparison с `test/ci-suite-separation`: 34 commits ahead / 405 behind; branch остаётся изолированной, merge не выполнялся.
 
 Это подтверждает mocked API behavior, но не совместимость с конкретной версией Remnawave API, не миграцию связанных таблиц и не production readiness. Автоматического rollback частичного Apply по-прежнему нет.
+
+
+## 19. Повторная инвентаризация и cleanup disposition (04.12.2026)
+
+Повторно получены все refs, их HEAD SHA, GitHub PR state и сравнения относительно `test/ci-suite-separation` (candidate HEAD на момент сравнения: `e12ddc68b0d009e23733557f125e562999d65e2d`). **Ни одна ветка этим проходом не удалялась.** Это оценка кандидатов на cleanup, а не выполнение удаления.
+
+### 19.1 Можно удалить после сохранения контрольного снимка
+
+Следующие ветки имеют 0 уникальных коммитов относительно candidate и являются его предками:
+
+| Branch | HEAD | Candidate ahead | PR | Disposition |
+|---|---|---:|---|---|
+| `docs/structured-documentation` | `51aa9b04` | 137 | нет | Можно удалить |
+| `feature/haproxy-port-discovery` | `9936650d` | 576 | нет | Можно удалить |
+| `feature/http-redirect-selfsteal-website` | `9f847e0f` | 545 | нет | Можно удалить |
+| `feature/remnawave-cascade-bridge` | `455ec805` | 415 | нет | Можно удалить; commit history сохранена в candidate |
+
+Для всех четырёх compare вернул `ahead_by=0` со стороны старой ветки. Удаление refs не удалит commits, достижимые из candidate.
+
+### 19.2 Backup/Restore — код заменён candidate, PR state учитывать отдельно
+
+| Branch | HEAD | Unique commits on branch | PR | Disposition |
+|---|---|---:|---|---|
+| `feature/backup-restore-integration` | `8701b8c0` | 0 | #5 Open | Кандидат на удаление после решения/закрытия PR #5 |
+| `fix/backup-restore-bootstrap-safety` | `788d2fa6` | 39 | #1 Closed, not merged | Можно удалить: substantive backup/bootstrap implementation reviewed; candidate содержит более полную реализацию |
+| `fix/backup-restore-bootstrap-safety-clean` | `a6d78197` | 14 | #2 Closed, not merged | Можно удалить после сохранения исторического SHA |
+| `fix/backup-restore-bootstrap-final` | `09ebd1f9` | 24 | #3 Closed, not merged | Можно удалить после сохранения исторического SHA |
+| `fix/backup-restore-bootstrap-clean-final` | `3f117dc5` | 12 | #4 Open | Не удалять до отдельного решения по PR #4 |
+
+У этих fix refs есть уникальные исторические commits, но review ранее сравнил их substantive backup/bootstrap changes с candidate. Candidate сохраняет более развитую реализацию и regression coverage; старые реализации целиком переносить не требуется. Не приравнивать closed PR к автоматическому разрешению удаления без сохранения SHA и последней проверки дерева.
+
+### 19.3 Сохранять
+
+| Branch | Причина |
+|---|---|
+| `feature/remnawave-fingerprint-hardening` | 1 unique README commit относительно candidate; оставить до отдельного решения по синхронизации README/docs |
+| `feature/remnawave-user-migration` | 34 unique commits, migration implementation, fixtures и workflow; live API/schema acceptance ещё не завершена |
+| `fix/warp-local-panel-api` | 22 unique commits; содержит отдельный `docs/haproxy-single-node-audit.md`, отсутствующий в candidate; environment-specific audit намеренно сохраняется отдельно |
+| `fix/warp-skip-and-redirect-all` | 3 unique commits; полезные WARP изменения переносились выборочно, сохранить до завершения cleanup review |
+| `test/warp-positive-path` | 4 unique commits; сохранить тестовую историю до финального WARP provenance review |
+| `test/ci-suite-separation` | Основная рабочая ветка |
+| `main` | Не менять |
+
+### 19.4 Открытые PR
+
+- PR #5: `feature/backup-restore-integration` → `feature/remnawave-fingerprint-hardening`, Open. Source branch ancestry candidate; сначала принять решение о закрытии PR, затем удалять ref.
+- PR #4: `fix/backup-restore-bootstrap-clean-final` → `feature/remnawave-fingerprint-hardening`, Open. Не удалять source ref до решения по PR.
+- PR #1–#3 закрыты без merge.
+
+### 19.5 Безопасная последовательность cleanup
+
+1. Сохранить refs/SHA в этом документе и убедиться, что candidate remote HEAD не изменился.
+2. Удалить только четыре ancestry branches из 19.1 после явного подтверждения пользователя.
+3. Закрыть/разрешить PR #5 и #4 отдельно; затем удалять соответствующие source refs только после повторной проверки.
+4. Удалить три закрытые Backup/Restore fix refs из 19.2 после финальной сверки содержимого и явного подтверждения.
+5. WARP, fingerprint и User Migration refs пока не трогать.
+6. `main` не fast-forward и не переписывать в рамках cleanup.
+
+**Статус на конец прохода:** cleanup-кандидаты определены; destructive actions не выполнялись. Compare подтверждает ancestry/unique commit counts, а решение по Backup/Restore дополнительно основано на ранее выполненном substantive diff review. Эта матрица не является разрешением на массовое удаление.
