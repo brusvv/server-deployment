@@ -109,6 +109,19 @@
       "notes": "Patch/check behavior is covered; upstream compatibility still needs a versioned smoke test."
     },
     {
+      "id": "haproxy-backend-readiness",
+      "path": "tests/haproxy-backend-readiness.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash",
+        "python3"
+      ],
+      "notes": "Exercises check_backend_listener against mocked ss output for IPv4, IPv6, wildcard binds, process hints, wrong host/port and missing listener."
+    },
+    {
       "id": "egamesapi-bridge-adapters",
       "path": "tests/egamesapi-bridge-adapters.sh",
       "area": "cascade",

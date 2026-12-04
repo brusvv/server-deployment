@@ -7,6 +7,9 @@ echo "== Installer orchestration =="
 python3 tests/installer-orchestration.py
 python3 tests/installer-system-guard.py
 
+echo "== HAProxy backend readiness =="
+bash tests/haproxy-backend-readiness.sh
+
 echo "== eGamesAPI integration adapters =="
 bash tests/egamesapi-local-exit-compat.sh
 bash tests/egamesapi-bridge-integration.sh
