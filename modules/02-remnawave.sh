@@ -42,7 +42,7 @@ read_domain() {
       warn "A domain value is required."
     done
   else
-    info "$prompt $value"
+    printf 'Using configured value for %s\\n' "$prompt" >&2
   fi
   printf '%s' "$value"
 }
