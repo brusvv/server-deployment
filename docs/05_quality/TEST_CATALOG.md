@@ -45,7 +45,7 @@
 | Меню и диспетчер | `tests/installer-orchestration.py` | Активный | PTY-сценарии меню, Standard/Extended/Cascade, остановка при ошибке обязательной стадии, пропуск optional stages, language selector и bridge wizard |
 | Backup dry-run | `tests/backup-dry-run.sh` | Отработанный, оставить в CI | Dry-run не создаёт backup каталог |
 | Backup/Restore | `tests/backup-restore-safety.sh` | Активный | Создание нескольких архивов, list, restore, pre-restore backup, права каталогов, запрет опасных путей/симлинков |
-| Archive validator | `checks/backup-archive-tests.py`, `tests/backup-archive-validation.py` | Требует актуализации | Пересекающиеся наборы archive traversal/link/type tests; объединить |
+| Archive validator | `tests/backup-archive-validation.py` (canonical), `checks/backup-archive-tests.py` (compatibility shim) | Активный; дальнейшее расширение требуется | Единый suite объединяет traversal, absolute/outside paths, duplicate/empty archive, hardlink/symlink, SUID/SGID, writes-through-link и destination symlink cases |
 | Container audit | `tests/remnawave-container-audit.sh` | Активный | Mock Docker: наличие контейнеров, health, ожидание starting, image digest |
 | Nginx hardening | `tests/remnawave-nginx-hardening.sh` | Активный | Mock Docker и конфиг: `server_tokens off`, backup, reload/idempotency, конфликтующие директивы |
 | eGamesAPI local Exit | `tests/egamesapi-local-exit-compat.sh` | Активный | Патчер совместимости, check/apply и сохранение резервной копии |
@@ -68,7 +68,7 @@
 - ShellCheck, `bash -n`, `py_compile`.
 - `installer-profiles.sh`.
 - `domain-validation.sh`, `ports-validation.sh`, `port-discovery.sh`.
-- Оба archive validator test files (до объединения).
+- Единый `tests/backup-archive-validation.py`; старый `checks/backup-archive-tests.py` оставлен совместимым shim и больше не запускается отдельно.
 - WARP/MASQUE unit tests и cascade config.
 
 **Integration/local job** (`tests/ci-integration.sh`):
@@ -116,7 +116,7 @@ Acceptance suites должны запускаться отдельно от бы
 
 ### 4. Требуют актуализации
 
-1. **Archive tests — объединить.** Сравнить наборы кейсов двух файлов, оставить один канонический suite и расширить его проверками реальной распаковки с tar flags, владельцами, правами, симлинками назначения и частичным отказом. После объединения удалить дублирующий runner только отдельным изменением.
+1. **Archive tests — объединить.** Сравнить наборы кейсов двух файлов, оставить один канонический suite и расширить его проверками реальной распаковки с tar flags, владельцами, правами, симлинками назначения и частичным отказом. Старый путь `checks/backup-archive-tests.py` оставлен как compatibility shim; отдельный запуск исключён из CI, чтобы не выполнять один и тот же suite дважды.
 2. **Installer orchestration — разнести по сценариям.** Сейчас большой Python-файл проверяет меню, языки, bridge wizard и профили. Разделить логически на модули, сохранив один агрегирующий entrypoint.
 3. **HAProxy tests — добавить настоящий parser.** Fixture assertions оставить быстрыми; добавить отдельную проверку `haproxy -c` на целевой версии. Не считать grep по конфигу эквивалентом валидности HAProxy.
 4. **Profile tests — уменьшить хрупкость source grep.** Проверки состава стадий оставить, а контрактные проверки переносить на исполняемые функции/fixtures там, где это возможно.
@@ -153,7 +153,7 @@ tests/
 1. Разделить CI на fast/static и integration/local suites, сохранив прежние пути тестов — выполнено в `test/ci-suite-separation`.
 2. Запустить оба новых CI jobs и исправить выявленные ошибки — ожидает результата workflow.
 3. Завести manifest и каталог как единый реестр тестов.
-4. Устранить дублирование archive tests и добавить реальные filesystem/tar fault cases.
+4. Объединить archive tests в единый suite и сохранить старый путь как compatibility shim — выполнено; расширенные filesystem/tar fault cases остаются предметом следующего acceptance этапа.
 5. Разнести большие orchestration tests по логическим модулям без изменения покрытия.
 6. Перенести WARP API tests только вместе с selective port соответствующего кода.
 7. Добавить disposable Ubuntu acceptance для Standard и Extended.
