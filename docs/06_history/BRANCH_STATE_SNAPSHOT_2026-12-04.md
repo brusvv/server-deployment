@@ -3,7 +3,7 @@
 **Репозиторий:** `brusvv/server-deployment`  
 **Снято:** 2026-12-04  
 **Рабочий кандидат:** `test/ci-suite-separation`  
-**HEAD кандидата:** `926383d4ff18957c14bb5c7540aa16f1df183d21`
+**HEAD кандидата:** `e4e0e0de6e2041c685328063ad79c91d7087bce3`
 
 > Это снимок GitHub refs и открытых/закрытых PR на момент проверки. Он не заменяет сравнение ancestry, unique commits и файловых diff. По этому снимку не выполнялись merge, закрытие PR, удаление веток или перемещение refs.
 
@@ -18,8 +18,8 @@
 | `feature/haproxy-port-discovery` | `9936650d503fb14770e7012635ab99447346921c` |
 | `feature/http-redirect-selfsteal-website` | `9f847e0f6e042d5843a30d354de2db303de7b83d` |
 | `feature/remnawave-cascade-bridge` | `455ec8058e3890008e9aaeb0d56040c552b1a10d` |
-| `feature/remnawave-fingerprint-hardening` | `8f42937b75534109db790ac8cad50553035adf22` |
-| `feature/remnawave-user-migration` | `ef586b1afbb64c78a2085c9c330c125f65849e51` |
+| `feature/remnawave-fingerprint-hardening` | `45cd7923e46c250bcd3fb3a3fc26f1078ed8ef48` |
+| `feature/remnawave-user-migration` | `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2` |
 | `fix/backup-restore-bootstrap-clean-final` | `3f117dc549f0d21dbc67c1ed3f432fa685774a77` |
 | `fix/backup-restore-bootstrap-final` | `09ebd1f9846ffbcb53755bc0aca5516157bb74d1` |
 | `fix/backup-restore-bootstrap-safety` | `788d2fa6df51ca703a478767bc5aa37c52d4345c` |
@@ -27,7 +27,7 @@
 | `fix/warp-local-panel-api` | `0fd628cc594d556ff102be17ba08f5c6ed1a745c` |
 | `fix/warp-skip-and-redirect-all` | `c2dc8114980a60d528b4443eecbfbc57ffa4ee92` |
 | `main` | `099b32315a513649778a705dc92be6fe608b759a` |
-| `test/ci-suite-separation` | `926383d4ff18957c14bb5c7540aa16f1df183d21` |
+| `test/ci-suite-separation` | `e4e0e0de6e2041c685328063ad79c91d7087bce3` |
 | `test/warp-positive-path` | `c7fcb3ba0ef2798334a24cc70be2be4019c66c5b` |
 
 ## 2. Pull requests
@@ -94,3 +94,22 @@ PR #5 и #4 по-прежнему открыты. Состояние PR не и�
 ### 6.2 Ограничения
 
 Ancestry compare подтверждает наличие/отсутствие уникальных коммитов, но сам по себе не доказывает runtime-корректность кода. Вывод о Backup/Restore дополнительно основан на сравнении текущих файлов candidate и PR #4. WARP изменения ещё не перенесены; для них требуется отдельный patch с сохранением тестов текущей ветки.
+
+
+## 7. Актуализация после продолжения аудита — 04.12.2026
+
+GitHub API повторно вернул **16 веток**. PR state не изменился: #4 и #5 открыты; #1–#3 закрыты без merge. Ни один PR не закрывался, ни одна ветка не удалялась, `main` не изменялся.
+
+### Текущие рабочие refs
+
+- Candidate `test/ci-suite-separation`: HEAD `e4e0e0de6e2041c685328063ad79c91d7087bce3`. Fast/static и integration/filesystem jobs прошли на exact SHA `57504078d5eef10eb2618c6ef130a5ac4fbb694d` в run [#47265937453](https://github.com/brusvv/server-deployment/actions/runs/47265937453). После него были только документационные изменения и обновление manifest; manifest сохраняет PASS с last_verified_sha `575040...`.
+- Fingerprint branch `feature/remnawave-fingerprint-hardening`: HEAD `45cd7923e46c250bcd3fb3a3fc26f1078ed8ef48`; исправлены неверные ссылки README на несуществующую `feature/menu-redesign`. Это документационный commit.
+- Migration branch `feature/remnawave-user-migration`: HEAD `9cbbb9b1d4aa87f1e8ab423572aa0bd6f8eaf1b2`; добавлены mock API fixtures и отдельный workflow. Run [#47265781173](https://github.com/brusvv/server-deployment/actions/runs/47265781173) и shell checks [#47265781335](https://github.com/brusvv/server-deployment/actions/runs/47265781335) — success на exact HEAD.
+
+### Migration branch comparison
+
+Относительно candidate `test/ci-suite-separation` migration branch расходится от общего предка: **34 commits ahead / 408 behind**. Она остаётся изолированной. Добавленные fixtures подтверждают dry-run, partial Apply/retry, reconciliation, conflict, missing squad и журнал/временные credentials permissions; live Panel API/schema acceptance и адаптация к текущему multilingual manager ещё не выполнены.
+
+### Ограничения
+
+CI и mock API fixtures не заменяют чистые Ubuntu VM, disposable Remnawave Panel, реальную проверку eGamesAPI, Cloudflare egress, WARP routing или production cascade acceptance. Все эти направления остаются отдельными acceptance задачами.
