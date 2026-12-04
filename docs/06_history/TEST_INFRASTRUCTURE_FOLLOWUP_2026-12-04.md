@@ -82,3 +82,28 @@ Lifecycle не равен результату запуска. Общий ста
 - [Аудит документации](DOCUMENTATION_AUDIT.md)
 - [Журнал решений](DECISION_LOG.md)
 - [Каталог тестов](../05_quality/TEST_CATALOG.md)
+
+
+## 7. Первый успешный CI run и исправленные причины падения
+
+Run [#47247647323](https://github.com/brusvv/server-deployment/actions/runs/47247647323) на SHA `7a78fd701966f1ac17081c8564abd65b6789c156` завершился failure в обоих jobs по двум независимым причинам:
+
+1. Fast suite: `require_order()` в `installer-contracts.py` искал первое вхождение каждого фрагмента во всём файле. В HAProxy-модуле более ранний `exit 10` относится к отсутствующим prerequisites, а не к ветке `READY == 0`. Проверка ошибочно считала исходник нарушающим порядок. Исправлено последовательным поиском каждого следующего фрагмента после предыдущего.
+2. Integration suite: после restore тест пытался обычным пользователем перезаписать `fixture/config/services.env`, хотя restore корректно восстановил архивный файл и каталог с root ownership. Исправлено записью тестовой конфигурации через `as_root install`. Права восстановления не ослаблялись.
+
+После этих исправлений run [#47247894476](https://github.com/brusvv/server-deployment/actions/runs/47247894476) на exact SHA `4b26a1fcc07bf49058160f557dad8a18fa6fe50a` завершился **success** по обоим jobs:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+
+В успешных логах явно подтверждены:
+- PTY menu/profile/language/bridge wizard;
+- mandatory system-stage decline guard;
+- eGamesAPI local Exit и bridge adapters/integration;
+- Nginx hardening и container health/image audit;
+- common/stage logging и MTProxyL installer guard;
+- Backup dry-run, archive validation, create/list/restore safety;
+- bootstrap refresh;
+- ShellCheck, Python compile, manifest validation, port/domain/cascade checks, installer contracts и WARP/MASQUE unit tests.
+
+Manifest обновлён: `run_status.result = PASS`, `last_verified_sha = 4b26a1fcc07bf49058160f557dad8a18fa6fe50a`. Это доказательство относится только к указанному SHA и этим двум CI jobs. Оно не подтверждает VM/two-node/live acceptance. Более поздние commits требуют собственной CI проверки.
