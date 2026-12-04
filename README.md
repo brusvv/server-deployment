@@ -109,7 +109,7 @@ apt-get update
 apt-get install -y git
 
 git clone --depth 1 \
-  --branch feature/menu-redesign \
+  --branch feature/backup-restore-integration \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
