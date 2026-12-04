@@ -1,0 +1,166 @@
+# Каталог тестов и план их разделения
+
+## Назначение
+
+Документ фиксирует, какие тесты уже есть в baseline `feature/backup-restore-integration`, что из них следует оставить обязательной регрессией, какие проверки нужны проекту сверх текущих mock/fixture тестов и какие сценарии требуют актуализации.
+
+Каталог не является доказательством успешного прогона. Статус покрытия, результат последнего запуска и уровень доказательности фиксируются отдельно.
+
+## Как читать статусы
+
+Используются две независимые оси.
+
+### Состояние теста
+
+| Статус | Значение |
+|---|---|
+| **Активный** | Актуален для текущего кода и должен оставаться в регулярном CI |
+| **Требуется проекту** | Покрытие необходимо, но тест отсутствует либо текущая проверка не доказывает требуемое поведение |
+| **Отработанный** | Сценарий и ожидаемый результат уже формализованы; отдельный ручной прогон не нужен при каждом изменении, но регрессия остаётся в CI, если тест влияет на критичный контракт |
+| **Требует актуализации** | Сценарий полезен, но реализация/фикстуры/ожидания не полностью соответствуют текущей архитектуре |
+
+### Результат конкретного запуска
+
+`NOT_RUN`, `PASS`, `FAIL`, `BLOCKED`, `SKIPPED` — только для конкретного SHA, среды и команды. Статус «отработанный» не означает PASS на текущем SHA.
+
+### Уровни доказательности
+
+1. **Static** — синтаксис, ShellCheck, py_compile.
+2. **Local regression** — локальные тесты с временными каталогами и фикстурами.
+3. **Mocked integration** — подмена Docker/API/внешнего процесса.
+4. **Disposable VM** — установка и восстановление на чистой временной Ubuntu VM.
+5. **Two-node acceptance** — реальный трафик между VPS A и VPS B.
+6. **Live acceptance** — проверка внешних endpoint, TLS/ACME, Panel и клиентского подключения.
+
+Более низкий уровень не заменяет более высокий.
+
+## Сводка текущего набора
+
+Все пути ниже относятся к baseline `feature/backup-restore-integration`, унаследованному документационной веткой. Текущие тесты перечислены в `tests/shellcheck.sh`; этот runner — единая точка входа CI.
+
+| Область | Текущие тесты | Состояние | Что доказывают |
+|---|---|---|---|
+| Синтаксис и стиль | ShellCheck, `bash -n`, `py_compile` в `tests/shellcheck.sh` | Активный | Статические ошибки shell/Python |
+| Профили установки | `tests/installer-profiles.sh` | Активный | Контракт состава стадий профилей, optional/required и отдельные source assertions |
+| Меню и диспетчер | `tests/installer-orchestration.py` | Активный | PTY-сценарии меню, Standard/Extended/Cascade, остановка при ошибке обязательной стадии, пропуск optional stages, language selector и bridge wizard |
+| Backup dry-run | `tests/backup-dry-run.sh` | Отработанный, оставить в CI | Dry-run не создаёт backup каталог |
+| Backup/Restore | `tests/backup-restore-safety.sh` | Активный | Создание нескольких архивов, list, restore, pre-restore backup, права каталогов, запрет опасных путей/симлинков |
+| Archive validator | `checks/backup-archive-tests.py`, `tests/backup-archive-validation.py` | Требует актуализации | Пересекающиеся наборы archive traversal/link/type tests; объединить |
+| Container audit | `tests/remnawave-container-audit.sh` | Активный | Mock Docker: наличие контейнеров, health, ожидание starting, image digest |
+| Nginx hardening | `tests/remnawave-nginx-hardening.sh` | Активный | Mock Docker и конфиг: `server_tokens off`, backup, reload/idempotency, конфликтующие директивы |
+| eGamesAPI local Exit | `tests/egamesapi-local-exit-compat.sh` | Активный | Патчер совместимости, check/apply и сохранение резервной копии |
+| eGamesAPI bridge | `tests/egamesapi-bridge-adapters.sh`, `tests/egamesapi-bridge-integration.sh` | Активный | Адаптеры и managed bridge: проверки порта/режима, транзакционный rollback, ограничения конфигурации |
+| HAProxy port discovery | `tests/port-discovery.sh` | Активный | Разбор fixture HAProxy, порты backend/frontend, ACME, redirect ACL, идемпотентность патча |
+| Port validation | `tests/ports-validation.sh` | Активный | Некорректные/занятые/конфликтующие порты, отсутствие `ss` |
+| Domain validation | `tests/domain-validation.sh` | Активный | Синтаксис доменов, дубли без учёта регистра, запрет URL |
+| Logging | `tests/common-logging.sh`, `tests/stage-logging.sh` | Активный | Режимы check/dry-run, уникальность логов, права 0600/0700, вывод стадий и exit code |
+| MTProxyL hand-off | `tests/mtproxyl-installer-guard.sh` | Активный | Отказ от относительного/символьного/невалидного installer path и безопасный optional skip |
+| Bootstrap refresh | `tests/bootstrap-refresh.sh` | Активный | Локальный Git fixture: fast-forward, dirty tree, неверная ветка, diverged history |
+| Cascade config | `tests/cascade-config.sh` | Активный | Загрузка и валидация bridge-параметров и зарезервированных портов |
+| WARP/MASQUE | `tests/warp-masque.py` | Активный | Unit-level формирование outbound/routing и валидация входных данных; live egress не проверяет |
+
+## Разделение по рабочим группам
+
+### 1. Активные — запускать в CI на каждый PR/push
+
+Сохранить в обязательном быстром наборе:
+
+- ShellCheck, `bash -n`, `py_compile`.
+- `installer-profiles.sh` и `installer-orchestration.py`.
+- `domain-validation.sh`, `ports-validation.sh`, `port-discovery.sh`.
+- eGamesAPI local Exit и bridge adapter/integration tests.
+- Container audit и Nginx hardening.
+- Common/stage logging.
+- MTProxyL installer guard.
+- Bootstrap refresh и cascade config.
+- WARP/MASQUE unit tests.
+- Backup dry-run и archive validation после устранения дублирования.
+
+Это проверки быстрые, детерминированные и не должны требовать доступа к реальным VPS/API.
+
+### 2. Требуется проекту — добавить отдельные acceptance suites
+
+| Приоритет | Нужный тест | Почему текущего покрытия недостаточно |
+|---|---|---|
+| P0 | Чистая установка Standard на disposable Ubuntu | PTY проверяет порядок стадий, но не реальное развёртывание Panel + Node |
+| P0 | Extended install: optional stages enabled/declined | Сейчас проверяется orchestration, но не вся связка реальных установщиков |
+| P0 | Cascade A + B end-to-end | Профиль и конфиг проверяются локально; реальный трафик через bridge не подтверждён |
+| P0 | Restore fault-injection | Нужны сбои во время распаковки/замены файлов, проверка частичного восстановления и отката |
+| P1 | HAProxy runtime + `haproxy -c` на поддерживаемой версии | Текущие проверки в основном анализируют текст конфигурации и mock-патчинг |
+| P1 | ACME HTTP-01 acceptance | Нужна проверка, что challenge доступен по HTTP и не уходит в redirect |
+| P1 | eGamesAPI API compatibility smoke | Mock/source assertions не подтверждают фактическую совместимость закреплённого upstream |
+| P1 | MTProxyL real installer hand-off | Guard тестирует локальный файл, а не весь внешний installer и его побочные эффекты |
+| P1 | WARP Panel API + Cloudflare registration + egress | Unit tests мокают API/enable flow и не доказывают реальную регистрацию/маршрутизацию |
+| P1 | Upgrade/re-run/idempotency matrix | Нет полного цикла повторного запуска каждого профиля на уже настроенном хосте |
+| P2 | User migration API/schema suite | В migration branch нет специализированных unit/mock/fixture/live тестов |
+| P2 | Security/fingerprint acceptance | Проверить фактические HTTP headers, nginx response, отсутствие служебных заголовков и утечек секретов |
+
+Acceptance suites должны запускаться отдельно от быстрого CI: по расписанию, вручную или перед релизом. Нужны точные версии Ubuntu, Remnawave/eGamesAPI, HAProxy, MTProxyL и Xray, а также обезличенные логи.
+
+### 3. Отработанные сценарии — не удалять
+
+Под «отработанными» здесь понимаются сценарии, где уже есть понятные фикстуры, проверки и ожидаемый результат. Это не означает, что они подтверждены на production VPS.
+
+- Backup dry-run: сохранить как быстрый safety regression.
+- Bootstrap refresh: локальный bare Git fixture уже моделирует безопасный fast-forward и отказ от dirty/mismatched/diverged checkout.
+- Logging: локально проверяются режимы, права и захват stdout/stderr/exit code.
+- Domain/port validation: локальные отрицательные и положительные кейсы.
+- Nginx hardening: конфигурационные сценарии и mock reload.
+- Container audit: mock Docker для отсутствующих/не healthy контейнеров.
+- PTY menu tests: сценарии выбора профиля, пропуска optional stages и остановки на обязательной ошибке.
+
+Не переносить их в архив и не исключать из CI только потому, что они уже «отработаны».
+
+### 4. Требуют актуализации
+
+1. **Archive tests — объединить.** Сравнить наборы кейсов двух файлов, оставить один канонический suite и расширить его проверками реальной распаковки с tar flags, владельцами, правами, симлинками назначения и частичным отказом. После объединения удалить дублирующий runner только отдельным изменением.
+2. **Installer orchestration — разнести по сценариям.** Сейчас большой Python-файл проверяет меню, языки, bridge wizard и профили. Разделить логически на модули, сохранив один агрегирующий entrypoint.
+3. **HAProxy tests — добавить настоящий parser.** Fixture assertions оставить быстрыми; добавить отдельную проверку `haproxy -c` на целевой версии. Не считать grep по конфигу эквивалентом валидности HAProxy.
+4. **Profile tests — уменьшить хрупкость source grep.** Проверки состава стадий оставить, а контрактные проверки переносить на исполняемые функции/fixtures там, где это возможно.
+5. **WARP tests — синхронизировать с веткой `fix/warp-local-panel-api`.** Текущий baseline unit test покрывает формирование MASQUE outbound и routing. В WARP ветке есть дополнительные тесты local Panel API, безопасных forwarded headers, хранения токена 0600, read-only inspection и safe decline. Их следует перенести вместе с соответствующей реализацией, не отдельно от неё.
+6. **eGamesAPI tests — зафиксировать upstream contract.** Сейчас есть source-level и mock coverage; добавить версионированные fixtures API/модуля и периодический compatibility smoke.
+7. **Migration — тестировать до переноса функции.** Нужны тесты SQL schema fixtures, duplicate/conflict detection, dry-run, payload validation, API partial failure и журналирования.
+
+## Предлагаемая структура каталогов
+
+Не перемещать все существующие файлы сразу: `tests/shellcheck.sh` сейчас ссылается на конкретные пути. Сначала ввести manifest и suites, затем переносить файлы небольшими группами с одновременным обновлением runner/CI.
+
+Целевая структура:
+
+```text
+tests/
+  unit/             # pure Python/shell logic, validation, archive parser
+  regression/       # confirmed bug fixes and stable contracts
+  integration/      # mocked Docker/API, filesystem, adapter transactions
+  acceptance/       # disposable VM and two-node scenarios
+  fixtures/         # HAProxy, configs, API payloads, fake binaries
+  suites/
+    ci-fast.sh
+    ci-integration.sh
+    acceptance-standard.sh
+    acceptance-extended.sh
+    acceptance-cascade.sh
+    acceptance-backup-restore.sh
+```
+
+Каждый тест получает запись в manifest: `id`, `path`, `area`, `lifecycle`, `suite`, `evidence_level`, `requires`, `last_verified_sha`, `notes`.
+
+## Рекомендуемый порядок работ
+
+1. Сохранить текущие пути и поведение runner; завести этот каталог как единый реестр.
+2. Устранить дублирование archive tests и добавить реальные filesystem/tar fault cases.
+3. Выделить быстрый CI suite и убедиться, что он стабильно проходит на текущем baseline.
+4. Разнести большие orchestration tests по логическим модулям без изменения покрытия.
+5. Перенести WARP API tests только вместе с selective port соответствующего кода.
+6. Добавить disposable Ubuntu acceptance для Standard и Extended.
+7. Добавить двухузловой Cascade acceptance и отдельный Backup/Restore fault-injection suite.
+8. После появления достоверных результатов записывать PASS по exact SHA в `ACCEPTANCE_EVIDENCE_TEMPLATE.md`.
+
+## Текущие ограничения доказательств
+
+- `tests/shellcheck.sh` показывает, что перечисленные тесты входят в CI runner, но не доказывает их успешное выполнение на текущем коммите.
+- Последние найденные workflow runs для baseline SHA завершились `cancelled`; для документационной ветки отдельный push run в проверенном наборе не найден.
+- Локальный запуск тестов в этой сессии не выполнялся.
+- Реальные VPS, Panel API, Cloudflare registration, клиентский трафик и restore на disposable VM здесь не проверялись.
+
+Поэтому для текущего baseline результат набора следует считать `NOT_RUN` до появления свежего workflow с conclusion `success` и отдельной acceptance evidence для сценариев, которые CI не покрывает.
