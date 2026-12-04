@@ -124,9 +124,9 @@ manage_uninstall_menu() {
     _menu_section "$(_menu_t manage_uninstall)"
     _menu_option '1.' "$(_menu_t manage_uninstall_components)"
     _menu_option '2.' "$(_menu_t manage_uninstall_self)"
-    printf '\\n  ──────────────────────────────────────────────────────\\n'
+    printf '%s\n' '  ──────────────────────────────────────────────────────'
     _menu_option '0.' "$(_menu_t back)"
-    printf '\\n'
+    printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
