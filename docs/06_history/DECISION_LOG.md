@@ -11,3 +11,9 @@
 | 2026-12-04 | Port WARP changes selectively, not by branch merge | WARP branch is 88 commits behind baseline; local API requires live Panel acceptance | Adopted |
 | 2026-12-04 | Keep user migration separate until tests and schema/API verification exist | No dedicated migration tests; partial Apply has no rollback | Adopted |
 | 2026-12-04 | Do not merge `main` into feature line for its two unique commits | Bootstrap behavior is already represented in current baseline; README scope is branch-specific | Adopted |
+
+| 2026-12-04 | Split CI into fast/static and integration/local jobs on an isolated candidate branch | Keep legacy local aggregator; no merge to main before exact-SHA CI and acceptance | In progress |
+| 2026-12-04 | Keep test lifecycle separate from run result | Manifest lifecycle is not PASS; exact-SHA evidence remains NOT_RUN until CI/acceptance is observed | Adopted |
+| 2026-12-04 | Preserve installer orchestration compatibility entrypoint while splitting PTY scenarios | `tests/installer-orchestration.py` remains the CI entrypoint; focused modules are structural decomposition only | Adopted |
+| 2026-12-04 | Keep source-text installer contracts explicitly classified as needs_update | Static source assertions are not behavioral or VM acceptance evidence | Adopted |
+| 2026-12-04 | Keep `test/ci-suite-separation` as a test-infrastructure candidate, not the final integration target | No merges/deletions; candidate has no observed workflow run or status checks yet | In progress |
