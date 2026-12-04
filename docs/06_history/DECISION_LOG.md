@@ -2,7 +2,13 @@
 
 | Date | Decision | Constraint | Status |
 |---|---|---|---|
+|---|---|---|---|
 | 2026-12-03 | Use structured docs sections inspired by dots_inventory- | Navigation, single current-status owner, architecture/workstreams/quality/history separation | Adopted |
 | 2026-12-03 | Keep user migration documented as an external branch capability | Its source branch diverges and is not integrated | Adopted |
 | 2026-12-03 | Distinguish project tar archives from PostgreSQL dumps | Current archive module excludes DB volumes | Adopted |
 | 2026-12-03 | Keep live cascade bridge operator-driven | Local adapters do not provision all routing/firewall objects | Adopted |
+| 2026-12-04 | Use `docs/structured-documentation` as the provisional reviewed target after CI | It is 59 commits ahead of `feature/backup-restore-integration`, with docs + README only | Pending CI / owner approval |
+| 2026-12-04 | Do not merge any Backup/Restore bootstrap-fix branch wholesale | Current baseline has more complete backup browsing/validation and safer extraction flags | Adopted |
+| 2026-12-04 | Port WARP changes selectively, not by branch merge | WARP branch is 88 commits behind baseline; local API requires live Panel acceptance | Adopted |
+| 2026-12-04 | Keep user migration separate until tests and schema/API verification exist | No dedicated migration tests; partial Apply has no rollback | Adopted |
+| 2026-12-04 | Do not merge `main` into feature line for its two unique commits | Bootstrap behavior is already represented in current baseline; README scope is branch-specific | Adopted |
