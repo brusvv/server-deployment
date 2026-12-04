@@ -2,71 +2,112 @@
 """Validate server-deployment backup archives before privileged extraction."""
 from __future__ import annotations
 
-import argparse
-import pathlib
+import os
+import posixpath
 import sys
 import tarfile
+from pathlib import Path
 
 
-def _relative_root(value: str) -> pathlib.PurePosixPath:
-    path = pathlib.PurePosixPath(value)
-    if not path.is_absolute():
-        raise ValueError(f"Allowed restore root must be absolute: {value}")
-    normalized = pathlib.PurePosixPath(*path.parts[1:])
-    if not normalized.parts:
-        raise ValueError("Restoring to filesystem root is not an allowed backup scope")
-    return normalized
+class ArchiveValidationError(ValueError):
+    pass
 
 
-def validate_archive(archive: pathlib.Path, roots: list[str]) -> None:
-    allowed = [_relative_root(root) for root in roots]
-    seen: set[pathlib.PurePosixPath] = set()
-    regular_files = 0
-
-    with tarfile.open(archive, mode="r:gz") as bundle:
-        members = bundle.getmembers()
-        if not members:
-            raise ValueError("Backup archive is empty")
-        for member in members:
-            raw = pathlib.PurePosixPath(member.name)
-            if raw.is_absolute() or not raw.parts or ".." in raw.parts:
-                raise ValueError(f"Unsafe archive path: {member.name!r}")
-
-            name = pathlib.PurePosixPath(*[part for part in raw.parts if part not in ("", ".")])
-            if not name.parts or name in seen:
-                raise ValueError(f"Empty or duplicate archive path: {member.name!r}")
-            seen.add(name)
-
-            if not any(name == root or root in name.parents for root in allowed):
-                raise ValueError(f"Archive path is outside configured backup roots: {member.name!r}")
-
-            # Links and special files can redirect privileged extraction or create
-            # unexpected filesystem objects. Current backups only need regular files
-            # and directories.
-            if not (member.isdir() or member.isfile()):
-                raise ValueError(f"Unsupported archive member type: {member.name!r}")
-            if member.isfile():
-                regular_files += 1
-
-    if regular_files == 0:
-        raise ValueError("Backup archive contains no regular files")
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=pathlib.Path)
-    parser.add_argument("allowed_roots", nargs="+")
-    args = parser.parse_args()
+def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
+    archive_path = Path(archive)
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ArchiveValidationError("Backup archive must be a regular, non-symlink file")
+
+    roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
+    roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
+    if not roots:
+        raise ArchiveValidationError("No allowed restore paths were configured")
+
     try:
-        if args.archive.is_symlink() or not args.archive.is_file():
-            raise ValueError("Backup archive must be a regular, non-symlink file")
-        validate_archive(args.archive, args.allowed_roots)
-    except (OSError, tarfile.TarError, ValueError) as exc:
-        print(f"Invalid backup archive: {exc}", file=sys.stderr)
+        tf = tarfile.open(archive, "r:gz")
+    except (OSError, tarfile.TarError) as exc:
+        raise ArchiveValidationError(f"Cannot read backup archive: {exc}") from exc
+
+    with tf:
+        members = tf.getmembers()
+        if not members:
+            raise ArchiveValidationError("Backup archive is empty")
+
+        names: set[str] = set()
+        symlinks: set[str] = set()
+        normalized: list[tuple[tarfile.TarInfo, str]] = []
+
+        for member in members:
+            name = member.name
+            if not name or name.startswith("/") or "\x00" in name:
+                raise ArchiveValidationError(f"Unsafe absolute or empty archive path: {name!r}")
+
+            parts = name.split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                if not (member.isdir() and parts[-1] == "" and all(p not in ("", ".", "..") for p in parts[:-1])):
+                    raise ArchiveValidationError(f"Unsafe archive path: {name!r}")
+                name = name.rstrip("/")
+
+            if not name or name in names:
+                raise ArchiveValidationError(f"Duplicate or invalid archive path: {name!r}")
+            names.add(name)
+
+            if not any(_inside(name, root) for root in roots):
+                raise ArchiveValidationError(f"Path is outside configured backup roots: {name}")
+
+            if member.islnk():
+                raise ArchiveValidationError(f"Hard links are not allowed in backups: {name}")
+            if not (member.isfile() or member.isdir() or member.issym()):
+                raise ArchiveValidationError(f"Unsupported archive entry type: {name}")
+
+            if member.mode & 0o7000:
+                raise ArchiveValidationError(f"Special permission bits are not allowed in backups: {name}")
+
+            if member.issym():
+                link = member.linkname
+                if not link or link.startswith("/") or "\x00" in link:
+                    raise ArchiveValidationError(f"Unsafe symlink target in {name}: {link!r}")
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+                if target == ".." or target.startswith("../") or not any(_inside(target, root) for root in roots):
+                    raise ArchiveValidationError(f"Symlink escapes configured backup roots: {name} -> {link}")
+                symlinks.add(name)
+
+            normalized.append((member, name))
+
+        for member, name in normalized:
+            parts = name.split("/")
+            for index in range(1, len(parts)):
+                parent = "/".join(parts[:index])
+                if parent in symlinks:
+                    raise ArchiveValidationError(f"Archive writes through symlink {parent}: {name}")
+
+            parent_path = Path(filesystem_root)
+            for part in parts[:-1]:
+                parent_path = parent_path / part
+                if parent_path.is_symlink():
+                    raise ArchiveValidationError(f"Destination parent is a symlink: {parent_path}")
+
+            destination = Path(filesystem_root).joinpath(*parts)
+            if not member.issym() and destination.is_symlink():
+                raise ArchiveValidationError(f"Destination is an existing symlink: {destination}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3:
+        print("Usage: backup_archive.py ARCHIVE ALLOWED_ROOT [ALLOWED_ROOT ...]", file=sys.stderr)
+        return 2
+    try:
+        validate_archive(argv[1], argv[2:])
+    except (ArchiveValidationError, OSError, tarfile.TarError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print("Backup archive validation passed.")
+    print("Archive validation passed.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv))
