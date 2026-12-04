@@ -2,6 +2,7 @@
 
 Исторические документы сохраняют происхождение кода и решения. Они не подменяют актуальный Roadmap и не являются текущими требованиями без повторной проверки.
 
+- [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md) — первичные результаты сверки README, документации и Git ancestry всех веток.
 - [BRANCH_AUDIT.md](BRANCH_AUDIT.md) — снимок topology веток и рекомендации по выборочному переносу.
 - [BRANCH_CONSOLIDATION_PLAN.md](BRANCH_CONSOLIDATION_PLAN.md) — план сверки документации, проверки и консолидации всех веток.
 - [DECISION_LOG.md](DECISION_LOG.md) — краткий журнал решений и их статуса.
