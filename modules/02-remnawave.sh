@@ -39,7 +39,7 @@ read_domain() {
     while true; do
       read -r -p "$prompt " value </dev/tty || die "Could not read domain from the terminal."
       [[ -n "$value" ]] && break
-      warn "A domain value is required."
+      printf 'A domain value is required.\\n' >&2
     done
   else
     printf 'Using configured value for %s\\n' "$prompt" >&2
