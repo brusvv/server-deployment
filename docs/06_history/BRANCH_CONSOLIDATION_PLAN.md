@@ -276,7 +276,7 @@ Workflow `shell checks`, run #563, commit `7f2cdf2ad7f88122db8fa39b92be2a03b9f50
 - WARP HEAD `0fd628cc594d556ff102be17ba08f5c6ed1a745c`: два успешных workflow run (#503 и #393), включая ShellCheck, shell/Python/HAProxy regression и WARP unit tests.
 - Backup final HEAD `09ebd1f9846ffbcb53755bc0aca5516157bb74d1`: два успешных run (#457 и #347); тесты проходят для собственного snapshot, но код не подходит как замена текущему backup baseline.
 - User migration HEAD `ef586b1afbb64c78a2085c9c330c125f65849e51`: run #472 успешен, но migration-specific tests отсутствуют.
-- Точный docs HEAD `67ed00918b8cb221e3b81ab8074145cf73eac1dc`: GitHub API не вернул workflow runs. CI PASS не подтверждён. Integration baseline HEAD `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` имел cancelled run #520; повторный запуск job запрошен и на момент обновления находится в очереди.
+- Последний проверенный docs-only commit `5a33f35e61b3574226f06261950062041ddbda4c`: GitHub API не вернул workflow runs. CI PASS не подтверждён. Integration baseline HEAD `8701b8c0fdc3278863834f1184bf4d8b8bd9c215` имел cancelled run #520; повторный запуск job запрошен и на момент обновления находится в очереди.
 
 ### Текущий статус фаз
 
