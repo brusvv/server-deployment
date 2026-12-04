@@ -335,7 +335,11 @@
       "lifecycle": "active",
       "suite": "fast",
       "evidence_level": "pseudo_terminal",
-      "requires": ["python3", "pty", "bash"],
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
       "notes": "Checks Backspace editing after an invalid character and accepts Y/N physical keys under both English and Russian keyboard layouts."
     },
     {
@@ -349,6 +353,18 @@
         "python3"
       ],
       "notes": "Applies verified language/domain prefill patches to a disposable fixture; checks exact upstream anchors and fail-closed behavior. Live pinned-upstream PTY acceptance remains required."
+    },
+    {
+      "id": "uninstall-contracts",
+      "path": "tests/uninstall-contracts.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_source_contract",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Checks that the management menu exposes separate component and self-removal actions, component removal explicitly tears down Compose volumes behind a typed confirmation, and self-removal preserves backups and installed services."
     }
   ],
   "required_coverage": [
