@@ -58,6 +58,11 @@ SH
 chmod +x "$tmp/bin/getent"
 GETENT_CALLS="$tmp/getent.calls" SD_ROOT="$ROOT" REMNAWAVE_SNI_DOMAINS="edge.example.com" WEB_DOMAIN="web.example.net" HTTP_REDIRECT_DOMAINS="ALL" PATH="$tmp/bin:$PATH" bash "$ROOT/checks/domains.sh" >/dev/null
 if grep -qi '^ahosts all
+  echo "DNS checker attempted to resolve the all sentinel" >&2
+  exit 1
+fi
+
+echo "Domain syntax, redirect sentinel and DNS validation tests passed."
  "$tmp/getent.calls"; then
   echo "DNS checker attempted to resolve the all sentinel" >&2
   exit 1
