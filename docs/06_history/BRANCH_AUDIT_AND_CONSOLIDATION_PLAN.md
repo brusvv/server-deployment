@@ -262,6 +262,7 @@ Lifecycle — классификация зрелости/назначения �
 - [Branch consolidation plan](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/BRANCH_CONSOLIDATION_PLAN.md)
 - [Branch audit](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/DOCUMENTATION_AUDIT.md)
 - [Decision log](https://github.com/brusvv/server-deployment/blob/test/ci-suite-separation/docs/06_history/DECISION_LOG.md)
+- [Test infrastructure follow-up](TEST_INFRASTRUCTURE_FOLLOWUP_2026-12-04.md)
 
 ---
 *История веток и CI в разделах выше отражает результаты исходного аудита и последующих проверок на указанных SHA. Она не заменяет повторную проверку refs и CI перед merge/cleanup.*
