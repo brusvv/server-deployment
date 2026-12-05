@@ -136,3 +136,115 @@ If the PATCH fails, or its response is missing required MASQUE fields, the remot
 - Add failure-injection tests for PATCH failure, malformed enrollment response, backup-write failure, and final credential-write failure. Assert that pending remote identifiers remain recoverable and no second POST is issued on resume.
 
 This is an operational lifecycle defect, not evidence of credential disclosure or unauthorized access. No live Cloudflare registration was performed during this audit.
+
+
+## Audit continuation — 2026-12-05
+
+**Reviewed branch:** `feature/warp-masque-api-token-ui`  
+**Reviewed HEAD before this documentation commit:** `608c0b2d4f5f9b3cbbfad7ee7118afb2915b8ded`  
+**Scope of this continuation:** eGamesAPI source pin/prefill/TTY hand-off, Server Routing adapters, uninstall behavior, and consolidation of previously recorded findings.  
+**Change boundary:** documentation only. No installer source, tests, configuration defaults, or VPS state were changed by this audit.
+
+### Consolidated status
+
+The findings register contains **18 open items: 11 P1 and 7 P2**. Priority is audit/engineering urgency, not a claim that every item is exploitable or has been reproduced at runtime.
+
+- **P1:** AUD-01, AUD-02, AUD-03, AUD-06, AUD-10, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-18.
+- **P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09, AUD-16, AUD-17.
+
+AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AUD-10, AUD-11 and AUD-14 include explicit runtime acceptance gaps. AUD-17 is confirmed from source operation ordering but still needs failure-injection tests. AUD-18 is a confirmed recovery/resume gap in the installer workflow.
+
+### AUD-18 — eGamesAPI partial-install recovery is unsafe/incomplete
+
+| Field | Value |
+|---|---|
+| Priority | P1 |
+| Status | OPEN — confirmed by source review |
+| Area | eGamesAPI install/re-run |
+| Upstream | `eGamesAPI/remnawave-reverse-proxy` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`, version `3.8.4` |
+| Local evidence | `modules/02-remnawave.sh` at reviewed HEAD `608c0b2d4f5f9b3cbbfad7ee7118afb2915b8ded` |
+| Acceptance gap | No disposable-VM test covering interruption at each install phase and safe resume |
+
+The project invokes the upstream initial installation path. The upstream script has a separate reinstall flow that removes existing Compose resources/volumes and installation directories before reinstalling. The project orchestrator does not provide a resumable state machine for a partially completed eGamesAPI deployment. Re-running the full profile can repeat earlier stages and then hit upstream “already running” guards; choosing upstream reinstall is destructive because its cleanup includes Compose volumes and installed directories.
+
+**Required correction:** implement explicit install-state detection and a documented resume/recovery decision. Never silently choose upstream destructive reinstall. Before any destructive recovery, inventory and back up the exact data that will be removed, show the operator the impact, and require a separate confirmation. Add fault-injection tests for interruption after directory creation, Compose startup, database initialization, Panel registration, Node creation and post-install hardening. Verify that resume does not create duplicate Panel objects or destroy database volumes.
+
+### eGamesAPI pin and prefill review
+
+The following properties were verified in source:
+
+1. `modules/02-remnawave.sh` fetches the exact commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`, checks the resulting `git rev-parse HEAD`, checks installer version `3.8.4`, and requires both the installer and bundled `src/` directory.
+2. The installer is patched only inside a temporary checkout. The project does not patch an already installed copy through this stage.
+3. `lib/egamesapi-prefill.py` requires the expected installer version, both Nginx and Caddy Panel+Node module files, and the expected domain variable names. It requires exactly one match for each of the two installer patch anchors; a changed/missing/duplicated anchor fails closed.
+4. The wrapper maps project-facing `SUBSCRIPTION_DOMAIN` to upstream `SUB_DOMAIN`, exports the three domain variables and selected language, runs `bash -n` after patching, and only then launches the external installer.
+5. The child installer runs with its output directed to `/dev/tty`, not the run log. A non-zero child status is propagated and post-install checks are skipped.
+6. The post-install sequence runs the container audit and then Nginx hardening only after the external installer returns success.
+
+**Test coverage already present:** `tests/egamesapi-prefill.py` covers the expected patch, variable mapping, and refusal when a patch anchor has changed. `tests/egamesapi-tty-handoff.py` uses fake Git, Docker, checks and installer in a PTY; it covers success, child exit-code propagation, operator decline before Git retrieval, and headless refusal.
+
+**Remaining test gaps, not confirmed production defects:** prefill tests do not currently exercise a write failure between the two text replacements, filesystem attribute preservation, malformed encodings, or a wider matrix of missing/ambiguous checkout files. The TTY test uses a fake upstream installer and does not execute the pinned upstream installer or real Docker stack. The exact upstream commit is pinned, but generated Compose still contains mutable image tags (including `remnawave/backend:3`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`); dynamic installer/dependency behavior is not covered by the Git pin. This is part of AUD-06, not a duplicate finding.
+
+### eGamesAPI Server Routing adapters
+
+Reviewed files:
+
+- `checks/egamesapi-local-exit-compat.py`
+- `checks/egamesapi-bridge-integration.py`
+- `checks/egamesapi-bridge-adapters.sh`
+- `tests/egamesapi-local-exit-compat.sh`
+- `tests/egamesapi-bridge-integration.sh`
+- `tests/egamesapi-bridge-adapters.sh`
+
+The adapters use exact source-context checks and refuse to stack over partial/different managed patches. They create backups, write a temporary file, run `bash -n`, and replace the target atomically. The combined runner snapshots the original module and restores it if the second patch fails. The bridge adapter reads only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT`; it does not source/execute the project config. When disabled, it blocks setup and profile attachment while leaving teardown available. When enabled, it fixes the selected route mode to `direct` and enforces the configured port on setup and attach.
+
+The pinned upstream file `src/modules/server_routing.sh` at commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` was inspected. The expected anchors exist once in that source: `SR_DEFAULT_PORT=9999`, `sr_setup()`, `sr_attach_profile()`, the route-mode selection call, the selected-port assignment and the attach-state block. The adapter's narrow context is therefore aligned with the reviewed upstream revision.
+
+**Important functional boundary:** these adapters do not create an Entry Node, provision an actual A→B bridge automatically, mutate a Remnawave Config Profile through the Panel API, or prove that traffic traverses two VPS hosts. The current cascade Entry profile is host preparation; the Exit profile installs Panel + local Exit stack. The bridge toggle is local configuration plus an adaptation of the eGamesAPI Server Routing menu. Real two-node routing remains P0 acceptance work. No new confirmed defect was added from this adapter review.
+
+**Remaining acceptance gaps:** run the adapters against a disposable install of the pinned upstream module, exercise all menu operations (setup, attach, detach, teardown), verify firewall and Panel side effects, and send real test traffic across Entry A → Exit B. Current tests use synthetic shell fixtures and do not establish end-to-end network behavior.
+
+### Uninstall review
+
+Reviewed `modules/09-uninstall-components.sh`, `modules/10-uninstall-self.sh`, and `tests/uninstall-contracts.py`.
+
+No confirmed unauthorized broad deletion was found in the reviewed paths:
+
+- Component removal enumerates the detected resources and requires a two-step confirmation, including the typed word `REMOVE`.
+- Docker Compose removal explicitly warns that volumes/database data are destroyed.
+- Systemd units and project-managed paths are selected through explicit patterns/allowlisted paths.
+- The script explicitly leaves shared Docker installation, arbitrary packages, firewall state and unrelated certificates untouched; remote cascade routes and WARP profile routing require separate cleanup.
+- Self-removal only auto-deletes the default `/opt/server-deployment` path, requires a recognized project checkout and typed confirmation, and preserves backups.
+
+The current uninstall tests are static source-contract checks, not isolated runtime deletion tests. Add disposable filesystem tests with sentinel files outside and inside every allowed path, symlink/path-boundary cases, cancellation, and simulated Docker/systemd commands before treating uninstall as runtime-accepted.
+
+### Audit areas still requiring external/disposable acceptance
+
+| Area | Required acceptance evidence | Current status |
+|---|---|---|
+| Standard install | Clean disposable Ubuntu install; Panel, DB, Redis, Nginx/Caddy, subscription page, Node and public endpoints | NOT RUN in this audit |
+| Extended install | Full optional-stage matrix, actual adapter, MTProxyL and HAProxy runtime | NOT RUN in this audit |
+| Cascade A→B | Two disposable VPS, real Node registration, bridge setup/teardown, firewall and test traffic | NOT RUN |
+| Backup/Restore | Fault injection during extraction/replacement; prove rollback or document partial recovery | NOT RUN |
+| Nginx hardening | Run `nginx -t` inside the actual pinned eGamesAPI container and inspect public headers | NOT RUN |
+| HAProxy | Actual supported MTProxyL config, `haproxy -c`, reload/rollback and ACME HTTP-01 | NOT RUN |
+| WARP/MASQUE | Disposable Panel API, Cloudflare registration lifecycle, real MASQUE handshake and routed egress | NOT RUN |
+| Uninstall | Isolated runtime tests with sentinel data and fake service/Compose commands | NOT RUN |
+| Re-run/recovery | Interrupt/resume matrix for each install profile and upstream partial states | NOT RUN |
+
+### Test and CI evidence boundary
+
+The branch HEAD inspected before this documentation update was `608c0b2d4f5f9b3cbbfad7ee7118afb2915b8ded`. No successful workflow run for that exact SHA was established in this audit; therefore current branch CI status is **NOT VERIFIED**. Historical PASS entries in `TEST_CATALOG.md` and `tests/test-manifest.json` apply only to their recorded exact SHAs and must not be carried forward to this HEAD.
+
+No live VPS, Remnawave Panel API, Cloudflare API, MTProxyL upstream installer, production HAProxy/Nginx service, or two-node network was exercised. The source review and fixture tests must not be described as production acceptance.
+
+### Proposed grouped correction order
+
+1. **P0 safety/recovery:** AUD-18 safe resume/recovery; AUD-03 restore fault strategy and precise backup scope.
+2. **P1 truthful acceptance:** AUD-01 adapter status; AUD-02 strict validation; AUD-05 explicit optional SKIPPED; Node rollout result for AUD-14.
+3. **P1 transactional behavior:** AUD-12/AUD-13 WARP profile journal/reconciliation; AUD-17 pending Cloudflare registration and failure-injection.
+4. **P1 HAProxy:** AUD-15 removal of managed redirect/ACME rules when disabled; add runtime rollback verification.
+5. **P1 dependency reproducibility:** AUD-06 channel selection and immutable resolution/manifest.
+6. **P2 hardening and parser safety:** AUD-16 controlled parser error; AUD-08 real template coverage; AUD-09 installer provenance; AUD-07 race threat-model review.
+7. **Acceptance:** Standard, Extended, Cascade A→B, Nginx, HAProxy, WARP/MASQUE and uninstall disposable environments.
+
+Implement each confirmed correction with a focused regression test first, then run fast CI, mocked integration CI, and separate disposable-VM/two-node acceptance. No source changes are authorized by this audit record.
