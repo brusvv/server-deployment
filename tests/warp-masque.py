@@ -115,7 +115,7 @@ assert wm.jwt_role(admin_jwt) == "ADMIN"
 assert wm.jwt_role("not-a-jwt") is None
 # Authentication failures and malformed token responses must fail closed.
 non_admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
-with patch("builtins.input", side_effect=["", "admin"]), \
+with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", return_value={"response": {"accessToken": non_admin_jwt}}) as request:
     try:
@@ -125,7 +125,7 @@ with patch("builtins.input", side_effect=["", "admin"]), \
     else:
         raise AssertionError("non-admin JWT accepted for API token creation")
     request.assert_called_once()
-with patch("builtins.input", side_effect=["", "admin"]), \
+with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", side_effect=[
          {"response": {"accessToken": admin_jwt}},
