@@ -207,8 +207,13 @@ def configure_panel(cfg):
     return panel
 
 def get_panel(cfg):
-    panel = read_json(paths(cfg)["panel"],{})
-    if panel.get("url") and panel.get("token"): return panel
+    panel = read_json(paths(cfg)["panel"], {})
+    # Only reuse tokens minted and managed by this installer. Legacy/manual
+    # panel-api.json files must go through configure_panel() so they can be
+    # migrated to the managed-token flow instead of silently bypassing it.
+    if (panel.get("url") and panel.get("token")
+            and panel.get("tokenSource") == "server-deployment"):
+        return panel
     return configure_panel(cfg)
 
 def profiles(panel):
