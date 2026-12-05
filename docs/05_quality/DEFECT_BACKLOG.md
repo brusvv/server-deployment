@@ -181,4 +181,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS leaves previously generated HAProxy redirect/ACME rules in place | OPEN |
 | AUD-16 | P2 | HAProxy patcher can raise uncaught IndexError if expected default backend is absent | OPEN |
 
+| AUD-17 | P2 | Cloudflare device registration can be orphaned after a partial failure before local credentials are committed | OPEN — confirmed source sequence; failure-injection tests required |
+
+
 These entries are tracked in the consolidated audit document to avoid duplicating implementation detail here. Close an item only after its required regression or acceptance evidence is attached to the exact source SHA.
