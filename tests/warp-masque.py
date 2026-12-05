@@ -113,6 +113,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert os.stat(stored).st_mode & 0o777 == 0o600
 assert wm.jwt_role(admin_jwt) == "ADMIN"
 assert wm.jwt_role("not-a-jwt") is None
+# Authentication failures and malformed token responses must fail closed.
+non_admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
+with patch("builtins.input", side_effect=["", "admin"]), \
+     patch.object(wm.getpass, "getpass", return_value="password"), \
+     patch.object(wm, "http_json", return_value={"response": {"accessToken": non_admin_jwt}}) as request:
+    try:
+        wm.create_panel_api_token("http://127.0.0.1:3000", True)
+    except wm.WarpError as exc:
+        assert "administrator access token" in str(exc)
+    else:
+        raise AssertionError("non-admin JWT accepted for API token creation")
+    request.assert_called_once()
+with patch("builtins.input", side_effect=["", "admin"]), \
+     patch.object(wm.getpass, "getpass", return_value="password"), \
+     patch.object(wm, "http_json", side_effect=[
+         {"response": {"accessToken": admin_jwt}},
+         {"response": {"message": "token creation denied"}},
+     ]):
+    try:
+        wm.create_panel_api_token("http://127.0.0.1:3000", True)
+    except wm.WarpError as exc:
+        assert "token creation denied" in str(exc)
+    else:
+        raise AssertionError("missing API token accepted")
+with patch("builtins.input", return_value=""), patch.object(wm.getpass, "getpass", return_value=""):
+    try:
+        wm.create_panel_api_token("http://127.0.0.1:3000", True)
+    except wm.WarpError as exc:
+        assert "login and password are required" in str(exc)
+    else:
+        raise AssertionError("empty administrator credentials accepted")
 # Read-only profile inspection validates GET response and never prints raw secrets.
 profile_fixture = {
     "uuid": "profile-uuid", "name": "Fixture", "nodes": [{"name": "Node A", "uuid": "node-uuid"}],
