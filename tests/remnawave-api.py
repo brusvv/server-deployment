@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Unit tests for the shared Remnawave Panel API token manager."""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "remnawave_api", ROOT / "lib" / "remnawave_api.py"
+)
+api = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = api
+SPEC.loader.exec_module(api)
+
+ADMIN_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
+USER_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
+API_URL = "http://127.0.0.1:3000"
+
+
+# URL and proxy-header rules are shared by every Remnawave integration.
+assert api.normalize_api_url(API_URL) == (API_URL, True)
+assert api.normalize_api_url("http://localhost:3000")[1] is True
+assert api.normalize_api_url("http://[::1]:3000")[1] is True
+assert api.normalize_api_url("https://panel.example.com")[1] is False
+for invalid in (
+    "http://panel.example.com",
+    "ftp://127.0.0.1:3000",
+    "https://user:pass@panel.example.com",
+    "https://panel.example.com/path",
+    "https://panel.example.com/?token=secret",
+    "http://localhost.evil.example:3000",
+):
+    try:
+        api.normalize_api_url(invalid)
+    except api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError(f"unsafe API URL accepted: {invalid}")
+
+local_headers = api.api_headers(API_URL, "secret-token")
+assert local_headers["Authorization"] == "Bearer secret-token"
+assert local_headers["X-Forwarded-For"] == "127.0.0.1"
+assert local_headers["X-Forwarded-Proto"] == "https"
+assert local_headers["X-Remnawave-Client-Type"] == "browser"
+remote_headers = api.api_headers("https://panel.example.com", "secret-token")
+assert remote_headers["Authorization"] == "Bearer secret-token"
+assert "X-Forwarded-For" not in remote_headers
+assert "X-Forwarded-Proto" not in remote_headers
+assert "X-Remnawave-Client-Type" not in remote_headers
+assert api.jwt_role(ADMIN_JWT) == "ADMIN"
+assert api.jwt_role(USER_JWT) == "USER"
+assert api.jwt_role("not-a-jwt") is None
+
+
+def fake_responses(calls):
+    def request(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"token": "new-shared-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
+        raise AssertionError((url, method))
+    return request
+
+
+# A new token is created only after administrator login and is not saved until
+# the newly issued token can successfully read Config Profiles.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved == {
+        "url": API_URL,
+        "token": "new-shared-token",
+        "tokenSource": "server-deployment",
+    }
+    assert calls[0][0].endswith("/api/auth/login")
+    assert calls[0][1] == "POST"
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[1] == "POST"
+    assert mint[3] == {
+        "name": "server-deployment-api",
+        "expiresInDays": 3650,
+        "scopes": ["*"],
+    }
+    assert mint[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert calls[-1][0].endswith("/api/config-profiles")
+    assert json.loads(state.read_text(encoding="utf-8")) == saved
+    assert os.stat(state).st_mode & 0o777 == 0o600
+    assert os.stat(state.parent).st_mode & 0o777 == 0o700
+    assert "new-shared-token" not in output.getvalue()
+    assert "scopes=['*']" in output.getvalue()
+    assert "3650 days" in output.getvalue()
+
+    # A still-valid token is reused: no admin login and no token mint.
+    calls.clear()
+    reused = api.configure_api(
+        API_URL, state, http_json_fn=fake_responses(calls)
+    )
+    assert reused == saved
+    assert len(calls) == 1
+    assert calls[0][0].endswith("/api/config-profiles")
+
+
+# An explicit 401/403 permits re-authentication; a transient failure does not.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    api.save_config(
+        {"url": API_URL, "token": "expired-token", "tokenSource": "server-deployment"},
+        state,
+    )
+    calls = []
+
+    def auth_then_reissue(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/config-profiles") and len(calls) == 1:
+            raise api.RemnawaveAuthError("HTTP 401")
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"token": "replacement-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    replacement = api.configure_api(
+        API_URL,
+        state,
+        http_json_fn=auth_then_reissue,
+        input_fn=lambda prompt: "admin",
+        password_fn=lambda prompt: "password",
+    )
+    assert replacement["token"] == "replacement-token"
+    assert any(item[0].endswith("/api/auth/login") for item in calls)
+
+    calls.clear()
+
+    def temporary_failure(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        raise api.RemnawaveAPIError("connection timeout")
+
+    try:
+        api.configure_api(API_URL, state, http_json_fn=temporary_failure)
+    except api.RemnawaveAPIError as exc:
+        assert "timeout" in str(exc)
+    else:
+        raise AssertionError("transient API failure was swallowed")
+    assert not any(item[0].endswith("/api/auth/login") for item in calls)
+
+
+# Only project-managed legacy WARP credentials can be migrated to shared state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    legacy = root / "warp-masque" / "panel-api.json"
+    legacy.parent.mkdir(mode=0o700)
+    legacy_config = {
+        "url": API_URL,
+        "token": "legacy-managed-token",
+        "tokenSource": "server-deployment",
+    }
+    api.save_config(legacy_config, legacy)
+    validated = api.get_managed_config(
+        shared,
+        legacy_paths=[legacy],
+        api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+    )
+    assert validated == legacy_config
+    assert json.loads(shared.read_text(encoding="utf-8")) == legacy_config
+    assert not legacy.exists()
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    manual = root / "warp-masque" / "panel-api.json"
+    manual.parent.mkdir(mode=0o700)
+    api.save_config({"url": API_URL, "token": "manual-token"}, manual)
+    assert api.get_managed_config(shared, legacy_paths=[manual]) is None
+    assert not shared.exists()
+    assert manual.exists()
+
+
+# A manually managed canonical credential file is never silently overwritten.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    manual = {"url": API_URL, "token": "operator-managed-token"}
+    api.save_config(manual, state)
+    calls = []
+    try:
+        api.configure_api(
+            API_URL,
+            state,
+            http_json_fn=lambda *args: calls.append(args),
+            input_fn=lambda prompt: "must-not-be-called",
+            password_fn=lambda prompt: "must-not-be-called",
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "unmanaged credentials" in str(exc)
+    else:
+        raise AssertionError("unmanaged canonical credentials were overwritten")
+    assert json.loads(state.read_text(encoding="utf-8")) == manual
+    assert calls == []
+
+# A manual canonical store also blocks migration from an old managed WARP file.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    legacy = root / "warp-masque" / "panel-api.json"
+    legacy.parent.mkdir(mode=0o700)
+    manual = {"url": API_URL, "token": "operator-managed-token"}
+    api.save_config(manual, shared)
+    api.save_config(
+        {"url": API_URL, "token": "legacy-managed-token", "tokenSource": "server-deployment"},
+        legacy,
+    )
+    try:
+        api.get_managed_config(
+            shared,
+            legacy_paths=[legacy],
+            api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "unmanaged credentials" in str(exc)
+    else:
+        raise AssertionError("legacy migration overwrote canonical operator credentials")
+    assert json.loads(shared.read_text(encoding="utf-8")) == manual
+    assert legacy.exists()
+
+# Unsafe permissions and symlinked state files are rejected.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    state.write_text(json.dumps({"token": "not-safe"}), encoding="utf-8")
+    os.chmod(state, 0o644)
+    try:
+        api.read_config(state)
+    except api.RemnawaveAPIError as exc:
+        assert "0600" in str(exc)
+    else:
+        raise AssertionError("group-readable API state accepted")
+
+    link = Path(temp) / "api-link.json"
+    link.symlink_to(state)
+    try:
+        api.read_config(link)
+    except api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError("symlinked API state accepted")
+
+
+# Headless installation safely skips optional API setup.
+not_tty_in = io.StringIO()
+not_tty_out = io.StringIO()
+with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout", not_tty_out):
+    assert api.initial_setup(Path("/tmp/unused-remnawave-api.json")) == 10
+
+print("Shared Remnawave API tests passed.")

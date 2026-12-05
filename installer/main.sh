@@ -53,6 +53,7 @@ printf '\nЗапуск профиля: %s\n' "$PROFILE_ID"
 printf 'До подтверждения система не изменялась.\n\n'
 
 skipped_stages=()
+failed_optional_stages=()
 for stage in "${PROFILE_STAGES[@]}"; do
   printf '\n========== %s ==========\n' "$stage"
   if bash "$ROOT_DIR/install.sh" --run --stage "$stage"; then
@@ -63,15 +64,24 @@ for stage in "${PROFILE_STAGES[@]}"; do
       skipped_stages+=("$stage")
       printf 'Результат этапа %s: пропущен (необязательный этап).\n' "$stage"
       continue
+    elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
+      failed_optional_stages+=("$stage")
+      printf 'WARNING: необязательный этап %s не выполнен; продолжаем профиль.\n' "$stage"
+      continue
     fi
     printf 'ERROR: этап %s завершился с кодом %s; профиль остановлен.\n' "$stage" "$result" >&2
     exit "$result"
   fi
 done
 
-if (("${#skipped_stages[@]}" > 0)); then
+if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
   printf '\nПрофиль %s завершил обязательные этапы.\n' "$PROFILE_ID"
-  printf 'Не выполнены необязательные этапы: %s\n' "${skipped_stages[*]}"
+  if (("${#skipped_stages[@]}" > 0)); then
+    printf 'Пропущены необязательные этапы: %s\n' "${skipped_stages[*]}"
+  fi
+  if (("${#failed_optional_stages[@]}" > 0)); then
+    printf 'Не удалось выполнить необязательные этапы: %s\n' "${failed_optional_stages[*]}"
+  fi
   printf 'Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n'
 else
   printf '\nПрофиль %s завершил все объявленные этапы.\n' "$PROFILE_ID"

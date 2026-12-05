@@ -12,7 +12,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = ""):
+def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = ""):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
         (fixture / "installer").mkdir()
@@ -46,6 +46,9 @@ while (($#)); do
 done
 printf '%s\\n' "$stage" >> "$TEST_STAGE_LOG"
 if [[ "$stage" == "$TEST_FAIL_STAGE" && -n "$TEST_FAIL_STAGE" ]]; then exit 42; fi
+case " $TEST_OPTIONAL_FAIL_STAGES " in
+  *" $stage "*) exit 11 ;;
+esac
 case " $TEST_OPTIONAL_STAGES " in
   *" $stage "*) exit 10 ;;
 esac
@@ -60,12 +63,13 @@ exit 0
             TEST_STAGE_LOG=str(log),
             TEST_FAIL_STAGE=fail_stage,
             TEST_OPTIONAL_STAGES=optional_stages,
+            TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
             SD_LANGUAGE="ru",
         )
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", "SD_LANGUAGE=ru", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", "SD_LANGUAGE=ru", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -107,8 +111,8 @@ exit 0
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return bytes(output).decode(errors="replace"), stages, os.waitstatus_to_exitcode(status)
 
-def assert_case(name, inputs, expected, *, fail="", optional="", expected_code=0, output_contains=()):
-    output, stages, code = run_profile(inputs, fail, optional)
+def assert_case(name, inputs, expected, *, fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
+    output, stages, code = run_profile(inputs, fail, optional, optional_fail)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
     assert code == expected_code, f"{name}: exit {code} != {expected_code}\n{output}"
     for phrase in output_contains:
@@ -118,15 +122,24 @@ def run():
     assert_case(
         "standard",
         "1\n1\n1\n",
-        ["preflight", "backup", "system", "remnawave", "validate"],
-        output_contains=("SERVER DEPLOYMENT", "ГЛАВНОЕ МЕНЮ", "Установка", "СОСТОЯНИЕ СЕРВЕРА", "Одиночный сервер", "ПОДТВЕРЖДЕНИЕ УСТАНОВКИ", "До подтверждения изменения системы не выполняются"),
+        ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        optional="api",
+        output_contains=("Результат этапа api: пропущен", "SERVER DEPLOYMENT", "ГЛАВНОЕ МЕНЮ", "Установка", "СОСТОЯНИЕ СЕРВЕРА", "Одиночный сервер", "ПОДТВЕРЖДЕНИЕ УСТАНОВКИ", "До подтверждения изменения системы не выполняются"),
     )
     assert_case(
         "extended with optional skips",
         "1\n2\n1\n",
-        ["preflight", "backup", "system", "remnawave", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
-        optional="mtproxyl haproxy warp-masque",
-        output_contains=("Расширенная установка", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
+        ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
+        optional="api mtproxyl haproxy warp-masque",
+        output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
+    )
+    assert_case(
+        "optional API setup failure does not abort profile",
+        "1\n1\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        optional="api",
+        optional_fail="api",
+        output_contains=("необязательный этап api не выполнен", "Не удалось выполнить необязательные этапы: api", "Профиль не следует считать полностью развёрнутым"),
     )
     assert_case(
         "cascade Entry",
@@ -137,9 +150,9 @@ def run():
     assert_case(
         "cascade Panel + Exit",
         "1\n3\n2\n1\n",
-        ["preflight", "backup", "system", "remnawave", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
-        optional="mtproxyl haproxy warp-masque",
-        output_contains=("Профиль не следует считать полностью развёрнутым",),
+        ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
+        optional="api mtproxyl haproxy warp-masque",
+        output_contains=("Результат этапа api: пропущен", "Профиль не следует считать полностью развёрнутым",),
     )
     assert_case(
         "mandatory stage failure stops profile",

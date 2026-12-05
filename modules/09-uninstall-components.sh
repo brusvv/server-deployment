@@ -53,8 +53,9 @@ cat <<'NOTICE'
 
 WARNING: This is destructive. Remnawave containers, Compose networks and named
 volumes are removed. Database contents stored in those volumes are destroyed.
-Configured MTProxyL/HAProxy directories and Server Deployment WARP state are
-also removed. A project file backup does NOT contain Docker volumes/database.
+Configured MTProxyL/HAProxy directories and Server Deployment state (including
+WARP registration keys and the shared Remnawave API token) are also removed.
+A project file backup does NOT contain Docker volumes/database.
 
 This routine does not flush the host firewall, remove certificates shared with
 other sites, uninstall Docker, or delete arbitrary system packages. WARP routes

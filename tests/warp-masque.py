@@ -6,12 +6,14 @@ ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("warp_masque",ROOT/"lib"/"warp_masque.py")
 wm=importlib.util.module_from_spec(spec); sys.modules[spec.name]=wm; spec.loader.exec_module(wm)
 cfg=dict(wm.DEFAULTS)
+assert wm.paths(cfg)["shared_panel"] == wm.remnawave_api.DEFAULT_STATE_FILE
 
 # Legacy/manual panel-api.json must not bypass managed API-token migration.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     panel_path = wm.paths(local_cfg)["panel"]
     wm.save_json(panel_path, {"url": "http://127.0.0.1:3000", "token": "legacy-token"})
     migrated = {"url": "http://127.0.0.1:3000", "token": "managed-token",
@@ -33,6 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     managed = {"url": "http://127.0.0.1:3000", "token": "managed-token",
                "tokenSource": "server-deployment"}
     wm.save_json(wm.paths(local_cfg)["panel"], managed)
@@ -90,6 +93,7 @@ with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
     calls = []
     def fake_http(url, method, headers, body=None):
@@ -105,12 +109,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token", "tokenSource": "server-deployment"}
     assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
-    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-warp-masque", "expiresInDays": 3650, "scopes": ["*"]}
+    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 3650, "scopes": ["*"]}
     assert mint[2]["Authorization"] == "Bearer " + admin_jwt
     assert calls[-1][0].endswith("/api/config-profiles")
-    stored = wm.paths(local_cfg)["panel"]
+    stored = wm.paths(local_cfg)["shared_panel"]
     assert json.loads(stored.read_text()) == saved
     assert os.stat(stored).st_mode & 0o777 == 0o600
+    assert os.stat(stored.parent).st_mode & 0o777 == 0o700
 assert wm.jwt_role(admin_jwt) == "ADMIN"
 assert wm.jwt_role("not-a-jwt") is None
 # Authentication failures and malformed token responses must fail closed.
@@ -134,7 +139,7 @@ with patch("builtins.input", return_value="admin"), \
     try:
         wm.create_panel_api_token("http://127.0.0.1:3000", True)
     except wm.WarpError as exc:
-        assert "token creation denied" in str(exc)
+        assert "Panel returned no token" in str(exc)
     else:
         raise AssertionError("missing API token accepted")
 with patch("builtins.input", return_value=""), patch.object(wm.getpass, "getpass", return_value=""):

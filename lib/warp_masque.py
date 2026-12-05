@@ -5,6 +5,11 @@ import base64, datetime as dt, getpass, ipaddress, json, os, re, secrets
 import shutil, socket, ssl, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
+# The script is also loaded by tests via importlib from outside lib/.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import remnawave_api as remnawave_api
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {
     "WARP_MASQUE_TRANSPORT": "h2", "WARP_MASQUE_TAG": "warp-masque",
@@ -14,15 +19,12 @@ DEFAULTS = {
     "WARP_MASQUE_CLIENT_VERSION": "a-6.35-4471", "WARP_MASQUE_MIN_XRAY_VERSION": "26.10.31",
     "WARP_MASQUE_STATE_DIR": "/var/lib/server-deployment/warp-masque",
     "WARP_MASQUE_BACKUP_DIR": "/var/backups/server-deployment/warp-masque",
+    "REMNAWAVE_API_STATE_FILE": "",
 }
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$")
 
-class WarpError(RuntimeError):
-    pass
-
-class PanelAuthError(WarpError):
-    """Remnawave rejected the supplied API credentials."""
-    pass
+WarpError = remnawave_api.RemnawaveAPIError
+PanelAuthError = remnawave_api.RemnawaveAuthError
 
 def color(code, text):
     if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
@@ -59,8 +61,11 @@ def load_settings():
 
 def paths(cfg):
     state, backup = Path(cfg["WARP_MASQUE_STATE_DIR"]), Path(cfg["WARP_MASQUE_BACKUP_DIR"])
+    shared_override = cfg.get("REMNAWAVE_API_STATE_FILE") or os.environ.get("SD_REMNAWAVE_API_STATE_FILE")
+    shared_panel = Path(shared_override) if shared_override else remnawave_api.DEFAULT_STATE_FILE
     return {"state":state, "backup":backup, "creds":state/"credentials.json",
-            "panel":state/"panel-api.json", "managed":state/"managed-profiles.json"}
+            "panel":state/"panel-api.json", "shared_panel":shared_panel,
+            "managed":state/"managed-profiles.json"}
 
 def write_secure(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(path.parent, 0o700)
@@ -85,147 +90,65 @@ def unwrap(data):
     return data.get("response", data) if isinstance(data, dict) else data
 
 def http_json(url, method, headers, body=None):
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=25) as res: raw = res.read()
-    except urllib.error.HTTPError as e:
-        detail = e.read(1024).decode("utf-8","replace")
-        error = f"HTTP {e.code} from API: {detail[:400]}"
-        if e.code in (401, 403):
-            raise PanelAuthError(error) from None
-        raise WarpError(error) from None
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
-        raise WarpError(f"API request failed: {e}") from None
-    try: return json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError): raise WarpError("API returned invalid JSON") from None
-
-def is_loopback_host(host):
-    if host.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return remnawave_api.http_json(url, method, headers, body)
 
 def normalize_panel_url(value):
-    try:
-        parsed = urllib.parse.urlsplit(value.strip())
-        host = parsed.hostname
-        port = parsed.port
-    except (AttributeError, ValueError):
-        raise WarpError("Invalid Remnawave API URL") from None
-    if parsed.scheme not in ("http", "https") or not host:
-        raise WarpError("Remnawave API URL must use HTTP(S)")
-    if parsed.username is not None or parsed.password is not None:
-        raise WarpError("Credentials must not be embedded in the Remnawave API URL")
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise WarpError("Remnawave API URL must not contain a path, query or fragment")
-    local = is_loopback_host(host)
-    if parsed.scheme == "http" and not local:
-        raise WarpError("Plain HTTP is allowed only for a loopback Remnawave Backend URL")
-    # Accessing .port above validates the port syntax and range.
-    _ = port
-    return value.strip().rstrip("/"), local
+    return remnawave_api.normalize_api_url(value)
 
 def panel_headers(panel):
-    _, local = normalize_panel_url(panel["url"])
-    headers = {
-        "Authorization": "Bearer " + panel["token"],
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-    # Remnawave's ProxyCheckMiddleware requires these only when talking
-    # directly to the loopback Backend, bypassing Nginx/TLS like eGamesAPI.
-    # Never spoof forwarded headers when using a public reverse-proxy URL.
-    if local:
-        headers.update({
-            "X-Forwarded-For": "127.0.0.1",
-            "X-Forwarded-Proto": "https",
-            "X-Remnawave-Client-Type": "browser",
-        })
-    return headers
+    return remnawave_api.api_headers(panel["url"], panel.get("token"))
 
 def panel_call(panel, method, path, body=None):
-    url, _ = normalize_panel_url(panel["url"])
-    return unwrap(http_json(url + path, method, panel_headers(panel), body))
+    return remnawave_api.api_call(panel, method, path, body, http_json_fn=http_json)
 
 def jwt_role(token):
-    try:
-        payload = token.split(".")[1]
-        payload += "=" * (-len(payload) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(payload.encode()))
-        return claims.get("role")
-    except (IndexError, ValueError, TypeError, json.JSONDecodeError):
-        return None
+    return remnawave_api.jwt_role(token)
 
 def create_panel_api_token(url, local):
-    print("\nRemnawave administrator authorization is required to create an API token.")
-    username = input("Panel administrator login: ").strip()
-    password = getpass.getpass("Panel administrator password (hidden): ")
-    if not username or not password:
-        raise WarpError("Administrator login and password are required to create an API token")
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
-    if local:
-        headers.update({"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https",
-                        "X-Remnawave-Client-Type": "browser"})
-    auth = unwrap(http_json(url + "/api/auth/login", "POST", headers,
-                            {"username": username, "password": password}))
-    jwt = auth.get("accessToken") if isinstance(auth, dict) else None
-    if not jwt or jwt_role(jwt) != "ADMIN":
-        raise WarpError("Remnawave login did not return an administrator access token")
-    token_name = "server-deployment-warp-masque"
-    minted = unwrap(http_json(url + "/api/tokens", "POST",
-                              {**headers, "Authorization": "Bearer " + jwt},
-                              {"name": token_name, "expiresInDays": 3650, "scopes": ["*"]}))
-    token = minted.get("token") if isinstance(minted, dict) else None
-    if not token:
-        message = minted.get("message", "unknown API error") if isinstance(minted, dict) else "invalid response"
-        raise WarpError(f"Could not create full-access API token: {message}")
-    status("ok", "Full-access Remnawave API token created (10-year expiry).")
-    return token
+    return remnawave_api.create_api_token(
+        url, local, http_json_fn=http_json, input_fn=input,
+        password_fn=getpass.getpass
+    )
 
 def configure_panel(cfg):
     p = paths(cfg)
     old = read_json(p["panel"], {})
-    default_url = old.get("url") or cfg.get("WARP_MASQUE_PANEL_API_URL", DEFAULTS["WARP_MASQUE_PANEL_API_URL"])
+    shared = remnawave_api.read_config(p["shared_panel"])
+    default_url = (
+        shared.get("url") or old.get("url")
+        or cfg.get("WARP_MASQUE_PANEL_API_URL", DEFAULTS["WARP_MASQUE_PANEL_API_URL"])
+    )
     entered_url = input(f"Remnawave API URL [{default_url}]: ").strip() or default_url
     url, local = normalize_panel_url(entered_url)
-    token = old.get("token", "") if old.get("tokenSource") == "server-deployment" else ""
-    if token:
-        panel = {"url": url, "token": token}
-        try:
-            result = panel_call(panel, "GET", "/api/config-profiles")
-        except PanelAuthError:
-            print("Saved API token is invalid or expired; creating a replacement.")
-            token = ""
-    if not token:
-        token = create_panel_api_token(url, local)
-    panel = {"url": url, "token": token, "tokenSource": "server-deployment"}
-    result = panel_call(panel, "GET", "/api/config-profiles")
-    if not isinstance(result, dict) or not isinstance(result.get("configProfiles"), list):
-        raise WarpError("Panel API response is incompatible; expected response.configProfiles")
-    save_json(p["panel"], panel)
+    panel = remnawave_api.configure_api(
+        url=url,
+        state_file=p["shared_panel"],
+        legacy_paths=[p["panel"]],
+        http_json_fn=http_json,
+        api_call_fn=panel_call,
+        input_fn=input,
+        password_fn=getpass.getpass,
+    )
     if local:
         print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
     else:
         print("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.")
-    print(f"Panel API connected; {len(result['configProfiles'])} profiles found.")
     return panel
 
 def get_panel(cfg):
-    panel = read_json(paths(cfg)["panel"], {})
-    # Only reuse managed tokens, and refresh them only when Remnawave
-    # explicitly rejects the credentials. Network/server errors must not
-    # trigger an unnecessary interactive re-authentication or token mint.
-    if (panel.get("url") and panel.get("token")
-            and panel.get("tokenSource") == "server-deployment"):
-        try:
-            panel_call(panel, "GET", "/api/config-profiles")
-            return panel
-        except PanelAuthError:
-            status("warn", "Saved Remnawave API token was rejected; re-authentication is required.")
-            return configure_panel(cfg)
+    p = paths(cfg)
+    try:
+        panel = remnawave_api.get_managed_config(
+            p["shared_panel"],
+            legacy_paths=[p["panel"]],
+            api_call_fn=panel_call,
+            http_json_fn=http_json,
+        )
+    except PanelAuthError:
+        status("warn", "Saved Remnawave API token was rejected; re-authentication is required.")
+        return configure_panel(cfg)
+    if panel:
+        return panel
     return configure_panel(cfg)
 
 def profiles(panel):

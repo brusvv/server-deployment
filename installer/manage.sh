@@ -25,6 +25,8 @@ source "$ROOT_DIR/lib/common.sh"
 source "$ROOT_DIR/lib/config.sh"
 export SD_MODE=run SD_DRY_RUN=0
 load_config
+# Python API/WARP helpers resolve shared state through the same configured path.
+export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
 
 manage_pause() {
   printf '\n'
@@ -146,24 +148,26 @@ manage_menu() {
     _menu_option '1.' "$(_menu_t manage_backup_create)"
     _menu_option '2.' "$(_menu_t manage_backup_list)"
     _menu_option '3.' "$(_menu_t manage_backup_restore)"
-    _menu_option '4.' "$(_menu_t manage_warp)"
-    _menu_option '5.' "$(_menu_t manage_audit)"
-    _menu_option '6.' "$(_menu_t manage_bridge)"
-    _menu_option '7.' "$(_menu_t manage_validate)"
-    _menu_option '8.' "$(_menu_t manage_uninstall)"
+    _menu_option '4.' "$(_menu_t manage_api)"
+    _menu_option '5.' "$(_menu_t manage_warp)"
+    _menu_option '6.' "$(_menu_t manage_audit)"
+    _menu_option '7.' "$(_menu_t manage_bridge)"
+    _menu_option '8.' "$(_menu_t manage_validate)"
+    _menu_option '9.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
       3) manage_backup_restore ;;
-      4) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
-      5) manage_audit ;;
-      6) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      7) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
-      8) manage_uninstall_menu ;;
+      4) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
+      5) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
+      6) manage_audit ;;
+      7) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      8) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      9) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

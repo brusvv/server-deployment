@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
-  "baseline": "feature/backup-restore-integration",
-  "candidate_branch": "fix/egamesapi-prefill",
+  "baseline": "feature/warp-masque-api-token-ui",
+  "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PASS",
-    "scope": "Optional Xray SNI separation, localized eGamesAPI prompts/domain prefill, HAProxy isolated regression and self-removal DELETE confirmation; GitHub Actions fast/static and integration/filesystem suites.",
-    "last_verified_sha": "05c0ee3494b1c929f8f00d877bbd57afb25dfc80"
+    "result": "CI_PASS_LIVE_ACCEPTANCE_PENDING",
+    "scope": "GitHub Actions run 47549761739 (run #943) passed Fast/static and Integration/filesystem regressions for code commit 56d839fdfcacf9316a6ce0f0b02f8f20756fe9d0. Subsequent commits only updated installation/architecture documentation. Live Remnawave Panel API, pinned eGamesAPI deployment and two-VPS client-traffic acceptance remain pending.",
+    "last_verified_sha": "56d839fdfcacf9316a6ce0f0b02f8f20756fe9d0",
+    "workflow_run_id": 47549761739
   },
   "tests": [
     {
@@ -378,6 +379,18 @@
         "bash"
       ],
       "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
+    },
+    {
+      "id": "remnawave-api-auth",
+      "path": "tests/remnawave-api.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the shared Panel API token lifecycle, HTTPS/loopback URL policy, administrator login, full-scope token payload, secure storage, legacy WARP token migration, and auth-vs-transient failure behavior. Live compatibility against a disposable Remnawave Panel remains required."
     }
   ],
   "required_coverage": [
@@ -457,6 +470,13 @@
       "priority": "P2",
       "evidence_level": "live_http",
       "description": "Actual response headers and secret/fingerprint exposure checks."
+    },
+    {
+      "id": "acceptance-remnawave-api-auth",
+      "area": "remnawave",
+      "priority": "P1",
+      "evidence_level": "live_api_smoke",
+      "description": "Issue and verify the shared Server Deployment token against the pinned Remnawave Panel API; prove reuse, 401/403 re-authentication, secure file permissions and that the eGamesAPI Subscription Page token remains separate."
     }
   ]
 }

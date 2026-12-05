@@ -87,7 +87,7 @@ if [[ "${1:-}" == "backup" ]]; then
   exec bash "$ROOT_DIR/modules/07-backup.sh" "$@"
 fi
 MODE=check STAGE=all DRY_RUN=0 CONFIGURE_BRIDGE=0
-usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|adapter|mtproxyl|haproxy|validate|backup|warp-masque]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
+usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|mtproxyl|haproxy|validate|backup|warp-masque]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
 persist_bridge_settings(){
  local file="$SD_ROOT/config/ports.env" tmp backup
  [[ -f "$file" && ! -L "$file" ]] || die "Expected a regular config file: $file"
@@ -187,18 +187,38 @@ if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
 fi
 init_logging
 run_stage(){ local name="$1" file="$2"; info "===== $name ====="; if [[ -n "$_log_file" ]]; then bash "$ROOT_DIR/modules/$file" 2>&1 | tee -a "$_log_file"; else bash "$ROOT_DIR/modules/$file"; fi; }
+run_optional_stage(){
+ local name="$1" file="$2" result
+ if run_stage "$name" "$file"; then
+  return 0
+ else
+  result=$?
+  if (( result == 10 )); then
+   info "Optional stage $name skipped."
+   return 0
+  elif (( result == 11 )); then
+   warn "Optional stage $name failed; continuing with the remaining stages."
+   return 0
+  fi
+  return "$result"
+ fi
+}
 if [[ "$STAGE" == all ]]; then
  run_stage preflight 00-preflight.sh
  if [[ "$MODE" == run ]]; then
   run_stage backup 07-backup.sh
   run_stage system 01-system.sh; run_stage remnawave 02-remnawave.sh
-  run_stage adapter 03-network-adapter.sh; run_stage mtproxyl 04-mtproxyl.sh
-  run_stage haproxy 05-haproxy.sh; run_stage validate 06-validation.sh; run_stage warp-masque 08-warp-masque.sh
+  run_optional_stage api 11-remnawave-api.sh
+  run_stage adapter 03-network-adapter.sh
+  run_optional_stage mtproxyl 04-mtproxyl.sh
+  run_optional_stage haproxy 05-haproxy.sh
+  run_stage validate 06-validation.sh
+  run_optional_stage warp-masque 08-warp-masque.sh
  fi
 else
  case "$STAGE" in
   preflight) run_stage "$STAGE" 00-preflight.sh;; system) run_stage "$STAGE" 01-system.sh;;
-  remnawave) run_stage "$STAGE" 02-remnawave.sh;; adapter) run_stage "$STAGE" 03-network-adapter.sh;;
+  remnawave) run_stage "$STAGE" 02-remnawave.sh;; api) run_stage "$STAGE" 11-remnawave-api.sh;; adapter) run_stage "$STAGE" 03-network-adapter.sh;;
   mtproxyl) run_stage "$STAGE" 04-mtproxyl.sh;; haproxy) run_stage "$STAGE" 05-haproxy.sh;;
   validate) run_stage "$STAGE" 06-validation.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
   *) die "Unknown stage: $STAGE";; esac

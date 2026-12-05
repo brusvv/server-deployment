@@ -42,6 +42,21 @@ def main() -> None:
 
     # Post-install checks and TTY hand-off contracts.
     require("modules/02-remnawave.sh", "remnawave-container-audit.sh", "Remnawave container audit must be invoked")
+    require("modules/11-remnawave-api.sh", "lib/remnawave_api.py", "shared API stage must call the common token manager")
+    require("modules/11-remnawave-api.sh", "exit 10", "shared API setup must remain an optional stage")
+    require("modules/11-remnawave-api.sh", "exit 11", "API setup failures must be distinguishable from a declined optional stage")
+    require("install.sh", "result == 11", "direct full-run mode must continue after optional API setup failure")
+    require("installer/main.sh", "result == 11", "profile orchestration must report and continue after optional API failure")
+    require("modules/11-remnawave-api.sh", "2>/dev/tty", "administrator password prompt must bypass installer logs")
+    require("modules/11-remnawave-api.sh", '${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json', "API state path must honor configured STATE_DIR")
+    require("installer/manage.sh", 'export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"', "management helpers must share the configured state path")
+    require("modules/10-uninstall-self.sh", 'rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"', "self-removal must remove the same configured state directory")
+    require("installer/manage.sh", 'lib/remnawave_api.py" configure', "shared API credentials must be manageable after installation")
+    require_order(
+        "install.sh",
+        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_stage adapter 03-network-adapter.sh"],
+        "shared API setup must run after Panel readiness and before optional adapters",
+    )
     require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
     require("install.sh", 'bash "$ROOT_DIR/modules/$file" 2>&1 | tee -a "$_log_file"', "stage runner must capture module output")

@@ -4,7 +4,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 source "$ROOT/profiles/remnawave-standard/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-standard" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave validate" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api validate" ]]
 # The standard profile must stay free of optional components and adapters.
 [[ ! " ${PROFILE_STAGES[*]} " =~ " mtproxyl " ]]
 [[ ! " ${PROFILE_STAGES[*]} " =~ " haproxy " ]]
@@ -13,8 +14,8 @@ source "$ROOT/profiles/remnawave-standard/profile.sh"
 
 source "$ROOT/profiles/remnawave-extended/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave adapter mtproxyl haproxy validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
 
 source "$ROOT/profiles/remnawave-cascade/entry.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-entry" ]]
@@ -22,7 +23,7 @@ source "$ROOT/profiles/remnawave-cascade/entry.sh"
 
 source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-exit-panel" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave adapter mtproxyl haproxy validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
 
 printf 'Installer profile stage declarations passed.\n'

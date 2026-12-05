@@ -2,17 +2,17 @@
 
 Safety-first deployment helpers and integration adapters for a Remnawave two-node cascade, with optional MTProxyL/Telemt, HAProxy and Cloudflare WARP over Xray MASQUE.
 
-> **Status: early development / integration scaffold.** This repository is not a one-command installer for the complete A → B topology. It provides preflight checks, host preparation, guarded integrations, configuration adapters and validation. Upstream eGamesAPI and MTProxyL installers remain operator-supplied, reviewed integration points. Remnawave profile changes for the Shadowsocks bridge are performed through the eGamesAPI Server Routing workflow, not automatically by this repository.
+> **Status: early development / integration scaffold.** This repository is not a one-command installer for the complete A → B topology. It provides preflight checks, host preparation, guarded integrations, configuration adapters and validation. The eGamesAPI installer is pinned to a reviewed upstream commit for the current combined Panel + Node flow; MTProxyL remains an operator-supplied, reviewed integration point. Remnawave profile changes for the Shadowsocks bridge are performed through the eGamesAPI Server Routing workflow, not automatically by this repository.
 
 ## Branch and scope
 ### Remote bootstrap behavior
 
-The bootstrap defaults to `main`. To install this source baseline, explicitly select the desired branch with `SD_GIT_REF` or clone that branch locally before running the installer. An existing checkout on a different branch is rejected; bootstrap does not silently switch branches.
+The bootstrap defaults to `main`. For this integration candidate, clone `feature/remnawave-api-auth-and-fresh-install` explicitly as shown below. An existing checkout on a different branch is rejected; bootstrap does not silently switch branches.
 
 The remote bootstrap supports both a local checkout and `curl | bash`. When the script is read from standard input, there is no usable local `BASH_SOURCE[0]` path; it clones the requested ref and re-executes the local checkout. Configuration loaded by the top-level installer is exported to child stage processes so modules receive the configured domains, ports and service paths.
 
 
-This README describes the source baseline inherited from **`feature/backup-restore-integration`**. The `docs/structured-documentation` branch adds documentation only; it is not a separate installer release. This baseline supersedes the older HTTP-redirect/SelfSteal feature-branch instructions.
+This working branch is copied from **`feature/warp-masque-api-token-ui`** and is the integration branch for shared Remnawave API authentication and a documented fresh-install workflow. Treat the runbook in [`docs/03_workstreams/remnawave/FRESH_INSTALL_GUIDE.md`](docs/03_workstreams/remnawave/FRESH_INSTALL_GUIDE.md) as the step-by-step installation reference. The branch is still an integration candidate, not a tagged release.
 
 The target topology is:
 
@@ -46,6 +46,7 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - A guarded HAProxy adapter that edits the active MTProxyL custom config, validates the candidate, backs up the active file and reloads the matching service.
 - Optional HTTP → HTTPS redirects and ACME HTTP-01 routing in the HAProxy adapter.
 - Guarded eGamesAPI patchers for the Panel + local Exit topology and the optional bridge toggle/port policy.
+- Shared Remnawave Panel API token management with secure state storage, optional post-install setup and reuse by WARP/MASQUE.
 - Optional Cloudflare WARP over Xray MASQUE outbound management through Remnawave Config Profiles.
 - Project-managed backup create/list/restore actions.
 
@@ -108,36 +109,30 @@ Do not assume A and B have a private network. Verify provider support, routes an
 
 ## Install this branch
 
-The bootstrap defaults to `main`. To bootstrap the source baseline documented here, set `SD_GIT_REF=feature/backup-restore-integration`; the bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. The documentation-only branch `docs/structured-documentation` is not the deployment target. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
+The bootstrap defaults to `main`. For this integration candidate, clone `feature/remnawave-api-auth-and-fresh-install` explicitly as shown below. The bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible production deployment, prefer a reviewed local checkout pinned to a commit.
+
+Install this development branch on each VPS explicitly. Bootstrap needs Git before the project can run its own System stage:
 
 ```bash
-apt-get update
-apt-get install -y git
+sudo apt-get update
+sudo apt-get install -y ca-certificates git
 
-git clone --depth 1 \
-  --branch feature/backup-restore-integration \
+sudo git clone --depth 1 --single-branch \
+  --branch feature/remnawave-api-auth-and-fresh-install \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
 cd /opt/server-deployment
+sudo cp config/domains.env.example config/domains.env
+sudo chmod 0600 config/domains.env
+sudoedit config/domains.env
 ```
 
-Create the host-specific domain config:
+Set real host-specific values in `config/domains.env`. The current preflight requires `WEB_DOMAIN`; `PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are used by the Remnawave stage. For VPS A, keep Panel and Subscription domains pointing to B but set `SELFSTEAL_DOMAIN` to A. Do not copy B's file to A unchanged.
 
-```bash
-cp config/domains.env.example config/domains.env
-nano config/domains.env
-```
+See the [fresh-install runbook](docs/03_workstreams/remnawave/FRESH_INSTALL_GUIDE.md) for the actual B-first / A-second sequence, DNS and firewall preparation, the separate eGamesAPI Node-registration step, and the current automation boundaries.
 
-Set real hostnames you control:
-
-- `REMNAWAVE_SNI_DOMAINS`: space-separated SNI hostnames routed to Xray.
-- `WEB_DOMAIN`: the separate WEB hostname.
-- `HTTP_REDIRECT_DOMAINS`: optional hostname allowlist for HTTP → HTTPS redirects. Leave empty for strict behavior, list hostnames for an allowlist, or set exactly `all` to redirect every HTTP request handled by HAProxy (ACME HTTP-01 remains reachable).
-
-The example hostnames are placeholders and will fail preflight. If `config/domains.env` already exists, preserve it; do not overwrite it with the example file.
-
-Review `config/ports.env` and `config/services.env` before running anything. Keep `SS_BRIDGE_ENABLED="0"` until the A/B bridge is deliberately being provisioned.
+Review `config/ports.env` and `config/services.env` before running anything. Keep `SS_BRIDGE_ENABLED="0"` until the B-side inbound, A-side outbound and source-restricted firewall rule have been created and verified.
 
 Run the read-only preflight:
 
@@ -155,33 +150,34 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
-The menu exposes guarded operations: create/list/restore project backups, configure WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and an **Uninstall** submenu with two separate actions: remove installed components or remove Server Deployment files only. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
+The menu exposes guarded operations: create/list/restore project backups, configure the shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and an **Uninstall** submenu with two separate actions: remove installed components or remove Server Deployment files only. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
 
-When started with no arguments in an interactive terminal, `./install.sh` first asks for the interface language (English or Russian) on first launch and stores the choice in the invoking user’s `~/.config/server-deployment/selected_language` file with restrictive permissions. Later launches reuse that choice. The top-level menu separates **Install** from **Manage server**. The management menu provides backup creation/listing/restoration, WARP/MASQUE management, a read-only A/B cascade audit, the Shadowsocks Bridge settings wizard (local configuration only), and read-only preflight checks. The installation menu then offers:
+When started with no arguments in an interactive terminal, `./install.sh` first asks for the interface language (English or Russian) on first launch and stores the choice in the invoking user’s `~/.config/server-deployment/selected_language` file with restrictive permissions. Later launches reuse that choice. The top-level menu separates **Install** from **Manage server**. The management menu provides backup creation/listing/restoration, shared Remnawave API authentication, WARP/MASQUE management, a read-only A/B cascade audit, the Shadowsocks Bridge settings wizard (local configuration only), and read-only preflight checks. The installation menu then offers:
 
-1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page/reverse proxy); no additional repository components. Upstream warns this combined mode is not recommended for production.
-2. **Remnawave + дополнительные компоненты** — the extended single-host profile with the network adapter, MTProxyL, HAProxy integration and optional WARP/MASQUE.
-3. **Каскад Remnawave** — asks whether this machine is VPS A (Entry) or VPS B (Panel + Exit).
+1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page/reverse proxy), followed by an optional shared API-token setup. Upstream warns this combined mode is not recommended for production.
+2. **Remnawave + дополнительные компоненты** — the extended single-host profile with shared API-token setup, the network adapter, MTProxyL, HAProxy integration and optional WARP/MASQUE.
+3. **Каскад Remnawave** — asks whether this machine is VPS A (Entry) or VPS B (Panel + Exit); the shared API-token stage runs only on B.
 
-The selected profile and its stage list are shown before confirmation. **Yes** starts it, **No** returns to profile selection, and **Exit** closes the installer. No system changes are made before the confirmation. Required system preparation and eGamesAPI installation have their own confirmations and fail closed on refusal. Optional stages use a distinct skipped status. Non-interactive no-argument execution remains check-only; explicit CLI commands continue to work as before.
+The selected profile and its stage list are shown before confirmation. **Yes** starts it, **No** returns to profile selection, and **Exit** closes the installer. No system changes are made before the confirmation. Required system preparation and eGamesAPI installation have their own confirmations and fail closed on refusal. Optional stages distinguish a user skip (exit 10) from a failed optional integration (exit 11); both allow the required profile stages to continue, but the final summary marks the integration as incomplete. Non-interactive no-argument execution remains check-only; explicit CLI commands continue to work as before.
 
 **Reproducibility limitation:** pinning the eGamesAPI installer commit does not pin all runtime artifacts. The pinned combined installer generates Docker Compose references including `remnawave/backend:3`, `remnawave/subscription-page:latest`, `remnawave/node:latest`, `postgres:18.6`, `valkey/valkey:9.1.2-alpine` and `nginx:1.30`; these are tags, not immutable digests. eGamesAPI also sets `SOURCE_BRANCH=main` for fallback downloads when a bundled `src/` module or language file is missing. The local bundled `src/` takes precedence, but the commit pin alone does not guarantee every fallback is pinned. The container audit records actual image IDs/digests for each deployment; before claiming reproducible production deployment, freeze and review the exact image digests and any fallback downloads.
 
 
-The profiles intentionally reflect current implementation boundaries. The standard Remnawave profile runs preflight, backup, required base-package preparation, pinned eGamesAPI installation, automatic Nginx version hardening and validation. eGamesAPI is pinned to commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` (v3.8.4); the installer source and its bundled `src/` modules are checked out together. In eGamesAPI choose **1 → 1** to install Panel + Node on this host. Its combined mode also installs the subscription page and reverse-proxy components. **Important:** eGamesAPI itself says this combined Panel + Node mode is not recommended for production; it recommends separate Panel-only / Node-only modes. The extended profile adds the network adapter, optional MTProxyL, HAProxy integration and optional WARP/MASQUE. VPS A currently performs preflight, a local backup and base-package preparation only; it does not install/register the Remnawave Node or create its VLESS inbound. VPS B owns the Panel/Exit and optional MTProxyL/HAProxy path. Neither cascade profile automatically creates the live Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist.
+The profiles intentionally reflect current implementation boundaries. The standard Remnawave profile runs preflight, backup, required base-package preparation, pinned eGamesAPI installation, automatic Nginx version hardening, optional shared API-token setup and validation. eGamesAPI is pinned to commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` (v3.8.4); the installer source and its bundled `src/` modules are checked out together. In eGamesAPI choose **1 → 1** to install Panel + Node on this host. Its combined mode also installs the subscription page and reverse-proxy components. **Important:** eGamesAPI itself says this combined Panel + Node mode is not recommended for production; it recommends separate Panel-only / Node-only modes. The extended profile adds the network adapter, optional MTProxyL, HAProxy integration and optional WARP/MASQUE. VPS A currently performs preflight, a local backup and base-package preparation only; it does not install/register the Remnawave Node or create its VLESS inbound. VPS B owns the Panel/Exit and optional MTProxyL/HAProxy path. Neither cascade profile automatically creates the live Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist.
 
 The repository stages are deliberately separated:
 
 1. **Preflight** — checks OS, configured domains, DNS and ports.
 2. **System** — after confirmation, installs base packages and creates state/log/backup directories.
 3. **eGamesAPI + Remnawave** — fetches a pinned eGamesAPI commit, validates the Git commit, script version and Bash syntax, then runs its interactive installer. For the standard/B-side single-host flow select menu item 1, then item 1. The stage runs `checks/remnawave-container-audit.sh` after eGamesAPI exits. It requires the Panel, database, cache, Nginx, subscription-page and local Node containers to be running; database, cache and Panel health checks must report healthy. It records each container's image reference, local image ID and available repository digest. It then runs `checks/remnawave-nginx-hardening.sh --apply`: backs up `/opt/remnawave/nginx.conf`, adds `server_tokens off;` idempotently, validates with `nginx -t` inside `remnawave-nginx` and reloads only that container. On validation/reload failure it restores the backup and fails the stage.
-4. **Network adapter** — reports the intended Xray loopback change and fallback expectations. It does not update a Remnawave profile.
-5. **MTProxyL** — runs only a local reviewed installer supplied through `MTPROXYL_INSTALLER_LOCAL`.
-6. **HAProxy** — integrates with an already active MTProxyL custom HAProxy config; it does not install MTProxyL or HAProxy.
-7. **Validation** — checks domains, ports and services.
-8. **WARP MASQUE** — optional interactive setup; the default answer is No.
+4. **Shared Remnawave API** — an optional interactive setup that logs in as a Panel administrator, issues a Server Deployment API token, verifies it with `GET /api/config-profiles` and stores it in `/var/lib/server-deployment/remnawave/api.json` (directory `0700`, file `0600`). It is separate from the Subscription Page token created by eGamesAPI. Declining does not block the base installation; configure it later from Manage server.
+5. **Network adapter** — reports the intended Xray loopback change and fallback expectations. It does not update a Remnawave profile.
+6. **MTProxyL** — runs only a local reviewed installer supplied through `MTPROXYL_INSTALLER_LOCAL`.
+7. **HAProxy** — integrates with an already active MTProxyL custom HAProxy config; it does not install MTProxyL or HAProxy.
+8. **Validation** — checks domains, ports and services.
+9. **WARP MASQUE** — optional interactive setup; the default is No. WARP uses the shared Remnawave API credentials.
 
 Run logs are stored under `/var/log/server-deployment` with a `0700` directory and `0600` files; child-stage output and exit failures are captured. eGamesAPI and MTProxyL interactive installer output is sent directly to the controlling terminal and excluded from persistent logs because it may contain generated credentials.
 
@@ -200,6 +196,7 @@ sudo ./install.sh --run
 sudo ./install.sh --run --stage preflight
 sudo ./install.sh --run --stage system
 sudo ./install.sh --run --stage remnawave
+sudo ./install.sh --run --stage api
 sudo ./install.sh --run --stage adapter
 sudo ./install.sh --run --stage mtproxyl
 sudo ./install.sh --run --stage haproxy
@@ -208,7 +205,7 @@ sudo ./install.sh --run --stage backup
 sudo ./install.sh --run --stage warp-masque
 ```
 
-Available stages: `preflight`, `system`, `remnawave`, `adapter`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`.
+Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`.
 
 The eGamesAPI stage checks out the pinned commit listed above and uses its bundled `src/` files when present. The pinned upstream script sets `SOURCE_BRANCH=main` for missing-module/language fallbacks and may download external runtime scripts; the commit pin therefore does not freeze every dependency. The optional MTProxyL stage still accepts a reviewed local installer:
 
@@ -216,7 +213,7 @@ The eGamesAPI stage checks out the pinned commit listed above and uses its bundl
 export MTPROXYL_INSTALLER_LOCAL=/root/installers/reviewed-mtproxyl-installer.sh
 ```
 
-If MTProxyL, HAProxy integration or WARP/MASQUE is declined or unavailable, the stage is reported as **skipped**. A skipped optional stage is not reported as completed. Declining required system preparation or eGamesAPI installation stops the profile.
+If an optional component is declined or not available, it is reported as **skipped**. If an optional integration fails, the profile continues but records it as **not completed**. Neither status is reported as a successful installation. Declining required system preparation or eGamesAPI installation stops the profile.
 
 ## A/B Shadowsocks bridge
 
@@ -341,7 +338,8 @@ sudo ./manage.sh
 
 The manager supports:
 
-- Remnawave Panel API connection.
+- Shared Remnawave API token creation/reconnection (separate from the eGamesAPI Subscription Page token).
+- Remnawave Panel API connection through the shared token.
 - WARP device registration/re-registration.
 - Adding/updating and disabling the managed outbound in a selected Config Profile.
 - Routing policy: outbound only, unmatched traffic, or selected domains.
@@ -360,7 +358,7 @@ Important limitations and safeguards:
 - The Panel API defaults to the local Backend at `http://127.0.0.1:3000`. Plain HTTP is accepted only for literal loopback addresses (`localhost`, `127.0.0.0/8`, `::1`); remote Panel URLs must use HTTPS. URL credentials, paths, queries and fragments are rejected.
 - Forwarded proxy headers are added only for loopback Backend requests. They are not spoofed when connecting to a remote HTTPS reverse proxy.
 - The read-only Config Profile inspector prints structural metadata (inbounds, outbounds, routing fields) without raw config values or secrets; it does not modify the profile.
-- API credentials and private keys are stored outside the repository with restrictive permissions. Never commit `config/warp-masque.env`, state files or credentials.
+- The shared Panel API token is stored in `/var/lib/server-deployment/remnawave/api.json` (directory `0700`, file `0600`). The current API endpoint payload requests wildcard `scopes: ["*"]` and a 3650-day expiry, so this is a long-lived full-access credential, not least-privilege. The helper validates the administrator role claim in the login JWT but does not independently verify the JWT signature; the Panel validates the issued API token on subsequent calls. API credentials and private keys are stored outside the repository with restrictive permissions. Never commit `config/warp-masque.env`, state files or credentials.
 - The consumer registration API is undocumented/reverse-engineered and may change. Registration requires explicit acknowledgement of Cloudflare's Terms. Re-registering creates a new device; it does not automatically revoke the previous registration.
 - The endpoint probe is not a complete egress test. Verify the actual Xray routing and observed public egress separately.
 
@@ -423,7 +421,7 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `lib/` — shared shell/Python logic.
 - `checks/` — read-only audits and guarded eGamesAPI adapters.
 - `tests/` — regression tests.
-- `docs/` — [structured documentation index](docs/README.md), architecture, workstreams, validation plans and historical baselines.
+- `docs/` — [structured documentation index](docs/README.md), architecture (including [shared Remnawave API auth](docs/02_architecture/REMNAWAVE_API_AUTH.md)), workstreams, validation plans and historical baselines.
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
@@ -433,7 +431,7 @@ This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cl
 
 The management menu has two separate destructive actions:
 
-- **Remove installed components** stops the detected Remnawave Compose project with `docker compose down --volumes --remove-orphans`, removes configured Remnawave/MTProxyL/HAProxy paths and known MTProxyL/Telemt/HAProxy systemd units, and deletes the Server Deployment WARP/state directory. Docker named volumes and the Panel database are permanently destroyed.
+- **Remove installed components** stops the detected Remnawave Compose project with `docker compose down --volumes --remove-orphans`, removes configured Remnawave/MTProxyL/HAProxy paths and known MTProxyL/Telemt/HAProxy systemd units, and deletes Server Deployment state, including WARP registration keys and the shared Remnawave API token. Docker named volumes and the Panel database are permanently destroyed.
 - **Remove Server Deployment files only** removes the project checkout and its log/state directories. It does not stop or remove Remnawave, MTProxyL, HAProxy, Docker containers or volumes. The backup directory `/var/backups/server-deployment` is preserved.
 
 Both actions require an interactive terminal and a typed confirmation. The component remover intentionally does not flush UFW/nftables rules, uninstall Docker or delete potentially shared Let's Encrypt certificates. Review those host-level resources separately. The project backup does not contain Docker volumes or database contents; create an independent provider snapshot or database backup if those are needed.

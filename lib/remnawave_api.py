@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Shared Remnawave Panel API authentication and secure token storage."""
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import ipaddress
+import json
+import os
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Callable, Iterable
+
+DEFAULT_API_URL = "http://127.0.0.1:3000"
+DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
+DEFAULT_STATE_FILE = Path(
+    os.environ.get(
+        "SD_REMNAWAVE_API_STATE_FILE",
+        str(DEFAULT_STATE_DIR / "remnawave" / "api.json"),
+    )
+)
+TOKEN_NAME = "server-deployment-api"
+TOKEN_EXPIRES_DAYS = 3650
+TOKEN_SCOPES = ["*"]
+PROFILE_LIST_PATH = "/api/config-profiles"
+
+
+class RemnawaveAPIError(RuntimeError):
+    """Unexpected or unsafe Remnawave API state."""
+
+
+class RemnawaveAuthError(RemnawaveAPIError):
+    """Remnawave explicitly rejected the supplied credentials."""
+
+
+def unwrap_response(data):
+    return data.get("response", data) if isinstance(data, dict) else data
+
+
+def is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def normalize_api_url(value: str) -> tuple[str, bool]:
+    try:
+        parsed = urllib.parse.urlsplit(value.strip())
+        host = parsed.hostname
+        port = parsed.port
+    except (AttributeError, ValueError):
+        raise RemnawaveAPIError("Invalid Remnawave API URL") from None
+
+    if parsed.scheme not in ("http", "https") or not host:
+        raise RemnawaveAPIError("Remnawave API URL must use HTTP(S)")
+    if parsed.username is not None or parsed.password is not None:
+        raise RemnawaveAPIError("Credentials must not be embedded in the Remnawave API URL")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise RemnawaveAPIError("Remnawave API URL must not contain a path, query or fragment")
+
+    local = is_loopback_host(host)
+    if parsed.scheme == "http" and not local:
+        raise RemnawaveAPIError("Plain HTTP is allowed only for a loopback Remnawave Backend URL")
+    _ = port  # Validate the optional port syntax and range.
+    return value.strip().rstrip("/"), local
+
+
+def api_headers(url: str, token: str | None = None) -> dict[str, str]:
+    _, local = normalize_api_url(url)
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    # Remnawave's ProxyCheckMiddleware requires these when using its local
+    # Backend directly, as the eGamesAPI setup does. Never spoof them for a
+    # public reverse-proxy URL.
+    if local:
+        headers.update({
+            "X-Forwarded-For": "127.0.0.1",
+            "X-Forwarded-Proto": "https",
+            "X-Remnawave-Client-Type": "browser",
+        })
+    return headers
+
+
+def http_json(url: str, method: str, headers: dict[str, str], body=None):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=25) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        # Do not echo arbitrary API response bodies: they may contain details
+        # that should not be written to installer logs.
+        if exc.code in (401, 403):
+            raise RemnawaveAuthError(
+                f"Remnawave rejected the supplied credentials (HTTP {exc.code})"
+            ) from None
+        raise RemnawaveAPIError(
+            f"Remnawave API returned HTTP {exc.code}"
+        ) from None
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise RemnawaveAPIError(f"Remnawave API request failed: {exc}") from None
+
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RemnawaveAPIError("Remnawave API returned invalid JSON") from None
+
+
+def api_call(
+    panel: dict,
+    method: str,
+    path: str,
+    body=None,
+    *,
+    http_json_fn: Callable = http_json,
+):
+    url, _ = normalize_api_url(panel.get("url", ""))
+    token = panel.get("token")
+    if not isinstance(token, str) or not token:
+        raise RemnawaveAPIError("No Remnawave API token is configured")
+    if not path.startswith("/") or path.startswith("//") or "?" in path or "#" in path:
+        raise RemnawaveAPIError("API path must be an absolute path without query or fragment")
+    return unwrap_response(
+        http_json_fn(url + path, method, api_headers(url, token), body)
+    )
+
+
+def jwt_role(token: str) -> str | None:
+    """Read the role claim for a preflight check; this does not verify the JWT signature."""
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        role = claims.get("role")
+        return role if isinstance(role, str) else None
+    except (IndexError, ValueError, TypeError, UnicodeEncodeError, json.JSONDecodeError):
+        return None
+
+
+def read_config(path: Path | str = DEFAULT_STATE_FILE) -> dict:
+    target = Path(path)
+    if target.is_symlink():
+        raise RemnawaveAPIError(f"Refusing a symlinked API state file: {target}")
+    if not target.exists():
+        return {}
+    if not target.is_file():
+        raise RemnawaveAPIError(f"API state path is not a regular file: {target}")
+    if target.stat().st_mode & 0o077:
+        raise RemnawaveAPIError(f"Unsafe permissions on {target}; expected 0600")
+
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RemnawaveAPIError(f"Cannot read Remnawave API state: {exc}") from None
+    if not isinstance(data, dict):
+        raise RemnawaveAPIError("Remnawave API state must be a JSON object")
+    return data
+
+
+def save_config(config: dict, path: Path | str = DEFAULT_STATE_FILE) -> None:
+    target = Path(path)
+    if target.is_symlink():
+        raise RemnawaveAPIError(f"Refusing to overwrite a symlinked API state file: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(target.parent, 0o700)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix="." + target.name + ".", dir=str(target.parent)
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(config, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _call(
+    panel: dict,
+    method: str,
+    path: str,
+    body=None,
+    *,
+    api_call_fn: Callable | None = None,
+    http_json_fn: Callable = http_json,
+):
+    if api_call_fn is not None:
+        if body is None:
+            return api_call_fn(panel, method, path)
+        return api_call_fn(panel, method, path, body)
+    return api_call(panel, method, path, body, http_json_fn=http_json_fn)
+
+
+def validate_panel_token(
+    panel: dict,
+    *,
+    api_call_fn: Callable | None = None,
+    http_json_fn: Callable = http_json,
+) -> dict:
+    result = _call(
+        panel,
+        "GET",
+        PROFILE_LIST_PATH,
+        api_call_fn=api_call_fn,
+        http_json_fn=http_json_fn,
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("configProfiles"), list):
+        raise RemnawaveAPIError(
+            "Panel API response is incompatible; expected response.configProfiles"
+        )
+    return result
+
+
+def _delete_legacy_file(path: Path) -> None:
+    try:
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+    except OSError:
+        # The canonical copy has already been saved. A leftover duplicate is
+        # less dangerous than failing a working integration after migration.
+        pass
+
+
+def get_managed_config(
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    legacy_paths: Iterable[Path | str] = (),
+    api_call_fn: Callable | None = None,
+    http_json_fn: Callable = http_json,
+) -> dict | None:
+    """Return a validated managed token, migrating trusted legacy stores once."""
+    canonical = Path(state_file)
+    current = read_config(canonical)
+    if current and current.get("tokenSource") != "server-deployment":
+        raise RemnawaveAPIError(
+            f"Refusing to overwrite unmanaged credentials in {canonical}"
+        )
+    if current.get("tokenSource") == "server-deployment":
+        validate_panel_token(current, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+        return current
+
+    for raw_path in legacy_paths:
+        legacy = Path(raw_path)
+        if legacy == canonical:
+            continue
+        candidate = read_config(legacy)
+        # Manually supplied tokens are intentionally not promoted to the
+        # shared store. Only tokens previously minted by this project qualify.
+        if candidate.get("tokenSource") != "server-deployment":
+            continue
+        try:
+            validate_panel_token(candidate, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+        except RemnawaveAuthError:
+            continue
+        save_config(candidate, canonical)
+        _delete_legacy_file(legacy)
+        print(f"Migrated managed Remnawave API credentials from {legacy} to shared storage.")
+        return candidate
+    return None
+
+
+def create_api_token(
+    url: str,
+    local: bool,
+    *,
+    http_json_fn: Callable = http_json,
+    input_fn: Callable = input,
+    password_fn: Callable = getpass.getpass,
+) -> str:
+    print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
+    username = input_fn("Panel administrator login: ").strip()
+    password = password_fn("Panel administrator password (hidden): ")
+    if not username or not password:
+        raise RemnawaveAPIError("Administrator login and password are required to create an API token")
+
+    headers = api_headers(url)
+    auth = unwrap_response(
+        http_json_fn(
+            url + "/api/auth/login",
+            "POST",
+            headers,
+            {"username": username, "password": password},
+        )
+    )
+    access_token = auth.get("accessToken") if isinstance(auth, dict) else None
+    if not access_token or jwt_role(access_token) != "ADMIN":
+        raise RemnawaveAPIError(
+            "Remnawave login did not return an administrator access token"
+        )
+
+    # The current pinned Remnawave/eGamesAPI integration exposes wildcard
+    # scopes. Keep the payload compatible, but make its broad access explicit.
+    print(
+        "WARNING: Remnawave API token requests scopes=['*'] and expires in 3650 days."
+    )
+    minted = unwrap_response(
+        http_json_fn(
+            url + "/api/tokens",
+            "POST",
+            {**headers, "Authorization": "Bearer " + access_token},
+            {
+                "name": TOKEN_NAME,
+                "expiresInDays": TOKEN_EXPIRES_DAYS,
+                "scopes": TOKEN_SCOPES,
+            },
+        )
+    )
+    token = minted.get("token") if isinstance(minted, dict) else None
+    if not isinstance(token, str) or not token:
+        # Keep server-provided response text out of logs; some API gateways
+        # include request metadata or sensitive values in error messages.
+        raise RemnawaveAPIError("Could not create Server Deployment API token; the Panel returned no token")
+    return token
+
+
+def _read_existing_candidates(
+    state_file: Path,
+    legacy_paths: Iterable[Path | str],
+) -> list[tuple[Path, dict]]:
+    candidates: list[tuple[Path, dict]] = []
+    for path in (state_file, *(Path(item) for item in legacy_paths)):
+        if any(existing_path == path for existing_path, _ in candidates):
+            continue
+        data = read_config(path)
+        if data.get("tokenSource") == "server-deployment":
+            candidates.append((path, data))
+    return candidates
+
+
+def configure_api(
+    url: str | None = None,
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    legacy_paths: Iterable[Path | str] = (),
+    http_json_fn: Callable = http_json,
+    api_call_fn: Callable | None = None,
+    input_fn: Callable = input,
+    password_fn: Callable = getpass.getpass,
+) -> dict:
+    target = Path(state_file)
+    target_data = read_config(target)
+    if target_data and target_data.get("tokenSource") != "server-deployment":
+        raise RemnawaveAPIError(
+            f"Refusing to overwrite unmanaged credentials in {target}; move them aside or explicitly migrate them first"
+        )
+    candidates = _read_existing_candidates(target, legacy_paths)
+    default_url = next(
+        (config.get("url") for _, config in candidates if config.get("url")),
+        DEFAULT_API_URL,
+    )
+    if url is None:
+        entered = input_fn(f"Remnawave API URL [{default_url}]: ").strip()
+        url = entered or default_url
+    normalized_url, local = normalize_api_url(url)
+
+    for candidate_path, candidate in candidates:
+        if candidate.get("url") != normalized_url or not candidate.get("token"):
+            continue
+        try:
+            validate_panel_token(
+                candidate,
+                api_call_fn=api_call_fn,
+                http_json_fn=http_json_fn,
+            )
+        except RemnawaveAuthError:
+            print("Saved Server Deployment API token was rejected; requesting a replacement.")
+            continue
+        if candidate_path != target:
+            save_config(candidate, target)
+            _delete_legacy_file(candidate_path)
+            print("Migrated managed Remnawave API credentials to shared storage.")
+        return candidate
+
+    token = create_api_token(
+        normalized_url,
+        local,
+        http_json_fn=http_json_fn,
+        input_fn=input_fn,
+        password_fn=password_fn,
+    )
+    panel = {
+        "url": normalized_url,
+        "token": token,
+        "tokenSource": "server-deployment",
+    }
+    result = validate_panel_token(
+        panel,
+        api_call_fn=api_call_fn,
+        http_json_fn=http_json_fn,
+    )
+    save_config(panel, target)
+    if local:
+        print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
+    else:
+        print("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.")
+    print(f"Remnawave API connected; {len(result['configProfiles'])} Config Profiles found.")
+    print(f"Credentials stored in {target} with directory/file permissions 0700/0600.")
+    return panel
+
+
+def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
+    config = read_config(state_file)
+    if config.get("tokenSource") != "server-deployment" or not config.get("token"):
+        print("Remnawave API: not configured.")
+        return 10
+    print(f"Remnawave API: configured ({config.get('url', 'URL unavailable')}).")
+    print("Token value is intentionally not displayed.")
+    return 0
+
+
+def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("Remnawave API setup skipped: an interactive terminal is required.")
+        return 10
+    answer = input("Configure the shared Remnawave API token now? [y/N]: ").strip().lower()
+    if answer not in ("y", "yes", "д", "да"):
+        print("Remnawave API setup skipped; it can be configured later from Manage server.")
+        return 10
+    configure_api(state_file=state_file)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action",
+        choices=("initial", "configure", "status"),
+        help="initial: optional install-time setup; configure: interactive setup/reconnect; status: local read-only status",
+    )
+    parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE))
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "status":
+            return report_status(args.state_file)
+        if args.action == "initial":
+            return initial_setup(args.state_file)
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise RemnawaveAPIError("Interactive Remnawave API configuration requires a TTY")
+        configure_api(state_file=args.state_file)
+        return 0
+    except RemnawaveAPIError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
