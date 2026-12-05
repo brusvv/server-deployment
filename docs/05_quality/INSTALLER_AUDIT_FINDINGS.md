@@ -36,6 +36,10 @@ The installation paths under review are:
 
 Priority labels indicate audit urgency, not proof of exploitability. “Review” and “acceptance” labels are deliberate where source review alone cannot establish runtime failure.
 
+
+| AUD-15 | P1 | HAProxy redirect disable | When `HTTP_REDIRECT_DOMAINS` becomes empty, `patch_http_frontend()` returns immediately. Previously generated redirect/ACME rules are therefore left in the active candidate instead of being removed. Clearing the setting does not disable redirects that were enabled earlier. | Make empty configuration actively remove only the adapter-managed redirect/ACME rules and remove the now-unused managed ACME backend when safe. Add enable → disable → re-enable idempotence tests. |
+| AUD-16 | P2 | HAProxy parser error handling | When Remnawave SNI domains are non-empty but the expected `default_backend mtproxyl_mtproto` line is absent, `patch()` can index `default[0]` without validating that exactly one match exists. This can raise an uncaught `IndexError` rather than a controlled validation error. | Validate exactly one expected default route before indexing; add malformed-fixture regression. |
+
 ## AUD-06 — dependency version policy
 
 ### User requirement
