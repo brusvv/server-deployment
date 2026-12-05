@@ -248,3 +248,39 @@ No live VPS, Remnawave Panel API, Cloudflare API, MTProxyL upstream installer, p
 7. **Acceptance:** Standard, Extended, Cascade A→B, Nginx, HAProxy, WARP/MASQUE and uninstall disposable environments.
 
 Implement each confirmed correction with a focused regression test first, then run fast CI, mocked integration CI, and separate disposable-VM/two-node acceptance. No source changes are authorized by this audit record.
+
+
+### Backup/Restore continuation — deeper source and regression review
+
+**Reviewed at HEAD:** `60f5d96bdf08612260030ee9f1af28dcbd2a06a6`  
+**Files:** `modules/07-backup.sh`, `lib/backup_archive.py`, `tests/backup-restore-safety.sh`, `tests/backup-archive-validation.py`, `tests/backup-dry-run.sh`.
+
+#### Confirmed safeguards
+
+- Backup directory paths must be absolute, non-root and non-symlink; configured source paths are checked for traversal.
+- Backup creation deduplicates nested source paths and publishes the completed archive under a unique name using a temporary file followed by a hard-link to the final name. A failed tar creation removes the temporary archive rather than publishing a partial final archive.
+- Archive validation rejects absolute/traversal/empty/duplicate names, hardlinks, unsupported entry types, special permission bits, symlinks escaping configured roots, archive members written through archive symlinks, and existing destination symlinks/parent symlinks observed during validation.
+- Restore copies the user-selected archive to a root-owned temporary file in the protected backup directory, validates that copy, asks for confirmation, creates a pre-restore archive, then extracts with `--numeric-owner --no-same-owner --no-same-permissions --no-overwrite-dir`.
+- The restore command explicitly states that it does not restore Docker volumes/database data, restart services, or validate application health. On extraction failure it reports that the live filesystem may be partially restored and retains the pre-restore archive for manual recovery.
+
+#### Confirmed limitations (already within AUD-03; no duplicate finding added)
+
+1. **Not transactional:** extraction writes directly into live paths. A failure after some members have been extracted leaves a mixed filesystem.
+2. **Pre-restore archive is not a rollback journal:** it contains files that existed at backup time, but does not encode the absence of paths that did not exist before restore. Re-extracting it cannot by itself remove newly created files from a failed restore. Manual reconciliation may therefore require comparing both trees, not simply extracting the pre-restore archive.
+3. **Application consistency is not established:** the archive may be taken while containers/services are changing files. The script does not quiesce applications or create database-consistent snapshots. It also excludes Docker volumes, PostgreSQL data, certificates and firewall state.
+4. **No restore health gate:** successful tar exit is treated as restore completion; there is no service restart, application/API smoke test, or automated rollback based on health.
+5. **No fault-injection regression:** current `backup-restore-safety.sh` exercises successful create/list/restore, pre-restore archive creation, permissions and path-configuration refusals. It does not force tar to fail after extracting a chosen member, simulate disk-full/permission failure mid-restore, or verify a recovery procedure. Archive validator tests are strong on malicious metadata/path cases but do not test the actual GNU tar extraction transaction.
+
+#### No additional confirmed archive traversal defect
+
+The reviewed validator performs lexical path/root checks and checks destination symlinks before extraction. A filesystem race between validation and extraction remains a hardening concern (AUD-07), but this source review did not reproduce a race or establish a concrete escape. It remains a review/acceptance item, not a confirmed vulnerability.
+
+#### Required acceptance additions
+
+- Inject extraction failure after the first and after a later member; record exactly which live paths changed.
+- Verify recovery from the pre-restore archive, including removal/reconciliation of paths absent before restore.
+- Test archive and destination behavior with existing symlink components, concurrent path replacement, unusual ownership/modes, sparse/large files, and disk-full conditions in an isolated VM.
+- Define whether restore must be made transactional (staging + atomic per-root swap) or explicitly remain a manual-recovery operation with a machine-readable changed-path journal.
+- Test application quiescence/consistency and a post-restore health gate separately from archive integrity.
+
+**Disposition:** AUD-03 remains P1 and open. No new AUD ID was created. No live filesystem was restored and no source/test code was changed in this review.
