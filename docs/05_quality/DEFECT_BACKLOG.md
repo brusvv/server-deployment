@@ -178,5 +178,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-12 | P1 | WARP profile PATCH/read-back failure may leave ambiguous remote state | OPEN |
 | AUD-13 | P1 | WARP local managed state may fail after remote Panel mutation | OPEN |
 | AUD-14 | P1 | Panel profile update does not prove Node rollout | ACCEPTANCE REQUIRED |
+| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS leaves previously generated HAProxy redirect/ACME rules in place | OPEN |
+| AUD-16 | P2 | HAProxy patcher can raise uncaught IndexError if expected default backend is absent | OPEN |
 
 These entries are tracked in the consolidated audit document to avoid duplicating implementation detail here. Close an item only after its required regression or acceptance evidence is attached to the exact source SHA.
