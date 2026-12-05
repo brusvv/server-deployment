@@ -20,6 +20,10 @@ DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-
 class WarpError(RuntimeError):
     pass
 
+class PanelAuthError(WarpError):
+    """Remnawave rejected the supplied API credentials."""
+    pass
+
 def color(code, text):
     if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
         return "\033[" + code + "m" + str(text) + "\033[0m"
@@ -87,7 +91,10 @@ def http_json(url, method, headers, body=None):
         with urllib.request.urlopen(req, timeout=25) as res: raw = res.read()
     except urllib.error.HTTPError as e:
         detail = e.read(1024).decode("utf-8","replace")
-        raise WarpError(f"HTTP {e.code} from API: {detail[:400]}") from None
+        error = f"HTTP {e.code} from API: {detail[:400]}"
+        if e.code in (401, 403):
+            raise PanelAuthError(error) from None
+        raise WarpError(error) from None
     except (urllib.error.URLError, OSError, TimeoutError) as e:
         raise WarpError(f"API request failed: {e}") from None
     try: return json.loads(raw)
@@ -189,7 +196,7 @@ def configure_panel(cfg):
         panel = {"url": url, "token": token}
         try:
             result = panel_call(panel, "GET", "/api/config-profiles")
-        except WarpError:
+        except PanelAuthError:
             print("Saved API token is invalid or expired; creating a replacement.")
             token = ""
     if not token:
@@ -208,12 +215,17 @@ def configure_panel(cfg):
 
 def get_panel(cfg):
     panel = read_json(paths(cfg)["panel"], {})
-    # Only reuse tokens minted and managed by this installer. Legacy/manual
-    # panel-api.json files must go through configure_panel() so they can be
-    # migrated to the managed-token flow instead of silently bypassing it.
+    # Only reuse managed tokens, and refresh them only when Remnawave
+    # explicitly rejects the credentials. Network/server errors must not
+    # trigger an unnecessary interactive re-authentication or token mint.
     if (panel.get("url") and panel.get("token")
             and panel.get("tokenSource") == "server-deployment"):
-        return panel
+        try:
+            panel_call(panel, "GET", "/api/config-profiles")
+            return panel
+        except PanelAuthError:
+            status("warn", "Saved Remnawave API token was rejected; re-authentication is required.")
+            return configure_panel(cfg)
     return configure_panel(cfg)
 
 def profiles(panel):
