@@ -317,3 +317,51 @@ The reviewed validator performs lexical path/root checks and checks destination 
 - **P1: 12** — AUD-01, AUD-02, AUD-03, AUD-06, AUD-10, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-18, AUD-19.
 - **P2: 7** — AUD-04, AUD-05, AUD-07, AUD-08, AUD-09, AUD-16, AUD-17.
 - **Total: 19 open findings.**
+
+
+### eGamesAPI failure-path continuation — 2026-12-05
+
+**Reviewed upstream:** `eGamesAPI/remnawave-reverse-proxy` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`, version `3.8.4`.  
+**Local wrapper:** `modules/02-remnawave.sh`.  
+**Scope:** initial Nginx Panel + Node install path, residual state on failure, interruption behavior and retry safety.  
+**Change boundary:** source review only; no source or test files changed and no live VPS installation was run.
+
+#### Source-confirmed failure sequence
+
+1. The Nginx module creates `/opt/remnawave` and writes `.env` and `docker-compose.yml` before certificate handling and before Compose startup. A failure during certificate issuance or certificate-domain resolution returns an error but does not remove these files.
+2. The initial Compose start is launched in the background. The installer waits, then probes `http://127.0.0.1:3000/api/auth/status`. If the panel does not become ready, the error path exits without stopping/removing the partially started stack.
+3. After the Panel is reachable, the installer registers the superadmin, retrieves the public key, generates Xray keys, deletes the default Config Profile, creates the `StealConfig` profile, creates the Node and Host, updates the default squad, persists its API token, and creates the subscription-page API token.
+4. Failures after account creation use `abort_with_credentials()`, which prints the generated admin credentials and exits. It does not roll back earlier Panel API mutations or stop the Compose stack. Thus, depending on the failure point, the server can retain running containers, a created admin account, and a partial set of Config Profile / Node / Host / token objects.
+5. The initial path checks for already-running `remnawave|remnawave-db` and `remnanode` containers before starting a new install. A subsequent initial-install attempt can therefore be refused when the previous attempt left containers running.
+6. The separate upstream reinstall path calls `reinstall_remnawave()`, which runs `docker compose down -v --rmi all --remove-orphans` in managed directories and removes `/opt/remnawave`, `/opt/remnanode` and `/opt/subscription`. This is destructive and must not be presented as a safe resume operation.
+7. The local wrapper's `trap cleanup EXIT` removes only its temporary pinned source checkout. It does not clean Docker resources, Panel objects, certificates, firewall changes or `/opt/remnawave`.
+8. The Nginx initial path starts its first `docker compose up -d` in the background and later relies on API readiness checks. The final Compose restart is checked for a non-zero exit. In the Caddy path, the corresponding Compose operations are backgrounded and the final one is not checked in the same way. This is recorded as a difference in observability, not a separate finding without a reproduced false-success case.
+9. The upstream `spinner()` waits for a PID to disappear but does not inspect its exit status. It is not a service readiness or command-success check.
+10. No general upstream EXIT/INT/TERM trap was found that transactionally removes partial installation state.
+
+#### Failure matrix
+
+| Failure point | Source-confirmed possible residue | Retry implication |
+|---|---|---|
+| Before Compose | `/opt/remnawave` and generated config files; certificate/package side effects may also exist | Initial install may overwrite or reuse files; not a clean rollback |
+| Compose startup / panel readiness | Compose project, some containers/volumes and generated config | Running-container guards may block retry |
+| Admin registration / key / Xray key generation | Running stack and potentially created admin account | No automatic cleanup; credentials are printed on guarded aborts after creation |
+| Config Profile / Node / Host creation | Running stack and any earlier successful Panel API objects | No reconciliation journal; retry may encounter existing objects |
+| Final Compose restart | Panel objects and existing volumes; restart may fail | Stage exits non-zero, but stack can be left down or partially started |
+| Ctrl-C / terminal interruption | Whatever had already been created | No general rollback trap |
+
+The exact residue depends on the failure point and the behavior of the individual API/Compose command. The table describes possible state supported by the source sequence, not a claim that every resource always remains.
+
+#### AUD-18 refinement
+
+These observations **refine AUD-18 and do not create a new finding ID**. The confirmed defect remains the absence of a safe resume/recovery state machine after partial eGamesAPI installation. Required acceptance work:
+
+- inject failures after directory/config creation, initial Compose startup, database initialization, admin registration, Config Profile creation, Node creation, Host creation and final Compose restart;
+- capture containers, volumes, files, firewall rules and Panel objects after each injected failure;
+- verify that retry either resumes idempotently or stops with a clear recovery instruction;
+- prove that no retry silently creates duplicate Panel objects;
+- ensure destructive upstream reinstall is never invoked as automatic recovery;
+- explicitly test Ctrl-C and termination signals at each mutating phase.
+
+No separate finding was added for spinner exit-status handling or the Caddy background Compose behavior because this review has not demonstrated an independent false-success outcome. Keep those as targeted acceptance cases.
+
