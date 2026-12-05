@@ -20,9 +20,11 @@ with tempfile.TemporaryDirectory() as temp:
         assert wm.get_panel(local_cfg) == migrated
         configure.assert_called_once_with(local_cfg)
     wm.save_json(panel_path, migrated)
-    with patch.object(wm, "configure_panel") as configure:
-        assert wm.get_panel(local_cfg) == migrated
-        configure.assert_not_called()
+    with patch.object(wm, "panel_call", return_value={"configProfiles": []}) as validate:
+        with patch.object(wm, "configure_panel") as configure:
+            assert wm.get_panel(local_cfg) == migrated
+            validate.assert_called_once_with(migrated, "GET", "/api/config-profiles")
+            configure.assert_not_called()
 
 
 # Managed tokens are reused while valid, refreshed after 401/403, but not
