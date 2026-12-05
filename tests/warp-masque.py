@@ -7,6 +7,24 @@ spec=importlib.util.spec_from_file_location("warp_masque",ROOT/"lib"/"warp_masqu
 wm=importlib.util.module_from_spec(spec); sys.modules[spec.name]=wm; spec.loader.exec_module(wm)
 cfg=dict(wm.DEFAULTS)
 
+# Legacy/manual panel-api.json must not bypass managed API-token migration.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(cfg)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    panel_path = wm.paths(local_cfg)["panel"]
+    wm.save_json(panel_path, {"url": "http://127.0.0.1:3000", "token": "legacy-token"})
+    migrated = {"url": "http://127.0.0.1:3000", "token": "managed-token",
+                "tokenSource": "server-deployment"}
+    with patch.object(wm, "configure_panel", return_value=migrated) as configure:
+        assert wm.get_panel(local_cfg) == migrated
+        configure.assert_called_once_with(local_cfg)
+    wm.save_json(panel_path, migrated)
+    with patch.object(wm, "configure_panel") as configure:
+        assert wm.get_panel(local_cfg) == migrated
+        configure.assert_not_called()
+
+
 # Local Remnawave Backend access mirrors eGamesAPI's ProxyCheckMiddleware headers.
 local_url, is_local = wm.normalize_panel_url("http://127.0.0.1:3000")
 assert local_url == "http://127.0.0.1:3000" and is_local
