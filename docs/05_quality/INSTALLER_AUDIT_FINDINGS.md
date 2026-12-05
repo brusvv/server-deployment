@@ -284,3 +284,36 @@ The reviewed validator performs lexical path/root checks and checks destination 
 - Test application quiescence/consistency and a post-restore health gate separately from archive integrity.
 
 **Disposition:** AUD-03 remains P1 and open. No new AUD ID was created. No live filesystem was restored and no source/test code was changed in this review.
+
+
+### AUD-19 — Caddy selection is incompatible with the mandatory post-install audit
+
+| Field | Value |
+|---|---|
+| Priority | P1 |
+| Status | OPEN — confirmed by source comparison |
+| Area | eGamesAPI Panel + Node post-install |
+| Local evidence | `modules/02-remnawave.sh`, `checks/remnawave-container-audit.sh`, `checks/remnawave-nginx-hardening.sh` |
+| Upstream evidence | eGamesAPI commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`: `install_remnawave.sh`, `src/nginx/install_panel_node.sh`, `src/caddy/install_panel_node.sh` |
+
+**Reproduction path established from source:**
+
+1. The pinned upstream `show_webserver_select()` explicitly offers `1. Nginx` and `2. Caddy`.
+2. Choosing Caddy loads `src/caddy/install_panel_node.sh`; that Compose topology creates `remnawave-caddy` and writes `/opt/remnawave/Caddyfile`. It does not create `remnawave-nginx` or `nginx.conf`.
+3. After the external installer exits successfully, local `modules/02-remnawave.sh` unconditionally runs `checks/remnawave-container-audit.sh`.
+4. That audit unconditionally requires `remnawave-nginx` among its six required containers and fails if it is absent.
+5. If that check were bypassed, the next unconditional command runs `checks/remnawave-nginx-hardening.sh --apply`, which requires `/opt/remnawave/nginx.conf`, checks for a running `remnawave-nginx` container and executes `nginx -t` / `nginx -s reload` inside it.
+
+**Impact:** a supported Caddy deployment can be successfully created by upstream and then be marked failed by this project's mandatory post-install checks. The installer profile stops before its later stages, leaving a partially completed profile even though the Panel + Node stack may be running. This also interacts with AUD-18: rerunning the whole profile is not a safe recovery strategy.
+
+**Required correction:** detect and record the selected web-server backend from the actual deployment result (not by guessing from a container name). Make the container audit accept the expected Nginx or Caddy topology and run backend-specific validation. For Caddy, validate the actual Caddyfile with `caddy validate` inside the correct container and apply only Caddy-appropriate hardening; do not run the Nginx helper. If Caddy hardening is not implemented, fail before upstream installation or explicitly constrain the supported path with an honest pre-install choice—never fail only after deployment.
+
+**Regression tests required:** PTY test both upstream menu choices against representative Compose/config outputs; assert Nginx selection runs only Nginx audit/hardening, Caddy selection runs only Caddy audit/hardening, and a missing/mismatched backend fails with an actionable diagnostic. Add disposable-VM acceptance for both backends.
+
+**Classification:** confirmed source-level incompatibility; no live Caddy installation was executed. This is a new finding, separate from AUD-10 (real Nginx validation not proven) and AUD-18 (recovery after partial installation).
+
+### Updated open-findings count after AUD-19
+
+- **P1: 12** — AUD-01, AUD-02, AUD-03, AUD-06, AUD-10, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-18, AUD-19.
+- **P2: 7** — AUD-04, AUD-05, AUD-07, AUD-08, AUD-09, AUD-16, AUD-17.
+- **Total: 19 open findings.**
