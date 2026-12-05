@@ -109,3 +109,30 @@ Never store credentials, API tokens, private keys or secret environment values i
 - It does not claim that AUD-01–AUD-14 are fixed.
 - It does not claim that a live Panel API, Cloudflare registration, real MTProxyL install, HAProxy reload, Nginx container or VPS installation was exercised during this documentation update.
 - CI PASS must be attached to the exact commit and workflow run; it is not live acceptance.
+
+
+## AUD-17 — Cloudflare registration can be orphaned after partial failure
+
+| Field | Value |
+|---|---|
+| Priority | P2 |
+| Status | OPEN — confirmed by source sequence; failure-injection regression missing |
+| Components | `lib/warp_masque.py::register`, `register_or_replace` |
+| Evidence SHA | `11ad70593380c9a3aab4e0a89284fad88479a51c` |
+| Test gap | `tests/warp-masque.py` does not inject failures between device creation, MASQUE enrollment, credential backup and local credential save |
+
+### Observation
+
+`register()` first creates a remote Cloudflare device with `POST`, obtains its device ID and token, and then performs a separate `PATCH` to enroll it as MASQUE. Local credentials are returned only after the PATCH response has been parsed and validated. The caller `register_or_replace()` persists the returned credentials only afterward.
+
+If the PATCH fails, or its response is missing required MASQUE fields, the remote device already exists but its ID/token are not persisted locally. Retrying can create another remote registration. During replacement, the new remote registration is also created before the existing local credentials are backed up; a failure while writing that backup can leave the new registration unrecorded.
+
+### Required correction
+
+- Persist a protected pending-registration record as soon as the POST response provides the device ID and token.
+- Advance the record through explicit states (created, MASQUE-enrolled, locally committed); make retries resume or report the pending registration instead of silently creating another device.
+- Back up current credentials before creating a replacement registration.
+- Provide a deliberate recovery/revocation path only after verifying the Cloudflare API operation and its semantics; do not blindly revoke on every error.
+- Add failure-injection tests for PATCH failure, malformed enrollment response, backup-write failure, and final credential-write failure. Assert that pending remote identifiers remain recoverable and no second POST is issued on resume.
+
+This is an operational lifecycle defect, not evidence of credential disclosure or unauthorized access. No live Cloudflare registration was performed during this audit.
