@@ -25,6 +25,32 @@ with tempfile.TemporaryDirectory() as temp:
         configure.assert_not_called()
 
 
+# Managed tokens are reused while valid, refreshed after 401/403, but not
+# replaced for transient network/server failures.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(cfg)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    managed = {"url": "http://127.0.0.1:3000", "token": "managed-token",
+               "tokenSource": "server-deployment"}
+    wm.save_json(wm.paths(local_cfg)["panel"], managed)
+    with patch.object(wm, "panel_call", return_value={"configProfiles": []}) as call:
+        assert wm.get_panel(local_cfg) == managed
+        call.assert_called_once_with(managed, "GET", "/api/config-profiles")
+    with patch.object(wm, "panel_call", side_effect=wm.PanelAuthError("HTTP 401")):
+        with patch.object(wm, "configure_panel", return_value={"token": "renewed"}) as configure:
+            assert wm.get_panel(local_cfg) == {"token": "renewed"}
+            configure.assert_called_once_with(local_cfg)
+    with patch.object(wm, "panel_call", side_effect=wm.WarpError("API request failed: timeout")):
+        with patch.object(wm, "configure_panel") as configure:
+            try:
+                wm.get_panel(local_cfg)
+            except wm.WarpError as exc:
+                assert "timeout" in str(exc)
+            else:
+                raise AssertionError("transient API failure was swallowed")
+            configure.assert_not_called()
+
 # Local Remnawave Backend access mirrors eGamesAPI's ProxyCheckMiddleware headers.
 local_url, is_local = wm.normalize_panel_url("http://127.0.0.1:3000")
 assert local_url == "http://127.0.0.1:3000" and is_local
