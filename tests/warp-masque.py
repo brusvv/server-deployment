@@ -52,8 +52,8 @@ with tempfile.TemporaryDirectory() as temp:
         if url.endswith("/api/tokens"): return {"response": {"token": "new-api-token"}}
         if url.endswith("/api/config-profiles"): return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
-    with patch("builtins.input", side_effect=["", "admin"]), \\
-         patch.object(wm.getpass, "getpass", return_value="admin-password"), \\
+    with patch("builtins.input", side_effect=["", "admin"]), \
+         patch.object(wm.getpass, "getpass", return_value="admin-password"), \
          patch.object(wm, "http_json", side_effect=fake_http):
         saved = wm.configure_panel(local_cfg)
     assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token", "tokenSource": "server-deployment"}
