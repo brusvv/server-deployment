@@ -74,7 +74,7 @@ def run():
     run_management_menu("en")
     run_management_menu("ru")
     run_management_menu("en", b"10\n0\n0\n")
-    run_management_menu("ru", b"10\\n0\\n0\\n")
+    run_management_menu("ru", b"10\n0\n0\n")
     print("Installer management menu tests passed.")
 
 
