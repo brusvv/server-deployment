@@ -71,6 +71,9 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"10"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
+            show_sources = "Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist"
+            edit_sources = "Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)"
+            assert show_sources in plain and edit_sources in plain, plain
             one_title = "Create a backup" if language == "en" else "Создать резервную копию"
             two_title = routing_expected
             one_line = next(line for line in plain.splitlines() if one_title in line)
