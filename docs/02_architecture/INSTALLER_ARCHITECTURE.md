@@ -18,14 +18,17 @@
 
 | Профиль | Стадии |
 |---|---|
-| Standard | `preflight → backup → system → remnawave → validate` |
-| Extended | `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque` |
+| Standard | `preflight → backup → system → remnawave → api? → validate` |
+| Extended | `preflight → backup → system → remnawave → api? → adapter → mtproxyl? → haproxy? → validate → warp-masque?` |
+| Extended+ (проектируется) | Та же одиночная топология, что Extended; действительный API и `routing-protection` обязательны, Client Whitelist + оба RU Guard включены |
 | Cascade A / Entry | `preflight → backup → system → validate` |
-| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque` |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api? → adapter → mtproxyl? → haproxy? → validate → warp-masque?` |
 
 Cascade A выполняет подготовку хоста. Она не устанавливает и не регистрирует Remnawave Node, не создаёт VLESS inbound и не настраивает A→B routing.
 
 Cascade B разворачивает Panel и локальный Exit Node; живой Shadowsocks bridge автоматически не создаётся.
+
+Extended+ — проектируемая комплектация Extended, а не новая серверная топология. Она добавит обязательную стадию Routing & Protection после настройки общего API-доступа. Client Whitelist, Server Xray RU Guard и nftables RU Guard будут включены; базовый Extended сохранит прежнее поведение. До реализации stage и acceptance tests Extended+ не должен быть доступен как рабочий пункт меню.
 
 ## Контракт меню и диспетчера
 

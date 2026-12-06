@@ -12,6 +12,16 @@ eGamesAPI combined mode устанавливает Panel + локальную No
 
 MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптирует уже существующую MTProxyL custom config и требует подходящий активный backend.
 
+## Extended+
+
+**Статус: проектируемый вариант; ещё не реализован в коде.**
+
+Одиночный зарубежный сервер с той же базовой топологией, что Extended, но с включённым при первоначальной установке Routing & Protection. Вариант Extended остаётся без изменений.
+
+Целевые стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → routing-protection → validate → warp-masque`.
+
+Для Extended+ действительный общий Remnawave API token и стадия `routing-protection` обязательны. Client Whitelist, Server Xray RU Guard и nftables RU Guard включаются с политикой `foreign-single`. MTProxyL, HAProxy и WARP/MASQUE остаются optional; Router Export предлагается как отдельный выбор. При ошибке обязательной части требуется rollback или явный переход к базовому Extended — тихий пропуск whitelist/Guard недопустим.
+
 ## Cascade A / Entry
 
 Стадии: `preflight → backup → system → validate`.
