@@ -13,7 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\\n"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "lib", "config", "modules", "checks"):
@@ -33,7 +33,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\\n"):
             if os.geteuid() != 0:
                 os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
-        os.write(fd, b"0\n")
+        os.write(fd, inputs)
         output = bytearray()
         status = None
         deadline = time.time() + 10
@@ -73,7 +73,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\\n"):
 def run():
     run_management_menu("en")
     run_management_menu("ru")
-    run_management_menu("en", b"10\\n0\\n0\\n")
+    run_management_menu("en", b"10\n0\n0\n")
     run_management_menu("ru", b"10\\n0\\n0\\n")
     print("Installer management menu tests passed.")
 
