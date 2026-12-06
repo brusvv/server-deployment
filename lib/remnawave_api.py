@@ -312,6 +312,34 @@ def _call(
     return api_call(panel, method, path, body, http_json_fn=http_json_fn)
 
 
+def _assert_token_consumers(
+    panel: dict,
+    consumers: Iterable[str],
+) -> None:
+    selected = tuple(dict.fromkeys(consumers))
+    stored_consumers = panel.get("consumers") or ["config-profiles"]
+    if not isinstance(stored_consumers, list) or not set(selected).issubset(set(stored_consumers)):
+        raise RemnawaveAPIError(
+            "Stored managed API token is not authorized for " + ", ".join(selected)
+        )
+    # New managed tokens record their exact scopes. Preserve compatibility
+    # with older Config Profiles tokens that predate scope metadata, but never
+    # accept a template token without the exact template read/write scopes.
+    scopes = panel.get("scopes")
+    if "subscription-templates" in selected:
+        required = set(TOKEN_SCOPE_REQUIREMENTS["subscription-templates"][name] for name in ())
+        required = {
+            scope
+            for _, _, scope in TOKEN_SCOPE_REQUIREMENTS["subscription-templates"]["endpoints"]
+        }
+        if not isinstance(scopes, list) or not required.issubset(set(scopes)):
+            raise RemnawaveAPIError(
+                "Stored Client Whitelist API token is missing exact Subscription Template scopes"
+            )
+    if scopes is not None and not isinstance(scopes, list):
+        raise RemnawaveAPIError("Stored managed API token scopes metadata is invalid")
+
+
 def validate_panel_token(
     panel: dict,
     *,
@@ -369,12 +397,7 @@ def get_managed_config(
             f"Refusing to overwrite unmanaged credentials in {canonical}"
         )
     if current.get("tokenSource") == "server-deployment":
-        stored_consumers = current.get("consumers") or ["config-profiles"]
-        if not set(consumers).issubset(set(stored_consumers)):
-            raise RemnawaveAPIError(
-                f"Stored managed token in {canonical} is not scoped for {', '.join(consumers)}; "
-                "configure the dedicated API token for this consumer"
-            )
+        _assert_token_consumers(current, consumers)
         validate_panel_token(
             current, consumers=consumers, api_call_fn=api_call_fn, http_json_fn=http_json_fn
         )
@@ -389,10 +412,8 @@ def get_managed_config(
         # shared store. Only tokens previously minted by this project qualify.
         if candidate.get("tokenSource") != "server-deployment":
             continue
-        stored_consumers = candidate.get("consumers") or ["config-profiles"]
-        if not set(consumers).issubset(set(stored_consumers)):
-            continue
         try:
+            _assert_token_consumers(candidate, consumers)
             validate_panel_token(
                 candidate, consumers=consumers, api_call_fn=api_call_fn, http_json_fn=http_json_fn
             )
@@ -543,12 +564,7 @@ def configure_api(
             f"Refusing to overwrite unmanaged credentials in {target}; move them aside or explicitly migrate them first"
         )
     if target_data and target_data.get("tokenSource") == "server-deployment":
-        stored_consumers = target_data.get("consumers") or ["config-profiles"]
-        if not set(consumers).issubset(set(stored_consumers)):
-            raise RemnawaveAPIError(
-                f"Stored managed token in {target} is not scoped for {', '.join(consumers)}; "
-                "use a dedicated state file for this API consumer instead of replacing another integration's token"
-            )
+        _assert_token_consumers(target_data, consumers)
     candidates = _read_existing_candidates(target, legacy_paths)
     default_url = next(
         (config.get("url") for _, config in candidates if config.get("url")),
@@ -562,10 +578,8 @@ def configure_api(
     for candidate_path, candidate in candidates:
         if candidate.get("url") != normalized_url or not candidate.get("token"):
             continue
-        stored_consumers = candidate.get("consumers") or ["config-profiles"]
-        if not set(consumers).issubset(set(stored_consumers)):
-            continue
         try:
+            _assert_token_consumers(candidate, consumers)
             validate_panel_token(
                 candidate,
                 consumers=consumers,
