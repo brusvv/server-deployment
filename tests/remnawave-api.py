@@ -121,6 +121,38 @@ with tempfile.TemporaryDirectory() as temp:
     assert calls[0][0].endswith("/api/config-profiles")
 
 
+# A newly minted token is revoked with the admin JWT when validation fails.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def validation_failure(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
+        if url.endswith("/api/config-profiles"):
+            raise api.RemnawaveAPIError("profile endpoint unavailable")
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {}
+        raise AssertionError((url, method))
+
+    try:
+        api.configure_api(API_URL, state, http_json_fn=validation_failure,
+                          input_fn=lambda prompt: "admin",
+                          password_fn=lambda prompt: "password")
+    except api.RemnawaveAPIError as exc:
+        assert "profile endpoint unavailable" in str(exc)
+    else:
+        raise AssertionError("validation failure was swallowed")
+    deletion = next(item for item in calls if item[1] == "DELETE")
+    assert deletion[0].endswith("/api/tokens/" + TOKEN_UUID)
+    assert deletion[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert not state.exists(), "failed setup left a local token file"
+
+
+
 # An explicit 401/403 permits re-authentication; a transient failure does not.
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
