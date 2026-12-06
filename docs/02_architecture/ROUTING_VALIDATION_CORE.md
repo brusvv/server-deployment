@@ -414,11 +414,11 @@ Routing Protection должна быть доступна:
 - в read-only check и preview;
 - как отдельные операции статуса, preview, apply и disable для каждого компонента.
 
-Первый Manage increment exposes только status, pinned DLC preparation,
-local whitelist artifact generation and the three live previews. Он не
-предлагает Apply/Disable. Следующий increment добавляет guarded apply and
-verified restore paths only after live API-scope and host/firewall preflight
-acceptance.
+Первый этап интеграции в Manage предоставляет только проверку состояния,
+подготовку закреплённого DLC-источника, локальную сборку Whitelist и три
+предварительных просмотра. Действия Apply/Disable пока не предлагаются.
+Они будут добавлены после проверки API scopes на живой Panel и предварительных
+проверок хоста/firewall, с подтверждённым восстановлением после ошибки.
 
 Cascade A нельзя считать готовым только потому, что YAML profile описывает bridge. До включения трафика необходима завершённая Entry Node lifecycle и L5 A→B acceptance.
 
