@@ -489,8 +489,17 @@ def status_report(
 
     try:
         manifest = load_source_manifest()
+        override, override_sha = load_source_override()
         report["client_whitelist"]["manifest"] = "PASS"
         report["client_whitelist"]["dlc_commit"] = manifest["dlc"]["commit"]
+        report["client_whitelist"]["domain_sources"] = {
+            "override_active": override is not None,
+            "override_file": str(DEFAULT_DOMAIN_SOURCE_FILE),
+            "override_sha256": override_sha,
+            "dlc_tags": len(manifest["dlc"]["tags"]),
+            "extra_domains": len(manifest["client_whitelist"]["extra_domains"]),
+            "extra_cidrs": len(manifest["client_whitelist"]["extra_cidrs"]),
+        }
     except Exception as exc:
         report["client_whitelist"]["manifest"] = "FAILED"
         report["client_whitelist"]["manifest_message"] = str(exc)
