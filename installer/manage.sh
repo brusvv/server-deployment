@@ -183,7 +183,7 @@ manage_routing_menu() {
       6) manage_run "$(_menu_t manage_routing_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
       7)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
-        profile_name="\${profile_name:-StealConfig}"
+        profile_name="${profile_name:-StealConfig}"
         manage_run "$(_menu_t manage_routing_server_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" server-guard-preview --profile-name "$profile_name"
         ;;
       8) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
