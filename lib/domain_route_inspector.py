@@ -998,9 +998,9 @@ def render_quick(report: dict[str, Any]) -> None:
         if candidate.get("tag"):
             protocol_name = candidate.get("protocol") or "unknown"
             print(f"Candidate: {candidate['tag']} ({protocol_name})")
+            evidence_source = candidate.get("source") or "configuration snapshot"
             print(
-                "Evidence : first outbound in selected Panel profile "
-                f"({fallback.get('firstOutboundCandidate', {}).get('source') or 'config snapshot'}); "
+                f"Evidence : first outbound from {evidence_source}; "
                 "not runtime-confirmed"
             )
         else:
