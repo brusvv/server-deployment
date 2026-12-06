@@ -583,9 +583,26 @@ CLI flags:
 
 Если context-поле не задано, Inspector явно перечисляет связанные ограничения в отчёте. Например, без **InboundTag** нельзя считать проверенными правила с фильтром по inbound; для IP/CIDR/GeoIP matcher'ов важны адреса в **TargetIPs**.
 
-Меню протокола задаёт только поле **Protocol** в передаваемом **RoutingContext**: **TLS** → `tls`, **HTTP** → `http`, **Do not specify protocol** → пустое значение. Inspector не выполняет TLS handshake или HTTP request и не извлекает SNI/Host. Он также не создаёт автоматически псевдо-атрибуты `tls.server_name` или `http.host`; дополнительные **Attributes** передаются только явно через **--attribute key=value**.
+Меню протокола задаёт только поле **Protocol** в передаваемом **RoutingContext** и повторяет набор Route Tester из 3x-ui: **HTTP** → `http`, **TLS** → `tls`, **QUIC** → `quic`, **BitTorrent** → `bittorrent`, **Do not specify protocol** → пустое значение. Inspector не выполняет TLS handshake или HTTP request и не извлекает SNI/Host. Он также не создаёт автоматически псевдо-атрибуты `tls.server_name` или `http.host`; дополнительные **Attributes** передаются только явно через **--attribute key=value**.
 
 
+
+### 13.2.1 Быстрая проверка маршрута
+
+В Manage добавлен отдельный раздел **Quick route checks**:
+- **Check domain/IP** — одна проверка с выбором Inbound или без inbound-фильтра;
+- **Check every active Inbound** — серия отдельных TestRoute-вызовов по всем активным Inbound выбранной Node.
+
+Форма и краткий итог ориентированы на текущий Route Tester из 3x-ui (`frontend/src/pages/xray/routing/RouteTester.tsx`): destination, port (по умолчанию 443), TCP/UDP, inbound, protocol; при совпадении показываются outbound и balancer chain, при отсутствии совпадения — default first outbound. Наш CLI дополнительно предлагает выбрать Remnawave Node и автоматически связывает её с активным Config Profile, а также позволяет выбрать User. См. upstream [3x-ui Route Tester component](https://github.com/MHSanaei/3x-ui/blob/main/frontend/src/pages/xray/routing/RouteTester.tsx), [RoutingTab](https://github.com/MHSanaei/3x-ui/blob/main/frontend/src/pages/xray/routing/RoutingTab.tsx) и [Xray TestRoute adapter](https://github.com/MHSanaei/3x-ui/blob/main/internal/xray/api.go).
+
+Node selector показывает пару **Node → active Config Profile**. Это намеренно не произвольный выбор любого профиля из каталога: локальный `RoutingService.TestRoute` выполняется на работающем Core текущего сервера и не принимает Config Profile UUID. Можно выбрать только активный на выбранной Node профиль; для другого профиля нужен Node, на котором он активен, либо отдельный snapshot-only preview без утверждения о live-маршруте.
+
+Краткий результат разделяет три состояния:
+- **MATCHED** — Core вернул выбранный outbound; при наличии показывается balancer chain;
+- **DEFAULT OUTBOUND** — явное правило не совпало; первый outbound из конфигурационного snapshot показывается только как кандидат и помечается `not runtime-confirmed`, поскольку TestRoute не возвращает fallback tag;
+- **NOT CONFIRMED** — RPC/Core недоступен или проверка завершилась ошибкой.
+
+После краткого результата оператор может запросить полный диагностический отчёт. JSON output и существующий подробный режим не сокращаются и остаются пригодны для автоматизации/разбора.
 
 ### 13.2.1 Выбор контекста из Remnawave Panel
 
