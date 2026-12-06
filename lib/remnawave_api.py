@@ -156,18 +156,26 @@ def admin_api_headers(url: str, admin_access_token: str) -> dict[str, str]:
 def resolve_token_scopes(scope_catalog: dict) -> list[str]:
     """Resolve the narrowest advertised scopes for current Config Profile operations."""
     catalog = unwrap_response(scope_catalog)
-    resources = catalog.get("resources") if isinstance(catalog, dict) else None
+    if not isinstance(catalog, dict) or catalog.get("wildcard") != "*":
+        raise RemnawaveAPIError(
+            "Panel scope catalog is incompatible; refusing to create a wildcard API token"
+        )
+    resources = catalog.get("resources")
     if not isinstance(resources, list):
         raise RemnawaveAPIError(
             "Panel scope catalog is incompatible; refusing to create a wildcard API token"
         )
 
-    resource = next(
-        (item for item in resources
-         if isinstance(item, dict) and item.get("resource") == "config-profiles"),
-        None,
-    )
-    endpoints = resource.get("endpoints") if isinstance(resource, dict) else None
+    resource_matches = [
+        item for item in resources
+        if isinstance(item, dict) and item.get("resource") == "config-profiles"
+    ]
+    if len(resource_matches) != 1:
+        raise RemnawaveAPIError(
+            "Panel scope catalog does not uniquely describe Config Profiles; refusing a wildcard API token"
+        )
+    resource = resource_matches[0]
+    endpoints = resource.get("endpoints")
     if not isinstance(endpoints, list):
         raise RemnawaveAPIError(
             "Panel scope catalog has no Config Profiles endpoint permissions; refusing a wildcard token"
