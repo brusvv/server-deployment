@@ -771,6 +771,14 @@ def render(report: dict[str, Any]) -> None:
     print("=" * 54)
     print(f"Destination : {target['value']}")
     print(f"Network     : {target['network'].upper()} / {target['port']}")
+    selection = report.get("panelSelection")
+    if selection:
+        print(f"Panel Node  : {selection['node']} ({selection.get('nodeUuid') or 'UUID unavailable'})")
+        print(f"Profile     : {selection['configProfile']}")
+        print(
+            "Node match  : operator-confirmed only; local TestRoute does not "
+            "prove that this Panel Node is the local container."
+        )
     print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
     api_status = report["runtime"].get("coreApi")
     if api_status == "RESPONDED":
