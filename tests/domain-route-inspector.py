@@ -368,8 +368,8 @@ selector_catalog = {
         "countryCode": "NL",
         "isConnected": True,
         "isDisabled": False,
-        "profile": {"uuid": "profile-id", "name": "Production"},
-        "profileUuid": "profile-id",
+        "profile": {"uuid": "11111111-1111-4111-8111-111111111111", "name": "Production"},
+        "profileUuid": "11111111-1111-4111-8111-111111111111",
         "activeInbounds": [
             {"tag": "vless-reality", "type": "VLESS", "network": "tcp", "security": "reality"},
             {"tag": "trojan-tls", "type": "TROJAN", "network": "tcp", "security": "tls"},
@@ -381,6 +381,29 @@ selector_catalog = {
 }
 answers = iter(["1", "1", "0", "1"])
 with patch.object(mod, "load_panel_catalog", return_value=selector_catalog), \
+     patch.object(
+         mod, "load_profile_config_snapshot",
+         return_value={
+             "available": True,
+             "status": "LOADED",
+             "profileUuid": "11111111-1111-4111-8111-111111111111",
+             "profileName": "Production",
+             "source": "COMPUTED_CONFIG",
+             "config": {
+                 "inbounds": [{"tag": "entry", "sniffing": {"enabled": True}}],
+                 "outbounds": [{
+                     "tag": "DIRECT", "protocol": "freedom",
+                     "settings": {"privateKey": "must-not-appear"},
+                 }],
+                 "routing": {
+                     "rules": [{
+                         "type": "field", "domain": ["domain:example.org"],
+                         "outboundTag": "DIRECT", "attrs": {"host": "example.org"},
+                     }],
+                 },
+             },
+         },
+     ), \
      patch.object(mod, "_docker_container", return_value="remnanode"), \
      patch("builtins.input", side_effect=lambda prompt: next(answers)):
     selected = mod.select_panel_context(destination="2ip.ru")
@@ -391,6 +414,12 @@ assert selected["node_name"] == "Local Node"
 assert selected["profile_name"] == "Production"
 assert selected["node_verification"] == "OPERATOR_CONFIRMED"
 assert selected["node_uuid"] == "node-local"
+assert selected["profile_snapshot"]["source"] == "COMPUTED_CONFIG"
+assert selected["profile_snapshot"]["routing"]["outbounds"] == [
+    {"tag": "DIRECT", "protocol": "freedom"}
+]
+assert "privateKey" not in json.dumps(selected["profile_snapshot"])
+assert selected["profile_snapshot_status"] == "LOADED"
 
 
 
@@ -401,7 +430,7 @@ print("Domain Route Inspector tests passed (Core TestRoute adapter mocked; live 
 auto_dns_args = argparse.Namespace(
     destination="2ip.ru", network="tcp", port=443, config=None,
     inbound_tag="vless-in", target_ip=[], source_ip=None, source_port=0,
-    user="admin", protocol="tls", attribute=["tls.server_name=2ip.ru"],
+    user="admin", protocol="tls", attribute=[],
 )
 seen_context = {}
 def fake_not_enough(_container, context):
@@ -437,6 +466,8 @@ assert seen_context["TargetIPs"]
 assert ipaddress.ip_address(base64.b64decode(seen_context["TargetIPs"][0])) == ipaddress.ip_address("188.40.167.82")
 assert seen_context["User"] == "admin"
 assert seen_context["Protocol"] == "tls"
+assert seen_context["Attributes"] == {}
+assert insufficient["context"]["attributes"] == {}
 assert insufficient["context"]["user"] == "admin"
 assert insufficient["context"]["sourceIP"] is None
 assert "passed to TestRoute as TargetIPs" in insufficient["dns"]["note"]
@@ -450,6 +481,50 @@ assert "Protocol    : tls" in render_output.getvalue()
 assert "Source IP   : not supplied" in render_output.getvalue()
 assert "Fallback    : first configured outbound (Xray default)" in render_output.getvalue()
 assert "Fallback tag: not exposed by TestRoute" in render_output.getvalue()
+
+# A Panel computed-config snapshot may provide a fallback candidate when no
+# persisted local Xray config exists, but it must remain explicitly unverified.
+auto_dns_args.panel_profile_snapshot = {
+    "profileUuid": "11111111-1111-4111-8111-111111111111",
+    "profileName": "Production",
+    "source": "COMPUTED_CONFIG",
+    "runtimeVerified": False,
+    "routing": {
+        "ruleCount": 1,
+        "outbounds": [{"tag": "DIRECT", "protocol": "freedom"}],
+    },
+}
+auto_dns_args.panel_profile_snapshot_status = "LOADED"
+with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch.object(mod, "runtime_xray", return_value={"binary": "rw-core", "version": "Xray test", "process": False, "container": "remnanode"}), \
+     patch.object(mod, "core_route_test", side_effect=fake_not_enough), \
+     patch.object(mod, "resolve_dns", return_value={
+         "status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None,
+         "note": "System resolver A/AAAA answers are passed to TestRoute as TargetIPs.",
+     }):
+    panel_fallback = mod.inspect(auto_dns_args)
+candidate = panel_fallback["decision"]["fallback"]["firstOutboundCandidate"]
+assert candidate["tag"] == "DIRECT"
+assert candidate["sourceType"] == "PANEL_PROFILE_SNAPSHOT"
+assert candidate["runtimeVerified"] is False
+panel_render = io.StringIO()
+with contextlib.redirect_stdout(panel_render):
+    mod.render({
+        **panel_fallback,
+        "panelSelection": {"node": "Local Node", "nodeUuid": "node-local", "configProfile": "Production"},
+    })
+assert "COMPUTED_CONFIG; snapshot, not runtime-confirmed" in panel_render.getvalue()
+assert "First tag   : DIRECT (freedom) — Remnawave COMPUTED_CONFIG; not runtime-confirmed" in panel_render.getvalue()
+
+# The interactive protocol menu supplies only Protocol. It must not synthesize
+# undocumented TLS-SNI or HTTP-host attributes.
+for answer, expected_protocol in (("1", "tls"), ("2", "http"), ("3", "")):
+    protocol_args = argparse.Namespace(destination="spotify.com", attribute=[])
+    with patch("builtins.input", return_value=answer):
+        mod._interactive_protocol(protocol_args)
+    assert protocol_args.protocol == expected_protocol
+    assert protocol_args.attribute == []
 
 # Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
 source_args = argparse.Namespace(source_ip=None)
