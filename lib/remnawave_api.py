@@ -27,9 +27,9 @@ DEFAULT_STATE_FILE = Path(
 TOKEN_NAME = "server-deployment-api"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_REQUIRED_ENDPOINTS = (
-    ("GET", "/config-profiles"),
-    ("GET", "/config-profiles/{uuid}"),
-    ("PATCH", "/config-profiles"),
+    ("GET", "/config-profiles", "config-profiles:list"),
+    ("GET", "/config-profiles/{uuid}", "config-profiles:get"),
+    ("PATCH", "/config-profiles", "config-profiles:update"),
 )
 PROFILE_LIST_PATH = "/api/config-profiles"
 
@@ -174,7 +174,7 @@ def resolve_token_scopes(scope_catalog: dict) -> list[str]:
         )
 
     resolved: list[str] = []
-    for method, expected_path in TOKEN_REQUIRED_ENDPOINTS:
+    for method, expected_path, expected_scope in TOKEN_REQUIRED_ENDPOINTS:
         matches = []
         for endpoint in endpoints:
             if not isinstance(endpoint, dict):
@@ -193,11 +193,11 @@ def resolve_token_scopes(scope_catalog: dict) -> list[str]:
                 f"Panel scope catalog does not uniquely describe {method} {expected_path}; refusing a wildcard API token"
             )
         scope = matches[0].get("key")
-        if not isinstance(scope, str) or not scope or scope == "*":
+        if scope != expected_scope:
             raise RemnawaveAPIError(
-                f"Panel did not advertise a fine-grained scope for {method} {expected_path}; refusing a wildcard API token"
+                f"Panel did not advertise the required fine-grained scope {expected_scope} for {method} {expected_path}; refusing a broader API token"
             )
-        resolved.append(scope)
+        resolved.append(expected_scope)
 
     # Preserve order while removing any duplicate scope names.
     return list(dict.fromkeys(resolved))
