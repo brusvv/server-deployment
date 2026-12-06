@@ -316,6 +316,8 @@ def domain_source_summary(
         "override_active": override is not None,
         "override_file": str(override_file),
         "override_sha256": digest,
+        "provider": provider_summary(),
+        "checkout": str(_active_dlc_repo_dir(manifest)),
         "base_manifest": str(DEFAULT_MANIFEST),
         "dlc": {
             "repository": manifest["dlc"]["repository"],
@@ -381,7 +383,7 @@ def save_domain_source_overrides(
     *,
     confirmed: bool = False,
     override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     backup_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Validate a complete source edit, verify pinned DLC tags and save privately."""
@@ -393,9 +395,13 @@ def save_domain_source_overrides(
         raise ProtectionManagerError(str(exc)) from exc
 
     base_manifest = load_source_manifest(overrides_path=None)
-    data_dir = verify_dlc_checkout(repo_dir, base_manifest)
+    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(base_manifest)
+    data_dir = verify_dlc_checkout(selected_repo, base_manifest)
     try:
-        suffix, exact = expand_dlc_tags(validated["dlc"]["tags"], data_dir)
+        suffix, exact = expand_dlc_tags(
+            validated["dlc"]["tags"], data_dir,
+            reject_unsupported=base_manifest.get("_source_provider_id", "v2fly") != "v2fly",
+        )
     except DLCExpansionError as exc:
         raise ProtectionManagerError(f"DLC tag validation failed: {exc}") from exc
     if not suffix and not exact:
@@ -450,7 +456,7 @@ def save_domain_source_overrides(
 def edit_domain_source_overrides(
     *,
     override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     editor: str | None = None,
     input_fn=input,
 ) -> dict[str, Any]:
@@ -459,6 +465,7 @@ def edit_domain_source_overrides(
         raise ProtectionManagerError("domain source editing requires an interactive TTY")
 
     current_manifest = load_source_manifest(overrides_path=override_file)
+    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(current_manifest)
     current_document = render_source_document(current_manifest)
     editor_header = (
         "# Runtime Client Whitelist sources. This file is outside the Git repository.\n"
@@ -549,7 +556,7 @@ def edit_domain_source_overrides(
             document,
             confirmed=True,
             override_file=override_file,
-            repo_dir=repo_dir,
+            repo_dir=selected_repo,
         )
     finally:
         try:
@@ -560,12 +567,13 @@ def edit_domain_source_overrides(
 
 def source_preview(
     *,
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
     manifest = load_source_manifest(manifest_path)
-    data_dir = verify_dlc_checkout(repo_dir, manifest)
+    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
+    data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
     return {
         "mode": "READ_ONLY_SOURCE_PREVIEW",
@@ -583,14 +591,15 @@ def source_preview(
 
 def build_whitelist_artifact(
     *,
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     output: str | Path = DEFAULT_WHITELIST_OUTPUT,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
     """Write the generated list and provenance sidecar locally; no Panel request is made."""
     manifest = load_source_manifest(manifest_path)
-    data_dir = verify_dlc_checkout(repo_dir, manifest)
+    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
+    data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
     digest = write_expansion(output, expanded)
     return {
@@ -645,6 +654,7 @@ def status_report(
         override, override_sha = load_source_override()
         report["client_whitelist"]["manifest"] = "PASS"
         report["client_whitelist"]["dlc_commit"] = manifest["dlc"]["commit"]
+        report["client_whitelist"]["source_provider"] = provider_summary()
         report["client_whitelist"]["domain_sources"] = {
             "override_active": override is not None,
             "override_file": str(DEFAULT_DOMAIN_SOURCE_FILE),
@@ -657,10 +667,17 @@ def status_report(
         report["client_whitelist"]["manifest"] = "FAILED"
         report["client_whitelist"]["manifest_message"] = str(exc)
 
-    repo_path = Path(repo_dir)
+    try:
+        active_manifest = load_source_manifest()
+        repo_path = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(active_manifest)
+    except Exception:
+        repo_path = Path(repo_dir) if repo_dir is not None else DEFAULT_DLC_REPO
+        active_manifest = None
     if repo_path.exists():
         try:
-            verify_dlc_checkout(repo_path)
+            if active_manifest is None:
+                raise ProtectionManagerError("active source provider manifest is unavailable")
+            verify_dlc_checkout(repo_path, active_manifest)
             report["client_whitelist"]["dlc_checkout"] = "PASS"
         except Exception as exc:
             report["client_whitelist"]["dlc_checkout"] = "BLOCKED"
@@ -766,6 +783,8 @@ def main(argv: list[str] | None = None) -> int:
             "status",
             "sources-show",
             "sources-edit",
+            "source-provider-show",
+            "source-provider-select",
             "prepare-dlc",
             "client-source-preview",
             "client-build",
@@ -775,7 +794,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--ru-zone", default=str(DEFAULT_RU_ZONE))
-    parser.add_argument("--repo-dir", default=str(DEFAULT_DLC_REPO))
+    parser.add_argument("--repo-dir", default=None)
     parser.add_argument("--output", default=str(DEFAULT_WHITELIST_OUTPUT))
     parser.add_argument("--whitelist-api-state", default=str(DEFAULT_WHITELIST_API_STATE))
     parser.add_argument("--profile-name")
@@ -794,12 +813,17 @@ def main(argv: list[str] | None = None) -> int:
             result = domain_source_summary()
         elif args.action == "sources-edit":
             result = edit_domain_source_overrides()
+        elif args.action == "source-provider-show":
+            result = show_domain_source_provider()
+        elif args.action == "source-provider-select":
+            result = select_domain_source_provider()
         elif args.action == "prepare-dlc":
             manifest = load_source_manifest()
             data_dir = ensure_pinned_dlc_checkout(args.repo_dir)
             result = {
                 "mode": "PINNED_DLC_READY",
-                "repository": ALLOWED_DLC_REPOSITORY,
+                "provider_id": manifest.get("_source_provider_id", "v2fly"),
+                "repository": manifest["dlc"]["repository"],
                 "commit": manifest["dlc"]["commit"],
                 "data_dir": str(data_dir),
                 "panel_changed": False,
