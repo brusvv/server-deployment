@@ -579,9 +579,31 @@ CLI flags:
 - **--user**, **--protocol**
 - **--attribute key=value** (repeatable)
 
-Для интерактивного запуска Manage сначала запрашивается домен/IP; остальные context-поля можно пропустить. Если поле не задано, Inspector явно перечисляет связанные ограничения в отчёте. Например, без **InboundTag** нельзя считать проверенными правила с фильтром по inbound; без **TargetIPs** не проверяются IP/CIDR/GeoIP matcher'ы для домена.
+Для интерактивного запуска Manage сначала запрашивается домен/IP, затем протокол. Для домена системные A/AAAA ответы, если разрешение успешно, автоматически передаются в **TargetIPs**. Это именно синтетический routing context для **TestRoute**, а не DNS-запрос, выполненный самим Core в ходе реального соединения. Системный resolver может вернуть другой адрес, чем DNS resolver Xray во время реального трафика; оператор может переопределить список через **--target-ip**.
 
-Системный DNS остаётся только справочной информацией. Inspector намеренно не подставляет результат системного resolver в **TargetIPs**: это могло бы не совпасть с DNS-контекстом Xray. Оператор может передать адреса явно через **--target-ip**.
+Если context-поле не задано, Inspector явно перечисляет связанные ограничения в отчёте. Например, без **InboundTag** нельзя считать проверенными правила с фильтром по inbound; для IP/CIDR/GeoIP matcher'ов важны адреса в **TargetIPs**.
+
+Меню протокола задаёт только поле **Protocol** в передаваемом **RoutingContext**: **TLS** → `tls`, **HTTP** → `http`, **Do not specify protocol** → пустое значение. Inspector не выполняет TLS handshake или HTTP request и не извлекает SNI/Host. Он также не создаёт автоматически псевдо-атрибуты `tls.server_name` или `http.host`; дополнительные **Attributes** передаются только явно через **--attribute key=value**.
+
+
+
+### 13.2.1 Выбор контекста из Remnawave Panel
+
+Интерактивный Route Inspector использует числовой выбор из read-only каталога:
+1. **Node** — оператор подтверждает, что выбрал Node, установленную на этом сервере.
+2. **Config Profile** — автоматически берётся профиль, активный на выбранной Node.
+3. **Inbound** — можно выбрать один активный inbound или проверить все активные inbounds отдельными TestRoute-вызовами.
+4. **User** — необязательный контекст из каталога пользователей, если доступен `users:list`.
+
+Произвольный/неактивный профиль не предлагается как выбор для локального TestRoute: запрос выполняется внутри локального `remnanode` и отражает состояние его работающего Core, а выбор неактивного профиля создал бы ложное впечатление, что тест выполняется именно на его конфигурации.
+
+Дополнительные детали выбранного профиля загружаются только при наличии точного read-only scope:
+- `config-profiles:get-computed` — предпочтительный `GET /api/config-profiles/{uuid}/computed-config`;
+- `config-profiles:get` — fallback на `GET /api/config-profiles/{uuid}`.
+
+Оба scope необязательны. Текущий токен только с `nodes:list`, `config-profiles:list` и `users:list` остаётся пригоден для выбора и TestRoute; в таком случае сводка профиля пропускается. При повторном создании Route Inspector token установщик запрашивает дополнительные scopes только тогда, когда их точные GET endpoints объявлены каталогом Panel. Write scopes не запрашиваются.
+
+Из профиля в отчёт переносится только безопасная routing-сводка: правила и их условия, outbound tags/protocols, balancers, inbound tags и domain strategy. Сырые outbound settings, Reality private keys, UUID клиентов и credentials не включаются. Любой outbound, полученный из Panel Config Profile, обозначается как **PANEL_PROFILE_SNAPSHOT** с `runtimeVerified=false`. Это кандидат из профиля, а не доказательство, что именно этот outbound первым стоит в активной runtime-конфигурации Core. Приоритет для локального persisted config snapshot сохраняется выше Panel snapshot.
 
 ### 13.3 Что означает Core-confirmed
 
