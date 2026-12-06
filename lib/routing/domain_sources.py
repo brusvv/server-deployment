@@ -194,6 +194,36 @@ def load_source_override(
     return document, hashlib.sha256(raw).hexdigest()
 
 
+def apply_source_document(
+    manifest: dict[str, Any],
+    overrides: dict[str, Any],
+    *,
+    digest: str | None,
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> dict[str, Any]:
+    """Return a copy of the base manifest with a validated operator document overlaid."""
+    document = validate_domain_source_document(overrides)
+    effective = copy.deepcopy(manifest)
+    effective["dlc"]["tags"] = list(document["dlc"]["tags"])
+    effective["client_whitelist"]["extra_domains"] = list(
+        document["client_whitelist"]["extra_domains"]
+    )
+    effective["client_whitelist"]["extra_cidrs"] = list(
+        document["client_whitelist"]["extra_cidrs"]
+    )
+    effective["guide"]["target_counts"] = {
+        "dlc_tags": len(document["dlc"]["tags"]),
+        "extra_domains": len(document["client_whitelist"]["extra_domains"]),
+        "extra_cidrs": len(document["client_whitelist"]["extra_cidrs"]),
+    }
+    if digest is not None:
+        if not _SHA256_RE.fullmatch(digest):
+            raise DomainSourceError("operator source override SHA-256 is invalid")
+        effective["_source_overrides_sha256"] = digest
+        effective["_source_overrides_path"] = str(Path(path))
+    return effective
+
+
 def apply_source_override(
     manifest: dict[str, Any],
     *,
@@ -201,25 +231,9 @@ def apply_source_override(
 ) -> dict[str, Any]:
     """Return a copy of the base manifest with operator values overlaid."""
     overrides, digest = load_source_override(path)
-    effective = copy.deepcopy(manifest)
     if overrides is None:
-        return effective
-
-    effective["dlc"]["tags"] = list(overrides["dlc"]["tags"])
-    effective["client_whitelist"]["extra_domains"] = list(
-        overrides["client_whitelist"]["extra_domains"]
-    )
-    effective["client_whitelist"]["extra_cidrs"] = list(
-        overrides["client_whitelist"]["extra_cidrs"]
-    )
-    effective["guide"]["target_counts"] = {
-        "dlc_tags": len(overrides["dlc"]["tags"]),
-        "extra_domains": len(overrides["client_whitelist"]["extra_domains"]),
-        "extra_cidrs": len(overrides["client_whitelist"]["extra_cidrs"]),
-    }
-    effective["_source_overrides_sha256"] = digest
-    effective["_source_overrides_path"] = str(Path(path))
-    return effective
+        return copy.deepcopy(manifest)
+    return apply_source_document(manifest, overrides, digest=digest, path=path)
 
 
 def write_source_override(
