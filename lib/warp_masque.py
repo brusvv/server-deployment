@@ -579,11 +579,17 @@ def main():
         print(f"Managed profiles: {len(read_json(p['managed'],{}))}")
     else: raise WarpError("Usage: warp_masque.py [menu|initial|status]")
 
-if __name__=="__main__":
+def cli() -> int:
     try:
         main()
     except KeyboardInterrupt:
-        print("\\n" + color("1;33", "Cancelled by Ctrl+C. Returning to the shell."))
-        sys.exit(130)
+        print("\n" + color("1;33", "Cancelled by Ctrl+C. Returning to the shell."))
+        return 130
     except (WarpError,OSError,ValueError,KeyError) as exc:
-        print(f"ERROR: {exc}",file=sys.stderr); sys.exit(1)
+        print(f"ERROR: {exc}",file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(cli())
