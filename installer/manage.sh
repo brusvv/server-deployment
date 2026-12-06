@@ -139,6 +139,25 @@ manage_uninstall_menu() {
   done
 }
 
+manage_validate_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_validate)" "$(_menu_t manage_select)"
+    _menu_option '1.' "$(_menu_t manage_validate)"
+    _menu_option '2.' "$(_menu_t manage_domain_route)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      2) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -166,7 +185,7 @@ manage_menu() {
       5) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
       6) manage_audit ;;
       7) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      8) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      8) manage_validate_menu ;;
       9) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
