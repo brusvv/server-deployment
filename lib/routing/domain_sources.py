@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Validated runtime overrides for Client Whitelist domain sources.
+
+The reviewed manifest in the repository stays immutable. Operator changes live
+under /var/lib/server-deployment and are bound to generated-artifact provenance.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import ipaddress
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from typing import Any
+
+import yaml
+
+from routing.common.models import (
+    DomainRule,
+    NetworkRule,
+    RoutingDataError,
+    parse_rule_lines,
+)
+
+DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
+DEFAULT_OVERRIDE_FILE = (
+    DEFAULT_STATE_DIR / "routing" / "sources" / "client-whitelist-overrides.yaml"
+)
+_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9!._-]{0,127}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MAX_FILE_BYTES = 256 * 1024
+
+
+class DomainSourceError(ValueError):
+    """Invalid or unsafe operator-managed domain source configuration."""
+
+
+class _UniqueSafeLoader(yaml.SafeLoader):
+    pass
+
+
+def _unique_mapping(loader: _UniqueSafeLoader, node, deep: bool = False):
+    loader.flatten_mapping(node)
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            if key in mapping:
+                raise DomainSourceError(f"duplicate YAML key: {key!r}")
+        except TypeError as exc:
+            raise DomainSourceError("YAML keys must be scalar/hashable") from exc
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueSafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+)
+
+
+def _string_list(value: Any, label: str, *, allow_empty: bool = False) -> list[str]:
+    if not isinstance(value, list):
+        raise DomainSourceError(f"{label} must be a YAML list")
+    result: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            raise DomainSourceError(f"{label}[{index}] must be a non-empty string")
+        token = item.strip()
+        if token != item:
+            raise DomainSourceError(f"{label}[{index}] has leading/trailing whitespace")
+        result.append(token)
+    if not allow_empty and not result:
+        raise DomainSourceError(f"{label} must not be empty")
+    if len(result) != len(set(result)):
+        raise DomainSourceError(f"{label} contains duplicate entries")
+    return result
+
+
+def validate_domain_source_document(document: Any) -> dict[str, Any]:
+    """Validate a complete source override document and normalize its structure."""
+    if not isinstance(document, dict):
+        raise DomainSourceError("source override document must be a YAML mapping")
+    if set(document) != {"schema_version", "dlc", "client_whitelist"}:
+        missing = {"schema_version", "dlc", "client_whitelist"} - set(document)
+        unknown = set(document) - {"schema_version", "dlc", "client_whitelist"}
+        details = []
+        if missing:
+            details.append("missing keys: " + ", ".join(sorted(missing)))
+        if unknown:
+            details.append("unknown keys: " + ", ".join(sorted(map(str, unknown))))
+        raise DomainSourceError("invalid source override schema (" + "; ".join(details) + ")")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise DomainSourceError("schema_version must be integer 1")
+
+    dlc = document["dlc"]
+    client = document["client_whitelist"]
+    if not isinstance(dlc, dict) or set(dlc) != {"tags"}:
+        raise DomainSourceError("dlc must contain exactly the tags list")
+    if not isinstance(client, dict) or set(client) != {"extra_domains", "extra_cidrs"}:
+        raise DomainSourceError(
+            "client_whitelist must contain exactly extra_domains and extra_cidrs"
+        )
+
+    tags = _string_list(dlc["tags"], "dlc.tags")
+    if any(not _TAG_RE.fullmatch(tag) for tag in tags):
+        raise DomainSourceError("dlc.tags contains an unsafe tag name")
+
+    domains = _string_list(
+        client["extra_domains"], "client_whitelist.extra_domains", allow_empty=True
+    )
+    try:
+        parsed_domains = parse_rule_lines(
+            domains, expected="domains", default_domain_kind="suffix"
+        )
+    except RoutingDataError as exc:
+        raise DomainSourceError(f"invalid client whitelist domain source: {exc}") from exc
+    if len(parsed_domains) != len(domains):
+        raise DomainSourceError(
+            "client_whitelist.extra_domains contains duplicate or covered entries"
+        )
+
+    cidrs = _string_list(
+        client["extra_cidrs"], "client_whitelist.extra_cidrs", allow_empty=True
+    )
+    try:
+        parsed_cidrs = parse_rule_lines(cidrs, expected="ipv4")
+    except RoutingDataError as exc:
+        raise DomainSourceError(f"invalid client whitelist IPv4 CIDR source: {exc}") from exc
+    if len(parsed_cidrs) != len(cidrs):
+        raise DomainSourceError("client_whitelist.extra_cidrs contains duplicate entries")
+
+    return {
+        "schema_version": 1,
+        "dlc": {"tags": tags},
+        "client_whitelist": {
+            "extra_domains": domains,
+            "extra_cidrs": cidrs,
+        },
+    }
+
+
+def render_source_document(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Build the editable document from the manifest's current effective values."""
+    return validate_domain_source_document({
+        "schema_version": 1,
+        "dlc": {"tags": list(manifest["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(manifest["client_whitelist"]["extra_domains"]),
+            "extra_cidrs": list(manifest["client_whitelist"]["extra_cidrs"]),
+        },
+    })
+
+
+def load_source_override(
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Load operator overrides and return their raw SHA-256; missing means use defaults."""
+    source = Path(path)
+    for component in (source, *source.parents):
+        if component.is_symlink():
+            raise DomainSourceError(f"symlink in domain source override path: {component}")
+    if not source.exists():
+        return None, None
+    try:
+        info = source.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise DomainSourceError("domain source override must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
+            raise DomainSourceError("domain source override is empty or exceeds 256 KiB")
+        raw = source.read_bytes()
+        parsed = yaml.load(raw.decode("utf-8"), Loader=_UniqueSafeLoader)
+    except DomainSourceError:
+        raise
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise DomainSourceError(f"cannot read domain source overrides: {exc}") from exc
+    document = validate_domain_source_document(parsed)
+    return document, hashlib.sha256(raw).hexdigest()
+
+
+def apply_source_override(
+    manifest: dict[str, Any],
+    *,
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> dict[str, Any]:
+    """Return a copy of the base manifest with operator values overlaid."""
+    overrides, digest = load_source_override(path)
+    effective = copy.deepcopy(manifest)
+    if overrides is None:
+        return effective
+
+    effective["dlc"]["tags"] = list(overrides["dlc"]["tags"])
+    effective["client_whitelist"]["extra_domains"] = list(
+        overrides["client_whitelist"]["extra_domains"]
+    )
+    effective["client_whitelist"]["extra_cidrs"] = list(
+        overrides["client_whitelist"]["extra_cidrs"]
+    )
+    effective["guide"]["target_counts"] = {
+        "dlc_tags": len(overrides["dlc"]["tags"]),
+        "extra_domains": len(overrides["client_whitelist"]["extra_domains"]),
+        "extra_cidrs": len(overrides["client_whitelist"]["extra_cidrs"]),
+    }
+    effective["_source_overrides_sha256"] = digest
+    effective["_source_overrides_path"] = str(Path(path))
+    return effective
+
+
+def write_source_override(
+    document: dict[str, Any],
+    *,
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> str:
+    """Atomically persist validated operator source overrides as a private file."""
+    validated = validate_domain_source_document(document)
+    target = Path(path).expanduser().absolute()
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise DomainSourceError(f"symlink in domain source output path: {component}")
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(parent, 0o700)
+    content = yaml.safe_dump(
+        validated,
+        allow_unicode=True,
+        sort_keys=False,
+        default_flow_style=False,
+    ).encode("utf-8")
+    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return hashlib.sha256(content).hexdigest()
