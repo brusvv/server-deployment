@@ -19,7 +19,7 @@ _log() {
   line="[$(_now)] [$level] $*"
   rendered="$line"
 
-  if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
     case "$level" in
       INFO)  prefix=$'\033[36m' ;;
       WARN)  prefix=$'\033[33m' ;;
