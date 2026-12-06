@@ -27,6 +27,7 @@ REMOTE_API_URL = "https://panel.example.com"
 TOKEN_UUID = "550e8400-e29b-41d4-a716-446655440000"
 SCOPE_CATALOG = {
     "response": {
+        "wildcard": "*",
         "resources": [{
             "resource": "config-profiles",
             "resourceScopes": ["config-profiles:*", "config-profiles:read", "config-profiles:write"],
@@ -99,11 +100,25 @@ def fake_responses(calls):
 # Scope resolution uses the exact endpoint catalog and refuses wildcard fallback.
 assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
 try:
-    api.resolve_token_scopes({"resources": [{"resource": "config-profiles", "endpoints": []}]})
+    api.resolve_token_scopes({"wildcard": "*", "resources": [{"resource": "config-profiles", "endpoints": []}]})
 except api.RemnawaveAPIError as exc:
     assert "refusing" in str(exc)
 else:
     raise AssertionError("missing fine-grained scopes accepted")
+try:
+    api.resolve_token_scopes({"resources": SCOPE_CATALOG["response"]["resources"]})
+except api.RemnawaveAPIError as exc:
+    assert "catalog" in str(exc)
+else:
+    raise AssertionError("scope catalog without wildcard contract accepted")
+duplicate_catalog = json.loads(json.dumps(SCOPE_CATALOG))
+duplicate_catalog["response"]["resources"].append(duplicate_catalog["response"]["resources"][0])
+try:
+    api.resolve_token_scopes(duplicate_catalog)
+except api.RemnawaveAPIError as exc:
+    assert "uniquely" in str(exc)
+else:
+    raise AssertionError("duplicate Config Profiles resource groups accepted")
 broad_catalog = json.loads(json.dumps(SCOPE_CATALOG))
 broad_catalog["response"]["resources"][0]["endpoints"][0]["key"] = "config-profiles:read"
 try:
