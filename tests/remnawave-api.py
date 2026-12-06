@@ -239,7 +239,7 @@ with tempfile.TemporaryDirectory() as temp:
             api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
         )
     except api.RemnawaveAPIError as exc:
-        assert "does not have" in str(exc)
+        assert "not authorized" in str(exc)
     else:
         raise AssertionError("template-only API token was accepted for Config Profiles")
 
