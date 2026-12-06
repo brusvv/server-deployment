@@ -1,0 +1,211 @@
+# Installer and integration acceptance backlog
+
+> **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
+> **Source baseline reviewed:** `47403fbed335c7af15015f5db79b9dbf18ccc61e` (2026-12-06)  
+> **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
+
+## Evidence policy
+
+A result belongs to an exact source SHA, environment, command and evidence artifact. Keep these levels separate:
+
+1. Static source/syntax checks.
+2. Local regression tests with temporary files and fixtures.
+3. Mocked integration tests (Docker, API, external commands).
+4. Pseudo-terminal installer/menu tests.
+5. Disposable-VM installation and recovery.
+6. Two-node transport/routing acceptance.
+7. Live public endpoint, Panel and client acceptance.
+
+Passing a lower level does not prove a higher one. Do not mark a feature PASS because its source code or a mock test exists.
+
+Do not use production VPSs for fault injection. Do not modify `main`, existing live Panel profiles, firewall rules or active routing as part of this backlog.
+
+## Current implementation boundary at the reviewed SHA
+
+The active branch is substantially newer than the earlier fingerprint-hardening audit baseline. The older audit backlog must not be used as a statement of current source state.
+
+### Installer profiles
+
+The profile definitions currently declare:
+
+| Profile | Required stage order | Optional stages | Actual boundary |
+|---|---|---|---|
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; API authentication can be configured later |
+| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Single-host Panel + Node and optional integrations |
+| Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or A→B routing |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit and optional integrations; live bridge is not automatically provisioned |
+
+The eGamesAPI combined Panel + Node path remains explicitly documented as not recommended by upstream for production. A production-safe Panel-only / Node-only flow still requires a separately demonstrated implementation or a clearly documented operator-managed alternative.
+
+### Remnawave API authentication and Routing Protection
+
+The active branch contains shared Remnawave API code and a Routing Protection implementation/test surface, including whitelist renderers/API, server guard and nftables guard modules. This is materially different from the earlier fingerprint-hardening branch, where those components were absent.
+
+Source presence and local tests do not establish:
+- that API token creation, persistence, refresh/revocation and failure recovery work against the exact supported live Panel version;
+- that API scopes/expiry are least-privilege and operationally appropriate;
+- that whitelist provenance and fail-closed behavior are correct for all real operator inputs;
+- that Xray and nftables guards behave safely on every supported Ubuntu/Debian host and coexist with existing firewall rules;
+- that Routing Protection is wired into the intended profile/install workflow and can be rolled back after partial failure.
+
+These points need explicit acceptance evidence before being described as production-ready.
+
+### CI and PTY test harness
+
+The current workflow is split into two jobs:
+- `fast-static` runs `tests/ci-fast.sh`;
+- `integration-regression` runs `tests/ci-integration.sh`.
+
+The orchestration suite is modular under `tests/orchestration/`. At the reviewed SHA, its four PTY loops use `select.select()` before `os.read()`, so the test deadlines can interrupt waiting for terminal input. This addresses the blocking-read defect found in the older test harness. It does **not** by itself prove the scenarios pass.
+
+No PASS is recorded here for CI at the reviewed SHA. Obtain and record a completed workflow run for the exact commit before changing that status.
+
+## Remaining acceptance work
+
+### P0 — Disposable-VM installation matrix
+
+Run clean supported Debian/Ubuntu VMs for:
+- Standard fresh install, including accept/refuse paths for the optional API-auth stage;
+- Extended with each optional integration declined;
+- Extended with MTProxyL and HAProxy prerequisites present;
+- Cascade A preparation-only;
+- Cascade B Panel + local Exit;
+- required-stage failure and optional-stage failure/skip injection;
+- rerun on an already provisioned disposable VM;
+- reboot persistence and clean uninstall/reinstall where supported.
+
+Record the OS image, VM snapshot ID, exact repository SHA, commands, stage logs, container image IDs/digests, active listeners, firewall state and final service health. Never substitute a production VPS for this matrix.
+
+### P0 — Production Panel-only / Node-only path
+
+The current Standard and Cascade B profiles use eGamesAPI combined Panel + local Node mode. Upstream does not recommend this combined mode for production.
+
+Before production use:
+- implement explicit Panel-only and Node-only workflows with tested prerequisites and ownership boundaries; or
+- document a deliberate operator-managed production path, including exact steps and checks.
+- prove that attaching/reusing the local Exit does not create duplicate Node containers, replace a Config Profile or lose existing inbounds.
+- retain the combined path only as a clearly labelled development/test option unless its production suitability is independently demonstrated.
+
+### P0 — Complete Cascade A Entry Node lifecycle
+
+The A profile is host preparation only. A separate Entry Node capability must be designed and gated behind explicit confirmation.
+
+Acceptance must prove:
+- registration against the intended B Panel and a healthy Node heartbeat;
+- VLESS + XHTTP inbound creation and read-back;
+- reviewed port and control-plane access restrictions;
+- no accidental replacement of existing Config Profiles or inbounds;
+- Xray config validation, service health and reboot persistence;
+- idempotent rerun, failure injection and rollback.
+
+Do not enable user traffic until B, the bridge and routing have independently passed acceptance.
+
+### P0 — API authentication against a disposable Panel
+
+The local API tests do not replace a live compatibility check. Against a disposable supported Remnawave Panel, verify:
+- administrator login and API token issuance;
+- token scopes and expiry (review whether the current wildcard scope / long expiry are acceptable);
+- secure on-disk permissions and ownership;
+- API request authentication and response parsing;
+- reconnect/replacement behavior and explicit revocation/rotation procedure;
+- interruption after remote token creation but before local persistence;
+- malformed responses, expired credentials, TLS failures and Panel version incompatibility;
+- no token or login credential in terminal logs, CI logs, backups or error messages.
+
+Record Panel version, exact source SHA and sanitized evidence. Never use a production API token in tests.
+
+### P0 — Routing Protection runtime and rollback acceptance
+
+The branch contains local test coverage for routing primitives and guards. Add disposable-host acceptance for:
+- whitelist import, normalization, provenance and deterministic rendering;
+- malformed, empty, stale and partially unavailable source data;
+- fail-closed behavior for RU CIDR data and explicit operator override rules;
+- Xray RU Guard generation, syntax validation, apply and read-back;
+- nftables RU Guard apply, persistence and coexistence with pre-existing rules;
+- SSH/control-plane preservation and prevention of accidental lockout;
+- failure after each mutation boundary and complete rollback;
+- disable/uninstall behavior that removes only project-owned rules;
+- reboot persistence and idempotent re-application.
+
+Run with a console/snapshot recovery path available. Do not test firewall lockout behavior on a remotely managed production VPS.
+
+### P1 — eGamesAPI upstream compatibility and rollback
+
+Existing synthetic fixtures are useful for deterministic patch tests but do not alone prove compatibility with the pinned upstream module.
+
+Use a license-compatible fixture derived from the exact pinned upstream commit, or fetch that exact commit in CI and extract the required source into a temporary fixture. Record provenance and SHA-256.
+
+Test exact-source check/apply, repeated apply, source drift refusal, missing/disconnected Node refusal, enable/disable, direct Geo Bridge policy, port mismatch, teardown while disabled, preservation of unrelated upstream code and rollback when the second patch fails.
+
+### P1 — HAProxy ownership, rollback and HTTP-01
+
+Use the dedicated [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md) as the detailed test specification. At minimum, disposable-host acceptance must verify:
+- systemd unit, binary and config ownership match;
+- no public 80/443 listener is stolen from an existing frontend;
+- candidate config failure leaves active config byte-for-byte unchanged;
+- reload failure restores and re-applies the original config;
+- backend readiness is checked for each required service;
+- HTTP redirect and ACME HTTP-01 challenge behavior work against a local HTTP fixture;
+- pending plans are not reported as completed installation.
+
+A successful `haproxy -c` alone is not integration PASS.
+
+### P1 — Public Nginx and Remnawave fingerprint acceptance
+
+The Nginx helper and mocked tests do not establish public response behavior. On a disposable public test deployment, verify:
+- Panel and subscription endpoint response headers;
+- `server_tokens off` on the effective active Nginx configuration;
+- dummy `support-url` removal and expected `profile-title` value where configured;
+- error responses, alternate vhosts and redirect behavior;
+- persistence after upstream update and container recreation.
+
+Use disposable accounts and redact UUIDs/tokens from evidence.
+
+### P1 — Backup/Restore as application recovery
+
+Archive safety and filesystem restore tests are not PostgreSQL/Valkey or full Remnawave recovery. On a disposable environment:
+- create a project archive;
+- corrupt/remove selected fixture files;
+- restore and verify hashes, ownership and modes;
+- inject extraction/rename failures and document partial-restore behavior;
+- separately back up and restore database/volume state if application recovery is claimed;
+- document exclusions and verify service health after recovery.
+
+Do not describe the project tar archive as a database-consistent backup or provider-level VPS snapshot.
+
+### P1 — Full two-VM A → B bridge acceptance
+
+Only after A and B independently pass:
+- create B's dedicated Shadowsocks inbound and A's outbound through the documented eGamesAPI workflow;
+- restrict B TCP and UDP access to A's observed source address;
+- test TCP and UDP independently;
+- verify RU destinations exit A and non-RU destinations exit B;
+- verify DNS, IPv4/IPv6, MTU and long-lived flows;
+- stop B/bridge and prove traffic does not silently leak directly from A;
+- reboot both VMs and verify persistence;
+- teardown in documented order and prove unrelated B inbounds survive.
+
+A single-host loopback simulation is not evidence for this test.
+
+## Acceptance record
+
+Use [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) for each run. Record at least:
+- branch and exact commit SHA;
+- workflow URL or VM snapshot identifier;
+- command and test scope;
+- OS/runtime versions;
+- PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN;
+- sanitized logs and observed state;
+- limitations and follow-up defects.
+
+## Execution order
+
+1. Obtain completed fast/static and integration CI for the exact current SHA.
+2. Complete disposable-VM Standard, Extended, Cascade B and fresh-install tests.
+3. Validate API authentication against a disposable Panel.
+4. Run Routing Protection apply/rollback/reboot acceptance on disposable hosts.
+5. Close eGamesAPI upstream fixture and HAProxy rollback/ownership gaps.
+6. Implement and accept the Entry Node lifecycle.
+7. Complete the two-VM bridge acceptance.
+8. Complete public fingerprint and application recovery acceptance.
+9. Reassess production readiness only after the relevant evidence is attached to the exact release SHA.
