@@ -436,6 +436,7 @@ assert seen_context["User"] == "admin"
 assert seen_context["Protocol"] == "tls"
 assert insufficient["context"]["user"] == "admin"
 assert insufficient["context"]["sourceIP"] is None
+assert "passed to TestRoute as TargetIPs" in insufficient["dns"]["note"]
 assert any("Source IP was not supplied" in item for item in insufficient["decision"]["limitations"])
 assert any(item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "WARNING" for item in insufficient["checks"])
 render_output = io.StringIO()
