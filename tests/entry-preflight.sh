@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+
+fixture="$tmp/root"
+mkdir -p "$fixture"/{lib,modules,checks,config} "$tmp/bin"
+cp "$ROOT/lib/common.sh" "$fixture/lib/common.sh"
+cp "$ROOT/lib/config.sh" "$fixture/lib/config.sh"
+cp "$ROOT/lib/domain-validation.sh" "$fixture/lib/domain-validation.sh"
+cp "$ROOT/modules/00-preflight.sh" "$fixture/modules/00-preflight.sh"
+cp "$ROOT/checks/ports.sh" "$fixture/checks/ports.sh"
+cp "$ROOT/checks/domains.sh" "$fixture/checks/domains.sh"
+
+cat > "$fixture/config/ports.env" <<'EOF'
+PUBLIC_HTTP_PORT="80"
+PUBLIC_HTTPS_PORT="443"
+SS_BRIDGE_ENABLED="0"
+SS_BRIDGE_PORT="9999"
+EOF
+: > "$fixture/config/services.env"
+# No domains.env is intentional: Entry host preparation must not require WEB_DOMAIN.
+cat > "$tmp/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$tmp/bin/ss"
+
+if ! SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
+  SD_INSTALL_PROFILE=remnawave-cascade-entry PATH="$tmp/bin:$PATH" \
+  bash "$fixture/modules/00-preflight.sh" >"$tmp/entry.out" 2>&1; then
+  cat "$tmp/entry.out" >&2
+  echo "Entry host preflight should pass without application domains." >&2
+  exit 1
+fi
+grep -Fq "Entry host preflight: application-domain checks are not applicable" "$tmp/entry.out"
+grep -Fq "Preflight completed" "$tmp/entry.out"
+
+# The same missing-domain fixture must still fail closed for the regular profile.
+if SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
+  SD_INSTALL_PROFILE=remnawave-standard PATH="$tmp/bin:$PATH" \
+  bash "$fixture/modules/00-preflight.sh" >"$tmp/standard.out" 2>&1; then
+  cat "$tmp/standard.out" >&2
+  echo "Standard preflight must continue requiring WEB_DOMAIN." >&2
+  exit 1
+fi
+grep -Fq "Set WEB_DOMAIN in config/domains.env" "$tmp/standard.out"
+
+echo "Cascade Entry domain-independent preflight tests passed."
