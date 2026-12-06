@@ -549,14 +549,20 @@ def core_route_test(container: str, context: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": "Core Route Test returned non-JSON output"}
     if not isinstance(result, dict) or result.get("ok") is not True:
         error = result.get("error", {}) if isinstance(result, dict) else {}
+        code = None
+        rpc_responded = False
         if isinstance(error, dict):
-            message = error.get("message") or str(error)
+            message = error.get("message") or "Core Route Test returned an unspecified error"
             code = error.get("code")
+            rpc_responded = bool(error.get("rpcResponded")) or code is not None
             if code is not None:
                 message = f"{message} (gRPC code: {code})"
+            details = error.get("details")
+            if details and str(details) not in message:
+                message = f"{message}: {str(details)[:500]}"
         else:
-            message = str(error)
-        return {"ok": False, "error": message, "rpc_responded": bool(error.get("rpcResponded")) or code is not None}
+            message = str(error).strip() or "Core Route Test returned an unspecified error"
+        return {"ok": False, "error": message, "rpc_responded": rpc_responded}
     route = result.get("result")
     if not isinstance(route, dict):
         return {"ok": False, "error": "Core Route Test response has no routing result"}
