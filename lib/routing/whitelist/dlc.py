@@ -774,7 +774,17 @@ def load_generated_expansion(path: str | Path) -> ExpandedClientList:
     }
     if not isinstance(expected, dict) or set(expected) != required_expected_keys:
         raise DLCExpansionError("generated whitelist expected-expansion manifest is invalid")
-    if any(type(value) is not int or value < 1 for value in expected.values()):
+    minimums = {
+        "dlc_suffix_domains": 1,
+        "combined_suffix_domains": 1,
+        "exact_domains": 0 if source.get("source_overrides_sha256") else 1,
+        "total_domains": 1,
+        "cidrs": 1,
+    }
+    if any(
+        type(expected[key]) is not int or expected[key] < minimum
+        for key, minimum in minimums.items()
+    ):
         raise DLCExpansionError("generated whitelist expected-expansion counts are invalid")
     if not isinstance(ru_meta.get("sha256"), str) or not _SHA256_RE.fullmatch(ru_meta["sha256"]):
         raise DLCExpansionError("generated whitelist RU-zone SHA-256 is missing or invalid")
