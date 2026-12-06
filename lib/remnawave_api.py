@@ -278,6 +278,28 @@ def get_managed_config(
     return None
 
 
+def revoke_api_token(
+    url: str,
+    token_uuid: str,
+    admin_access_token: str,
+    *,
+    http_json_fn: Callable = http_json,
+):
+    """Revoke a just-created token using the admin JWT (API tokens cannot call this endpoint)."""
+    try:
+        import uuid
+        normalized_uuid = str(uuid.UUID(token_uuid))
+    except (ValueError, TypeError, AttributeError):
+        raise RemnawaveAPIError("Panel returned an invalid API token UUID; automatic revocation is unavailable") from None
+
+    normalized_url, _ = normalize_api_url(url)
+    return http_json_fn(
+        normalized_url + "/api/tokens/" + urllib.parse.quote(normalized_uuid, safe=""),
+        "DELETE",
+        api_headers(normalized_url, admin_access_token),
+    )
+
+
 def create_api_token(
     url: str,
     local: bool,
@@ -285,8 +307,8 @@ def create_api_token(
     http_json_fn: Callable = http_json,
     input_fn: Callable = input,
     password_fn: Callable = getpass.getpass,
-) -> str:
-    print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
+) -> tuple[str, str, str]:
+    print("\\nRemnawave administrator authorization is required to create a Server Deployment API token.")
     username = input_fn("Panel administrator login: ").strip()
     password = password_fn("Panel administrator password (hidden): ")
     if not username or not password:
@@ -324,12 +346,26 @@ def create_api_token(
             },
         )
     )
+    token_uuid = minted.get("uuid") if isinstance(minted, dict) else None
     token = minted.get("token") if isinstance(minted, dict) else None
+    if not isinstance(token_uuid, str) or not token_uuid:
+        raise RemnawaveAPIError(
+            "Panel response did not include the new API token UUID; automatic cleanup cannot be guaranteed"
+        )
     if not isinstance(token, str) or not token:
-        # Keep server-provided response text out of logs; some API gateways
-        # include request metadata or sensitive values in error messages.
-        raise RemnawaveAPIError("Could not create Server Deployment API token; the Panel returned no token")
-    return token
+        # The token row may already exist even if the one-time secret is absent.
+        # Revoke it immediately while the admin JWT is still in memory.
+        try:
+            revoke_api_token(url, token_uuid, access_token, http_json_fn=http_json_fn)
+        except Exception as cleanup_error:
+            print(
+                f"WARNING: Could not revoke incomplete API token {token_uuid}: {cleanup_error}",
+                file=sys.stderr,
+            )
+        raise RemnawaveAPIError(
+            "Could not create Server Deployment API token; the Panel returned no token"
+        )
+    return token, token_uuid, access_token
 
 
 def _read_existing_candidates(
@@ -390,7 +426,7 @@ def configure_api(
             print("Migrated managed Remnawave API credentials to shared storage.")
         return candidate
 
-    token = create_api_token(
+    token, token_uuid, admin_access_token = create_api_token(
         normalized_url,
         local,
         http_json_fn=http_json_fn,
@@ -402,12 +438,45 @@ def configure_api(
         "token": token,
         "tokenSource": "server-deployment",
     }
-    result = validate_panel_token(
-        panel,
-        api_call_fn=api_call_fn,
-        http_json_fn=http_json_fn,
-    )
-    save_config(panel, target)
+    try:
+        result = validate_panel_token(
+            panel,
+            api_call_fn=api_call_fn,
+            http_json_fn=http_json_fn,
+        )
+        save_config(panel, target)
+    except BaseException as setup_error:
+        # A minted token must not remain active when validation or local
+        # persistence fails. DELETE requires the short-lived admin JWT.
+        try:
+            revoke_api_token(
+                normalized_url,
+                token_uuid,
+                admin_access_token,
+                http_json_fn=http_json_fn,
+            )
+        except Exception as cleanup_error:
+            print(
+                f"WARNING: API token {token_uuid} may still be active; automatic revocation failed: {cleanup_error}",
+                file=sys.stderr,
+            )
+        else:
+            # save_config is atomic, but a post-replace filesystem error can
+            # still leave the newly written token file behind.
+            try:
+                if target.is_file() and not target.is_symlink():
+                    if read_config(target) == panel:
+                        target.unlink()
+            except (OSError, RemnawaveAPIError):
+                pass
+
+        if isinstance(setup_error, RemnawaveAPIError):
+            raise
+        if isinstance(setup_error, Exception):
+            raise RemnawaveAPIError(
+                f"Could not validate or store the newly created API token: {setup_error}"
+            ) from None
+        raise
     if local:
         print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
     else:
