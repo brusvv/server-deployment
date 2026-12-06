@@ -1,62 +1,91 @@
 # Installer validation plan
 
 ## 1. Scope and evidence classes
-This plan covers the code in the documentation baseline. Separate static review, local regression tests, pseudo-terminal simulation, disposable VM installation, two-VPS routing acceptance and manual Panel/subscription acceptance. CI is not live installation evidence.
+
+This plan describes the current installer branch `feature/remnawave-api-auth-and-fresh-install`. Keep static checks, local regression, mocked integration, PTY interaction, disposable-VM installation, two-VPS routing and live endpoint acceptance separate. CI does not prove installation on a real VPS.
+
+The branch-specific open work and acceptance sequence are tracked in [INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md](INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md). Existing test inventory and CI membership are in [TEST_CATALOG.md](TEST_CATALOG.md).
 
 ## 2. Profiles and stage order
 
-| Path | Stage sequence | Optional stages | Expected result |
+The following sequences are read from the profile definitions:
+
+| Path | Stage sequence | Optional stages | Expected result / boundary |
 |---|---|---|---|
-| Standard | preflight → backup → system → remnawave → validate | — | Panel + local Node; Nginx hardening |
-| Extended | preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque | mtproxyl, haproxy, warp-masque | Standard + guided adapter and optional integrations |
-| Cascade A / Entry | preflight → backup → system → validate | — | Host preparation only |
-| Cascade B / Panel + Exit | preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque | mtproxyl, haproxy, warp-masque | Panel + local Exit; no live SS bridge provision |
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; optional shared API authentication |
+| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Node and optional network/proxy integrations |
+| Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or live A→B routing |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit; live Shadowsocks bridge remains a separate operator workflow |
+
+The combined eGamesAPI Panel + Node mode is documented by upstream as not recommended for production. The profile list is not proof of production suitability or a complete A→B cascade.
 
 ## 3. Automated checks
+
+The CI workflow runs two jobs:
+
+- Fast/static: `bash tests/ci-fast.sh`
+- Integration/local: `bash tests/ci-integration.sh`
+
+Run both locally from the repository root:
+
+```bash
+bash tests/ci-fast.sh
+bash tests/ci-integration.sh
+```
+
+The convenience aggregate is:
+
 ```bash
 bash tests/shellcheck.sh
-bash tests/installer-profiles.sh
-bash tests/backup-dry-run.sh
-bash tests/backup-restore-safety.sh
-bash tests/remnawave-container-audit.sh
-bash tests/remnawave-nginx-hardening.sh
-bash tests/egamesapi-local-exit-compat.sh
-bash tests/egamesapi-bridge-adapters.sh
-python3 tests/backup-archive-validation.py
-python3 tests/installer-orchestration.py
 ```
-Use [source index](../02_architecture/SOURCE_MODULE_INDEX.md) for exact test inventory.
+
+The current suites include ShellCheck, Bash syntax, Python compilation, test-manifest integrity, installer profile contracts, PTY menu/orchestration, system-stage consent guards, API and Routing Protection unit/source tests, eGamesAPI adapter tests, HAProxy readiness, container/Nginx mocks, logging, external-installer TTY hand-off, backup/restore safety and bootstrap refresh.
+
+The PTY orchestration tests are split into modules under `tests/orchestration/`. Their read loops use `select.select()` before `os.read()` so their deadlines can fire while waiting for terminal input. This makes timeout failures observable; it does not itself establish that the scenarios pass.
+
+Use [SOURCE_MODULE_INDEX.md](../02_architecture/SOURCE_MODULE_INDEX.md) and [TEST_CATALOG.md](TEST_CATALOG.md) for exact source/test mapping.
 
 ## 4. Disposable-host integration
 
 ### Standard
-Fresh supported Debian/Ubuntu VM; check-only first; consent gates; pinned eGamesAPI; verify containers/health; Nginx backup, nginx -t, reload; public Server header; reboot persistence.
+
+On a fresh supported Debian/Ubuntu VM: run check-only first; verify consent gates; run the pinned eGamesAPI installer; verify expected containers and health; verify Nginx backup, effective config, `nginx -t`, reload and public response headers; exercise optional API-auth setup and refusal; reboot and verify persistence.
 
 ### Extended
-Standard path first; adapter prerequisites; reviewed local MTProxyL installer; HAProxy ownership/backend/candidate checks; skipped optional stages; WARP/MASQUE consent, read-back and routing.
+
+Run the Standard baseline first. Verify network-adapter prerequisites and behavior; use a reviewed local MTProxyL installer; test HAProxy ownership, backend readiness, candidate validation and rollback; exercise each optional stage as accepted, declined and failed; test WARP/MASQUE API read-back and routing separately.
 
 ### Cascade A
-Only Entry stages; no Panel/Node install; no inbound/outbound/firewall mutation; verify preparation and backup.
+
+Verify only Entry host preparation, backup and validation. Confirm no Panel/Node installation, inbound/outbound creation, routing mutation or firewall opening occurs.
 
 ### Cascade B
-Panel, DB, cache, Nginx, subscription page and local Node healthy; Nginx hardening; no duplicate Node; no automatic SS bridge; adapter and optional-stage behavior.
 
-## 5. Backup acceptance
+Verify Panel, database, cache, Nginx, subscription page and local Node health; Nginx hardening; no duplicate Node; API-auth setup/skip behavior; adapter and optional-stage behavior. Confirm no live A→B bridge is created automatically.
+
+### API authentication and Routing Protection
+
+Use a disposable Panel and disposable hosts. Verify token creation, scopes/expiry, secure storage, API failure/reconnect behavior and secret-safe logs. For Routing Protection, test whitelist provenance/rendering, Xray and nftables guard apply/read-back, existing firewall coexistence, rollback at each mutation boundary, disable/uninstall and reboot persistence. Do not test firewall lockout or rollback on a production VPS.
+
+## 5. Backup and recovery acceptance
+
 - Dry-run creates no directory or archive.
 - Output and browse directories are independently configurable.
 - Archive names are unique; old archives are not overwritten/deleted.
-- List shows metadata and structural-validation result.
+- Listing reports metadata and structural-validation status.
 - Validation rejects traversal, out-of-scope paths, duplicate entries, unsafe links, special files and privileged bits.
 - Restore requires confirmation and creates a pre-restore archive.
-- Restore is tested only on disposable filesystems/VMs.
-- Selecting/listing an archive without restore must not change files.
-- PostgreSQL/Valkey volume data is not reported as restored.
+- Inject extraction/rename failures on disposable filesystems and document partial-restore behavior.
+- PostgreSQL/Valkey volume data is not reported as restored unless separately backed up and verified.
 
-## 6. CLI/menu/failure tests
-Check invalid input, EOF, cancel, required-stage refusal, optional skip, non-mutating check/dry-run, bootstrap states, unavailable HAProxy backend, Nginx rollback, unknown eGamesAPI source context and safe bridge teardown.
+## 6. CLI, menu and failure tests
+
+Check invalid input, EOF, cancel, required-stage refusal, optional skip/failure, non-mutating check/dry-run, bootstrap states, unavailable HAProxy backend, Nginx rollback, unknown eGamesAPI source context, API-auth refusal and safe bridge teardown.
 
 ## 7. Stop conditions
-Stop on unexpected listener ownership, failed health checks, unknown config context, archive validation error, partial restore, source drift or unexpected profile stage.
+
+Stop on unexpected listener ownership, failed health checks, unknown config/source context, archive validation error, partial restore, source drift, API credential leakage, unexpected firewall changes, inability to roll back, or a profile stage sequence that differs from its declared contract.
 
 ## 8. Current status
-No new live VPS acceptance is implied by this documentation change. Check workflow status for the exact target SHA before marking CI PASS.
+
+This document is a test plan, not a test result. Record PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN against the exact SHA using [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md). A workflow run must be completed for the exact target commit before CI is marked PASS. No live VPS, disposable-VM or two-VPS acceptance is implied by this documentation update.
