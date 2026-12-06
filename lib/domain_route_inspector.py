@@ -854,8 +854,8 @@ def _format_outbound_tag(tag: Any, *, stream=None) -> str:
         interactive = False
     if not interactive:
         return value
-    color = {"DIRECT": "\\033[32m", "BLOCK": "\\033[31m"}.get(value.upper())
-    return f"{color}{value}\\033[0m" if color else value
+    color = {"DIRECT": "\033[32m", "BLOCK": "\033[31m"}.get(value.upper())
+    return f"{color}{value}\033[0m" if color else value
 
 
 def render(report: dict[str, Any]) -> None:
