@@ -90,6 +90,11 @@ def build_artifact(root: Path) -> Path:
             "dlc_release": manifest["dlc"]["release"],
             "dlc_commit": manifest["dlc"]["commit"],
             "target_counts": manifest["guide"]["target_counts"],
+            "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+            "dlc_expansion": {
+                "suffix_domains": expected["dlc_suffix_domains"],
+                "exact_domains": expected["exact_domains"],
+            },
             "expected_expansion": expected,
             "ru_zone": ru_meta,
         },
