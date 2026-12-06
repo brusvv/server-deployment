@@ -252,9 +252,9 @@ GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/r
 
 ## CI evidence — 06.12.2026 (least-privilege API token)
 
-GitHub Actions run [#1033](https://github.com/brusvv/server-deployment/actions/runs/47627165436) completed successfully on exact SHA `cd429dd05b5dfb7ba55f0623b1bcf0ad37c6f84f`:
+GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/runs/47627296125) completed successfully on exact SHA `4ffa60c43282553cfda06d1e61a341137d454ec6`:
 
 - Fast and static regressions — success.
 - Integration and filesystem regressions — success.
-- Tests cover administrator-JWT retrieval of the scope catalog, exact Config Profile list/get/update scope selection, fail-closed behavior when required fine-grained permissions are missing, 365-day expiry, WARP integration fixtures and the existing token rollback contract.
+- Tests cover administrator-JWT retrieval of the scope catalog, exact Config Profile list/get/update scope selection, rejection of resource-wide read/write scopes in place of fine-grained endpoint scopes, fail-closed behavior when required permissions are missing, 365-day expiry, WARP integration fixtures and the existing token rollback contract.
 - This is mock/CI evidence. Live Panel scope-catalog compatibility and permission-denial checks remain NOT_RUN.
