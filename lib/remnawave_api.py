@@ -327,7 +327,6 @@ def _assert_token_consumers(
     # accept a template token without the exact template read/write scopes.
     scopes = panel.get("scopes")
     if "subscription-templates" in selected:
-        required = set(TOKEN_SCOPE_REQUIREMENTS["subscription-templates"][name] for name in ())
         required = {
             scope
             for _, _, scope in TOKEN_SCOPE_REQUIREMENTS["subscription-templates"]["endpoints"]
@@ -414,6 +413,9 @@ def get_managed_config(
             continue
         try:
             _assert_token_consumers(candidate, consumers)
+        except RemnawaveAPIError:
+            continue
+        try:
             validate_panel_token(
                 candidate, consumers=consumers, api_call_fn=api_call_fn, http_json_fn=http_json_fn
             )
@@ -580,6 +582,9 @@ def configure_api(
             continue
         try:
             _assert_token_consumers(candidate, consumers)
+        except RemnawaveAPIError:
+            continue
+        try:
             validate_panel_token(
                 candidate,
                 consumers=consumers,
