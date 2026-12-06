@@ -369,6 +369,12 @@ def get_managed_config(
             f"Refusing to overwrite unmanaged credentials in {canonical}"
         )
     if current.get("tokenSource") == "server-deployment":
+        stored_consumers = current.get("consumers") or ["config-profiles"]
+        if not set(consumers).issubset(set(stored_consumers)):
+            raise RemnawaveAPIError(
+                f"Stored managed token in {canonical} is not scoped for {', '.join(consumers)}; "
+                "configure the dedicated API token for this consumer"
+            )
         validate_panel_token(
             current, consumers=consumers, api_call_fn=api_call_fn, http_json_fn=http_json_fn
         )
@@ -382,6 +388,9 @@ def get_managed_config(
         # Manually supplied tokens are intentionally not promoted to the
         # shared store. Only tokens previously minted by this project qualify.
         if candidate.get("tokenSource") != "server-deployment":
+            continue
+        stored_consumers = candidate.get("consumers") or ["config-profiles"]
+        if not set(consumers).issubset(set(stored_consumers)):
             continue
         try:
             validate_panel_token(
@@ -553,6 +562,9 @@ def configure_api(
     for candidate_path, candidate in candidates:
         if candidate.get("url") != normalized_url or not candidate.get("token"):
             continue
+        stored_consumers = candidate.get("consumers") or ["config-profiles"]
+        if not set(consumers).issubset(set(stored_consumers)):
+            continue
         try:
             validate_panel_token(
                 candidate,
@@ -630,8 +642,15 @@ def configure_api(
         print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
     else:
         print("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.")
-    result_key = "configProfiles" if consumers == ("config-profiles",) else "templates"
-    print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
+    if len(consumers) == 1:
+        result_key = "configProfiles" if consumers[0] == "config-profiles" else "templates"
+        print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
+    else:
+        counts = ", ".join(
+            f"{consumer}: {len(result[consumer].get('configProfiles' if consumer == 'config-profiles' else 'templates', []))}"
+            for consumer in consumers
+        )
+        print(f"Remnawave API connected; {counts}.")
     print(f"Credentials stored in {target} with directory/file permissions 0700/0600.")
     return panel
 
