@@ -146,6 +146,8 @@ sudo ./install.sh --check
 5. Для Extended заранее задайте `MTPROXYL_INSTALLER_LOCAL` на проверенный локальный installer. HAProxy stage — только адаптер к уже запущенному MTProxyL-managed HAProxy и не устанавливает эти компоненты за вас.
 6. Оставьте `SS_BRIDGE_ENABLED="0"`: для одиночной машины A → B bridge не нужен.
 
+**Важно о Guard и Whitelist:** текущий профиль `remnawave-extended` не запускает ни Xray Server RU Guard, ни отдельный nftables RU Guard, ни Client Whitelist. Их библиотеки/модули в репозитории существуют отдельно, но в `PROFILE_STAGES` Extended эти операции не включены. Поэтому успешное завершение Extended не означает, что RU-фильтрация или whitelist уже применены. Xray Server RU Guard меняет routing rules выбранного Config Profile; nftables RU Guard устанавливает отдельную IPv4-защиту на уровне хоста; Client Whitelist обновляет пять Subscription Templates. Для каждого нужны собственные источники/предварительные проверки, backup и отдельное явное применение. Не считать их включёнными, пока соответствующий apply не завершился успешно и результат не проверен.
+
 **Production caveat:** eGamesAPI прямо не рекомендует combined Panel + Node режим для production и советует разносить Panel-only и Node-only. Текущая автоматизированная стадия Server Deployment всё ещё использует combined flow. Не меняйте пункты eGamesAPI внутри неё без отдельной реализации и тестов раздельной установки. Если нужен production split даже без географического каскада, эту схему необходимо реализовать отдельным профилем.
 
 ## 5. Сначала развернуть VPS B
