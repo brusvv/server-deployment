@@ -42,7 +42,11 @@ Default shared state:
 
 State is kept outside the repository. The default project backup archives application/config paths and does not include the default `STATE_DIR`; keep it that way. Never broaden backup scopes to include this file in archives intended for sharing, and never put it in source control, configuration examples or logs.
 
-## Token permissions and expiry: explicit trade-off
+## Supported Panel version
+
+The supported baseline for this project is **Remnawave Panel 3.0.0 or newer**. Compatibility with Panel 2.x is intentionally out of scope and will not be tested. The API-token scope catalog is documented by the Remnawave SDK as part of the API scope model introduced in v2.8.0; the project uses the newer 3.x Panel baseline. The installer does not silently downgrade permissions for older Panels.
+
+## Token permissions and expiry
 
 The helper now queries the deployed Panel's administrator-only `GET /api/tokens/scopes` catalog before minting a token. It resolves the fine-grained permissions for the operations currently used by WARP/MASQUE:
 
@@ -50,7 +54,7 @@ The helper now queries the deployed Panel's administrator-only `GET /api/tokens/
 - `GET /api/config-profiles/{uuid}` — read a selected profile;
 - `PATCH /api/config-profiles` — update the profile configuration.
 
-The expected scope keys are `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. The implementation uses the keys advertised by the running Panel, verifies that each required method/path has exactly one catalog entry, and refuses to mint a token if the catalog is missing, ambiguous or does not expose a fine-grained permission. It never falls back to `*` or a resource-wide write permission. This makes the token's permissions follow the actual Panel API catalog instead of assuming that every supported Panel release has the same scope set.
+The expected scope keys are `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. The implementation uses the keys advertised by the running Panel, verifies that each required method/path has exactly one catalog entry, and refuses to mint a token if the catalog is missing, ambiguous or does not expose a fine-grained permission. It never falls back to `*` or a resource-wide write permission. The catalog response is grouped by resource and contains endpoint entries with `key`, `method` and `path`; this matches the Panel's scope-catalog contract. The installer checks the exact endpoint-to-scope mapping instead of trusting a hard-coded grant list. It does not attempt to support pre-3.0 Panels.
 
 The token lifetime is now 365 days rather than 3650. The current payload is therefore equivalent to:
 
@@ -66,7 +70,7 @@ The token lifetime is now 365 days rather than 3650. The current payload is ther
 }
 ```
 
-The shared token currently covers Config Profile operations only. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required to verify the catalog response and the three scoped operations on the target Panel version.
+The shared token currently covers Config Profile operations only. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required on the Panel 3.x version selected for the supported install path. There is no acceptance requirement for Panel 2.x.
 
 ## URL and proxy policy
 
