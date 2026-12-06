@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Unit tests for the read-only Domain Route Inspector MVP."""
+"""Unit tests for the read-only Domain Route Inspector and Core adapter."""
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
+import ipaddress
 import json
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -27,7 +30,7 @@ with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "remnanode"}, clear=False), \
      patch.object(mod.shutil, "which", return_value="/usr/bin/docker"), \
      patch.object(
          mod.subprocess, "run",
-         return_value=type("Result", (), {"returncode": 0, "stdout": "true\n", "stderr": ""})(),
+         return_value=type("Result", (), {"returncode": 0, "stdout": "true\\n", "stderr": ""})(),
      ):
     assert mod._docker_container() == "remnanode"
 
@@ -76,17 +79,125 @@ assert inv["rules"][0]["outboundTag"] == "direct"
 assert inv["rules"][1]["user"] == ["test@example"]
 assert inv["balancers"][0]["fallbackTag"] == "direct"
 
+# Test the exact protobuf context fields and Network enum values sent to Xray.
+context_args = argparse.Namespace(
+    network="tcp",
+    port=443,
+    inbound_tag="vless-in",
+    target_ip=["203.0.113.8", "2001:db8::8"],
+    source_ip="192.0.2.10",
+    source_port=52344,
+    user="user@example",
+    protocol="tls",
+    attribute=["tls.server_name=ozon.ru"],
+)
+context = mod.build_routing_context(context_args, "ozon.ru", "domain")
+assert context["Network"] == 2  # xray.common.net.Network.TCP
+assert context["TargetDomain"] == "ozon.ru"
+assert [ipaddress.ip_address(base64.b64decode(v)) for v in context["TargetIPs"]] == [
+    ipaddress.ip_address("203.0.113.8"),
+    ipaddress.ip_address("2001:db8::8"),
+]
+assert ipaddress.ip_address(base64.b64decode(context["SourceIPs"][0])) == ipaddress.ip_address("192.0.2.10")
+assert context["InboundTag"] == "vless-in"
+assert context["User"] == "user@example"
+assert context["Protocol"] == "tls"
+assert context["Attributes"] == {"tls.server_name": "ozon.ru"}
+
+udp_context = mod.build_routing_context(
+    argparse.Namespace(network="udp", port=53, target_ip=[], source_port=0),
+    "203.0.113.53",
+    "ip",
+)
+assert udp_context["Network"] == 3  # xray.common.net.Network.UDP
+assert udp_context["TargetDomain"] == ""
+assert ipaddress.ip_address(base64.b64decode(udp_context["TargetIPs"][0])) == ipaddress.ip_address("203.0.113.53")
+
+for kwargs in (
+    {"network": "icmp"},
+    {"port": 70000},
+    {"source_port": 70000},
+    {"target_ip": ["not-an-ip"]},
+    {"attribute": ["missing-equals"]},
+):
+    values = {"network": "tcp", "port": 443, "target_ip": [], "source_port": 0, "attribute": []}
+    values.update(kwargs)
+    try:
+        mod.build_routing_context(argparse.Namespace(**values), "ozon.ru", "domain")
+    except mod.InspectorError:
+        pass
+    else:
+        raise AssertionError(f"invalid routing context accepted: {kwargs!r}")
+
+# The adapter passes the context to the in-container SDK and parses Core's reply.
+seen = {}
+def fake_exec_input(container, payload, **_kwargs):
+    seen["container"] = container
+    seen["payload"] = json.loads(payload)
+    return subprocess.CompletedProcess(
+        args=["docker", "exec"], returncode=0,
+        stdout=json.dumps({
+            "ok": True,
+            "result": {
+                "outboundTag": "proxy-out",
+                "outboundGroupTags": ["proxy-balancer"],
+                "targetDomain": "ozon.ru",
+                "targetPort": 443,
+                "network": 2,
+            },
+        }) + "\\n",
+        stderr="",
+    )
+
+with patch.object(mod, "_docker_exec_input", side_effect=fake_exec_input):
+    route = mod.core_route_test("remnanode", context)
+assert route["ok"] is True
+assert route["outboundTag"] == "proxy-out"
+assert route["outboundGroupTags"] == ["proxy-balancer"]
+assert seen["container"] == "remnanode"
+assert seen["payload"]["PublishResult"] if "PublishResult" in seen["payload"] else True
+assert seen["payload"]["Network"] == 2
+assert seen["payload"]["TargetDomain"] == "ozon.ru"
+
+with patch.object(
+    mod, "_docker_exec_input",
+    return_value=subprocess.CompletedProcess(
+        args=["docker", "exec"], returncode=0,
+        stdout=json.dumps({"ok": False, "error": {"message": "Unavailable", "code": 14}}) + "\\n",
+        stderr="",
+    ),
+):
+    failed_route = mod.core_route_test("remnanode", context)
+assert failed_route["ok"] is False
+assert "Unavailable" in failed_route["error"]
+assert "14" in failed_route["error"]
+
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "config.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     os.chmod(path, 0o600)
     args = argparse.Namespace(
-        destination="ozon.ru", network="tcp", port=443, config=str(path)
+        destination="ozon.ru", network="tcp", port=443, config=str(path),
+        inbound_tag="vless-in", target_ip=["203.0.113.8"], source_ip=None,
+        source_port=0, user="test@example", protocol="tls", attribute=[],
     )
     with patch.object(
         mod,
         "runtime_xray",
-        return_value={"binary": "/usr/bin/xray", "version": "Xray test", "process": True},
+        return_value={"binary": "/usr/local/bin/rw-core", "version": "Xray test", "process": True, "container": "remnanode"},
+    ), patch.object(
+        mod, "_docker_container", return_value="remnanode"
+    ), patch.object(
+        mod,
+        "core_route_test",
+        return_value={
+            "ok": True,
+            "outboundTag": "direct",
+            "outboundGroupTags": [],
+            "targetDomain": "ozon.ru",
+            "targetPort": 443,
+            "network": 2,
+        },
     ), patch.object(
         mod,
         "resolve_dns",
@@ -98,14 +209,41 @@ with tempfile.TemporaryDirectory() as temp:
         },
     ):
         report = mod.inspect(args)
-    assert report["decision"]["status"] == "BLOCKED"
-    assert report["decision"]["outboundTag"] is None
+    assert report["decision"]["status"] == "CORE_CONFIRMED"
+    assert report["decision"]["outboundTag"] == "direct"
+    assert report["decision"]["matchedRuleTag"] is None
     assert report["snapshot"]["sha256"]
     assert report["snapshot"]["routing"]["ruleCount"] == 2
     assert any(
-        item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "BLOCKED"
+        item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "PASS"
         for item in report["checks"]
     )
+    assert report["decision"]["limitations"]  # missing source IP / attrs are explicit
+
+# Current RemnaNode may not persist the assembled Xray JSON file. The
+# abstract-socket Route Test must still run when the container exists.
+dynamic_args = argparse.Namespace(
+    destination="ozon.ru", network="tcp", port=443, config=None,
+    inbound_tag="vless-in", target_ip=[], source_ip=None, source_port=0,
+    user="", protocol="", attribute=[],
+)
+with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch.object(mod, "runtime_xray", return_value={"binary": "rw-core", "version": "Xray current", "process": True, "container": "remnanode"}), \
+     patch.object(mod, "core_route_test", return_value={"ok": True, "outboundTag": "direct", "outboundGroupTags": []}), \
+     patch.object(mod, "resolve_dns", return_value={"status": "RESOLVED", "A": [], "AAAA": [], "ttl": None}):
+    dynamic_report = mod.inspect(dynamic_args)
+assert "snapshot" not in dynamic_report
+assert dynamic_report["decision"]["status"] == "CORE_CONFIRMED"
+assert any(item["id"] == "XRAY_CONFIG_DISCOVERY" and item["status"] == "WARNING" for item in dynamic_report["checks"])
+
+# A missing Node/container or a failed RPC must never be treated as DIRECT.
+with patch.object(mod, "discover_config", return_value=(None, None)), \
+     patch.object(mod, "_docker_container", return_value=None), \
+     patch.object(mod, "runtime_xray", return_value={"binary": None, "version": None, "process": False, "container": None}):
+    blocked_report = mod.inspect(dynamic_args)
+assert blocked_report["decision"]["status"] == "BLOCKED"
+assert blocked_report["decision"]["outboundTag"] is None
 
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "unsafe.json"
@@ -118,4 +256,8 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("world-readable Xray config accepted")
 
-print("Domain Route Inspector unit tests passed (read-only MVP; no Core routing claim).")
+# Source contract: the container helper must use the live SDK, never a public port.
+assert "RoutingService.TestRoute" in mod.NODE_ROUTE_TEST_SCRIPT or "testRoute" in mod.NODE_ROUTE_TEST_SCRIPT
+assert "PublishResult: false" in mod.NODE_ROUTE_TEST_SCRIPT
+assert "unix-abstract:///" in mod.NODE_ROUTE_TEST_SCRIPT
+print("Domain Route Inspector tests passed (Core TestRoute adapter mocked; live Node not contacted).")
