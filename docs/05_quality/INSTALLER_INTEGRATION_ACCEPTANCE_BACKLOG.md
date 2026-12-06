@@ -1,7 +1,7 @@
 # Installer and integration acceptance backlog
 
 > **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
-> **Source baseline reviewed:** `47403fbed335c7af15015f5db79b9dbf18ccc61e` (2026-12-06)  
+> **Source baseline reviewed:** `329c418569d4d5115234e5181b0d7b1bf4b278e8` (2026-12-06)  
 > **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
 
 ## Evidence policy
@@ -58,7 +58,7 @@ The current workflow is split into two jobs:
 
 The orchestration suite is modular under `tests/orchestration/`. At the reviewed SHA, its four PTY loops use `select.select()` before `os.read()`, so the test deadlines can interrupt waiting for terminal input. This addresses the blocking-read defect found in the older test harness. It does **not** by itself prove the scenarios pass.
 
-No PASS is recorded here for CI at the reviewed SHA. Obtain and record a completed workflow run for the exact commit before changing that status.
+GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) completed successfully for exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`: both `Fast and static regressions` and `Integration and filesystem regressions` passed. This is CI-only evidence; it does not establish disposable-VM, live Panel, firewall-runtime or two-node acceptance.
 
 ## Remaining acceptance work
 
@@ -209,3 +209,13 @@ Use [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) for each 
 7. Complete the two-VM bridge acceptance.
 8. Complete public fingerprint and application recovery acceptance.
 9. Reassess production readiness only after the relevant evidence is attached to the exact release SHA.
+
+
+## CI evidence — 06.12.2026
+
+GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) completed with conclusion `success` on exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`.
+
+- `Fast and static regressions`: success — ShellCheck, Bash syntax, Python compilation, manifest validation (36 tests / 18 required coverage items), and fast regression suite.
+- `Integration and filesystem regressions`: success — PTY orchestration, system-stage consent guard, HAProxy readiness, eGamesAPI adapters, Nginx/container checks, logging and TTY hand-off, Backup/Restore safety, and bootstrap refresh.
+- The run verifies the PTY indentation correction and current CI suite only. No disposable VM, real Remnawave Panel, live nftables apply, public endpoint, or two-VM bridge was exercised.
+- CI output still warns that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20, which GitHub is forcing onto Node.js 24. This is a maintenance warning, not a failed check.
