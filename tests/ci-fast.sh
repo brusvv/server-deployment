@@ -26,6 +26,7 @@ python3 -m py_compile \
   lib/routing/whitelist/renderers.py \
   lib/routing/whitelist/api.py \
   lib/routing/server_guard.py \
+  lib/routing/nft_guard.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/backup-archive-tests.py \
@@ -48,6 +49,7 @@ python3 -m py_compile \
   tests/whitelist-renderers.py \
   tests/whitelist-api.py \
   tests/server-guard.py \
+  tests/nft-guard.py \
   tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
@@ -72,5 +74,6 @@ python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
 python3 tests/server-guard.py
+python3 tests/nft-guard.py
 
 echo "Fast/static suite passed."

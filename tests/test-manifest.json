@@ -4,9 +4,9 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "CI_PASS_MOCKED_PANEL_LIVE_NODE_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47610319895 passed Fast/static and Integration/filesystem regressions for commit fe392d21537005e2659530e0029b80dea8aec369. Coverage includes Server Xray RU Guard source migration, exact legacy-rule ownership, first-match ordering, preserving user rules/outbounds, ru.zone completeness and DNS A/AAAA preflight, mocked Config Profile discovery/preview/apply, protected backup, optimistic concurrency and compensating rollback. Live ru.zone/DNS state, target Panel compatibility, RemnaNode restart and real traffic acceptance remain pending.",
-    "last_verified_sha": "fe392d21537005e2659530e0029b80dea8aec369",
+    "result": "PENDING_CI_AND_LIVE_NFT_ACCEPTANCE",
+    "scope": "Server Xray RU Guard passed GitHub Actions run 47610319895 on fe392d21537005e2659530e0029b80dea8aec369. This commit adds the first transactional nftables RU Guard implementation and fake-runner tests for inet rw-guard table ownership, syntax-check-before-apply, backup, hook persistence, idempotence, ambiguous apply rollback and external-state protection. No live nft command, kernel rule or packet filtering has been exercised; a current ru.zone and target-VPS acceptance are still required.",
+    "last_verified_sha": "eec828626a4f6fe1b299e3ad960655aea99db9fe",
     "workflow_run_id": 47610319895
   },
   "tests": [
@@ -460,6 +460,20 @@
         "symlink_support"
       ],
       "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched."
+    },
+    {
+      "id": "nftables-ru-guard",
+      "path": "tests/nft-guard.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "nftables_syntax_mock",
+        "symlink_support"
+      ],
+      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, idempotence without resetting counters when only hook is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
     }
   ],
   "required_coverage": [
@@ -581,6 +595,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture_and_fault_injection",
       "description": "Mocked Config Profile read/patch/read-back with DNS/RU-zone preflight, exact legacy ownership and reverse rollback; live target Node restart and runtime Xray traffic acceptance remain required."
+    },
+    {
+      "id": "acceptance-nftables-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
     }
   ]
 }

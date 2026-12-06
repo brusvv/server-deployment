@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""Transactional IPv4 RU nftables Guard for server-deployment.
+
+Only the owned inet rw-guard table is managed. The module requires a
+complete validated ru.zone snapshot, verifies table ownership before replace,
+checks the complete nft batch before applying, backs up live/persistent state,
+and compensates failures without touching unrelated nftables tables.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+from typing import Any, Callable
+
+_ROOT = Path(__file__).resolve().parents[2]
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+import remnawave_api  # noqa: E402
+from routing.server_guard import ServerGuardError, ZoneSnapshot, load_ru_zone  # noqa: E402
+
+TABLE_FAMILY = "inet"
+TABLE_NAME = "rw-guard"
+TABLE_KEY = f"{TABLE_FAMILY} {TABLE_NAME}"
+OWNER_PREFIX = "server-deployment:ru-guard:v1"
+DEFAULT_NFT_BIN = "/usr/sbin/nft"
+DEFAULT_ZONE_FILE = Path("/etc/nftables.d/ru.zone")
+DEFAULT_RULES_FILE = Path("/etc/nftables.d/ru-guard.nft")
+DEFAULT_HOOK_FILE = Path("/etc/network/if-up.d/ru-guard")
+DEFAULT_BACKUP_DIR = remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups"
+MAX_BACKUP_TABLE_BYTES = 64 * 1024 * 1024
+
+
+class NftGuardError(RuntimeError):
+    """nftables source, inspection, staging or apply error."""
+
+
+@dataclass(frozen=True, slots=True)
+class NftState:
+    table_exists: bool
+    table_text: str | None
+    table_owned: bool
+    rules_file_exists: bool
+    rules_file_bytes: bytes | None
+    hook_file_exists: bool
+    hook_file_bytes: bytes | None
+
+
+@dataclass(frozen=True, slots=True)
+class NftPlan:
+    zone: ZoneSnapshot
+    table_text: str
+    table_sha256: str
+    current: NftState
+    table_changed: bool
+    rules_file_changed: bool
+    hook_file_changed: bool
+
+    @property
+    def changed(self) -> bool:
+        return self.table_changed or self.rules_file_changed or self.hook_file_changed
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "table": TABLE_KEY,
+            "changed": self.changed,
+            "table_changed": self.table_changed,
+            "rules_file_changed": self.rules_file_changed,
+            "hook_file_changed": self.hook_file_changed,
+            "owner_marker": OWNER_PREFIX,
+            "ipv6_policy": "not managed; source ru.zone and rules are IPv4-only",
+            "zone": {
+                "path": self.zone.path,
+                "sha256": self.zone.sha256,
+                "raw_records": self.zone.raw_record_count,
+                "unique_ipv4_networks": self.zone.unique_network_count,
+                "collapsed_ipv4_networks": len(self.zone.networks),
+            },
+            "nft_table_sha256": self.table_sha256,
+            "existing_table": self.current.table_exists,
+            "existing_table_owned": self.current.table_owned,
+        }
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def render_nft_table(zone: ZoneSnapshot) -> str:
+    """Render the gen_ru_guard.py policy with a stable server-deployment owner marker."""
+    if not zone.networks:
+        raise NftGuardError("validated RU-zone snapshot contains no IPv4 networks")
+    elements = ",\n      ".join(str(network) for network in zone.networks)
+    marker = f"{OWNER_PREFIX} zone_sha256={zone.sha256}"
+    return (
+        f"table inet {TABLE_NAME} {{\n"
+        f'  comment "{marker}";\n'
+        "  set ru4 {\n"
+        "    type ipv4_addr\n"
+        "    flags interval\n"
+        "    auto-merge\n"
+        "    elements = {\n"
+        f"      {elements}\n"
+        "    }\n"
+        "  }\n"
+        "  chain output {\n"
+        "    type filter hook output priority 0; policy accept;\n"
+        "    ct state new ip daddr @ru4 counter drop\n"
+        "  }\n"
+        "  chain forward {\n"
+        "    type filter hook forward priority 0; policy accept;\n"
+        "    ct state new ip daddr @ru4 counter drop\n"
+        "  }\n"
+        "}\n"
+    )
+
+
+def render_ifup_hook(
+    *,
+    nft_bin: str = DEFAULT_NFT_BIN,
+    rules_file: str | Path = DEFAULT_RULES_FILE,
+) -> str:
+    """Persistent if-up hook; unknown same-named tables are never deleted."""
+    nft = shlex.quote(nft_bin)
+    rules = shlex.quote(str(rules_file))
+    owner = shlex.quote(OWNER_PREFIX)
+    return f"""#!/bin/sh
+set -eu
+
+NFT={nft}
+RULES={rules}
+OWNER={owner}
+
+if [ ! -x "$NFT" ]; then
+  echo "RU Guard: nft binary is unavailable: $NFT" >&2
+  exit 1
+fi
+if [ ! -f "$RULES" ]; then
+  echo "RU Guard: rules file is missing: $RULES" >&2
+  exit 1
+fi
+
+if "$NFT" list table inet rw-guard >/dev/null 2>&1; then
+  CURRENT=$("$NFT" -s list table inet rw-guard)
+  case "$CURRENT" in
+    *"$OWNER"*) ;;
+    *)
+      echo "RU Guard: inet rw-guard exists but is not owned by server-deployment" >&2
+      exit 1
+      ;;
+  esac
+  BATCH=$(mktemp /run/server-deployment-ru-guard.XXXXXX)
+  trap 'rm -f "$BATCH"' EXIT HUP INT TERM
+  printf '%s\\n' 'delete table inet rw-guard' > "$BATCH"
+  cat "$RULES" >> "$BATCH"
+  "$NFT" -c -f "$BATCH"
+  "$NFT" -f "$BATCH"
+else
+  "$NFT" -c -f "$RULES"
+  "$NFT" -f "$RULES"
+fi
+"""
+
+
+def _run(
+    runner: Callable[..., Any],
+    command: list[str],
+    *,
+    timeout: int = 60,
+) -> Any:
+    try:
+        result = runner(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
+        raise NftGuardError(
+            f"command failed to start or timed out: {Path(command[0]).name}: {exc}"
+        ) from exc
+    if getattr(result, "returncode", 1) != 0:
+        stderr = (getattr(result, "stderr", "") or "").strip()
+        raise NftGuardError(
+            f"{Path(command[0]).name} {' '.join(command[1:])} failed: "
+            f"{stderr or 'non-zero exit status'}"
+        )
+    return result
+
+
+def _list_tables(
+    nft_bin: str,
+    *,
+    runner: Callable[..., Any] = subprocess.run,
+) -> set[tuple[str, str]]:
+    result = _run(runner, [nft_bin, "-j", "list", "tables"])
+    try:
+        document = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise NftGuardError("nft returned invalid JSON for list tables") from exc
+    if not isinstance(document, dict) or not isinstance(document.get("nftables"), list):
+        raise NftGuardError("nft list tables JSON has an unexpected shape")
+    tables: set[tuple[str, str]] = set()
+    for entry in document["nftables"]:
+        if not isinstance(entry, dict) or "table" not in entry:
+            continue
+        table = entry["table"]
+        if isinstance(table, dict):
+            family, name = table.get("family"), table.get("name")
+            if isinstance(family, str) and isinstance(name, str):
+                tables.add((family, name))
+    return tables
+
+
+def _looks_like_legacy_ru_guard(table_text: str) -> bool:
+    """Recognize only the narrow table shape emitted by the original gen_ru_guard.py."""
+    required = (
+        "table inet rw-guard",
+        "set ru4",
+        "type ipv4_addr",
+        "flags interval",
+        "auto-merge",
+        "chain output",
+        "hook output",
+        "chain forward",
+        "hook forward",
+        "ct state new",
+        "ip daddr @ru4",
+        "counter",
+        "drop",
+    )
+    return all(token in table_text for token in required)
+
+
+def _is_owned_table(table_text: str) -> bool:
+    return OWNER_PREFIX in table_text or _looks_like_legacy_ru_guard(table_text)
+
+
+def _is_current_table(table_text: str, zone_sha256: str) -> bool:
+    return (
+        f"{OWNER_PREFIX} zone_sha256={zone_sha256}" in table_text
+        and "set ru4" in table_text
+        and "type ipv4_addr" in table_text
+        and "flags interval" in table_text
+        and "auto-merge" in table_text
+        and "chain output" in table_text
+        and "chain forward" in table_text
+        and table_text.count("ct state new") == 2
+        and table_text.count("counter") == 2
+        and table_text.count("drop") == 2
+    )
+
+
+def _safe_existing_file(path: Path, label: str) -> bytes | None:
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise NftGuardError(f"symlink in {label} path: {component}")
+    if not path.exists():
+        return None
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise NftGuardError(f"{label} is not a regular file: {path}")
+        if info.st_size > MAX_BACKUP_TABLE_BYTES:
+            raise NftGuardError(f"{label} exceeds 64 MiB: {path}")
+        return path.read_bytes()
+    except OSError as exc:
+        raise NftGuardError(f"cannot read {label} {path}: {exc}") from exc
+
+
+def inspect_nft_state(
+    *,
+    nft_bin: str = DEFAULT_NFT_BIN,
+    rules_file: str | Path = DEFAULT_RULES_FILE,
+    hook_file: str | Path = DEFAULT_HOOK_FILE,
+    runner: Callable[..., Any] = subprocess.run,
+) -> NftState:
+    tables = _list_tables(nft_bin, runner=runner)
+    exists = (TABLE_FAMILY, TABLE_NAME) in tables
+    table_text: str | None = None
+    owned = False
+    if exists:
+        result = _run(
+            runner,
+            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+        )
+        table_text = result.stdout
+        owned = _is_owned_table(table_text)
+        if not owned:
+            raise NftGuardError(
+                f"table {TABLE_KEY} already exists but is not owned by server-deployment; refusing to replace it"
+            )
+
+    rules_path = Path(rules_file)
+    hook_path = Path(hook_file)
+    rules_bytes = _safe_existing_file(rules_path, "RU Guard rules file")
+    hook_bytes = _safe_existing_file(hook_path, "RU Guard if-up hook")
+    if rules_bytes is not None:
+        text = rules_bytes.decode("utf-8", errors="replace")
+        if OWNER_PREFIX not in text and not _looks_like_legacy_ru_guard(text):
+            raise NftGuardError(
+                f"existing rules file {rules_path} is not a recognized Server Deployment RU Guard file"
+            )
+    if hook_bytes is not None:
+        hook_text = hook_bytes.decode("utf-8", errors="replace")
+        if "ru-guard.nft" not in hook_text or "nft" not in hook_text:
+            raise NftGuardError(
+                f"existing hook {hook_path} is not a recognized RU Guard hook; refusing to overwrite it"
+            )
+    return NftState(
+        table_exists=exists,
+        table_text=table_text,
+        table_owned=owned,
+        rules_file_exists=rules_bytes is not None,
+        rules_file_bytes=rules_bytes,
+        hook_file_exists=hook_bytes is not None,
+        hook_file_bytes=hook_bytes,
+    )
+
+
+def build_nft_plan(
+    zone_path: str | Path,
+    *,
+    nft_bin: str = DEFAULT_NFT_BIN,
+    rules_file: str | Path = DEFAULT_RULES_FILE,
+    hook_file: str | Path = DEFAULT_HOOK_FILE,
+    runner: Callable[..., Any] = subprocess.run,
+) -> NftPlan:
+    try:
+        zone = load_ru_zone(zone_path)
+    except ServerGuardError as exc:
+        raise NftGuardError(f"RU-zone preflight failed: {exc}") from exc
+    state = inspect_nft_state(
+        nft_bin=nft_bin,
+        rules_file=rules_file,
+        hook_file=hook_file,
+        runner=runner,
+    )
+    table_text = render_nft_table(zone)
+    hook_text = render_ifup_hook(nft_bin=nft_bin, rules_file=rules_file)
+    table_changed = not (
+        state.table_exists
+        and state.table_text is not None
+        and _is_current_table(state.table_text, zone.sha256)
+    )
+    rules_file_changed = state.rules_file_bytes != table_text.encode("utf-8")
+    hook_file_changed = state.hook_file_bytes != hook_text.encode("utf-8")
+    return NftPlan(
+        zone=zone,
+        table_text=table_text,
+        table_sha256=_sha256(table_text.encode("utf-8")),
+        current=state,
+        table_changed=table_changed,
+        rules_file_changed=rules_file_changed,
+        hook_file_changed=hook_file_changed,
+    )
+
+
+def _write_atomic(
+    path: Path,
+    content: bytes,
+    *,
+    mode: int,
+    create_parent_mode: int = 0o755,
+) -> None:
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise NftGuardError(f"symlink in target path: {component}")
+    parent = path.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=create_parent_mode)
+    except OSError as exc:
+        raise NftGuardError(f"cannot create target directory {parent}: {exc}") from exc
+    if path.exists() and not path.is_file():
+        raise NftGuardError(f"target path is not a regular file: {path}")
+    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
+    try:
+        os.fchmod(descriptor, mode)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, mode)
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _backup(directory: Path, plan: NftPlan) -> Path:
+    for component in (directory, *directory.parents):
+        if component.is_symlink():
+            raise NftGuardError(f"symlink in nft backup path: {component}")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = directory / f"nft-ru-guard-{timestamp}.json"
+    suffix = 1
+    while path.exists():
+        path = directory / f"nft-ru-guard-{timestamp}-{suffix}.json"
+        suffix += 1
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-nft-ru-guard",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "zone_sha256": plan.zone.sha256,
+        "zone_records": plan.zone.raw_record_count,
+        "zone_unique_networks": plan.zone.unique_network_count,
+        "table_existed": plan.current.table_exists,
+        "table_text_base64": (
+            base64.b64encode(plan.current.table_text.encode("utf-8")).decode("ascii")
+            if plan.current.table_text is not None else None
+        ),
+        "rules_file_existed": plan.current.rules_file_exists,
+        "rules_file_base64": (
+            base64.b64encode(plan.current.rules_file_bytes).decode("ascii")
+            if plan.current.rules_file_bytes is not None else None
+        ),
+        "hook_file_existed": plan.current.hook_file_exists,
+        "hook_file_base64": (
+            base64.b64encode(plan.current.hook_file_bytes).decode("ascii")
+            if plan.current.hook_file_bytes is not None else None
+        ),
+        "new_table_sha256": plan.table_sha256,
+    }
+    _write_atomic(
+        path,
+        (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        mode=0o600,
+        create_parent_mode=0o700,
+    )
+    return path
+
+
+def _restore_file(
+    path: Path,
+    *,
+    existed_before: bool,
+    content: bytes | None,
+    mode: int,
+    expected_current: bytes,
+) -> None:
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise NftGuardError(f"symlink in restore path: {component}")
+    try:
+        if not path.is_file():
+            raise NftGuardError(f"persistent file changed or disappeared during rollback: {path}")
+        if path.read_bytes() != expected_current:
+            raise NftGuardError(
+                f"persistent file changed externally during rollback; refusing to overwrite: {path}"
+            )
+    except OSError as exc:
+        raise NftGuardError(f"cannot verify persistent file before rollback {path}: {exc}") from exc
+
+    if existed_before:
+        if content is None:
+            raise NftGuardError(f"backup for existing file {path} is missing")
+        _write_atomic(path, content, mode=mode)
+    else:
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise NftGuardError(f"cannot remove new file {path}: {exc}") from exc
+
+
+def _table_batch(table_text: str, *, table_exists: bool) -> str:
+    prefix = f"delete table {TABLE_FAMILY} {TABLE_NAME}\n" if table_exists else ""
+    return prefix + table_text
+
+
+def _apply_nft_batch(
+    batch_text: str,
+    *,
+    nft_bin: str,
+    runner: Callable[..., Any],
+    temp_dir: Path,
+) -> None:
+    temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".ru-guard-batch.", suffix=".nft", dir=str(temp_dir)
+    )
+    path = Path(temporary)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(batch_text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _run(runner, [nft_bin, "-c", "-f", str(path)])
+        _run(runner, [nft_bin, "-f", str(path)])
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _restore_live_table(
+    plan: NftPlan,
+    *,
+    nft_bin: str,
+    runner: Callable[..., Any],
+    temp_dir: Path,
+) -> None:
+    current_tables = _list_tables(nft_bin, runner=runner)
+    current_exists = (TABLE_FAMILY, TABLE_NAME) in current_tables
+    current_text: str | None = None
+    if current_exists:
+        current_text = _run(
+            runner,
+            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+        ).stdout
+
+    before_text = plan.current.table_text
+    already_before = (
+        current_exists and before_text is not None and current_text == before_text
+    ) or (not current_exists and not plan.current.table_exists)
+    if already_before:
+        return
+
+    expected_new_marker = f"{OWNER_PREFIX} zone_sha256={plan.zone.sha256}"
+    current_is_new = current_text is not None and expected_new_marker in current_text
+    if current_exists and not current_is_new:
+        raise NftGuardError(
+            "nftables table changed after RU Guard apply; refusing to overwrite newer external state"
+        )
+
+    if plan.current.table_exists:
+        if before_text is None:
+            raise NftGuardError("previous nftables table snapshot is missing")
+        restore = _table_batch(before_text, table_exists=current_exists)
+        _apply_nft_batch(restore, nft_bin=nft_bin, runner=runner, temp_dir=temp_dir)
+    elif current_exists:
+        _run(runner, [nft_bin, "delete", "table", TABLE_FAMILY, TABLE_NAME])
+
+
+def preview_nft_guard(
+    zone_path: str | Path = DEFAULT_ZONE_FILE,
+    *,
+    nft_bin: str = DEFAULT_NFT_BIN,
+    rules_file: str | Path = DEFAULT_RULES_FILE,
+    hook_file: str | Path = DEFAULT_HOOK_FILE,
+    runner: Callable[..., Any] = subprocess.run,
+) -> dict[str, Any]:
+    plan = build_nft_plan(
+        zone_path,
+        nft_bin=nft_bin,
+        rules_file=rules_file,
+        hook_file=hook_file,
+        runner=runner,
+    )
+    return plan.summary()
+
+
+def apply_nft_guard(
+    zone_path: str | Path = DEFAULT_ZONE_FILE,
+    *,
+    confirmed: bool = False,
+    nft_bin: str = DEFAULT_NFT_BIN,
+    rules_file: str | Path = DEFAULT_RULES_FILE,
+    hook_file: str | Path = DEFAULT_HOOK_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    state_dir: str | Path = remnawave_api.DEFAULT_STATE_DIR,
+    runner: Callable[..., Any] = subprocess.run,
+) -> dict[str, Any]:
+    if confirmed is not True:
+        raise NftGuardError("nftables RU Guard apply requires explicit confirmation")
+    plan = build_nft_plan(
+        zone_path,
+        nft_bin=nft_bin,
+        rules_file=rules_file,
+        hook_file=hook_file,
+        runner=runner,
+    )
+    if not plan.changed:
+        return {**plan.summary(), "applied": False, "reason": "already_current"}
+
+    # Optimistic concurrency check covers the live table and both persistent
+    # files. Do not overwrite another administrator's state after preview.
+    latest_state = inspect_nft_state(
+        nft_bin=nft_bin,
+        rules_file=rules_file,
+        hook_file=hook_file,
+        runner=runner,
+    )
+    if latest_state != plan.current:
+        raise NftGuardError("nftables table or persistent files changed after preview; no overwrite was attempted")
+
+    backup = _backup(Path(backup_dir), plan)
+    rules_path = Path(rules_file)
+    hook_path = Path(hook_file)
+    previous_rules_mode = stat.S_IMODE(rules_path.stat().st_mode) if plan.current.rules_file_exists else 0o644
+    previous_hook_mode = stat.S_IMODE(hook_path.stat().st_mode) if plan.current.hook_file_exists else 0o755
+    rules_written = False
+    hook_written = False
+    live_attempted = False
+    temp_dir = Path(state_dir) / "routing" / "staging"
+
+    try:
+        if plan.rules_file_changed:
+            _write_atomic(rules_path, plan.table_text.encode("utf-8"), mode=0o644)
+            rules_written = True
+        if plan.hook_file_changed:
+            hook_text = render_ifup_hook(nft_bin=nft_bin, rules_file=rules_path)
+            _write_atomic(hook_path, hook_text.encode("utf-8"), mode=0o755)
+            hook_written = True
+
+        if plan.table_changed:
+            batch = _table_batch(plan.table_text, table_exists=plan.current.table_exists)
+            live_attempted = True  # A timeout may happen after nft commits the batch.
+            _apply_nft_batch(
+                batch,
+                nft_bin=nft_bin,
+                runner=runner,
+                temp_dir=temp_dir,
+            )
+        tables = _list_tables(nft_bin, runner=runner)
+        if (TABLE_FAMILY, TABLE_NAME) not in tables:
+            raise NftGuardError("nft reported success but the RU Guard table is absent")
+        current_text = _run(
+            runner,
+            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+        ).stdout
+        if not _is_current_table(current_text, plan.zone.sha256):
+            raise NftGuardError("live RU Guard table read-back does not match generated policy")
+    except Exception as original:  # noqa: BLE001 - compensate all attempted files/live changes
+        errors: list[str] = []
+        if live_attempted:
+            try:
+                _restore_live_table(
+                    plan,
+                    nft_bin=nft_bin,
+                    runner=runner,
+                    temp_dir=temp_dir,
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"live table: {exc}")
+        if rules_written:
+            try:
+                _restore_file(
+                    rules_path,
+                    existed_before=plan.current.rules_file_exists,
+                    content=plan.current.rules_file_bytes,
+                    mode=previous_rules_mode,
+                    expected_current=plan.table_text.encode("utf-8"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"rules file: {exc}")
+        if hook_written:
+            try:
+                _restore_file(
+                    hook_path,
+                    existed_before=plan.current.hook_file_exists,
+                    content=plan.current.hook_file_bytes,
+                    mode=previous_hook_mode,
+                    expected_current=render_ifup_hook(
+                        nft_bin=nft_bin,
+                        rules_file=rules_path,
+                    ).encode("utf-8"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"if-up hook: {exc}")
+        if errors:
+            raise NftGuardError(
+                f"nftables RU Guard apply failed and rollback was incomplete: {'; '.join(errors)}. "
+                f"Recovery backup: {backup}"
+            ) from original
+        raise NftGuardError(
+            f"nftables RU Guard apply failed; prior table and files were restored. "
+            f"Recovery backup: {backup}. Cause: {original}"
+        ) from original
+
+    return {
+        **plan.summary(),
+        "applied": True,
+        "backup": str(backup),
+        "rules_file": str(rules_path),
+        "hook_file": str(hook_path),
+        "hook_installed": True,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
+    parser.add_argument("--nft-bin", default=DEFAULT_NFT_BIN)
+    parser.add_argument("--rules-file", default=str(DEFAULT_RULES_FILE))
+    parser.add_argument("--hook-file", default=str(DEFAULT_HOOK_FILE))
+    parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    parser.add_argument("--state-dir", default=str(remnawave_api.DEFAULT_STATE_DIR))
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "preview":
+            result = preview_nft_guard(
+                args.ru_zone,
+                nft_bin=args.nft_bin,
+                rules_file=args.rules_file,
+                hook_file=args.hook_file,
+            )
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise NftGuardError("apply requires an interactive TTY")
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                raise NftGuardError("nftables Guard apply must run as root")
+            print("This will replace only the owned inet rw-guard table.")
+            print("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.")
+            answer = input("Type APPLY to continue: ").strip()
+            result = apply_nft_guard(
+                args.ru_zone,
+                confirmed=(answer == "APPLY"),
+                nft_bin=args.nft_bin,
+                rules_file=args.rules_file,
+                hook_file=args.hook_file,
+                backup_dir=args.backup_dir,
+                state_dir=args.state_dir,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except (NftGuardError, ServerGuardError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 # Routing & Protection — архитектура и аудит исходного VPN-комплекта
 
-**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков, loader/validator Routing Profiles, точный source-data import и pinned DLC expansion). Pure offline Subscription Template renderers для Xray, sing-box, Mihomo, Stash и Clash уже реализованы; live API apply/read-back, Xray RU Guard, nftables Guard и управление Router Export остаются будущими этапами.  
+**Статус документа:** целевая архитектура и аудит источника; Routing Core v1, пять Client Whitelist renderers, mocked Panel API managers, Server Xray RU Guard и transactional nftables RU Guard реализованы частично в feature/remnawave-api-auth-and-fresh-install. Live Panel/Node/kernel acceptance, verified RU-zone source delivery, Router Export и installer/manage integration остаются незавершёнными.  
 **Проверенная ветка:** `test/user-migration-fault-injection`  
 **Проверенный HEAD:** `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5`  
 **Назначение:** зафиксировать архитектуру маршрутизации и защиты, сохранить функциональную полноту исходного комплекта и отделить реально реализованный код от требований runbook и будущего поведения.
@@ -906,3 +906,70 @@ python3 lib/routing/server_guard.py apply \
 
 Backup сохраняется по умолчанию в
 `/var/lib/server-deployment/routing/backups/`. Команды не перезапускают Node.
+
+
+## 21. nftables IPv4 RU Guard v1 — transactional implementation
+
+Добавлен `lib/routing/nft_guard.py`. Он реализует исходную server-guard схему
+для IPv4, не расширяя её на IPv6:
+
+- owned table: `inet rw-guard`;
+- interval set: `ru4`, `type ipv4_addr`, `flags interval`, `auto-merge`;
+- base chain `output`: `type filter hook output priority 0; policy accept`;
+- base chain `forward`: `type filter hook forward priority 0; policy accept`;
+- обе цепочки содержат только `ct state new ip daddr @ru4 counter drop`.
+
+Таблица получает comment marker с версией manager и SHA-256 исходного
+`ru.zone`. В отличие от глобального `flush ruleset`, manager никогда не
+трогает чужие таблицы и отказывается заменять неизвестную таблицу с тем же
+именем. Узнаются только новый marker или узкий legacy-shape оригинального
+`gen_ru_guard.py`.
+
+### Apply sequence
+
+1. Загрузить текущий `ru.zone`: regular non-symlink file, IPv4 only, не более
+   32 MiB, минимум 1,000 уникальных валидных CIDR.
+2. Построить candidate table и inspect текущей таблицы, rules file и if-up hook.
+3. Непосредственно перед записью повторно проверить, что ни таблица, ни файлы
+   не изменились после preview.
+4. Создать private backup (каталог 0700, файл 0600) с прежним live table и
+   точными байтами persistent files.
+5. Атомарно обновить rules file `/etc/nftables.d/ru-guard.nft` и hook
+   `/etc/network/if-up.d/ru-guard`.
+6. Если сама таблица отличается, сформировать единый batch:
+   `delete table inet rw-guard` (только если он уже существует) плюс новый
+   table declaration. Выполнить `nft -c -f` перед `nft -f`.
+7. Прочитать table обратно и проверить owner marker, set, обе chains и ровно
+   две source rules.
+8. При ошибке восстановить только состояние, которое всё ещё совпадает с
+   нашим candidate. Если внешний администратор успел изменить table/file,
+   не перезаписывать его — вернуть explicit incomplete rollback и recovery
+   backup path.
+
+Когда live table уже актуальна, а отличается только persistent hook/rules file,
+manager обновляет только эти файлы и не пересоздаёт table, не сбрасывая
+counters. If-up hook повторяет ownership check и syntax-check перед reload;
+ошибки nft не подавляются через `|| true`.
+
+### CLI и ограничения
+
+```bash
+python3 lib/routing/nft_guard.py preview \
+  --ru-zone /etc/nftables.d/ru.zone
+
+python3 lib/routing/nft_guard.py apply \
+  --ru-zone /etc/nftables.d/ru.zone
+```
+
+Apply требует root, интерактивный TTY и точный ответ `APPLY`.
+Backup сохраняется в `/var/lib/server-deployment/routing/backups/`.
+RU dataset и правила сейчас IPv4-only: manager не создаёт IPv6 set и не
+заявляет защиту от IPv6-трафика. Full IPv6 RU database остаётся отдельной
+задачей.
+
+Fixture tests use a fake nft command runner. Они подтверждают порядок вызовов,
+ownership checks, rollback и файловую транзакцию, но не запускают настоящий
+`nft -c`/`nft -f`, не проверяют kernel acceptance, не подтверждают работу
+ifupdown hook после reboot и не доказывают фильтрацию реальных пакетов. Для
+live acceptance потребуется disposable VPS на целевом Ubuntu/kernel/nftables
+version, актуальный verified ru.zone и тестирование output/forward packets.
