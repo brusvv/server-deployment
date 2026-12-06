@@ -39,6 +39,8 @@ from routing.common.models import (  # noqa: E402
     parse_rule_lines,
 )
 
+from routing.domain_sources import DEFAULT_OVERRIDE_FILE, apply_source_override  # noqa: E402
+
 DEFAULT_MANIFEST = _ROOT / "config/routing/sources/client-whitelist.yaml"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -128,7 +130,11 @@ def _unique_strings(value: Any, label: str, *, allow_empty: bool = False) -> lis
     return result
 
 
-def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
+def load_source_manifest(
+    path: str | Path = DEFAULT_MANIFEST,
+    *,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
     if manifest_path.is_symlink():
@@ -268,7 +274,12 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         raise DLCExpansionError("proxy_tag and direct_tag must be non-empty strings")
     if proxy_tag == direct_tag:
         raise DLCExpansionError("proxy_tag and direct_tag must differ")
-    return root
+    try:
+        return apply_source_override(root, path=overrides_path)
+    except Exception as exc:
+        if isinstance(exc, DLCExpansionError):
+            raise
+        raise DLCExpansionError(f"invalid operator source overrides: {exc}") from exc
 
 
 def _safe_tag_path(base: Path, tag: str) -> Path:
@@ -449,16 +460,18 @@ def expand_client_whitelist(
     dlc = manifest["dlc"]
     suffix, exact = expand_dlc_tags(dlc["tags"], data_dir)
     expected_counts = manifest["guide"]["expected_expansion"]
-    if len(suffix) != expected_counts["dlc_suffix_domains"]:
-        raise DLCExpansionError(
-            f"DLC suffix count mismatch: guide expects {expected_counts['dlc_suffix_domains']}, "
-            f"pinned checkout produced {len(suffix)}"
-        )
-    if len(exact) != expected_counts["exact_domains"]:
-        raise DLCExpansionError(
-            f"DLC exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
-            f"pinned checkout produced {len(exact)}"
-        )
+    has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
+    if not has_source_overrides:
+        if len(suffix) != expected_counts["dlc_suffix_domains"]:
+            raise DLCExpansionError(
+                f"DLC suffix count mismatch: guide expects {expected_counts['dlc_suffix_domains']}, "
+                f"pinned checkout produced {len(suffix)}"
+            )
+        if len(exact) != expected_counts["exact_domains"]:
+            raise DLCExpansionError(
+                f"DLC exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
+                f"pinned checkout produced {len(exact)}"
+            )
 
     manual_domains = parse_rule_lines(
         client["extra_domains"], expected="domains", default_domain_kind="suffix"
@@ -472,22 +485,33 @@ def expand_client_whitelist(
     }
 
     networks = parse_rule_lines(client["extra_cidrs"], expected="ipv4")
-    if len(suffix_set) != expected_counts["combined_suffix_domains"]:
-        raise DLCExpansionError(
-            f"combined suffix count mismatch: guide expects {expected_counts['combined_suffix_domains']}, "
-            f"generated {len(suffix_set)}"
-        )
-    if len(exact_set) != expected_counts["exact_domains"]:
-        raise DLCExpansionError(
-            f"combined exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
-            f"generated {len(exact_set)}"
-        )
-    if len(suffix_set) + len(exact_set) != expected_counts["total_domains"]:
-        raise DLCExpansionError("generated domain total does not match the runbook acceptance count")
-    if len(networks) != expected_counts["cidrs"]:
-        raise DLCExpansionError(
-            f"generated CIDR count mismatch: guide expects {expected_counts['cidrs']}, generated {len(networks)}"
-        )
+    if has_source_overrides:
+        expected_counts = {
+            "dlc_suffix_domains": len(suffix),
+            "combined_suffix_domains": len(suffix_set),
+            "exact_domains": len(exact_set),
+            "total_domains": len(suffix_set) + len(exact_set),
+            "cidrs": len(networks),
+        }
+        if not suffix_set and not exact_set:
+            raise DLCExpansionError("operator source overrides produce an empty domain list")
+    else:
+        if len(suffix_set) != expected_counts["combined_suffix_domains"]:
+            raise DLCExpansionError(
+                f"combined suffix count mismatch: guide expects {expected_counts['combined_suffix_domains']}, "
+                f"generated {len(suffix_set)}"
+            )
+        if len(exact_set) != expected_counts["exact_domains"]:
+            raise DLCExpansionError(
+                f"combined exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
+                f"generated {len(exact_set)}"
+            )
+        if len(suffix_set) + len(exact_set) != expected_counts["total_domains"]:
+            raise DLCExpansionError("generated domain total does not match the runbook acceptance count")
+        if len(networks) != expected_counts["cidrs"]:
+            raise DLCExpansionError(
+                f"generated CIDR count mismatch: guide expects {expected_counts['cidrs']}, generated {len(networks)}"
+            )
     ru_zone_metadata = None
     if networks and manifest["validation"]["require_ru_zone_overlap_check"]:
         if ru_zone_path is None:
@@ -510,6 +534,8 @@ def expand_client_whitelist(
         "expected_expansion": expected_counts,
         "ru_zone": ru_zone_metadata,
     }
+    if has_source_overrides:
+        source_metadata["source_overrides_sha256"] = manifest["_source_overrides_sha256"]
     return ExpandedClientList(
         suffix_domains=tuple(sorted(suffix_set)),
         exact_domains=tuple(sorted(exact_set)),
@@ -599,29 +625,41 @@ def _validate_expansion_provenance(
     if not isinstance(source, dict):
         raise DLCExpansionError("generated whitelist source provenance is not an object")
     current = load_source_manifest()
+    has_overrides = isinstance(current.get("_source_overrides_sha256"), str)
     required_equal = {
         "archive_sha256": current["source"]["archive_sha256"],
         "guide_sha256": current["guide"]["sha256"],
         "dlc_release": current["dlc"]["release"],
         "dlc_commit": current["dlc"]["commit"],
-        "target_counts": current["guide"]["target_counts"],
-        "expected_expansion": current["guide"]["expected_expansion"],
     }
+    if source.get("target_counts") != current["guide"]["target_counts"]:
+        raise DLCExpansionError("generated whitelist provenance is stale or mismatched: target_counts")
+    if has_overrides:
+        if source.get("source_overrides_sha256") != current["_source_overrides_sha256"]:
+            raise DLCExpansionError("generated whitelist is stale: operator domain sources changed")
+    else:
+        if source.get("source_overrides_sha256") is not None:
+            raise DLCExpansionError("generated whitelist was built with overrides that are no longer active")
+        required_equal["expected_expansion"] = current["guide"]["expected_expansion"]
     for key, expected_value in required_equal.items():
         if source.get(key) != expected_value:
             raise DLCExpansionError(
                 f"generated whitelist provenance is stale or mismatched: {key}"
             )
-    expected = current["guide"]["expected_expansion"]
+    expected = source.get("expected_expansion") if has_overrides else current["guide"]["expected_expansion"]
+    if not isinstance(expected, dict) or set(expected) != {
+        "dlc_suffix_domains", "combined_suffix_domains", "exact_domains", "total_domains", "cidrs"
+    }:
+        raise DLCExpansionError("generated whitelist expected-expansion provenance is invalid")
+    if any(type(value) is not int or value < 0 for value in expected.values()):
+        raise DLCExpansionError("generated whitelist expected-expansion counts are invalid")
     if (
         suffix_count != expected["combined_suffix_domains"]
         or exact_count != expected["exact_domains"]
         or suffix_count + exact_count != expected["total_domains"]
         or cidr_count != expected["cidrs"]
     ):
-        raise DLCExpansionError(
-            "generated whitelist output does not match the pinned runbook counts"
-        )
+        raise DLCExpansionError("generated whitelist output does not match the active source counts")
     ru_meta = source.get("ru_zone")
     if not isinstance(ru_meta, dict) or ru_meta.get("overlap_check") != "passed":
         raise DLCExpansionError("generated whitelist lacks a successful RU-zone overlap check")
