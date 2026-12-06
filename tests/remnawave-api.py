@@ -51,6 +51,53 @@ EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profil
 TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
 
 
+# Invalid success bodies report the endpoint and content metadata,
+# never the response body (which may contain the one-time token).
+class _InvalidJsonResponse:
+    status = 200
+    headers = {"Content-Type": "text/html; charset=utf-8"}
+
+    def __init__(self, body, final_url):
+        self.body = body
+        self.final_url = final_url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return self.body
+
+    def geturl(self):
+        return self.final_url
+
+
+with patch.object(
+    api.urllib.request,
+    "urlopen",
+    return_value=_InvalidJsonResponse(
+        b"<html>secret-one-time-token</html>",
+        API_URL + "/api/tokens",
+    ),
+):
+    try:
+        api.http_json(
+            API_URL + "/api/tokens", "POST", api.api_headers(API_URL),
+            {"name": api.ROUTE_INSPECTOR_TOKEN_NAME},
+        )
+    except api.RemnawaveAPIError as exc:
+        error = str(exc)
+        assert "POST /api/tokens" in error
+        assert "HTTP 200" in error
+        assert "text/html" in error
+        assert "final path: /api/tokens" in error
+        assert "may have reached the Panel" in error
+        assert "secret-one-time-token" not in error
+    else:
+        raise AssertionError("an HTML response was accepted as API JSON")
+
 # URL and proxy-header rules are shared by every Remnawave integration.
 assert api.normalize_api_url(API_URL) == (API_URL, True)
 assert api.normalize_api_url("http://localhost:3000")[1] is True
