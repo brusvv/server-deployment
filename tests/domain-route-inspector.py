@@ -234,6 +234,8 @@ with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
     dynamic_report = mod.inspect(dynamic_args)
 assert "snapshot" not in dynamic_report
 assert dynamic_report["decision"]["status"] == "CORE_CONFIRMED"
+assert dynamic_report["runtime"]["process"] is True
+assert dynamic_report["runtime"]["processEvidence"] == "RoutingService.TestRoute responded"
 assert any(item["id"] == "XRAY_CONFIG_DISCOVERY" and item["status"] == "WARNING" for item in dynamic_report["checks"])
 
 # A missing Node/container or a failed RPC must never be treated as DIRECT.
