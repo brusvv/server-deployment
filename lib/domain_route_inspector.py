@@ -842,6 +842,22 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
     return report
 
 
+def _format_outbound_tag(tag: Any, *, stream=None) -> str:
+    """Color DIRECT green and BLOCK red only on an interactive terminal."""
+    value = str(tag or "")
+    output = stream if stream is not None else sys.stdout
+    if not value or os.environ.get("NO_COLOR") is not None:
+        return value
+    try:
+        interactive = bool(output.isatty())
+    except (AttributeError, OSError):
+        interactive = False
+    if not interactive:
+        return value
+    color = {"DIRECT": "\\033[32m", "BLOCK": "\\033[31m"}.get(value.upper())
+    return f"{color}{value}\\033[0m" if color else value
+
+
 def render(report: dict[str, Any]) -> None:
     target = report["target"]
     print("\nDOMAIN ROUTE INSPECTOR — READ ONLY")
@@ -867,7 +883,7 @@ def render(report: dict[str, Any]) -> None:
             "Panel rules : "
             f"{panel_routing.get('ruleCount', 0)}; Panel outbounds: "
             + ", ".join(
-                f"{item.get('tag')} ({item.get('protocol') or 'unknown'})"
+                f"{_format_outbound_tag(item.get('tag'))} ({item.get('protocol') or 'unknown'})"
                 for item in panel_routing.get("outbounds", [])
                 if isinstance(item, dict) and item.get("tag")
             )
@@ -891,7 +907,10 @@ def render(report: dict[str, Any]) -> None:
         print(f"Config      : {snapshot['configPath']}")
         print(f"SHA-256     : {snapshot['sha256']}")
         print(f"Inbounds    : {', '.join(routing['inbounds']) or '(none detected)'}")
-        print(f"Outbounds   : {', '.join(x['tag'] for x in routing['outbounds']) or '(none)'}")
+        print(
+            "Outbounds   : "
+            + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or "(none)")
+        )
         print(f"Rules       : {routing['ruleCount']} (listed in JSON report)")
         print(f"Strategy    : {routing['domainStrategy']}")
     dns = report.get("dns")
@@ -908,15 +927,18 @@ def render(report: dict[str, Any]) -> None:
         if candidate:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
             print(
-                f"First tag   : {candidate['tag']} ({candidate_protocol}) — "
+                f"First tag   : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — "
                 f"{candidate.get('source') or 'config snapshot'}; not runtime-confirmed"
             )
         else:
             print("Fallback tag: not exposed by TestRoute")
     elif decision.get("outboundTag"):
-        print(f"Outbound    : {decision['outboundTag']}")
+        print(f"Outbound    : {_format_outbound_tag(decision['outboundTag'])}")
     if decision.get("outboundGroupTags"):
-        print(f"Balancer    : {', '.join(decision['outboundGroupTags'])}")
+        print(
+            "Balancer    : "
+            + ", ".join(_format_outbound_tag(tag) for tag in decision["outboundGroupTags"])
+        )
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
         print("Rule tag    : not exposed by Xray TestRoute")
     context = report.get("context", {})
@@ -986,10 +1008,10 @@ def render_quick(report: dict[str, Any]) -> None:
     status = decision.get("status")
     if status == "CORE_CONFIRMED":
         print("\nResult   : MATCHED")
-        print(f"Outbound : {decision.get('outboundTag') or 'not returned'}")
+        print(f"Outbound : {_format_outbound_tag(decision.get('outboundTag')) or 'not returned'}")
         groups = decision.get("outboundGroupTags") or []
         if groups:
-            print("Balancer : " + " → ".join(groups))
+            print("Balancer : " + " → ".join(_format_outbound_tag(tag) for tag in groups))
     elif status == "DEFAULT_OUTBOUND":
         print("\nResult   : DEFAULT OUTBOUND")
         print("Rule     : no explicit routing rule matched")
@@ -997,7 +1019,7 @@ def render_quick(report: dict[str, Any]) -> None:
         candidate = fallback.get("firstOutboundCandidate") or {}
         if candidate.get("tag"):
             protocol_name = candidate.get("protocol") or "unknown"
-            print(f"Candidate: {candidate['tag']} ({protocol_name})")
+            print(f"Candidate: {_format_outbound_tag(candidate['tag'])} ({protocol_name})")
             evidence_source = candidate.get("source") or "configuration snapshot"
             print(
                 f"Evidence : first outbound from {evidence_source}; "
