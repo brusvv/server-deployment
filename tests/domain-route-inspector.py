@@ -360,6 +360,63 @@ assert [item["context"]["inboundTag"] for item in batch_report["reports"]] == ba
 assert all(item["panelSelection"]["nodeVerification"] == "OPERATOR_CONFIRMED" for item in batch_report["reports"])
 
 
+# --quick uses a compact 3x-ui-style form: destination, port, network,
+# protocol, then Node + its active Config Profile; it skips source-IP prompts.
+quick_answers_main = iter(["spotify.com", "", "1", "2", "n"])
+quick_selection_main = {
+    "node_name": "Steal",
+    "node_uuid": "node-local",
+    "node_verification": "OPERATOR_CONFIRMED",
+    "profile_name": "StealConfig",
+    "profile_uuid": "11111111-1111-4111-8111-111111111111",
+    "profile_snapshot": None,
+    "profile_snapshot_status": "MISSING_SCOPE",
+    "inbound_tags": ["Steal"],
+    "inbounds_selected": "SINGLE",
+    "user": "admin",
+}
+quick_main_calls = []
+
+
+def quick_main_inspect(args):
+    quick_main_calls.append(args)
+    return {
+        "target": {
+            "value": args.destination, "kind": "domain",
+            "network": args.network, "port": args.port,
+        },
+        "context": {
+            "inboundTag": args.inbound_tag, "user": args.user,
+            "protocol": args.protocol, "sourceIP": None, "attributes": {},
+        },
+        "runtime": {"coreApi": "RESPONDED"},
+        "decision": {"status": "CORE_CONFIRMED", "outboundTag": "warp-masque", "outboundGroupTags": []},
+        "checks": [],
+    }
+
+
+quick_main_output = io.StringIO()
+with patch.object(mod, "select_panel_context", return_value=quick_selection_main) as quick_selector, \
+     patch.object(mod, "inspect", side_effect=quick_main_inspect), \
+     patch("builtins.input", side_effect=lambda prompt: next(quick_answers_main)), \
+     patch.object(mod.sys, "stdin", _InteractiveInput("")), \
+     contextlib.redirect_stdout(quick_main_output):
+    assert mod.main(["--quick"]) == 0
+assert len(quick_main_calls) == 1
+assert quick_main_calls[0].destination == "spotify.com"
+assert quick_main_calls[0].port == 443
+assert quick_main_calls[0].network == "tcp"
+assert quick_main_calls[0].protocol == "tls"
+assert quick_main_calls[0].inbound_tag == "Steal"
+assert quick_main_calls[0].user == "admin"
+quick_selector.assert_called_once_with(
+    destination="spotify.com", quick=True, all_inbounds=False
+)
+assert "QUICK ROUTE CHECK" in quick_main_output.getvalue()
+assert "Outbound : warp-masque" in quick_main_output.getvalue()
+assert "Show the full diagnostic report?" in quick_main_output.getvalue()
+
+
 # Interactive selector runs the local container test, supports all Inbounds,
 # and returns only tags/labels (never client UUIDs).
 selector_catalog = {
