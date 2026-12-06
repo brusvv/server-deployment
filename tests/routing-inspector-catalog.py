@@ -48,4 +48,14 @@ assert node["activeInbounds"][0]["tag"] == "vless-in"
 assert [user["username"] for user in catalog["users"]] == ["alice"]
 assert catalog["user_count_returned"] == 2
 assert calls == [("GET", "/nodes"), ("GET", "/api/config-profiles"), ("GET", "/users")]
+
+# A missing users:list permission must not prevent Node/Inbound selection.
+def no_users_api(panel, method, path):
+    if path == "/users":
+        raise RuntimeError("HTTP 403")
+    return fake_api(panel, method, path)
+optional_catalog = load_panel_catalog(api_call_fn=no_users_api, managed_config_fn=fake_managed)
+assert optional_catalog["nodes"][0]["activeInbounds"][0]["tag"] == "vless-in"
+assert optional_catalog["users"] == []
+assert optional_catalog["users_available"] is False
 print("Route Inspector Panel catalog tests passed.")
