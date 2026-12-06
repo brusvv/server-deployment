@@ -36,10 +36,19 @@ SCOPE_CATALOG = {
                 {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
                 {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"},
             ],
+        }, {
+            "resource": "subscription-template",
+            "resourceScopes": ["subscription-template:*", "subscription-template:read", "subscription-template:write"],
+            "endpoints": [
+                {"key": "subscription-template:list", "kind": "read", "method": "GET", "path": "/subscription-templates", "description": "List subscription templates"},
+                {"key": "subscription-template:get", "kind": "read", "method": "GET", "path": "/subscription-templates/{uuid}", "description": "Get subscription template"},
+                {"key": "subscription-template:update", "kind": "write", "method": "PATCH", "path": "/subscription-templates", "description": "Update subscription template"},
+            ],
         }]
     }
 }
 EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
+TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
 
 
 # URL and proxy-header rules are shared by every Remnawave integration.
@@ -93,12 +102,20 @@ def fake_responses(calls):
             return {"response": {"uuid": TOKEN_UUID, "token": "new-shared-token"}}
         if url.endswith("/api/config-profiles"):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": [{"uuid": "template-1"}]}}
         raise AssertionError((url, method))
     return request
 
 
 # Scope resolution uses the exact endpoint catalog and refuses wildcard fallback.
 assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("subscription-templates",)
+) == TEMPLATE_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("config-profiles", "subscription-templates")
+) == EXPECTED_SCOPES + TEMPLATE_SCOPES
 try:
     api.resolve_token_scopes({"wildcard": "*", "resources": [{"resource": "config-profiles", "endpoints": []}]})
 except api.RemnawaveAPIError as exc:
@@ -147,6 +164,9 @@ with tempfile.TemporaryDirectory() as temp:
         "url": API_URL,
         "token": "new-shared-token",
         "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "scopes": EXPECTED_SCOPES,
+        "consumers": ["config-profiles"],
     }
     assert calls[0][0].endswith("/api/auth/login")
     assert calls[0][1] == "POST"
@@ -179,6 +199,49 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(calls) == 1
     assert calls[0][0].endswith("/api/config-profiles")
 
+
+# A separate Client Whitelist credential receives only exact Subscription Template
+# list/get/update permissions; it does not inherit Config Profile or wildcard scopes.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "client-whitelist-api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            consumers=("subscription-templates",),
+            token_name=api.CLIENT_WHITELIST_TOKEN_NAME,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved["consumers"] == ["subscription-templates"]
+    assert saved["scopes"] == TEMPLATE_SCOPES
+    assert saved["tokenUuid"] == TOKEN_UUID
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[3] == {
+        "name": "server-deployment-client-whitelist",
+        "expiresInDays": 365,
+        "scopes": TEMPLATE_SCOPES,
+    }
+    assert calls[-1][0].endswith("/api/subscription-templates")
+    assert "config-profiles:list" not in mint[3]["scopes"]
+    assert "*" not in mint[3]["scopes"]
+    assert api.get_managed_config(
+        state, consumers=("subscription-templates",),
+        api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+    ) == saved
+    # The same token cannot be repurposed as a Config Profiles token.
+    try:
+        api.get_managed_config(
+            state, consumers=("config-profiles",),
+            api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "does not have" in str(exc)
+    else:
+        raise AssertionError("template-only API token was accepted for Config Profiles")
 
 # A newly minted token is revoked with the admin JWT when validation fails.
 with tempfile.TemporaryDirectory() as temp:
