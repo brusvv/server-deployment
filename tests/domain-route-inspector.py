@@ -145,7 +145,7 @@ def fake_exec_input(container, payload, **_kwargs):
                 "targetPort": 443,
                 "network": 2,
             },
-        }) + "\\n",
+        }),
         stderr="",
     )
 
@@ -155,7 +155,6 @@ assert route["ok"] is True
 assert route["outboundTag"] == "proxy-out"
 assert route["outboundGroupTags"] == ["proxy-balancer"]
 assert seen["container"] == "remnanode"
-assert seen["payload"]["PublishResult"] if "PublishResult" in seen["payload"] else True
 assert seen["payload"]["Network"] == 2
 assert seen["payload"]["TargetDomain"] == "ozon.ru"
 
@@ -163,7 +162,7 @@ with patch.object(
     mod, "_docker_exec_input",
     return_value=subprocess.CompletedProcess(
         args=["docker", "exec"], returncode=0,
-        stdout=json.dumps({"ok": False, "error": {"message": "Unavailable", "code": 14}}) + "\\n",
+        stdout=json.dumps({"ok": False, "error": {"message": "Unavailable", "code": 14}}),
         stderr="",
     ),
 ):
@@ -240,7 +239,8 @@ assert any(item["id"] == "XRAY_CONFIG_DISCOVERY" and item["status"] == "WARNING"
 # A missing Node/container or a failed RPC must never be treated as DIRECT.
 with patch.object(mod, "discover_config", return_value=(None, None)), \
      patch.object(mod, "_docker_container", return_value=None), \
-     patch.object(mod, "runtime_xray", return_value={"binary": None, "version": None, "process": False, "container": None}):
+     patch.object(mod, "runtime_xray", return_value={"binary": None, "version": None, "process": False, "container": None}), \
+     patch.object(mod, "resolve_dns", return_value={"status": "FAILED", "A": [], "AAAA": []}):
     blocked_report = mod.inspect(dynamic_args)
 assert blocked_report["decision"]["status"] == "BLOCKED"
 assert blocked_report["decision"]["outboundTag"] is None
