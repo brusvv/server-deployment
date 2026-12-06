@@ -32,7 +32,7 @@ DEFAULT_ROUTE_INSPECTOR_STATE_FILE = (
     DEFAULT_STATE_DIR / "remnawave" / "route-inspector-api.json"
 )
 TOKEN_NAME = "server-deployment-api"
-CLIENT_WHITELIST_TOKEN_NAME = "server-deployment-client-whitelist"
+CLIENT_WHITELIST_TOKEN_NAME = "sd-client-whitelist"
 ROUTE_INSPECTOR_TOKEN_NAME = "sd-route-inspector"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
