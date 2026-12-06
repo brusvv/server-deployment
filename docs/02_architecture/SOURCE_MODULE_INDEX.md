@@ -44,6 +44,7 @@
 | `lib/routing/common/models.py` | Типизированная модель domain suffix/exact и IPv4/IPv6 CIDR, нормализация и парсер списков |
 | `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
 | `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
+| `lib/routing/whitelist/renderers.py` | Чистые offline renderers для Xray, sing-box, Mihomo, Stash и Clash; управляемые правила без live API mutation |
 
 ## Routing configuration
 
@@ -86,6 +87,7 @@
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
 | `tests/routing-core.py` | Domain/CIDR parser, Routing Profile schema, role compatibility and list-path safety |
 | `tests/routing-source-data.py` | Exact source hashes/counts, curated list parity and DLC expansion regressions |
+| `tests/whitelist-renderers.py` | Fixtures for five subscription renderers, ownership, preservation and idempotence |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
 | `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |

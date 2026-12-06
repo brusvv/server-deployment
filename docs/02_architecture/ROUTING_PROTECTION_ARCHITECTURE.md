@@ -1,6 +1,6 @@
 # Routing & Protection — архитектура и аудит исходного VPN-комплекта
 
-**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков, loader/validator Routing Profiles, точный source-data import и pinned DLC expansion). Subscription Template renderers/live API apply, Xray RU Guard, nftables Guard и управление Router Export остаются будущими этапами.  
+**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков, loader/validator Routing Profiles, точный source-data import и pinned DLC expansion). Pure offline Subscription Template renderers для Xray, sing-box, Mihomo, Stash и Clash уже реализованы; live API apply/read-back, Xray RU Guard, nftables Guard и управление Router Export остаются будущими этапами.  
 **Проверенная ветка:** `test/user-migration-fault-injection`  
 **Проверенный HEAD:** `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5`  
 **Назначение:** зафиксировать архитектуру маршрутизации и защиты, сохранить функциональную полноту исходного комплекта и отделить реально реализованный код от требований runbook и будущего поведения.
@@ -464,7 +464,7 @@ Routing & Protection интегрируется отдельной стадие�
 
 - импорт полного исходного набора router-curated.txt, service lists, RU domain/IP datasets и проверка их контрольных сумм;
 - автоматический bootstrap/download DLC checkout и service-list refresh orchestration; сам verifier/recursive expander для точного pinned commit уже реализован;
-- пять Subscription Template renderers (Xray, sing-box, Mihomo, Stash, Clash), Panel GET/PATCH, preview/apply/read-back;
+- Panel GET/PATCH, preview/apply/read-back для Subscription Templates; pure renderers для пяти форматов уже реализованы отдельно от API;
 - Server Xray RU Guard для Remnawave Config Profile;
 - nftables RU Guard: загрузка IP базы, IPv4/IPv6 ruleset, атомарное применение, persistence и rollback;
 - Router Export flat/grouped/curated outputs;
@@ -700,3 +700,15 @@ DLC source manifest закрепляет release `20261205032744` и полны�
 Template renderers, Panel API preview/apply/read-back и проверка реальных
 Subscription Templates. Также не импортируется/генерируется RU IP database;
 пока она отсутствует, Guard остаётся fail-closed и не может быть установлен.
+
+
+## 17. Client Whitelist renderer v1 — offline implementation
+
+Добавлены чистые renderers в `lib/routing/whitelist/renderers.py`. Они работают только с переданными fixture/template-объектами и не обращаются к Panel API, не читают токены и не меняют live Subscription Templates.
+
+- **Xray:** создаёт proxy-правила с suffix/exact domains и CIDR, использует уникальные `ruleTag` ownership identifiers, сохраняет остальные routing rules и outbounds, выставляет `IPOnDemand`/hybrid matcher и обеспечивает direct fallback. Не-direct либо неоднозначный catch-all приводит к ошибке.
+- **sing-box 1.11+:** использует актуальный route action с полями `action: route` и `outbound`. Домены и IP создаются отдельными правилами, чтобы не смешать их в одно логическое AND-условие. Так как формат не предоставляет Xray-подобный informational ruleTag, функция возвращает точный managed-rule sidecar; следующий вызов удаляет только сохранённое число совпадений, не стирая дополнительные пользовательские дубликаты.
+- **Mihomo / Stash / Clash:** отдельные public entry points и отдельная проверка каждого формата. Сохраняются исходные строки и комментарии вне управляемых marker-блоков. Старый `rw-ru-direct` block распознаётся и удаляется только как явно помеченный block. Whitelist-правила добавляются перед существующим final MATCH/DIRECT, либо получают собственный MATCH/DIRECT в конце.
+- Для всех форматов повторная генерация с теми же данными идемпотентна. Неизвестные правила, outbounds и proxy groups не переписываются или удаляются.
+
+Локальные fixture tests покрывают порядок правил, default direct, suffix/exact, IPv4/IPv6 CIDR, сохранение чужих элементов, sidecar ownership для sing-box, конфликты catch-all и повторное применение. Это source-level renderer acceptance; реальные Subscription Templates из Panel и реальные sing-box/Mihomo/Stash/Clash parsers ещё необходимо проверить отдельно для поддерживаемых версий.

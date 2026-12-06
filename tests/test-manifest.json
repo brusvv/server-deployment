@@ -5,9 +5,9 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "PENDING_CI_LIVE_ACCEPTANCE_PENDING",
-    "scope": "Routing Core v1 previously passed GitHub Actions run 47603989338. This commit adds exact VPN handoff source data and pinned DLC expansion tests; current SHA must pass CI before acceptance is recorded. Live Subscription Template apply/render, RU IP source and Xray/nftables apply and disposable-VPS traffic acceptance remain pending.",
-    "last_verified_sha": "8587081af2386b23d74a6b4e70ce64618cdeed18",
-    "workflow_run_id": 47603989338
+    "scope": "Routing Core, exact VPN source-data import and pinned DLC expansion passed GitHub Actions run 47605432968. This commit adds pure subscription-template renderers and fixtures for Xray, sing-box, Mihomo, Stash and Clash. Live Panel GET/PATCH/read-back, target-version parser acceptance and client runtime traffic remain pending.",
+    "last_verified_sha": "06ddb3e4aaf578f777f899f7040cd80809c949f0",
+    "workflow_run_id": 47605432968
   },
   "tests": [
     {
@@ -419,6 +419,19 @@
         "symlink_support"
       ],
       "notes": "Checks original handoff SHA-256 provenance, exact 33/35/9 and 9/16 source list counts, byte-exact curated router list, DLC include recursion/cycle/missing-tag behavior, suffix/exact semantics, deterministic private atomic generation. Does not apply Panel or firewall changes."
+    },
+    {
+      "id": "routing-whitelist-renderers",
+      "path": "tests/whitelist-renderers.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Tests pure Xray, sing-box, Mihomo, Stash and Clash renderers, preservation of unowned rules/outbounds, exact managed-block replacement, default-direct ordering, sing-box sidecar ownership and idempotence. Does not call Panel API or apply templates."
     }
   ],
   "required_coverage": [
@@ -519,6 +532,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture",
       "description": "Exact handoff data parity and deterministic pinned DLC expansion; does not prove live Subscription Template schema or server Guard runtime."
+    },
+    {
+      "id": "acceptance-routing-whitelist-renderers",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Local fixtures for five Subscription Template formats and repeat-apply ownership behavior; does not prove live Remnawave API compatibility or client runtime parsing."
     }
   ]
 }
