@@ -190,6 +190,20 @@ Only after A and B independently pass:
 
 A single-host loopback simulation is not evidence for this test.
 
+
+### P1 — Remnawave API token least-privilege acceptance
+
+On a disposable Panel matching the supported deployment versions:
+- authenticate as administrator and read `GET /api/tokens/scopes`;
+- verify the installer resolves the exact list, get and update scopes for Config Profiles from the live catalog;
+- create the token and confirm the returned `scopes` contain only those required permissions and the expiry is 365 days;
+- verify `GET /api/config-profiles`, `GET /api/config-profiles/{uuid}` and `PATCH /api/config-profiles` work;
+- verify unrelated resources and destructive Config Profile operations are denied;
+- verify token reuse, expiry handling, revocation rollback and secret-safe logs;
+- confirm the eGamesAPI Subscription Page token remains unchanged.
+
+If the Panel does not expose a complete, unambiguous fine-grained scope catalog, setup must stop before minting a token; do not restore wildcard permissions as a compatibility workaround.
+
 ## Acceptance record
 
 Use [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) for each run. Record at least:
@@ -232,4 +246,5 @@ GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/r
 - Fast and static regressions — success.
 - Integration and filesystem regressions — success.
 - Local tests cover token UUID parsing, admin-JWT DELETE rollback after Config Profile validation failure, rollback after local persistence failure, cleanup-failure warning without leaking the token secret, and the required browser client-type header on remote HTTPS admin token calls.
-- This remains automated/mock evidence. Disposable Panel acceptance for POST/GET/DELETE token management, interrupted process recovery, exact supported Panel version compatibility, and token scope/expiry suitability remain NOT_RUN.
+- This remains automated/mock evidence. The helper now queries the Panel's administrator-only `GET /api/tokens/scopes` catalog and requests only the advertised fine-grained Config Profile list/get/update permissions; it refuses wildcard fallback and sets a 365-day lifetime. Unit fixtures cover scope extraction and fail-closed behavior.
+- Disposable Panel acceptance for the real scope catalog, successful list/get/PATCH with the issued token, denial of unrelated API operations, actual expiry value, POST/GET/DELETE token management, interrupted-process recovery, and supported Panel-version compatibility remains NOT_RUN.
