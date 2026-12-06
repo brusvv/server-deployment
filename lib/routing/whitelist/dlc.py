@@ -623,10 +623,11 @@ def _validate_expansion_provenance(
     suffix_count: int,
     exact_count: int,
     cidr_count: int,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
 ) -> None:
     if not isinstance(source, dict):
         raise DLCExpansionError("generated whitelist source provenance is not an object")
-    current = load_source_manifest()
+    current = load_source_manifest(overrides_path=overrides_path)
     has_overrides = isinstance(current.get("_source_overrides_sha256"), str)
     required_equal = {
         "archive_sha256": current["source"]["archive_sha256"],
@@ -679,7 +680,12 @@ def _validate_expansion_provenance(
         raise DLCExpansionError("generated whitelist RU-zone evidence does not cover every proxy CIDR")
 
 
-def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
+def write_expansion(
+    path: str | Path,
+    expanded: ExpandedClientList,
+    *,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> str:
     """Atomically write a private list and checksum/provenance sidecar."""
     output = Path(path).expanduser().absolute()
     try:
@@ -703,6 +709,7 @@ def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
         suffix_count=counts["suffix_domains"],
         exact_count=counts["exact_domains"],
         cidr_count=counts["cidrs"],
+        overrides_path=overrides_path,
     )
 
     parent = output.parent
@@ -728,7 +735,11 @@ def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
     return digest
 
 
-def load_generated_expansion(path: str | Path) -> ExpandedClientList:
+def load_generated_expansion(
+    path: str | Path,
+    *,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+) -> ExpandedClientList:
     """Load only a checksum-matched, provenance-bearing, RU-validated output."""
     output = Path(path).expanduser().absolute()
     sidecar = Path(str(output) + ".manifest.json")
@@ -822,6 +833,7 @@ def load_generated_expansion(path: str | Path) -> ExpandedClientList:
         suffix_count=len(suffix),
         exact_count=len(exact),
         cidr_count=len(networks),
+        overrides_path=overrides_path,
     )
     if not suffix and not exact and not networks:
         raise DLCExpansionError("generated whitelist is empty")
