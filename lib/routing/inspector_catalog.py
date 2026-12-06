@@ -73,14 +73,20 @@ def load_panel_catalog(*, state_file: str | Path = DEFAULT_STATE_FILE, api_call_
     try:
         nodes_payload = api_call(panel, "GET", NODES_PATH)
         profiles_payload = api_call(panel, "GET", PROFILES_PATH)
-        users_payload = api_call(panel, "GET", USERS_PATH)
     except Exception as exc:
-        raise InspectorCatalogError(f"Could not load Remnawave selection data: {exc}") from None
+        raise InspectorCatalogError(f"Could not load required Remnawave selection data: {exc}") from None
+    try:
+        users_payload = api_call(panel, "GET", USERS_PATH)
+    except Exception:
+        users_payload = None  # Optional user context.
 
     nodes_raw = _items(nodes_payload, ("nodes",), "Node")
     if not isinstance(profiles_payload, dict) or not isinstance(profiles_payload.get("configProfiles"), list):
         raise InspectorCatalogError("Remnawave returned an incompatible Config Profile list")
-    users_raw = _items(users_payload, ("users",), "user")
+    try:
+        users_raw = _items(users_payload, ("users",), "user")
+    except InspectorCatalogError:
+        users_raw = []
     profiles = {}
     for item in profiles_payload["configProfiles"]:
         if isinstance(item, dict) and isinstance(item.get("uuid"), str):
@@ -118,6 +124,7 @@ def load_panel_catalog(*, state_file: str | Path = DEFAULT_STATE_FILE, api_call_
         "users": users,
         "user_count_returned": len(users_raw),
         "user_count_selectable": len(users),
+        "users_available": users_payload is not None,
     }
 
 
