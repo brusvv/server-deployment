@@ -215,6 +215,13 @@ def setup_state(root: Path) -> Path:
             "url": "http://127.0.0.1:3000",
             "token": "test-token-not-a-real-secret",
             "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440000",
+            "consumers": ["subscription-templates"],
+            "scopes": [
+                "subscription-template:list",
+                "subscription-template:get",
+                "subscription-template:update",
+            ],
         },
         state,
     )
