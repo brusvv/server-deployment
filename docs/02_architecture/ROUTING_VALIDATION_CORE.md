@@ -252,7 +252,16 @@ User context пропускается. Для проверки маршрута 
 
 **Core adapter:** текущий MVP вызывает SDK внутри существующего контейнера `remnanode`, используя локальный abstract Unix socket RemnaNode. В RPC передаётся `PublishResult=false`. Успешный ответ подтверждает только то, что локальный Xray RoutingService обработал переданный RoutingContext и выбрал outbound. Это не connectivity test и не проверка фактического сетевого выхода/каскада.
 
-**Статусы:** `CORE_CONFIRMED` — Xray вернул outbound для явно совпавшего правила; `NO_RULE_MATCH` — Router вернул `common.ErrNoClue`, то есть ни одно явное routing rule не совпало с переданным контекстом; `BLOCKED` — RPC или обязательная локальная зависимость недоступны. `NO_RULE_MATCH` не означает, что реальный трафик блокируется: обычный Dispatcher использует default outbound, но `TestRoute` вызывает `Router.PickRoute` напрямую и не возвращает этот fallback. Поэтому outbound для такого случая остаётся не подтверждённым. Отсутствующие поля контекста перечисляются отдельно как ограничения, но сами по себе не доказывают причину отсутствия совпадения. `matchedRuleTag` остаётся null: используемый TestRoute не возвращает подтверждённый matched rule tag. DNS A/AAAA берутся из system resolver как контекст и передаются в TargetIPs; это не доказывает совпадение system resolver с DNS-механизмом Xray.
+**Статусы:**
+- `CORE_CONFIRMED` — Xray вернул outbound для явно совпавшего правила.
+- `DEFAULT_OUTBOUND` — RPC ответил ошибкой `common.ErrNoClue` / `not enough information`: явное правило не совпало, поэтому обычный Xray Dispatcher использует первый настроенный outbound. Это штатный fallback, а не BLOCK и не ошибка проверки.
+- `BLOCKED` — RPC или обязательная локальная зависимость недоступны; при такой ошибке нельзя предполагать DIRECT или любой другой fallback.
+
+Поведение `DEFAULT_OUTBOUND` намеренно повторяет UX 3x-ui: `matched=false` показывается как «ни одно правило не совпало — используется исходящий по умолчанию (первый)». Сам `RoutingService.TestRoute` не возвращает tag этого fallback, поэтому `decision.outboundTag` остаётся null, а `decision.fallback.strategy` имеет значение `FIRST_OUTBOUND`. Если найден локальный config snapshot, Inspector может показать первый outbound как `firstOutboundCandidate`, но обязательно с `runtimeVerified=false`: файл может не соответствовать активному runtime config. Если RemnaNode генерирует конфигурацию динамически и snapshot отсутствует, конкретный tag не выводится.
+
+Для `DEFAULT_OUTBOUND` confidence остаётся `PARTIAL`: Core подтвердил отсутствие совпавшего явного правила, но не вернул tag первого outbound. Отсутствующие поля RoutingContext перечисляются отдельно как ограничения и сами по себе не доказывают причину отсутствия совпадения. `matchedRuleTag` остаётся null: TestRoute не возвращает идентификатор совпавшего правила. DNS A/AAAA берутся из system resolver как контекст и передаются в TargetIPs; это не доказывает совпадение system resolver с DNS-механизмом Xray.
+
+Upstream UX reference: [3x-ui RouteTester](https://github.com/MHSanaei/3x-ui/blob/0fcf0486303e24618612ce2e203705090332c90a/frontend/src/pages/xray/routing/RouteTester.tsx) and [3x-ui TestRoute adapter](https://github.com/MHSanaei/3x-ui/blob/0fcf0486303e24618612ce2e203705090332c90a/internal/xray/api.go).
 
 MVP реализует только **Active / read-only**. Preview/Candidate, автоматическая идентификация локальной Node, matched-rule trace, per-IP mixed-path analysis и A→B multi-hop verification не объявляются реализованными.
 
@@ -333,7 +342,7 @@ Warnings:
 - `BALANCER / balancer tag` с выбранным target, если его можно подтвердить;
 - `BRIDGE A → B → outbound`;
 - `BLOCK`;
-- `DEFAULT OUTBOUND`, если ни одно правило не совпало;
+- `DEFAULT OUTBOUND`, если ни одно явное правило не совпало: Xray использует первый настроенный outbound; конкретный tag показывать только как runtime-confirmed при наличии подтверждённого runtime-порядка, иначе оставить неизвестным;
 - `UNKNOWN / BLOCKED`, если не хватает состояния для достоверного вывода.
 
 ### 5.5 DNS и CDN caveats
