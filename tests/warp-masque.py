@@ -226,3 +226,21 @@ with patch.object(wm.sys, "stdin", tty), patch("builtins.input", return_value="y
     enable.assert_called_once_with(cfg)
 
 print("WARP MASQUE unit tests passed.")
+
+# WARP manager menu colors and Ctrl+C handling.
+class _TTYOutput(io.StringIO):
+    def isatty(self):
+        return True
+
+colored_menu = _TTYOutput()
+with patch.object(wm.sys, "stdout", colored_menu), patch.dict(wm.os.environ, {}, clear=True):
+    wm.menu_option(1, "Configure Remnawave API")
+rendered_menu = colored_menu.getvalue()
+assert "\\x1b[1;36m1.\\x1b[0m" in rendered_menu
+assert "\\x1b[1;37mConfigure Remnawave API\\x1b[0m" in rendered_menu
+
+cancel_output = _TTYOutput()
+with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
+     patch.object(wm.sys, "stdout", cancel_output):
+    assert wm.cli() == 130
+assert "Cancelled by Ctrl+C" in cancel_output.getvalue()
