@@ -686,6 +686,8 @@ ALLOW_DOMAINS = [
 в `config/routing/sources/` и `config/routing/lists/`; legacy Python-скрипты
 не запускаются и не копируются в `modules/`.
 
+Сверка источников показала, что исходный архивный `whitelist.py` содержит 33 DLC tags, 35 extra domains и 9 Telegram CIDR, тогда как более поздний `vpn-rebuild-guide.md` задаёт 34 / 41 / 18. Различия подтверждены поимённо: добавлен DLC tag `google`, 6 manual domains и 9 YouTube/Google CIDR. Hash обоих источников и оба count-set сохранены в source manifest; текущая целевая генерация следует runbook. Это снимает неопределённость между версиями, а не утверждает, что массивы в архивном скрипте совпадают с runbook.
+
 DLC source manifest закрепляет release `20261205032744` и полный commit
 `3b638b55da25c985a89e9e00fe124030dea87eab` репозитория
 `v2fly/domain-list-community`. Release tag опубликован 2026-12-05 и immutable.
@@ -693,8 +695,9 @@ DLC source manifest закрепляет release `20261205032744` и полны�
 - проверяет origin, exact HEAD и чистое состояние локального Git checkout;
 - рекурсивно раскрывает `include:`, отказывает при missing tag/cycle/path escape;
 - различает `domain:` suffix и `full:` exact, игнорирует `regexp:`/`keyword:`;
-- объединяет DLC с 35 ручными доменами и 9 ручными IPv4 CIDR;
-- делает dry-run summary либо atomically writes mode-0600 generated output.
+- объединяет DLC с 41 ручным доменом и 18 IPv4 CIDR из более позднего runbook;
+- требует RU-zone preflight: минимум 1,000 unique IPv4 records и нулевое пересечение с любым из 18 client proxy CIDR;
+- делает dry-run summary либо atomically writes mode-0600 generated output вместе с SHA-256/provenance sidecar.
 
 Это ещё не применяет правила к Remnawave. Требуются отдельные пять Subscription
 Template renderers, Panel API preview/apply/read-back и проверка реальных
@@ -712,3 +715,34 @@ Subscription Templates. Также не импортируется/генери�
 - Для всех форматов повторная генерация с теми же данными идемпотентна. Неизвестные правила, outbounds и proxy groups не переписываются или удаляются.
 
 Локальные fixture tests покрывают порядок правил, default direct, suffix/exact, IPv4/IPv6 CIDR, сохранение чужих элементов, sidecar ownership для sing-box, конфликты catch-all и повторное применение. Это source-level renderer acceptance; реальные Subscription Templates из Panel и реальные sing-box/Mihomo/Stash/Clash parsers ещё необходимо проверить отдельно для поддерживаемых версий.
+
+
+## 18. Runbook/archive count reconciliation and RU-zone preflight
+
+The supplied source files are two revisions, not a single identical input set:
+
+| Input | Archive `whitelist.py` baseline | Runbook target | Difference |
+|---|---:|---:|---:|
+| DLC tags | 33 | 34 | add `google` |
+| Extra domains | 35 | 41 | add 6 guide entries |
+| Extra CIDRs | 9 | 18 | add 9 YouTube/Google front-end networks |
+
+The exact target lists are the 34 tags, 41 domains and 18 IPv4 CIDRs in
+`config/routing/sources/client-whitelist.yaml`. The two original source files
+remain traceable by SHA-256:
+- archive: `428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797`;
+- guide: `fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a`.
+
+Runbook section 5 explicitly requires checking the proxy CIDRs against the RU
+blocklist before adding them. Because the handoff does not include `ru.zone`,
+the expander now requires a separately supplied IPv4 snapshot, at least 1,000
+unique parsed CIDRs, and proves no overlap with any of the 18 client proxy
+ranges. Missing, truncated, malformed, IPv6-containing or overlapping zone
+data is a hard preflight failure. No trusted generated artifact is written
+without that evidence. The generated artifact is accompanied by a private
+mode-0600 sidecar recording the list SHA-256, archive/guide source hashes,
+pinned DLC commit and RU-zone SHA/count/overlap result.
+
+This is an input validation gate only. It does not fetch or update IPdeny data,
+modify nftables, change Xray Config Profiles or apply Subscription Templates.
+Source refresh and every live apply operation remain separate, explicit stages.

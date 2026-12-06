@@ -8,11 +8,13 @@ generated list to Subscription Templates is a separate guarded operation.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
 import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -77,6 +79,7 @@ class ExpandedClientList:
     suffix_domains: tuple[str, ...]
     exact_domains: tuple[str, ...]
     networks: tuple[str, ...]
+    source_metadata: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def domain_count(self) -> int:
@@ -139,7 +142,11 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise DLCExpansionError(f"cannot read source manifest {manifest_path}: {exc}") from exc
 
-    root = _mapping(document, "manifest", {"schema_version", "source", "dlc", "client_whitelist"})
+    root = _mapping(
+        document,
+        "manifest",
+        {"schema_version", "source", "archive_baseline", "guide", "dlc", "client_whitelist", "validation"},
+    )
     if type(root["schema_version"]) is not int or root["schema_version"] != 1:
         raise DLCExpansionError("unsupported source manifest schema_version; expected integer 1")
 
@@ -155,6 +162,36 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         if not isinstance(filename, str) or not filename or not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise DLCExpansionError(f"invalid source file hash entry: {filename!r}")
 
+    baseline = _mapping(
+        root["archive_baseline"],
+        "archive_baseline",
+        {"dlc_tags", "extra_domains", "extra_cidrs"},
+    )
+    guide = _mapping(root["guide"], "guide", {"file", "sha256", "target_counts"})
+    if not isinstance(guide["file"], str) or not guide["file"].strip():
+        raise DLCExpansionError("guide.file must be a non-empty string")
+    if not isinstance(guide["sha256"], str) or not _SHA256_RE.fullmatch(guide["sha256"]):
+        raise DLCExpansionError("guide.sha256 must be a lowercase SHA-256 digest")
+    target_counts = _mapping(
+        guide["target_counts"],
+        "guide.target_counts",
+        {"dlc_tags", "extra_domains", "extra_cidrs"},
+    )
+    for section_name, values in (("archive_baseline", baseline), ("guide.target_counts", target_counts)):
+        for count_name, count in values.items():
+            if type(count) is not int or count < 1:
+                raise DLCExpansionError(f"{section_name}.{count_name} must be a positive integer")
+    validation = _mapping(
+        root["validation"],
+        "validation",
+        {"require_ru_zone_overlap_check", "minimum_ru_zone_records"},
+    )
+    if type(validation["require_ru_zone_overlap_check"]) is not bool:
+        raise DLCExpansionError("validation.require_ru_zone_overlap_check must be a boolean")
+    minimum_ru_records = validation["minimum_ru_zone_records"]
+    if type(minimum_ru_records) is not int or minimum_ru_records < 1000:
+        raise DLCExpansionError("validation.minimum_ru_zone_records must be an integer >= 1000")
+
     dlc = _mapping(root["dlc"], "dlc", {"repository", "release", "commit", "tags"})
     if dlc["repository"] != _ALLOWED_REPOSITORY:
         raise DLCExpansionError("DLC repository does not match the reviewed v2fly source")
@@ -165,6 +202,10 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
     tags = _unique_strings(dlc["tags"], "dlc.tags")
     if any(not _TAG_RE.fullmatch(tag) for tag in tags):
         raise DLCExpansionError("DLC tag contains unsafe path characters")
+    if len(tags) != target_counts["dlc_tags"]:
+        raise DLCExpansionError(
+            f"DLC tag count mismatch: guide expects {target_counts['dlc_tags']}, manifest has {len(tags)}"
+        )
 
     client = _mapping(
         root["client_whitelist"],
@@ -183,6 +224,10 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         raise DLCExpansionError(f"invalid client extra domain: {exc}") from exc
     if len(parsed_domains) != len(extra_domains):
         raise DLCExpansionError("client extra domains contain duplicate/covered entries")
+    if len(extra_domains) != target_counts["extra_domains"]:
+        raise DLCExpansionError(
+            f"extra domain count mismatch: guide expects {target_counts['extra_domains']}, manifest has {len(extra_domains)}"
+        )
 
     extra_cidrs = _unique_strings(client["extra_cidrs"], "client_whitelist.extra_cidrs")
     try:
@@ -191,6 +236,10 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         raise DLCExpansionError(f"invalid client extra CIDR: {exc}") from exc
     if len(parsed_cidrs) != len(extra_cidrs):
         raise DLCExpansionError("client extra CIDRs contain duplicate entries")
+    if len(extra_cidrs) != target_counts["extra_cidrs"]:
+        raise DLCExpansionError(
+            f"extra CIDR count mismatch: guide expects {target_counts['extra_cidrs']}, manifest has {len(extra_cidrs)}"
+        )
 
     geoip_tags = _unique_strings(
         client["geoip_proxy_tags"], "client_whitelist.geoip_proxy_tags", allow_empty=True
@@ -299,9 +348,86 @@ def expand_dlc_tags(tags: list[str], data_dir: str | Path) -> tuple[list[str], l
     return sorted(suffix), sorted(exact)
 
 
+def validate_ru_zone_overlap(
+    cidr_rules: list[NetworkRule],
+    ru_zone_path: str | Path,
+    *,
+    minimum_records: int = 1000,
+) -> dict[str, Any]:
+    """Validate the full IPv4 RU-zone snapshot and reject any proxy CIDR overlap."""
+    path = Path(ru_zone_path)
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise DLCExpansionError(f"symlink in RU-zone source path is not allowed: {component}")
+    try:
+        info = path.stat()
+        if not path.is_file():
+            raise DLCExpansionError("RU-zone source must be a regular file")
+        if info.st_size > 32 * 1024 * 1024:
+            raise DLCExpansionError("RU-zone source exceeds the 32 MiB safety limit")
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise DLCExpansionError(f"cannot read RU-zone source {path}: {exc}") from exc
+    if not raw:
+        raise DLCExpansionError("RU-zone source is empty")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise DLCExpansionError("RU-zone source is not valid UTF-8") from exc
+
+    networks: list[ipaddress.IPv4Network] = []
+    records = 0
+    for line_number, raw_line in enumerate(content.splitlines(), start=1):
+        token = raw_line.split("#", 1)[0].strip()
+        if not token:
+            continue
+        records += 1
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError as exc:
+            raise DLCExpansionError(
+                f"RU-zone line {line_number} is not a valid CIDR: {token!r}"
+            ) from exc
+        if network.version != 4:
+            raise DLCExpansionError(
+                f"RU-zone line {line_number} is not IPv4; source policy currently expects ru.zone IPv4"
+            )
+        networks.append(network)
+
+    unique_networks = set(networks)
+    if records < minimum_records or len(unique_networks) < minimum_records:
+        raise DLCExpansionError(
+            f"RU-zone source is incomplete: {records} records / {len(unique_networks)} unique CIDRs, "
+            f"expected at least {minimum_records}"
+        )
+    if not networks:
+        raise DLCExpansionError("RU-zone source has no parsed IPv4 networks")
+
+    collapsed = list(ipaddress.collapse_addresses(unique_networks))
+    for rule in cidr_rules:
+        overlaps = [zone for zone in collapsed if rule.network.overlaps(zone)]
+        if overlaps:
+            examples = ", ".join(str(item) for item in overlaps[:3])
+            raise DLCExpansionError(
+                f"client proxy CIDR {rule.network} overlaps RU-zone entries: {examples}"
+            )
+
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "raw_record_count": records,
+        "unique_network_count": len(unique_networks),
+        "collapsed_network_count": len(collapsed),
+        "checked_proxy_cidr_count": len(cidr_rules),
+        "overlap_check": "passed",
+    }
+
+
 def expand_client_whitelist(
     manifest: dict,
     data_dir: str | Path,
+    *,
+    ru_zone_path: str | Path | None = None,
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
@@ -319,10 +445,32 @@ def expand_client_whitelist(
     }
 
     networks = parse_rule_lines(client["extra_cidrs"], expected="ipv4")
+    ru_zone_metadata = None
+    if networks and manifest["validation"]["require_ru_zone_overlap_check"]:
+        if ru_zone_path is None:
+            raise DLCExpansionError(
+                "RU-zone overlap check is required before generating Client Whitelist CIDRs; "
+                "supply the validated IPdeny ru.zone snapshot"
+            )
+        ru_zone_metadata = validate_ru_zone_overlap(
+            [rule for rule in networks if isinstance(rule, NetworkRule)],
+            ru_zone_path,
+            minimum_records=manifest["validation"]["minimum_ru_zone_records"],
+        )
+
+    source_metadata = {
+        "archive_sha256": manifest["source"]["archive_sha256"],
+        "guide_sha256": manifest["guide"]["sha256"],
+        "dlc_release": manifest["dlc"]["release"],
+        "dlc_commit": manifest["dlc"]["commit"],
+        "target_counts": manifest["guide"]["target_counts"],
+        "ru_zone": ru_zone_metadata,
+    }
     return ExpandedClientList(
         suffix_domains=tuple(sorted(suffix_set)),
         exact_domains=tuple(sorted(exact_set)),
         networks=tuple(rule.token() for rule in networks if isinstance(rule, NetworkRule)),
+        source_metadata=source_metadata,
     )
 
 
@@ -373,35 +521,148 @@ def verify_dlc_checkout(repo_dir: str | Path, manifest: dict) -> Path:
     return data_dir
 
 
-def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
-    """Atomically write a mode-0600 generated list and return its SHA-256."""
-    output = Path(path)
-    parent = output.parent
-    # Reject symlinks in existing output path components.
-    for component in (output, *output.parents):
-        if component.exists() and component.is_symlink():
-            raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
-    if output.exists() and not output.is_file():
-        raise DLCExpansionError("generated output path must be a regular file")
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    content = expanded.render().encode("utf-8")
-    digest = hashlib.sha256(content).hexdigest()
-    fd, temporary = tempfile.mkstemp(prefix=".client-whitelist.", dir=str(parent))
+def _atomic_private_write(path: Path, content: bytes) -> None:
+    if path.is_symlink():
+        raise DLCExpansionError(f"refusing symlink output: {path}")
+    if path.exists() and not path.is_file():
+        raise DLCExpansionError(f"output path is not a regular file: {path}")
+    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as stream:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, output)
-        os.chmod(output, 0o600)
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
     except Exception:
         try:
             os.unlink(temporary)
         except OSError:
             pass
         raise
+
+
+def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
+    """Atomically write a private list and checksum/provenance sidecar."""
+    output = Path(path).expanduser().absolute()
+    try:
+        output.relative_to(_ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise DLCExpansionError("generated whitelist output must be outside the tracked repository")
+    sidecar = Path(str(output) + ".manifest.json")
+    for candidate in (output, sidecar):
+        for component in (candidate, *candidate.parents):
+            if component.is_symlink():
+                raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
+    if not isinstance(expanded.source_metadata, dict):
+        raise DLCExpansionError("generated whitelist has no verified source metadata")
+    ru_meta = expanded.source_metadata.get("ru_zone")
+    if not isinstance(ru_meta, dict) or ru_meta.get("overlap_check") != "passed":
+        raise DLCExpansionError("generated whitelist lacks a successful RU-zone overlap check")
+
+    parent = output.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(parent, 0o700)
+    content = expanded.render().encode("utf-8")
+    digest = hashlib.sha256(content).hexdigest()
+    metadata = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "output_sha256": digest,
+        "counts": {
+            "suffix_domains": len(expanded.suffix_domains),
+            "exact_domains": len(expanded.exact_domains),
+            "cidrs": len(expanded.networks),
+        },
+        "source": expanded.source_metadata,
+    }
+    # The sidecar is replaced last. If the second write fails, any old sidecar
+    # will have the wrong output hash, so downstream apply fails closed.
+    _atomic_private_write(output, content)
+    _atomic_private_write(
+        sidecar,
+        (json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+    )
     return digest
+
+
+def load_generated_expansion(path: str | Path) -> ExpandedClientList:
+    """Load only a checksum-matched, provenance-bearing, RU-validated output."""
+    output = Path(path).expanduser().absolute()
+    sidecar = Path(str(output) + ".manifest.json")
+    for candidate, label in ((output, "generated whitelist"), (sidecar, "whitelist provenance")):
+        for component in (candidate, *candidate.parents):
+            if component.is_symlink():
+                raise DLCExpansionError(f"symlink in {label} path is not allowed: {component}")
+        try:
+            if not candidate.is_file():
+                raise DLCExpansionError(f"{label} is missing: {candidate}")
+            info = candidate.stat()
+            if stat.S_IMODE(info.st_mode) != 0o600:
+                raise DLCExpansionError(f"{label} must have mode 0600: {candidate}")
+            if stat.S_IMODE(candidate.parent.stat().st_mode) & 0o077:
+                raise DLCExpansionError(f"{label} parent must have mode 0700: {candidate.parent}")
+        except OSError as exc:
+            raise DLCExpansionError(f"cannot inspect {label}: {exc}") from exc
+    try:
+        raw = output.read_bytes()
+        manifest = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise DLCExpansionError(f"cannot read generated whitelist or provenance: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        raise DLCExpansionError("generated whitelist provenance schema is invalid")
+    if manifest.get("kind") != "server-deployment-client-whitelist":
+        raise DLCExpansionError("generated whitelist provenance kind is invalid")
+    if hashlib.sha256(raw).hexdigest() != manifest.get("output_sha256"):
+        raise DLCExpansionError("generated whitelist checksum does not match its provenance sidecar")
+    source = manifest.get("source")
+    ru_meta = source.get("ru_zone") if isinstance(source, dict) else None
+    if not isinstance(ru_meta, dict) or ru_meta.get("overlap_check") != "passed":
+        raise DLCExpansionError("generated whitelist has no successful RU-zone overlap evidence")
+    if not isinstance(source.get("archive_sha256"), str) or not _SHA256_RE.fullmatch(source["archive_sha256"]):
+        raise DLCExpansionError("generated whitelist source archive hash is missing or invalid")
+    if not isinstance(source.get("guide_sha256"), str) or not _SHA256_RE.fullmatch(source["guide_sha256"]):
+        raise DLCExpansionError("generated whitelist guide hash is missing or invalid")
+    if not isinstance(source.get("dlc_commit"), str) or not _COMMIT_RE.fullmatch(source["dlc_commit"]):
+        raise DLCExpansionError("generated whitelist DLC commit is missing or invalid")
+    if not isinstance(ru_meta.get("sha256"), str) or not _SHA256_RE.fullmatch(ru_meta["sha256"]):
+        raise DLCExpansionError("generated whitelist RU-zone SHA-256 is missing or invalid")
+    if type(ru_meta.get("raw_record_count")) is not int or ru_meta["raw_record_count"] < 1000:
+        raise DLCExpansionError("generated whitelist RU-zone record count is below the safety threshold")
+    if type(ru_meta.get("unique_network_count")) is not int or ru_meta["unique_network_count"] < 1000:
+        raise DLCExpansionError("generated whitelist RU-zone unique CIDR count is below the safety threshold")
+    if type(ru_meta.get("checked_proxy_cidr_count")) is not int or ru_meta["checked_proxy_cidr_count"] < 1:
+        raise DLCExpansionError("generated whitelist has no verified proxy-CIDR overlap checks")
+    try:
+        content = raw.decode("utf-8")
+        entries = parse_rule_lines(content.splitlines(), expected="any")
+    except (UnicodeDecodeError, RoutingDataError) as exc:
+        raise DLCExpansionError(f"generated whitelist contains invalid data: {exc}") from exc
+    suffix = tuple(sorted({
+        rule.domain for rule in entries
+        if isinstance(rule, DomainRule) and rule.kind == "suffix"
+    }))
+    exact = tuple(sorted({
+        rule.domain for rule in entries
+        if isinstance(rule, DomainRule) and rule.kind == "exact"
+    }))
+    networks = tuple(sorted({
+        rule.token() for rule in entries if isinstance(rule, NetworkRule)
+    }))
+    counts = manifest.get("counts")
+    if not isinstance(counts, dict) or counts != {
+        "suffix_domains": len(suffix),
+        "exact_domains": len(exact),
+        "cidrs": len(networks),
+    }:
+        raise DLCExpansionError("generated whitelist counts do not match provenance")
+    if not suffix and not exact and not networks:
+        raise DLCExpansionError("generated whitelist is empty")
+    return ExpandedClientList(suffix, exact, networks, source_metadata=source)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -409,6 +670,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-dir", required=True, help="local pinned DLC Git checkout")
     parser.add_argument("--output", required=True, help="generated list path (outside the tracked source tree)")
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    parser.add_argument(
+        "--ru-zone",
+        required=True,
+        help="validated IPv4 IPdeny ru.zone snapshot; all proxy CIDRs are checked against it",
+    )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -417,13 +683,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest = load_source_manifest(args.manifest)
         data_dir = verify_dlc_checkout(args.repo_dir, manifest)
-        expanded = expand_client_whitelist(manifest, data_dir)
+        expanded = expand_client_whitelist(
+            manifest,
+            data_dir,
+            ru_zone_path=args.ru_zone,
+        )
         summary = {
             "dlc_release": manifest["dlc"]["release"],
             "dlc_commit": manifest["dlc"]["commit"],
             "suffix_domains": len(expanded.suffix_domains),
             "exact_domains": len(expanded.exact_domains),
             "cidrs": len(expanded.networks),
+            "ru_zone": expanded.source_metadata["ru_zone"],
             "output": str(Path(args.output)),
         }
         if args.dry_run:

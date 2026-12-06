@@ -1,13 +1,20 @@
-# Exact EXTRA_DOMAINS values from whitelist.py; each is a domain suffix.
+# 41 EXTRA_DOMAINS from vpn-rebuild-guide.md (SHA-256 recorded in source manifest).
+# The archive's older whitelist.py contains 35; six additions are explicitly reconciled.
 domain:gemini.google.com
 domain:aistudio.google.com
 domain:googleapis.com
 domain:gstatic.com
 domain:googleusercontent.com
 domain:clients6.google.com
+domain:google.com
+domain:accounts.google.com
+domain:gvt1.com
+domain:gvt2.com
+domain:gvt3.com
 domain:home-connect.com
 domain:singlekey-id.com
 domain:bosch-home.com
+domain:bosch-home.ru
 domain:bsh-group.com
 domain:spaceship.com
 domain:spaceship.dev
@@ -32,5 +39,5 @@ domain:lfx.rest
 domain:image.tmdb.org
 domain:lordserial.fun
 domain:lordserial.mobi
-domain:lordserial-2026.click
 domain:lordserial.su
+domain:lordserial-2026.click

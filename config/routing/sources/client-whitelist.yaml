@@ -8,12 +8,24 @@ source:
     gen_ru_guard.py: 6e52f473c4851edf4a6324af618c37a69bb7711e514c9bd9f53e65deb673f6f5
     router_list.py: 4d30c866ab68d7317638af38bbbd47b074dfdbab105e8a96cb24126fcc252122
     router-curated.txt: 6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96
+archive_baseline:
+  dlc_tags: 33
+  extra_domains: 35
+  extra_cidrs: 9
+guide:
+  file: vpn-rebuild-guide.md
+  sha256: fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a
+  target_counts:
+    dlc_tags: 34
+    extra_domains: 41
+    extra_cidrs: 18
 dlc:
   repository: https://github.com/v2fly/domain-list-community.git
   release: '20261205032744'
   commit: 3b638b55da25c985a89e9e00fe124030dea87eab
   tags:
   - youtube
+  - google
   - meta
   - whatsapp
   - telegram
@@ -54,9 +66,15 @@ client_whitelist:
   - gstatic.com
   - googleusercontent.com
   - clients6.google.com
+  - google.com
+  - accounts.google.com
+  - gvt1.com
+  - gvt2.com
+  - gvt3.com
   - home-connect.com
   - singlekey-id.com
   - bosch-home.com
+  - bosch-home.ru
   - bsh-group.com
   - spaceship.com
   - spaceship.dev
@@ -81,8 +99,8 @@ client_whitelist:
   - image.tmdb.org
   - lordserial.fun
   - lordserial.mobi
-  - lordserial-2026.click
   - lordserial.su
+  - lordserial-2026.click
   extra_cidrs:
   - 91.108.4.0/22
   - 91.108.8.0/22
@@ -93,6 +111,15 @@ client_whitelist:
   - 91.105.192.0/23
   - 149.154.160.0/20
   - 185.76.151.0/24
+  - 74.125.0.0/16
+  - 142.250.0.0/15
+  - 172.217.0.0/16
+  - 173.194.0.0/16
+  - 209.85.128.0/17
+  - 216.58.192.0/19
+  - 216.239.32.0/19
+  - 64.233.160.0/19
+  - 108.177.0.0/17
   geoip_proxy_tags: []
   legacy_geoip_cleanup_tags:
   - telegram
@@ -102,3 +129,6 @@ client_whitelist:
   - netflix
   proxy_tag: proxy
   direct_tag: direct
+validation:
+  require_ru_zone_overlap_check: true
+  minimum_ru_zone_records: 1000

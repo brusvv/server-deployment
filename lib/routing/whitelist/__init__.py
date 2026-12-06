@@ -6,7 +6,9 @@ from .dlc import (
     expand_dlc_tags,
     load_source_manifest,
     verify_dlc_checkout,
+    validate_ru_zone_overlap,
     write_expansion,
+    load_generated_expansion,
 )
 from .renderers import (
     RendererError,
@@ -22,7 +24,8 @@ from .renderers import (
 __all__ = [
     "DLCExpansionError", "ExpandedClientList", "expand_client_whitelist",
     "expand_dlc_tags", "load_source_manifest", "verify_dlc_checkout",
-    "write_expansion", "RendererError", "RenderedSingbox",
+    "validate_ru_zone_overlap", "write_expansion", "load_generated_expansion",
+    "RendererError", "RenderedSingbox",
     "render_xray_template", "render_singbox_template", "render_yaml_template",
     "render_mihomo_template", "render_stash_template", "render_clash_template",
 ]

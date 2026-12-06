@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Source-data parity and pinned DLC expansion regression tests."""
+"""Source-data parity, RU-zone preflight and pinned DLC expansion regressions."""
 from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 from pathlib import Path
 import stat
 import sys
@@ -17,9 +18,12 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.common.models import DomainRule, NetworkRule, parse_list_file  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
     DLCExpansionError,
+    ExpandedClientList,
     expand_client_whitelist,
     expand_dlc_tags,
+    load_generated_expansion,
     load_source_manifest,
+    validate_ru_zone_overlap,
     write_expansion,
 )
 
@@ -32,22 +36,42 @@ def raises(error_type, function, *args, **kwargs):
     raise AssertionError(f"expected {error_type.__name__} from {function.__name__}")
 
 
-# Exact source archive provenance and literal inventory.
+# Exact provenance: the archive is an older baseline; the guide is the
+# canonical target for the current client whitelist.
 client_manifest_path = ROOT / "config/routing/sources/client-whitelist.yaml"
 server_manifest_path = ROOT / "config/routing/sources/server-guard.yaml"
 manifest = load_source_manifest(client_manifest_path)
 assert manifest["source"]["archive_sha256"] == (
     "428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797"
 )
-assert len(manifest["dlc"]["tags"]) == 33
+assert manifest["guide"]["file"] == "vpn-rebuild-guide.md"
+assert manifest["guide"]["sha256"] == (
+    "fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a"
+)
+assert manifest["archive_baseline"] == {
+    "dlc_tags": 33,
+    "extra_domains": 35,
+    "extra_cidrs": 9,
+}
+assert manifest["guide"]["target_counts"] == {
+    "dlc_tags": 34,
+    "extra_domains": 41,
+    "extra_cidrs": 18,
+}
+assert len(manifest["dlc"]["tags"]) == 34
+assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "meta"]
 assert manifest["dlc"]["release"] == "20261205032744"
 assert manifest["dlc"]["commit"] == "3b638b55da25c985a89e9e00fe124030dea87eab"
-assert len(manifest["client_whitelist"]["extra_domains"]) == 35
-assert len(manifest["client_whitelist"]["extra_cidrs"]) == 9
+assert len(manifest["client_whitelist"]["extra_domains"]) == 41
+assert len(manifest["client_whitelist"]["extra_cidrs"]) == 18
 assert manifest["client_whitelist"]["geoip_proxy_tags"] == []
 assert manifest["client_whitelist"]["legacy_geoip_cleanup_tags"] == [
     "telegram", "google", "facebook", "twitter", "netflix"
 ]
+assert manifest["validation"] == {
+    "require_ru_zone_overlap_check": True,
+    "minimum_ru_zone_records": 1000,
+}
 assert manifest["source"]["files"] == {
     "whitelist.py": "4960e5e7bbb2b68282d545232a4850001f0848786ad8800eb5a970a7f2d05217",
     "server_bh.py": "5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb",
@@ -73,11 +97,11 @@ ru_suffixes = parse_list_file(
     ROOT / "config/routing/lists/geo/ru-domain-suffix.txt",
     expected="suffix",
 )
-assert len(extra_domains) == 35
+assert len(extra_domains) == 41
 assert {item.domain for item in extra_domains if isinstance(item, DomainRule)} == set(
     manifest["client_whitelist"]["extra_domains"]
 )
-assert len(extra_cidrs) == 9
+assert len(extra_cidrs) == 18
 assert {str(item.network) for item in extra_cidrs if isinstance(item, NetworkRule)} == set(
     manifest["client_whitelist"]["extra_cidrs"]
 )
@@ -97,9 +121,20 @@ curated_lines = curated_bytes.decode("utf-8").splitlines()
 assert len(curated_lines) == 187
 assert sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in curated_lines) == 169
 
+
+def write_ru_zone(path: Path, count: int = 1100) -> None:
+    # RFC6598 shared address space, deliberately disjoint from all client proxy CIDRs.
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, count + 1)
+    ]
+    path.write_text("# test RU-zone fixture\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
 # Construct a local DLC fixture for recursion, include deduplication and DSL semantics.
 with tempfile.TemporaryDirectory() as temp:
-    data = Path(temp) / "data"
+    root = Path(temp)
+    data = root / "data"
     data.mkdir()
 
     tags = manifest["dlc"]["tags"]
@@ -132,13 +167,58 @@ with tempfile.TemporaryDirectory() as temp:
     assert "login.youtube.example" in exact
     assert "accounts.google.fixture.invalid" not in exact
 
-    expanded = expand_client_whitelist(manifest, data)
-    assert len(expanded.suffix_domains) == len(tags) + 1 + 35  # recursive google include
+    # A missing ru.zone must block whitelist generation; source data is not enough.
+    raises(DLCExpansionError, expand_client_whitelist, manifest, data)
+
+    ru_zone = root / "ru.zone"
+    write_ru_zone(ru_zone, 1100)
+    ru_metadata = validate_ru_zone_overlap(
+        [
+            NetworkRule(ipaddress.ip_network(token))
+            for token in manifest["client_whitelist"]["extra_cidrs"]
+        ],
+        ru_zone,
+        minimum_records=1000,
+    )
+    assert ru_metadata["raw_record_count"] == 1100
+    assert ru_metadata["checked_proxy_cidr_count"] == 18
+    assert ru_metadata["overlap_check"] == "passed"
+
+    expanded = expand_client_whitelist(
+        manifest,
+        data,
+        ru_zone_path=ru_zone,
+    )
+    assert len(expanded.suffix_domains) == len(tags) + 41
     assert len(expanded.exact_domains) == 1
-    assert len(expanded.networks) == 9
-    assert "domain:gemini.google.com" in expanded.render()
+    assert len(expanded.networks) == 18
+    assert "domain:google.com" in expanded.render()
+    assert "domain:bosch-home.ru" in expanded.render()
     assert "full:login.youtube.example" in expanded.render()
     assert "149.154.160.0/20" in expanded.render()
+    assert "108.177.0.0/17" in expanded.render()
+
+    # Each candidate CIDR must be disjoint from every RU network.
+    conflicting_ru_zone = root / "ru-zone-overlap.txt"
+    write_ru_zone(conflicting_ru_zone, 1000)
+    with conflicting_ru_zone.open("a", encoding="utf-8") as handle:
+        handle.write("74.125.0.0/16\n")
+    raises(
+        DLCExpansionError,
+        validate_ru_zone_overlap,
+        [NetworkRule(ipaddress.ip_network("74.125.0.0/16"))],
+        conflicting_ru_zone,
+        minimum_records=1000,
+    )
+    short_ru_zone = root / "short-ru.zone"
+    write_ru_zone(short_ru_zone, 20)
+    raises(
+        DLCExpansionError,
+        validate_ru_zone_overlap,
+        [NetworkRule(ipaddress.ip_network("74.125.0.0/16"))],
+        short_ru_zone,
+        minimum_records=1000,
+    )
 
     # Missing tags, include cycles and traversal are fatal (not partial output).
     raises(DLCExpansionError, expand_dlc_tags, ["missing-tag"], data)
@@ -147,19 +227,36 @@ with tempfile.TemporaryDirectory() as temp:
     raises(DLCExpansionError, expand_dlc_tags, ["cycle-a"], data)
     raises(DLCExpansionError, expand_dlc_tags, ["../outside"], data)
 
-    # Generated lists are deterministic, atomically written and private.
-    output = Path(temp) / "state" / "client-whitelist.txt"
+    # Generated lists are deterministic, carry verified provenance, and are private.
+    output = root / "state" / "client-whitelist.txt"
     digest = write_expansion(output, expanded)
     assert output.read_text(encoding="utf-8") == expanded.render()
     assert hashlib.sha256(output.read_bytes()).hexdigest() == digest
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    sidecar = Path(str(output) + ".manifest.json")
+    assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
+    assert stat.S_IMODE(output.parent.stat().st_mode) == 0o700
+    loaded = load_generated_expansion(output)
+    assert loaded.suffix_domains == expanded.suffix_domains
+    assert loaded.exact_domains == expanded.exact_domains
+    assert loaded.networks == expanded.networks
+    assert loaded.source_metadata["ru_zone"]["sha256"] == ru_metadata["sha256"]
+
     first = output.read_bytes()
     write_expansion(output, expanded)
     assert output.read_bytes() == first
 
-    outside = Path(temp) / "outside"
+    # Any post-generation edit invalidates the provenance sidecar.
+    output.write_text(output.read_text(encoding="utf-8") + "domain:tampered.invalid\n", encoding="utf-8")
+    raises(DLCExpansionError, load_generated_expansion, output)
+
+    # A missing ru.zone can never produce a trusted artifact.
+    no_metadata = ExpandedClientList(("example.com",), (), ())
+    raises(DLCExpansionError, write_expansion, root / "state" / "untrusted.txt", no_metadata)
+
+    outside = root / "outside"
     outside.write_text("domain:escape.invalid\n", encoding="utf-8")
     (data / "symlink-tag").symlink_to(outside)
     raises(DLCExpansionError, expand_dlc_tags, ["symlink-tag"], data)
 
-print("Routing source-data parity and pinned DLC expansion tests passed.")
+print("Routing source-data parity, RU-zone preflight and pinned DLC tests passed.")

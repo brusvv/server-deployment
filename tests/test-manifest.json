@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PENDING_CI_LIVE_ACCEPTANCE_PENDING",
-    "scope": "Routing Core, exact VPN source-data import and pinned DLC expansion passed GitHub Actions run 47605432968. This commit adds pure subscription-template renderers and fixtures for Xray, sing-box, Mihomo, Stash and Clash. Live Panel GET/PATCH/read-back, target-version parser acceptance and client runtime traffic remain pending.",
-    "last_verified_sha": "06ddb3e4aaf578f777f899f7040cd80809c949f0",
-    "workflow_run_id": 47605432968
+    "result": "PENDING_CI_AND_LIVE_ACCEPTANCE",
+    "scope": "The prior pure renderers and Routing Core passed run 47607591391. This change reconciles the guide target counts against the older handoff archive and makes validated RU-zone non-overlap mandatory before generating a trusted whitelist artifact. No RU-zone source snapshot is bundled, so generation remains blocked until one is supplied. CI for this change is pending.",
+    "last_verified_sha": "ec3e893aff44a3fb4bcf56d381d7dbe6fc177ed1",
+    "workflow_run_id": 47607591391
   },
   "tests": [
     {
@@ -418,7 +418,7 @@
         "PyYAML",
         "symlink_support"
       ],
-      "notes": "Checks original handoff SHA-256 provenance, exact 33/35/9 and 9/16 source list counts, byte-exact curated router list, DLC include recursion/cycle/missing-tag behavior, suffix/exact semantics, deterministic private atomic generation. Does not apply Panel or firewall changes."
+      "notes": "Checks both source SHA-256 values, explicit archive-vs-guide reconciliation (33/35/9 baseline vs 34/41/18 target), exact 16/8 server Guard data, curated list byte parity, DLC recursion and mandatory RU-zone overlap validation, and atomic private output plus provenance sidecar."
     },
     {
       "id": "routing-whitelist-renderers",
@@ -531,7 +531,7 @@
       "area": "routing",
       "priority": "P1",
       "evidence_level": "local_fixture",
-      "description": "Exact handoff data parity and deterministic pinned DLC expansion; does not prove live Subscription Template schema or server Guard runtime."
+      "description": "Exact source hashes/count reconciliation, deterministic pinned DLC expansion, and validated RU-zone non-overlap; does not prove live Subscription Template schema or server Guard runtime."
     },
     {
       "id": "acceptance-routing-whitelist-renderers",
