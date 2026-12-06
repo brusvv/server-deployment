@@ -1179,7 +1179,8 @@ def select_panel_context(
         "profile_snapshot_status": profile_detail.get("status"),
         "inbound_tags": [entry["tag"] for entry in selected_inbounds],
         "inbounds_selected": (
-            "NONE" if quick and inbound_index == 0
+            "ALL" if quick and all_inbounds
+            else "NONE" if quick and inbound_index == 0
             else "ALL" if inbound_index == 0
             else "SINGLE"
         ),
