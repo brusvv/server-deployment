@@ -375,7 +375,7 @@ class _TestTTY(io.StringIO):
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
     captured = _TestTTY()
-    malformed_input = UnicodeDecodeError("utf-8", b"\\xd0", 0, 1, "invalid continuation byte")
+    malformed_input = UnicodeDecodeError("utf-8", b"\xd0", 0, 1, "invalid continuation byte")
     with patch.object(api.sys, "stdin", _TestTTY("")), \
          patch.object(api.sys, "stdout", captured), \
          patch("builtins.input", side_effect=malformed_input):
