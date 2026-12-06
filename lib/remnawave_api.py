@@ -377,13 +377,6 @@ def validate_panel_token(
         if consumer == "route-inspector":
             nodes = _call(panel, "GET", "/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
-            users = None
-            try:
-                users = _call(panel, "GET", "/users", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
-            except RemnawaveAPIError:
-                # User selection is optional; the route test must remain available
-                # when the Panel account cannot list users.
-                pass
             node_items = nodes if isinstance(nodes, list) else (
                 nodes.get("nodes") if isinstance(nodes, dict) else None
             )
@@ -391,13 +384,9 @@ def validate_panel_token(
                 raise RemnawaveAPIError("Panel API response is incompatible; expected Node list")
             if not isinstance(profiles, dict) or not isinstance(profiles.get("configProfiles"), list):
                 raise RemnawaveAPIError("Panel API response is incompatible; expected response.configProfiles")
-            user_items = users.get("users") if isinstance(users, dict) else None
-            if not isinstance(user_items, list):
-                user_items = []
             results[consumer] = {
                 "nodes": node_items,
                 "configProfiles": profiles["configProfiles"],
-                "users": user_items,
             }
             continue
         if consumer == "config-profiles":
