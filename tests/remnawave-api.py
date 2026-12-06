@@ -23,6 +23,7 @@ SPEC.loader.exec_module(api)
 ADMIN_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
 USER_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
 API_URL = "http://127.0.0.1:3000"
+TOKEN_UUID = "550e8400-e29b-41d4-a716-446655440000"
 
 
 # URL and proxy-header rules are shared by every Remnawave integration.
@@ -66,7 +67,7 @@ def fake_responses(calls):
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
         if url.endswith("/api/tokens"):
-            return {"response": {"token": "new-shared-token"}}
+            return {"response": {"uuid": TOKEN_UUID, "token": "new-shared-token"}}
         if url.endswith("/api/config-profiles"):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
@@ -136,7 +137,7 @@ with tempfile.TemporaryDirectory() as temp:
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
         if url.endswith("/api/tokens"):
-            return {"response": {"token": "replacement-token"}}
+            return {"response": {"uuid": TOKEN_UUID, "token": "replacement-token"}}
         if url.endswith("/api/config-profiles"):
             return {"response": {"configProfiles": []}}
         raise AssertionError((url, method))
