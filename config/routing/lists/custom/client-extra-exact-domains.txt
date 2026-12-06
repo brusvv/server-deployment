@@ -1,0 +1,3 @@
+# Optional manually reviewed exact-host rules for Client Whitelist.
+# Use only full:hostname.example entries; do not convert these into domain: suffixes.
+# Add one exact hostname per line. This file is intentionally empty until a host is reviewed.
