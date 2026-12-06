@@ -118,15 +118,17 @@ installer_menu_select_profile() {
     _menu_section "$(_menu_t install_section)"
     _menu_option '1.' "$(_menu_t single)" "$(_menu_t single_desc)"
     _menu_option '2.' "$(_menu_t extended)" "$(_menu_t extended_desc)"
-    _menu_option '3.' "$(_menu_t cascade)" "$(_menu_t cascade_desc)"
+    _menu_option '3.' "$(_menu_t extended_plus)" "$(_menu_t extended_plus_desc)"
+    _menu_option '4.' "$(_menu_t cascade)" "$(_menu_t cascade_desc)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t exit)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–3/0]: ")" || return 2
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–4/0]: ")" || return 2
     case "$choice" in
       1) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-standard/profile.sh"; return 0 ;;
       2) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended/profile.sh"; return 0 ;;
-      3)
+      3) _menu_warn "$(_menu_t extended_plus_not_ready)";;
+      4)
         while true; do
           _menu_title "$(_menu_t cascade_title)"
           _menu_section "$(_menu_t cascade_role)"
