@@ -601,7 +601,7 @@ CLI flags:
 - `config-profiles:get-computed` — предпочтительный `GET /api/config-profiles/{uuid}/computed-config`;
 - `config-profiles:get` — fallback на `GET /api/config-profiles/{uuid}`.
 
-Оба scope необязательны. Текущий токен только с `nodes:list`, `config-profiles:list` и `users:list` остаётся пригоден для выбора и TestRoute; в таком случае сводка профиля пропускается. При повторном создании Route Inspector token установщик запрашивает дополнительные scopes только тогда, когда их точные GET endpoints объявлены каталогом Panel. Write scopes не запрашиваются.
+Оба scope необязательны. Текущий токен только с `nodes:list`, `config-profiles:list` и `users:list` остаётся пригоден для выбора и TestRoute; в таком случае сводка профиля пропускается. При повторной настройке существующего list-only токена Manage предлагает явно подтвердить его замену. При согласии создаётся новый токен с дополнительными scopes только для точных GET endpoints, объявленных каталогом Panel; новый токен проходит проверку и сохраняется до попытки отозвать старый. При отказе текущий токен остаётся без изменений. Write scopes не запрашиваются.
 
 Из профиля в отчёт переносится только безопасная routing-сводка: правила и их условия, outbound tags/protocols, balancers, inbound tags и domain strategy. Сырые outbound settings, Reality private keys, UUID клиентов и credentials не включаются. Любой outbound, полученный из Panel Config Profile, обозначается как **PANEL_PROFILE_SNAPSHOT** с `runtimeVerified=false`. Это кандидат из профиля, а не доказательство, что именно этот outbound первым стоит в активной runtime-конфигурации Core. Приоритет для локального persisted config snapshot сохраняется выше Panel snapshot.
 
