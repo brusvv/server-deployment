@@ -248,3 +248,13 @@ GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/r
 - Local tests cover token UUID parsing, admin-JWT DELETE rollback after Config Profile validation failure, rollback after local persistence failure, cleanup-failure warning without leaking the token secret, and the required browser client-type header on remote HTTPS admin token calls.
 - This remains automated/mock evidence. The helper now queries the Panel's administrator-only `GET /api/tokens/scopes` catalog and requests only the advertised fine-grained Config Profile list/get/update permissions; it refuses wildcard fallback and sets a 365-day lifetime. Unit fixtures cover scope extraction and fail-closed behavior.
 - Disposable Panel acceptance for the real scope catalog, successful list/get/PATCH with the issued token, denial of unrelated API operations, actual expiry value, POST/GET/DELETE token management, interrupted-process recovery, and supported Panel-version compatibility remains NOT_RUN.
+
+
+## CI evidence — 06.12.2026 (least-privilege API token)
+
+GitHub Actions run [#1033](https://github.com/brusvv/server-deployment/actions/runs/47627165436) completed successfully on exact SHA `cd429dd05b5dfb7ba55f0623b1bcf0ad37c6f84f`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Tests cover administrator-JWT retrieval of the scope catalog, exact Config Profile list/get/update scope selection, fail-closed behavior when required fine-grained permissions are missing, 365-day expiry, WARP integration fixtures and the existing token rollback contract.
+- This is mock/CI evidence. Live Panel scope-catalog compatibility and permission-denial checks remain NOT_RUN.
