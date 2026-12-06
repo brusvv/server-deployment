@@ -707,7 +707,7 @@ def main():
     if command=="menu": menu(cfg)
     elif command=="initial": sys.exit(initial(cfg) or 0)
     elif command=="status":
-        p=paths(cfg); print(f"Registration: {'present' if read_json(p['creds'],{}) else 'not registered'}")
+        p=paths(cfg); print(tr("Registration: present" if read_json(p["creds"], {}) else "Registration: not registered"))
         print(tr("Managed profiles: {count}", count=len(read_json(p["managed"], {}))))
     else: raise WarpError("Usage: warp_masque.py [menu|initial|status]")
 
