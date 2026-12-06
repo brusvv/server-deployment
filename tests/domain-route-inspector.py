@@ -27,7 +27,7 @@ with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "remnanode"}, clear=False), \
      patch.object(mod.shutil, "which", return_value="/usr/bin/docker"), \
      patch.object(
          mod.subprocess, "run",
-         return_value=type("Result", (), {"returncode": 0, "stdout": "true\\n", "stderr": ""})(),
+         return_value=type("Result", (), {"returncode": 0, "stdout": "true\n", "stderr": ""})(),
      ):
     assert mod._docker_container() == "remnanode"
 
