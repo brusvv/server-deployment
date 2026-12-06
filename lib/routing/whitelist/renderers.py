@@ -275,7 +275,10 @@ def render_singbox_template(
             raise RendererError(f"sing-box route.rule_set[{index}] must be an object")
         tag = rule_set.get("tag", "")
         if isinstance(tag, str) and (
-            tag == "rw-whitelist" or tag.startswith("rw-whitelist-")
+            tag == "rw-whitelist"
+            or tag.startswith("rw-whitelist-")
+            or tag.startswith("wl-")
+            or tag in {"geosite-ru", "geoip-ru"}
         ):
             continue
         clean_rule_sets.append(rule_set)
@@ -291,6 +294,7 @@ def render_singbox_template(
         )
     route["final"] = direct_tag
     route.setdefault("auto_detect_interface", True)
+    route.setdefault("default_domain_resolver", "local")
 
     generated: list[dict[str, Any]] = []
     domains = sorted(set(data.suffix_domains))

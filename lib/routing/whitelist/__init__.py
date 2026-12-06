@@ -20,6 +20,14 @@ from .renderers import (
     render_stash_template,
     render_clash_template,
 )
+from .api import (
+    WhitelistAPIError,
+    WhitelistApplyCancelled,
+    discover_templates,
+    load_template_selectors,
+    preview_client_whitelist,
+    apply_client_whitelist,
+)
 
 __all__ = [
     "DLCExpansionError", "ExpandedClientList", "expand_client_whitelist",
@@ -28,4 +36,6 @@ __all__ = [
     "RendererError", "RenderedSingbox",
     "render_xray_template", "render_singbox_template", "render_yaml_template",
     "render_mihomo_template", "render_stash_template", "render_clash_template",
+    "WhitelistAPIError", "WhitelistApplyCancelled", "discover_templates",
+    "load_template_selectors", "preview_client_whitelist", "apply_client_whitelist",
 ]

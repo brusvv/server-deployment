@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PENDING_CI_AND_LIVE_ACCEPTANCE",
-    "scope": "The prior pure renderers and Routing Core passed run 47607591391. This change reconciles the guide target counts against the older handoff archive and makes validated RU-zone non-overlap mandatory before generating a trusted whitelist artifact. No RU-zone source snapshot is bundled, so generation remains blocked until one is supplied. CI for this change is pending.",
-    "last_verified_sha": "ec3e893aff44a3fb4bcf56d381d7dbe6fc177ed1",
-    "workflow_run_id": 47607591391
+    "result": "PENDING_CI_LIVE_PANEL_ACCEPTANCE_PENDING",
+    "scope": "Routing Core, source-data reconciliation, pinned DLC checks and RU-zone preflight passed GitHub Actions run 47608699877 on commit ff226ae972f2b05d6431cd0782f70f0d54e3330f. This commit adds mocked Remnawave API discovery, preview, backup, apply/read-back and compensating rollback for all five client template formats. Live target-version API and client runtime acceptance remain pending.",
+    "last_verified_sha": "ff226ae972f2b05d6431cd0782f70f0d54e3330f",
+    "workflow_run_id": 47608699877
   },
   "tests": [
     {
@@ -432,6 +432,20 @@
         "PyYAML"
       ],
       "notes": "Tests pure Xray, sing-box, Mihomo, Stash and Clash renderers, preservation of unowned rules/outbounds, exact managed-block replacement, default-direct ordering, sing-box sidecar ownership and idempotence. Does not call Panel API or apply templates."
+    },
+    {
+      "id": "routing-whitelist-api",
+      "path": "tests/whitelist-api.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Tests type/name discovery, ambiguous-template selectors, read-only preview, backup permissions, successful apply/read-back, idempotence, optimistic concurrency, ambiguous timeout after Panel commit, reverse rollback and incomplete rollback reporting. No live Panel is mutated."
     }
   ],
   "required_coverage": [
@@ -539,6 +553,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture",
       "description": "Local fixtures for five Subscription Template formats and repeat-apply ownership behavior; does not prove live Remnawave API compatibility or client runtime parsing."
+    },
+    {
+      "id": "acceptance-routing-whitelist-api",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mock API coverage for five-template discovery, preview, backup, PATCH/read-back, concurrency protection and reverse rollback; live compatibility with the deployed Remnawave version remains required."
     }
   ]
 }

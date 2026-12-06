@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Mocked Remnawave API tests for Client Whitelist discovery and apply."""
+from __future__ import annotations
+
+import base64
+import copy
+import json
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import uuid as uuidlib
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import remnawave_api  # noqa: E402
+from routing.common.models import NetworkRule  # noqa: E402
+from routing.whitelist.api import (  # noqa: E402
+    DEFAULT_BACKUP_DIR,
+    FORMATS,
+    TEMPLATE_LIST_PATH,
+    WhitelistAPIError,
+    apply_client_whitelist,
+    discover_templates,
+    load_template_selectors,
+    preview_client_whitelist,
+)
+from routing.whitelist.dlc import (  # noqa: E402
+    ExpandedClientList,
+    load_source_manifest,
+    validate_ru_zone_overlap,
+    write_expansion,
+)
+
+
+def raises(error_type, function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except error_type:
+        return
+    raise AssertionError(f"expected {error_type.__name__} from {function.__name__}")
+
+
+def private_file(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.chmod(0o700)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def build_artifact(root: Path) -> Path:
+    manifest = load_source_manifest()
+
+    # Build a deterministic, disjoint RU-zone fixture. The test validates the
+    # actual overlap logic before writing the trusted source sidecar.
+    ru_zone = root / "ru.zone"
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, 1101)
+    ]
+    ru_zone.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    ru_meta = validate_ru_zone_overlap(
+        [
+            NetworkRule(__import__("ipaddress").ip_network(token))
+            for token in manifest["client_whitelist"]["extra_cidrs"]
+        ],
+        ru_zone,
+        minimum_records=1000,
+    )
+    expected = manifest["guide"]["expected_expansion"]
+    networks = tuple(sorted(
+        f"198.18.{index}.0/24" for index in range(expected["cidrs"])
+    ))
+    artifact = ExpandedClientList(
+        suffix_domains=tuple(
+            f"suffix-{index:04d}.domain.invalid"
+            for index in range(expected["combined_suffix_domains"])
+        ),
+        exact_domains=tuple(
+            f"exact-{index:04d}.other.invalid"
+            for index in range(expected["exact_domains"])
+        ),
+        networks=networks,
+        source_metadata={
+            "archive_sha256": manifest["source"]["archive_sha256"],
+            "guide_sha256": manifest["guide"]["sha256"],
+            "dlc_release": manifest["dlc"]["release"],
+            "dlc_commit": manifest["dlc"]["commit"],
+            "target_counts": manifest["guide"]["target_counts"],
+            "expected_expansion": expected,
+            "ru_zone": ru_meta,
+        },
+    )
+    output = root / "state" / "client-whitelist.txt"
+    write_expansion(output, artifact)
+    return output
+
+
+def make_yaml_template(kind: str) -> dict:
+    raw = f"""# {kind} template
+mode: global
+proxy-groups:
+  - name: "→ Remnawave"
+    type: select
+    proxies: [node-a]
+rules:
+  - RULE-SET,operator,DIRECT
+  - MATCH,DIRECT
+"""
+    return {
+        "encodedTemplateYaml": base64.b64encode(raw.encode("utf-8")).decode("ascii")
+    }
+
+
+def make_templates():
+    templates = {}
+    definitions = [
+        ("xray", "XRAY_JSON", {
+            "templateJson": {
+                "routing": {"rules": []},
+                "outbounds": [
+                    {"tag": "proxy", "protocol": "vless", "settings": {"vnext": []}}
+                ],
+            }
+        }),
+        ("singbox", "SINGBOX", {
+            "templateJson": {
+                "outbounds": [{"type": "vless", "tag": "→ Remnawave"}],
+                "route": {"rules": [], "final": "direct"},
+            }
+        }),
+        ("mihomo", "MIHOMO", make_yaml_template("mihomo")),
+        ("stash", "STASH", make_yaml_template("stash")),
+        ("clash", "CLASH", make_yaml_template("clash")),
+    ]
+    listing = []
+    for fmt, template_type, contents in definitions:
+        template_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-deployment-test/" + fmt))
+        template = {
+            "uuid": template_uuid,
+            "name": f"Test {fmt.title()} Template",
+            "templateType": template_type,
+            "viewPosition": len(listing),
+            **copy.deepcopy(contents),
+        }
+        templates[template_uuid] = template
+        listing.append({
+            "uuid": template_uuid,
+            "name": template["name"],
+            "templateType": template_type,
+            "viewPosition": template["viewPosition"],
+        })
+    return templates, listing
+
+
+class FakePanel:
+    def __init__(self):
+        self.templates, self.listing = make_templates()
+        self.calls = []
+        self.fail_after_commit_uuid = None
+        self.fail_after_commit_used = False
+        self.concurrent_change_uuid = None
+        self.concurrent_change_used = False
+        self.template_get_counts = {}
+        self.rollback_fail_uuid = None
+
+    def __call__(self, panel, method, path, body=None):
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if method == "GET" and path == "/api/config-profiles":
+            return {"configProfiles": []}
+        if method == "GET" and path == TEMPLATE_LIST_PATH:
+            return {"total": len(self.listing), "templates": copy.deepcopy(self.listing)}
+        if method == "GET" and path.startswith(TEMPLATE_LIST_PATH + "/"):
+            template_uuid = path.rsplit("/", 1)[1]
+            self.template_get_counts[template_uuid] = (
+                self.template_get_counts.get(template_uuid, 0) + 1
+            )
+            current = copy.deepcopy(self.templates[template_uuid])
+            if (
+                self.concurrent_change_uuid == template_uuid
+                and self.template_get_counts[template_uuid] >= 2
+                and not self.concurrent_change_used
+            ):
+                self.concurrent_change_used = True
+                field = "templateJson" if "templateJson" in current else "encodedTemplateYaml"
+                current[field] = {"concurrent": "operator-edit"} if field == "templateJson" else "Y29uY3VycmVudA=="
+                return current
+            return current
+        if method == "PATCH" and path == TEMPLATE_LIST_PATH:
+            if not isinstance(body, dict) or not isinstance(body.get("uuid"), str):
+                raise AssertionError("PATCH body must contain uuid")
+            template_uuid = body["uuid"]
+            if self.rollback_fail_uuid == template_uuid and self.fail_after_commit_used:
+                raise remnawave_api.RemnawaveAPIError("simulated rollback failure")
+            self.templates[template_uuid].update(
+                {key: copy.deepcopy(value) for key, value in body.items() if key != "uuid"}
+            )
+            if (
+                template_uuid == self.fail_after_commit_uuid
+                and not self.fail_after_commit_used
+            ):
+                self.fail_after_commit_used = True
+                raise remnawave_api.RemnawaveAPIError("simulated timeout after Panel commit")
+            return {"updated": True}
+        raise AssertionError((method, path, body))
+
+
+def setup_state(root: Path) -> Path:
+    state = root / "state" / "remnawave" / "api.json"
+    remnawave_api.save_config(
+        {
+            "url": "http://127.0.0.1:3000",
+            "token": "test-token-not-a-real-secret",
+            "tokenSource": "server-deployment",
+        },
+        state,
+    )
+    return state
+
+
+def selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
+    path = root / "state" / "routing" / "template-selectors.json"
+    document = {"schema_version": 1, "templates": {fmt: None for fmt in FORMATS}}
+    document["templates"].update(overrides)
+    private_file(path, document)
+    return path
+
+
+# Read-only discovery: one template of every type is selected without UUID config.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fake = FakePanel()
+    targets = discover_templates(
+        {"url": "http://127.0.0.1:3000", "token": "fake"},
+        api_call_fn=fake,
+    )
+    assert tuple(targets) == FORMATS
+    assert {item.format for item in targets.values()} == set(FORMATS)
+    assert len({item.uuid for item in targets.values()}) == 5
+    assert all(item.template_type for item in targets.values())
+    assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
+
+# Multiple templates of one type are ambiguous unless an exact name is selected.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fake = FakePanel()
+    original = fake.listing[0]
+    duplicate_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "second-xray-template"))
+    fake.templates[duplicate_uuid] = {
+        **copy.deepcopy(fake.templates[original["uuid"]]),
+        "uuid": duplicate_uuid,
+        "name": "Second Xray Template",
+    }
+    fake.listing.append({
+        "uuid": duplicate_uuid,
+        "name": "Second Xray Template",
+        "templateType": "XRAY_JSON",
+        "viewPosition": 99,
+    })
+    panel = {"url": "http://127.0.0.1:3000", "token": "fake"}
+    raises(WhitelistAPIError, discover_templates, panel, api_call_fn=fake)
+    selectors_path = selector_file(root, {"xray": "Second Xray Template"})
+    selected = discover_templates(
+        panel,
+        selectors=load_template_selectors(selectors_path),
+        api_call_fn=fake,
+    )
+    assert selected["xray"].uuid == duplicate_uuid
+    assert selected["xray"].name == "Second Xray Template"
+
+# Preview uses the verified artifact and all five templates, but never PATCHes
+# or creates backup/sidecar state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    backup_dir = root / "state" / "routing" / "backups"
+    result = preview_client_whitelist(
+        expanded,
+        state_file=state,
+        sidecar_file=sidecar,
+        api_call_fn=fake,
+    )
+    assert result["total_templates"] == 5
+    assert result["changed_templates"] == 5
+    assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
+    assert not sidecar.exists()
+    assert not backup_dir.exists()
+
+# Apply snapshots all templates, patches one by one, reads each back, and
+# commits sing-box ownership state only after the five updates all succeed.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    backups = root / "state" / "routing" / "backups"
+    original = copy.deepcopy(fake.templates)
+    result = apply_client_whitelist(
+        expanded,
+        confirmed=True,
+        state_file=state,
+        sidecar_file=sidecar,
+        backup_dir=backups,
+        api_call_fn=fake,
+    )
+    assert result["applied"] is True
+    assert result["changed_templates"] == 5
+    backup = Path(result["backup"])
+    assert backup.is_file()
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backup.parent.stat().st_mode) == 0o700
+    saved = json.loads(backup.read_text(encoding="utf-8"))
+    assert len(saved["templates"]) == 5
+    assert all(item["payload"] for item in saved["templates"])
+    assert sidecar.is_file()
+    assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
+    assert "test-token-not-a-real-secret" not in backup.read_text(encoding="utf-8")
+    assert any(call[0] == "PATCH" for call in fake.calls)
+    # A second apply uses exact sing-box sidecar ownership and is idempotent.
+    before_second = len([call for call in fake.calls if call[0] == "PATCH"])
+    second = apply_client_whitelist(
+        expanded,
+        confirmed=True,
+        state_file=state,
+        sidecar_file=sidecar,
+        backup_dir=backups,
+        api_call_fn=fake,
+    )
+    after_second = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert second["applied"] is False
+    assert second["reason"] == "already_current"
+    assert after_second == before_second
+
+# Explicit confirmation is mandatory; decline never performs a Panel write.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    raises(
+        WhitelistAPIError,
+        apply_client_whitelist,
+        expanded,
+        confirmed=False,
+        state_file=state,
+        api_call_fn=fake,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# A timeout after the third Panel commit is treated as ambiguous. The failed
+# operation and the previous two are restored in reverse order and read back.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    originals = copy.deepcopy(fake.templates)
+    third_uuid = fake.listing[2]["uuid"]
+    fake.fail_after_commit_uuid = third_uuid
+    try:
+        apply_client_whitelist(
+            expanded,
+            confirmed=True,
+            state_file=state,
+            sidecar_file=root / "state" / "routing" / "sidecar.json",
+            backup_dir=root / "backups",
+            api_call_fn=fake,
+        )
+    except WhitelistAPIError as exc:
+        assert "all attempted templates were restored" in str(exc)
+    else:
+        raise AssertionError("ambiguous third PATCH failure was swallowed")
+    assert fake.templates == originals
+    patch_calls = [call for call in fake.calls if call[0] == "PATCH"]
+    assert len(patch_calls) == 6  # three forward, three compensating patches
+    assert [call[2]["uuid"] for call in patch_calls[3:]] == [
+        fake.listing[2]["uuid"],
+        fake.listing[1]["uuid"],
+        fake.listing[0]["uuid"],
+    ]
+
+# An operator edit between preview and the first write blocks overwrite.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    first_uuid = fake.listing[0]["uuid"]
+    fake.concurrent_change_uuid = first_uuid
+    originals = copy.deepcopy(fake.templates)
+    try:
+        apply_client_whitelist(
+            expanded,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            sidecar_file=root / "sidecar.json",
+            api_call_fn=fake,
+        )
+    except WhitelistAPIError as exc:
+        assert "changed after preview" in str(exc)
+    else:
+        raise AssertionError("concurrent template change was overwritten")
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Incomplete compensating rollback is reported rather than hidden.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.fail_after_commit_uuid = fake.listing[1]["uuid"]
+    fake.rollback_fail_uuid = fake.listing[0]["uuid"]
+    try:
+        apply_client_whitelist(
+            expanded,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            sidecar_file=root / "sidecar.json",
+            api_call_fn=fake,
+        )
+    except WhitelistAPIError as exc:
+        assert "rollback was incomplete" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("incomplete rollback was reported as successful")
+
+print("Client Whitelist API discovery, preview, apply and rollback tests passed.")

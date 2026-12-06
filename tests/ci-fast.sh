@@ -24,6 +24,7 @@ python3 -m py_compile \
   lib/routing/profiles/__init__.py \
   lib/routing/whitelist/dlc.py \
   lib/routing/whitelist/renderers.py \
+  lib/routing/whitelist/api.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/backup-archive-tests.py \
@@ -44,6 +45,7 @@ python3 -m py_compile \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
+  tests/whitelist-api.py \
   tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
@@ -66,5 +68,6 @@ python3 tests/remnawave-api.py
 python3 tests/routing-core.py
 python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py
+python3 tests/whitelist-api.py
 
 echo "Fast/static suite passed."

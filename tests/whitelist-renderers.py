@@ -112,12 +112,16 @@ sing_template = {
         "rule_set": [
             {"type": "local", "tag": "operator-rules", "format": "source"},
             {"type": "local", "tag": "rw-whitelist-legacy", "format": "source"},
+            {"type": "local", "tag": "wl-google", "format": "source"},
+            {"type": "local", "tag": "geosite-ru", "format": "binary"},
+            {"type": "local", "tag": "geoip-ru", "format": "binary"},
         ],
     },
 }
 sing_one = render_singbox_template(sing_template, DATA)
 assert len(sing_one.managed_rules) == 2
 assert sing_one.template["route"]["auto_detect_interface"] is False
+assert sing_one.template["route"]["default_domain_resolver"] == "local"
 assert sing_one.template["route"]["final"] == "direct"
 assert sing_one.template["route"]["rules"][0]["domain_suffix"] == [
     "example.com", "youtube.com"

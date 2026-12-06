@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "templates": {
+    "xray": null,
+    "singbox": null,
+    "mihomo": null,
+    "stash": null,
+    "clash": null
+  }
+}

@@ -1,0 +1,847 @@
+#!/usr/bin/env python3
+"""Discover, preview and transactionally apply Client Whitelist templates.
+
+This module uses the shared Server Deployment Remnawave API token. It never
+creates/deletes Panel objects or VPN users. Template discovery is read-only;
+apply is a sequence of compensating PATCH/read-back operations, not a Panel
+transaction.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from collections import defaultdict
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from typing import Any, Callable
+import uuid as uuidlib
+
+_ROOT = Path(__file__).resolve().parents[3]
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+import remnawave_api  # noqa: E402
+from routing.whitelist.dlc import (  # noqa: E402
+    DLCExpansionError,
+    ExpandedClientList,
+    load_generated_expansion,
+)
+from routing.whitelist.renderers import (  # noqa: E402
+    RendererError,
+    render_clash_template,
+    render_mihomo_template,
+    render_singbox_template,
+    render_stash_template,
+    render_xray_template,
+)
+
+FORMATS = ("xray", "singbox", "mihomo", "stash", "clash")
+TEMPLATE_TYPES = {
+    "xray": "XRAY_JSON",
+    "singbox": "SINGBOX",
+    "mihomo": "MIHOMO",
+    "stash": "STASH",
+    "clash": "CLASH",
+}
+TEMPLATE_FIELDS = {
+    "xray": "templateJson",
+    "singbox": "templateJson",
+    "mihomo": "encodedTemplateYaml",
+    "stash": "encodedTemplateYaml",
+    "clash": "encodedTemplateYaml",
+}
+TEMPLATE_LIST_PATH = "/api/subscription-templates"
+DEFAULT_STATE_DIR = remnawave_api.DEFAULT_STATE_DIR
+DEFAULT_SELECTORS_FILE = DEFAULT_STATE_DIR / "routing" / "template-selectors.json"
+DEFAULT_SIDECAR_FILE = DEFAULT_STATE_DIR / "routing" / "client-whitelist-sidecar.json"
+DEFAULT_BACKUP_DIR = DEFAULT_STATE_DIR / "routing" / "backups"
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+class WhitelistAPIError(RuntimeError):
+    """Subscription Template discovery or apply failed."""
+
+
+class WhitelistApplyCancelled(WhitelistAPIError):
+    """The operator did not explicitly approve the live apply."""
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveredTemplate:
+    format: str
+    uuid: str
+    name: str
+    template_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateOperation:
+    target: DiscoveredTemplate
+    field: str
+    before_payload: dict[str, Any]
+    after_payload: dict[str, Any]
+    before_sha256: str
+    after_sha256: str
+
+    @property
+    def changed(self) -> bool:
+        return self.before_payload != self.after_payload
+
+
+@dataclass(frozen=True, slots=True)
+class WhitelistPlan:
+    operations: tuple[TemplateOperation, ...]
+    previous_sidecar: dict[str, Any]
+    next_sidecar: dict[str, Any]
+
+    @property
+    def changed(self) -> tuple[TemplateOperation, ...]:
+        return tuple(operation for operation in self.operations if operation.changed)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "templates": [
+                {
+                    "format": item.target.format,
+                    "template_type": item.target.template_type,
+                    "name": item.target.name,
+                    "uuid": item.target.uuid,
+                    "changed": item.changed,
+                    "before_sha256": item.before_sha256,
+                    "after_sha256": item.after_sha256,
+                }
+                for item in self.operations
+            ],
+            "changed_templates": len(self.changed),
+            "total_templates": len(self.operations),
+        }
+
+
+def _json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise WhitelistAPIError(f"duplicate JSON key: {key}")
+        value[key] = item
+    return value
+
+
+def _canonical_json(value: Any) -> str:
+    try:
+        return json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError) as exc:
+        raise WhitelistAPIError(f"value is not JSON serializable: {exc}") from exc
+
+
+def _sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _reject_symlink_components(path: Path) -> None:
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise WhitelistAPIError(f"symlink in protected path is not allowed: {component}")
+
+
+def _require_private_file(path: Path, label: str) -> None:
+    _reject_symlink_components(path)
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise WhitelistAPIError(f"{label} must be a regular file: {path}")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise WhitelistAPIError(f"{label} must have mode 0600: {path}")
+        if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
+            raise WhitelistAPIError(f"{label} parent must be private (0700): {path.parent}")
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot inspect {label} {path}: {exc}") from exc
+
+
+def _read_private_json(path: Path, label: str) -> dict[str, Any]:
+    _require_private_file(path, label)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_json_pairs)
+    except WhitelistAPIError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise WhitelistAPIError(f"cannot read {label} {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise WhitelistAPIError(f"{label} must be a JSON object")
+    return data
+
+
+def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
+    _reject_symlink_components(path)
+    parent = path.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(parent, 0o700)
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot create private state directory {parent}: {exc}") from exc
+    if path.exists() and not path.is_file():
+        raise WhitelistAPIError(f"protected state destination is not a regular file: {path}")
+    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(data, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def load_template_selectors(
+    path: str | Path = DEFAULT_SELECTORS_FILE,
+) -> dict[str, str | None]:
+    """Read optional per-format exact template-name selectors.
+
+    With no file, discovery is allowed only when each managed type has exactly
+    one template. UUID values are never stored in this configuration.
+    """
+    target = Path(path)
+    if not target.exists():
+        _reject_symlink_components(target)
+        return {fmt: None for fmt in FORMATS}
+    document = _read_private_json(target, "Subscription Template selector file")
+    if set(document) != {"schema_version", "templates"}:
+        raise WhitelistAPIError("selector file must contain only schema_version and templates")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise WhitelistAPIError("unsupported selector schema_version; expected integer 1")
+    selections = document["templates"]
+    if not isinstance(selections, dict) or set(selections) != set(FORMATS):
+        raise WhitelistAPIError(
+            "selector file must define exactly: " + ", ".join(FORMATS)
+        )
+    result: dict[str, str | None] = {}
+    for fmt in FORMATS:
+        value = selections[fmt]
+        if value is not None and (
+            not isinstance(value, str) or not value.strip() or value != value.strip()
+        ):
+            raise WhitelistAPIError(
+                f"templates.{fmt} must be null or an exact non-empty template name"
+            )
+        result[fmt] = value
+    return result
+
+
+def load_singbox_sidecar(
+    path: str | Path = DEFAULT_SIDECAR_FILE,
+) -> dict[str, Any]:
+    """Load exact sing-box generated-rule ownership from private state."""
+    target = Path(path)
+    if not target.exists():
+        _reject_symlink_components(target)
+        return {"schema_version": 1, "templates": {}}
+    state = _read_private_json(target, "sing-box ownership sidecar")
+    if set(state) != {"schema_version", "templates"}:
+        raise WhitelistAPIError("sing-box sidecar has unknown or missing top-level keys")
+    if type(state["schema_version"]) is not int or state["schema_version"] != 1:
+        raise WhitelistAPIError("unsupported sing-box sidecar schema_version")
+    templates = state["templates"]
+    if not isinstance(templates, dict):
+        raise WhitelistAPIError("sing-box sidecar templates must be an object")
+    for template_uuid, rules in templates.items():
+        if not isinstance(template_uuid, str) or not _UUID_RE.fullmatch(template_uuid):
+            raise WhitelistAPIError(f"invalid UUID in sing-box sidecar: {template_uuid!r}")
+        try:
+            normalized_uuid = str(uuidlib.UUID(template_uuid))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise WhitelistAPIError(f"invalid UUID in sing-box sidecar: {template_uuid!r}") from exc
+        if normalized_uuid != template_uuid.lower():
+            raise WhitelistAPIError(f"non-canonical UUID in sing-box sidecar: {template_uuid!r}")
+        if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+            raise WhitelistAPIError(f"invalid managed-rule data in sing-box sidecar for {template_uuid}")
+    return state
+
+
+def _api_call(
+    panel: dict[str, Any],
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    api_call_fn: Callable | None = None,
+) -> Any:
+    if api_call_fn is not None:
+        if body is None:
+            return api_call_fn(panel, method, path)
+        return api_call_fn(panel, method, path, body)
+    if body is None:
+        return remnawave_api.api_call(panel, method, path)
+    return remnawave_api.api_call(panel, method, path, body)
+
+
+def _load_panel_credentials(
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    *,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    panel = remnawave_api.get_managed_config(
+        state_file,
+        api_call_fn=api_call_fn,
+    )
+    if not isinstance(panel, dict) or not panel.get("token"):
+        raise WhitelistAPIError(
+            "shared Remnawave API credentials are not configured; configure them from Manage server first"
+        )
+    return panel
+
+
+def discover_templates(
+    panel: dict[str, Any],
+    *,
+    selectors: dict[str, str | None] | None = None,
+    api_call_fn: Callable | None = None,
+) -> dict[str, DiscoveredTemplate]:
+    """Discover one unambiguous Panel template per managed core format."""
+    selected = selectors or {fmt: None for fmt in FORMATS}
+    if set(selected) != set(FORMATS):
+        raise WhitelistAPIError("all five format selectors must be supplied")
+
+    response = _api_call(
+        panel,
+        "GET",
+        TEMPLATE_LIST_PATH,
+        api_call_fn=api_call_fn,
+    )
+    if not isinstance(response, dict) or not isinstance(response.get("templates"), list):
+        raise WhitelistAPIError(
+            "Panel template list response is incompatible; expected response.templates"
+        )
+
+    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    seen_uuids: set[str] = set()
+    for index, item in enumerate(response["templates"]):
+        if not isinstance(item, dict):
+            raise WhitelistAPIError(f"Panel templates[{index}] is not an object")
+        raw_type = item.get("templateType")
+        if not isinstance(raw_type, str):
+            raise WhitelistAPIError(f"Panel templates[{index}] has no templateType")
+        if raw_type not in set(TEMPLATE_TYPES.values()):
+            continue
+        raw_uuid = item.get("uuid")
+        raw_name = item.get("name")
+        if not isinstance(raw_uuid, str) or not _UUID_RE.fullmatch(raw_uuid):
+            raise WhitelistAPIError(
+                f"Panel returned an invalid UUID for a {raw_type} template"
+            )
+        try:
+            canonical_uuid = str(uuidlib.UUID(raw_uuid))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise WhitelistAPIError(
+                f"Panel returned an invalid UUID for a {raw_type} template"
+            ) from exc
+        if canonical_uuid != raw_uuid.lower():
+            raise WhitelistAPIError(
+                f"Panel returned a non-canonical UUID for a {raw_type} template"
+            )
+        if canonical_uuid in seen_uuids:
+            raise WhitelistAPIError(f"Panel template list contains duplicate UUID {canonical_uuid}")
+        seen_uuids.add(canonical_uuid)
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise WhitelistAPIError(f"Panel template {canonical_uuid} has an empty name")
+        by_type[raw_type].append({
+            "uuid": canonical_uuid,
+            "name": raw_name,
+            "template_type": raw_type,
+        })
+
+    discovered: dict[str, DiscoveredTemplate] = {}
+    chosen_uuids: set[str] = set()
+    for fmt in FORMATS:
+        template_type = TEMPLATE_TYPES[fmt]
+        candidates = by_type.get(template_type, [])
+        selector = selected[fmt]
+        if selector is not None:
+            matches = [item for item in candidates if item["name"] == selector]
+            if len(matches) != 1:
+                raise WhitelistAPIError(
+                    f"template selector for {fmt} matched {len(matches)} templates named {selector!r}; expected exactly one"
+                )
+            match = matches[0]
+        else:
+            if len(candidates) != 1:
+                raise WhitelistAPIError(
+                    f"Panel has {len(candidates)} {template_type} templates; "
+                    f"set an exact name in the selector file to disambiguate"
+                )
+            match = candidates[0]
+        if match["uuid"] in chosen_uuids:
+            raise WhitelistAPIError("one Panel template UUID was selected for more than one format")
+        chosen_uuids.add(match["uuid"])
+        discovered[fmt] = DiscoveredTemplate(
+            format=fmt,
+            uuid=match["uuid"],
+            name=match["name"],
+            template_type=match["template_type"],
+        )
+    return discovered
+
+
+def _get_template(
+    panel: dict[str, Any],
+    target: DiscoveredTemplate,
+    *,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    response = _api_call(
+        panel,
+        "GET",
+        TEMPLATE_LIST_PATH + "/" + target.uuid,
+        api_call_fn=api_call_fn,
+    )
+    if not isinstance(response, dict):
+        raise WhitelistAPIError(
+            f"Panel returned an invalid template object for {target.format}/{target.uuid}"
+        )
+    if response.get("uuid") != target.uuid:
+        raise WhitelistAPIError(
+            f"Panel returned a different UUID for {target.format}/{target.uuid}"
+        )
+    if response.get("templateType") != target.template_type:
+        raise WhitelistAPIError(
+            f"template {target.uuid} changed type after discovery; expected {target.template_type}"
+        )
+    if response.get("name") != target.name:
+        raise WhitelistAPIError(
+            f"template {target.uuid} changed name after discovery; re-run read-only discovery"
+        )
+    return response
+
+
+def _render_payload(
+    target: DiscoveredTemplate,
+    template: dict[str, Any],
+    data: ExpandedClientList,
+    previous_sidecar: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+    fmt = target.format
+    field = TEMPLATE_FIELDS[fmt]
+    if field not in template:
+        raise WhitelistAPIError(f"{fmt} template {target.uuid} has no {field} field")
+
+    if fmt == "xray":
+        source = template[field]
+        if not isinstance(source, dict):
+            raise WhitelistAPIError(f"Xray templateJson for {target.uuid} is not an object")
+        return {field: render_xray_template(source, data)}, None
+
+    if fmt == "singbox":
+        source = template[field]
+        if not isinstance(source, dict):
+            raise WhitelistAPIError(f"sing-box templateJson for {target.uuid} is not an object")
+        previous = previous_sidecar.get("templates", {}).get(target.uuid, [])
+        rendered = render_singbox_template(
+            source,
+            data,
+            previous_managed_rules=previous,
+        )
+        return {field: rendered.template}, list(rendered.managed_rules)
+
+    encoded = template[field]
+    if not isinstance(encoded, str) or not encoded:
+        raise WhitelistAPIError(f"{fmt} encodedTemplateYaml for {target.uuid} is empty")
+    try:
+        raw = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise WhitelistAPIError(
+            f"{fmt} encodedTemplateYaml for {target.uuid} is not valid base64 UTF-8"
+        ) from exc
+    if fmt == "mihomo":
+        rendered = render_mihomo_template(raw, data)
+    elif fmt == "stash":
+        rendered = render_stash_template(raw, data)
+    else:
+        rendered = render_clash_template(raw, data)
+    return {
+        field: base64.b64encode(rendered.encode("utf-8")).decode("ascii")
+    }, None
+
+
+def build_plan(
+    panel: dict[str, Any],
+    data: ExpandedClientList,
+    discovered: dict[str, DiscoveredTemplate],
+    *,
+    sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    api_call_fn: Callable | None = None,
+) -> WhitelistPlan:
+    """GET and render all five templates before any live PATCH."""
+    if set(discovered) != set(FORMATS):
+        raise WhitelistAPIError("exactly one discovered template per supported format is required")
+    sidecar = load_singbox_sidecar(sidecar_file)
+    next_sidecar = deepcopy(sidecar)
+    next_sidecar.setdefault("templates", {})
+    operations: list[TemplateOperation] = []
+
+    for fmt in FORMATS:
+        target = discovered[fmt]
+        if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
+            raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
+        full_template = _get_template(panel, target, api_call_fn=api_call_fn)
+        field = TEMPLATE_FIELDS[fmt]
+        if field not in full_template:
+            raise WhitelistAPIError(f"{fmt} template {target.uuid} is missing {field}")
+        before_payload = {field: deepcopy(full_template[field])}
+        after_payload, managed_rules = _render_payload(
+            target,
+            full_template,
+            data,
+            sidecar,
+        )
+        if managed_rules is not None:
+            next_sidecar["templates"][target.uuid] = managed_rules
+        operations.append(
+            TemplateOperation(
+                target=target,
+                field=field,
+                before_payload=before_payload,
+                after_payload=after_payload,
+                before_sha256=_sha256(before_payload),
+                after_sha256=_sha256(after_payload),
+            )
+        )
+    return WhitelistPlan(tuple(operations), sidecar, next_sidecar)
+
+
+def _backup_path(backup_dir: str | Path) -> Path:
+    directory = Path(backup_dir)
+    _reject_symlink_components(directory)
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot prepare private Subscription Template backup directory: {exc}") from exc
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    candidate = directory / f"client-whitelist-{timestamp}.json"
+    suffix = 1
+    while candidate.exists():
+        candidate = directory / f"client-whitelist-{timestamp}-{suffix}.json"
+        suffix += 1
+    return candidate
+
+
+def _write_backup(backup_dir: str | Path, plan: WhitelistPlan) -> Path:
+    backup = _backup_path(backup_dir)
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "templates": [
+            {
+                "format": item.target.format,
+                "template_type": item.target.template_type,
+                "name": item.target.name,
+                "uuid": item.target.uuid,
+                "payload": item.before_payload,
+                "sha256": item.before_sha256,
+            }
+            for item in plan.operations
+        ],
+        "singbox_sidecar": plan.previous_sidecar,
+    }
+    _atomic_private_json(backup, document)
+    return backup
+
+
+def _rollback(
+    panel: dict[str, Any],
+    attempted: list[TemplateOperation],
+    *,
+    api_call_fn: Callable | None,
+) -> list[str]:
+    errors: list[str] = []
+    for operation in reversed(attempted):
+        body = {"uuid": operation.target.uuid, **operation.before_payload}
+        read_error: Exception | None = None
+        try:
+            current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+        except Exception as exc:  # noqa: BLE001 - still attempt idempotent restore PATCH
+            current = None
+            read_error = exc
+        if current is not None and all(
+            current.get(key) == value
+            for key, value in operation.before_payload.items()
+        ):
+            continue
+        try:
+            _api_call(
+                panel,
+                "PATCH",
+                TEMPLATE_LIST_PATH,
+                body,
+                api_call_fn=api_call_fn,
+            )
+            restored = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+            if any(
+                restored.get(key) != value
+                for key, value in operation.before_payload.items()
+            ):
+                raise WhitelistAPIError("restore read-back did not match the saved original")
+        except Exception as exc:  # noqa: BLE001 - attempt every reverse operation
+            details = f"{exc}"
+            if read_error is not None:
+                details = f"pre-restore read failed ({read_error}); restore failed ({exc})"
+            errors.append(f"{operation.target.format}/{operation.target.uuid}: {details}")
+    return errors
+
+
+def _restore_sidecar(
+    path: Path,
+    previous: dict[str, Any],
+    *,
+    existed_before: bool,
+) -> None:
+    _reject_symlink_components(path)
+    if existed_before:
+        _atomic_private_json(path, previous)
+        return
+    try:
+        if path.exists():
+            if not path.is_file():
+                raise WhitelistAPIError("sing-box sidecar restore target is not a regular file")
+            path.unlink()
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar: {exc}") from exc
+
+
+def _apply_plan(
+    panel: dict[str, Any],
+    plan: WhitelistPlan,
+    *,
+    sidecar_file: str | Path,
+    sidecar_existed: bool,
+    backup_dir: str | Path,
+    api_call_fn: Callable | None,
+) -> dict[str, Any]:
+    if not plan.changed:
+        return {**plan.summary(), "applied": False, "reason": "already_current"}
+
+    backup = _write_backup(backup_dir, plan)
+    sidecar_path = Path(sidecar_file)
+    attempted: list[TemplateOperation] = []
+    sidecar_conflict = False
+    try:
+        for operation in plan.changed:
+            # Optimistic concurrency guard immediately before write.
+            current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+            if any(
+                current.get(key) != value
+                for key, value in operation.before_payload.items()
+            ):
+                raise WhitelistAPIError(
+                    f"{operation.target.format} template changed after preview; no stale overwrite was attempted"
+                )
+
+            # Add before PATCH: a timeout may happen after the Panel commits it.
+            attempted.append(operation)
+            body = {"uuid": operation.target.uuid, **operation.after_payload}
+            _api_call(
+                panel,
+                "PATCH",
+                TEMPLATE_LIST_PATH,
+                body,
+                api_call_fn=api_call_fn,
+            )
+            read_back = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+            if any(
+                read_back.get(key) != value
+                for key, value in operation.after_payload.items()
+            ):
+                raise WhitelistAPIError(
+                    f"{operation.target.format} template read-back does not match rendered payload"
+                )
+
+        # Refuse to overwrite an ownership file changed by another process
+        # while the Panel operations were in flight.
+        current_sidecar = load_singbox_sidecar(sidecar_path)
+        if current_sidecar != plan.previous_sidecar:
+            sidecar_conflict = True
+            raise WhitelistAPIError(
+                "sing-box ownership sidecar changed during apply; refusing to overwrite newer state"
+            )
+        # Commit sing-box ownership state only after all Panel writes/read-backs.
+        if plan.next_sidecar != plan.previous_sidecar:
+            _atomic_private_json(sidecar_path, plan.next_sidecar)
+    except Exception as original:  # noqa: BLE001 - every partial update is compensated
+        rollback_errors = _rollback(
+            panel,
+            attempted,
+            api_call_fn=api_call_fn,
+        )
+        sidecar_errors: list[str] = []
+        if sidecar_conflict:
+            sidecar_errors.append(
+                "sing-box ownership sidecar changed concurrently; newer state was preserved for manual reconciliation"
+            )
+        else:
+            try:
+                _restore_sidecar(
+                    sidecar_path,
+                    plan.previous_sidecar,
+                    existed_before=sidecar_existed,
+                )
+            except Exception as exc:  # noqa: BLE001
+                sidecar_errors.append(str(exc))
+        if rollback_errors or sidecar_errors:
+            details = "; ".join(rollback_errors + sidecar_errors)
+            raise WhitelistAPIError(
+                f"Client Whitelist apply failed and rollback was incomplete: {details}. "
+                f"Recovery backup: {backup}"
+            ) from original
+        raise WhitelistAPIError(
+            f"Client Whitelist apply failed; all attempted templates were restored. "
+            f"Recovery backup: {backup}. Cause: {original}"
+        ) from original
+
+    return {
+        **plan.summary(),
+        "applied": True,
+        "backup": str(backup),
+        "sidecar": str(sidecar_path),
+    }
+
+
+def preview_client_whitelist(
+    expanded_list_path: str | Path,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only discovery, GET and local render; no API write or state mutation."""
+    data = load_generated_expansion(expanded_list_path)
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    plan = build_plan(
+        panel,
+        data,
+        discovered,
+        sidecar_file=sidecar_file,
+        api_call_fn=api_call_fn,
+    )
+    return plan.summary()
+
+
+def apply_client_whitelist(
+    expanded_list_path: str | Path,
+    *,
+    confirmed: bool = False,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Backup, PATCH, read back and compensate every attempted template."""
+    if confirmed is not True:
+        raise WhitelistApplyCancelled(
+            "apply requires explicit operator confirmation; preview is read-only"
+        )
+    data = load_generated_expansion(expanded_list_path)
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    sidecar_path = Path(sidecar_file)
+    sidecar_existed = sidecar_path.exists()
+    plan = build_plan(
+        panel,
+        data,
+        discovered,
+        sidecar_file=sidecar_path,
+        api_call_fn=api_call_fn,
+    )
+    return _apply_plan(
+        panel,
+        plan,
+        sidecar_file=sidecar_path,
+        sidecar_existed=sidecar_existed,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument(
+        "--expanded-list",
+        required=True,
+        help="verified generated list and adjacent provenance sidecar",
+    )
+    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
+    parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
+    parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
+    parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "preview":
+            result = preview_client_whitelist(
+                args.expanded_list,
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+            )
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("apply requires an interactive TTY")
+            print("This will PATCH the five discovered Remnawave Subscription Templates.")
+            print("A private backup and read-back verification will be performed.")
+            answer = input("Type APPLY to continue: ").strip()
+            result = apply_client_whitelist(
+                args.expanded_list,
+                confirmed=(answer == "APPLY"),
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+                backup_dir=args.backup_dir,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except (
+        WhitelistAPIError,
+        WhitelistApplyCancelled,
+        RendererError,
+        DLCExpansionError,
+        remnawave_api.RemnawaveAPIError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

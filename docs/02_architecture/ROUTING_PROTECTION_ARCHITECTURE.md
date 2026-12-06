@@ -699,10 +699,12 @@ DLC source manifest закрепляет release `20261205032744` и полны�
 - требует RU-zone preflight: минимум 1,000 unique IPv4 records и нулевое пересечение с любым из 18 client proxy CIDR;
 - делает dry-run summary либо atomically writes mode-0600 generated output вместе с SHA-256/provenance sidecar.
 
-Это ещё не применяет правила к Remnawave. Требуются отдельные пять Subscription
-Template renderers, Panel API preview/apply/read-back и проверка реальных
-Subscription Templates. Также не импортируется/генерируется RU IP database;
-пока она отсутствует, Guard остаётся fail-closed и не может быть установлен.
+Это ещё не доказывает live-совместимость с используемой версией Remnawave.
+Pure renderers для пяти Subscription Template форматов и отдельный API manager
+для discovery/preview/apply/read-back/rollback реализованы, но требуют
+проверки на disposable Panel и реальных subscription clients. Также не
+импортируется/генерируется полный RU IPv4/IPv6 database; пока он отсутствует,
+Server RU Guard остаётся fail-closed и не может быть установлен.
 
 
 ## 17. Client Whitelist renderer v1 — offline implementation
@@ -746,3 +748,77 @@ pinned DLC commit and RU-zone SHA/count/overlap result.
 This is an input validation gate only. It does not fetch or update IPdeny data,
 modify nftables, change Xray Config Profiles or apply Subscription Templates.
 Source refresh and every live apply operation remain separate, explicit stages.
+
+
+## 19. Subscription Template API manager v1
+
+Реализован отдельный API manager `lib/routing/whitelist/api.py`. Он использует
+только общий токен Server Deployment из `lib/remnawave_api.py`; token из
+eGamesAPI Subscription Page не читается и не переиспользуется.
+
+### Discovery и выбор шаблонов
+
+Manager получает `GET /api/subscription-templates` и выбирает ровно по одному
+шаблону для типов `XRAY_JSON`, `SINGBOX`, `MIHOMO`, `STASH`, `CLASH`.
+UUID не зашиты в конфиг и не угадываются по порядку:
+- если у типа ровно один template — он выбирается автоматически;
+- если у типа несколько templates — operation прекращается до PATCH, пока
+  `/var/lib/server-deployment/routing/template-selectors.json` не задаст
+  точное имя;
+- после discovery каждый full GET сверяется по UUID, templateType и name.
+
+Конфигурационный пример находится в
+`config/routing/template-selectors.json.example`. Он содержит только имена
+или `null`, не UUID и не credentials. Runtime selector-файл должен иметь
+mode `0600` в каталоге `0700`.
+
+### Preview и Apply
+
+`preview`:
+1. проверяет generated list и его provenance sidecar через
+   `load_generated_expansion()`;
+2. валидирует общий Panel token;
+3. обнаруживает пять templates и получает полный каждый объект;
+4. рендерит все пять до любого изменения;
+5. возвращает имена/типы/UUID, before/after SHA-256 и количество изменений.
+
+Preview не вызывает PATCH, не создаёт backup и не меняет sidecar.
+
+`apply` требует интерактивного подтверждения точной строкой `APPLY`.
+После повторной discovery и полной генерации плана он:
+1. сохраняет все пять исходных managed fields в private backup (0700/0600);
+2. непосредственно перед каждым PATCH делает повторный GET и сверяет исходное
+   поле, чтобы не перезаписывать конкурентное изменение;
+3. выполняет PATCH `/api/subscription-templates` с UUID и только обновляемым
+   `templateJson` или `encodedTemplateYaml`;
+4. читает каждый template обратно и сравнивает поле с подготовленным результатом;
+5. сохраняет sing-box ownership sidecar только после успешной проверки всех пяти.
+
+При ошибке каждый attempted template, включая запрос с неоднозначным timeout,
+восстанавливается в обратном порядке и читается обратно. Если rollback не
+удался, инструмент явно сообщает об этом и указывает recovery backup. Это
+compensating rollback поверх нескольких PATCH, а не атомарная транзакция Panel.
+
+### Команды
+
+После генерации verified runtime list и adjacent `.manifest.json`:
+
+```bash
+python3 lib/routing/whitelist/api.py preview \
+  --expanded-list /var/lib/server-deployment/routing/lists/services/client-whitelist.txt
+
+python3 lib/routing/whitelist/api.py apply \
+  --expanded-list /var/lib/server-deployment/routing/lists/services/client-whitelist.txt
+```
+
+Backup по умолчанию сохраняется в
+`/var/lib/server-deployment/routing/backups/`; sing-box ownership state —
+в `/var/lib/server-deployment/routing/client-whitelist-sidecar.json`.
+Реальные API credentials берутся из общего `remnawave/api.json`.
+
+Это самостоятельный CLI-инкремент, не installer/manage-menu stage. Mock API
+tests проверяют discovery, selectors, read-only preview, backup permissions,
+успешный read-back, idempotence, concurrent edit protection, timeout после
+Panel commit, reverse rollback и сообщение о неполном rollback. Live
+совместимость с конкретной Panel build, реальные пять templates и клиенты
+остаётся обязательным acceptance на disposable окружении.

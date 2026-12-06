@@ -45,8 +45,21 @@ file exists, is a regular file inside the selected runtime lists root, contains
 valid entries of the expected family, and is non-empty. Incomplete RU IP data,
 DLC and API credentials are not silently replaced with partial policy.
 
-Client Whitelist expansion is now implemented offline. The five Subscription
-Template renderers, Panel GET/PATCH, preview/apply/read-back, Xray Config
-Profile Guard, nftables generation/application and Router Export management
-remain separate implementation increments. The shipped templates are design
-inputs and do not assert that live routing rules have been installed.
+Client Whitelist now has five format renderers and a separate Remnawave API
+manager at `lib/routing/whitelist/api.py`. It discovers `XRAY_JSON`,
+`SINGBOX`, `MIHOMO`, `STASH` and `CLASH` templates from the Panel list API;
+when more than one exists for a type, an exact name selector is required.
+Preview is read-only. Apply backs up all five original fields, re-checks each
+template immediately before PATCH, reads each update back, and attempts
+reverse-order compensating rollback on any failure.
+
+The API manager consumes only a generated whitelist accepted by
+`load_generated_expansion()`, and uses the shared Server Deployment token
+store; it does not reuse eGamesAPI's Subscription Page token. It is a standalone
+tool, not yet an installer/management-menu stage. Its tests use a mock Panel
+and do not prove compatibility with the currently deployed Panel version.
+
+Xray Config Profile Guard, nftables generation/application, Router Export
+management and Extended+ installer integration remain separate implementation
+increments. The shipped policy files do not assert that live routing rules
+have been installed.
