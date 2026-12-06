@@ -352,17 +352,22 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             ),
         })
         return report
-    config = _safe_json(path)
-    config_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    config = read_config(path, container)
+    raw_for_hash = json.dumps(
+        config, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    config_hash = hashlib.sha256(raw_for_hash).hexdigest()
+    config_label = f"{container}:{path}" if container else str(path)
     report["snapshot"] = {
-        "configPath": str(path),
+        "configPath": config_label,
+        "source": "docker-container" if container else "host-file",
         "sha256": config_hash,
         "routing": inventory(config),
     }
     report["checks"].append({
         "id": "XRAY_CONFIG_READ",
         "status": "PASS",
-        "message": "Read-only config snapshot parsed.",
+        "message": f"Read-only config snapshot parsed from {config_label}.",
     })
     report["checks"].append({
         "id": "XRAY_ROUTE_TEST",
