@@ -1,7 +1,8 @@
 # Installer and integration acceptance backlog
 
 > **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
-> **Source baseline reviewed:** `1b40a02c8c56e521260bbe0a9253c1e1811e84a0` (2026-12-06)  
+> **Documentation/CI baseline:** `b9d5e6ed4aff952daff0269bddbc821400c04f78` (2026-12-06)
+> **Latest source-code CI baseline:** `bf40557e25afa85ede4451a65eea77ebfa052cb8` (2026-12-06)  
 > **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
 
 ## Evidence policy
@@ -43,8 +44,10 @@ The active branch contains shared Remnawave API code and a Routing Protection im
 
 Source presence and local tests do not establish:
 - that API token creation, persistence, refresh/revocation and failure recovery work against the exact supported live Panel version;
-- that API scopes/expiry are least-privilege and operationally appropriate;
+- that the live Panel exposes the exact fine-grained Config Profile scopes expected by the installer;
+- that a created token contains only `config-profiles:list`, `config-profiles:get` and `config-profiles:update`, with a 365-day lifetime and no wildcard/resource-wide grants;
 - that the API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
+- that remote token revocation is accepted by the supported live Panel and that failure after token creation does not leave an unnoticed orphan token;
 - that whitelist provenance and fail-closed behavior are correct for all real operator inputs;
 - that Xray and nftables guards behave safely on every supported Ubuntu/Debian host and coexist with existing firewall rules;
 - that Routing Protection is wired into the intended profile/install workflow and can be rolled back after partial failure.
@@ -105,7 +108,9 @@ Do not enable user traffic until B, the bridge and routing have independently pa
 
 The local API tests do not replace a live compatibility check. Against a disposable supported Remnawave Panel, verify:
 - administrator login and API token issuance;
-- token scopes and expiry (review whether the current wildcard scope / long expiry are acceptable);
+- retrieve the administrator-only `GET /api/tokens/scopes` catalog and verify the actual `wildcard` / `resources[]` / `endpoints[]` response contract;
+- confirm the created token contains exactly `config-profiles:list`, `config-profiles:get` and `config-profiles:update`, and expires after 365 days;
+- verify that missing/ambiguous catalog data or unavailable fine-grained scopes causes setup to fail closed before token creation (no wildcard or resource-wide fallback);
 - secure on-disk permissions and ownership;
 - API request authentication and response parsing;
 - reconnect/replacement behavior and explicit revocation/rotation procedure;
@@ -278,3 +283,35 @@ GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/r
 - Tests validate the real catalog envelope (`wildcard`, grouped `resources`, endpoint `key/method/path`), reject a missing wildcard field and duplicate Config Profiles resource groups, and reject broad resource scopes in place of exact endpoint scopes.
 - Documentation now sets Remnawave Panel 3.0.0+ as the minimum supported baseline. Panel 2.x is out of scope.
 - Live disposable Panel acceptance remains NOT_RUN; the CI suite uses fixtures and does not prove live Panel behavior.
+
+
+## API token least-privilege implementation record — 06.12.2026
+
+The current branch implementation in `lib/remnawave_api.py`:
+- obtains the Panel's administrator-only `GET /api/tokens/scopes` catalog before minting;
+- validates the catalog envelope and requires one unambiguous Config Profiles resource group;
+- maps the exact operations `GET /config-profiles`, `GET /config-profiles/{uuid}` and `PATCH /config-profiles` to the fine-grained keys `config-profiles:list`, `config-profiles:get` and `config-profiles:update`;
+- rejects missing/duplicate endpoint mappings, missing catalog fields, broad resource-level scopes and wildcard fallback;
+- requests a 365-day token lifetime (reduced from 3650 days);
+- uses the short-lived administrator JWT for token management and rollback, with `X-Remnawave-Client-Type: browser`; forwarded headers remain loopback-only;
+- attempts token deletion if post-mint validation or local persistence fails, without logging the one-time secret;
+- keeps the eGamesAPI Subscription Page credential separate.
+
+The current shared-token consumer audit identifies WARP/MASQUE as the active Config Profile consumer. Routing Protection and other possible integrations are not to be treated as current consumers until implemented and explicitly added to the scope contract.
+
+### Automated evidence
+
+GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/runs/47627742454) passed both jobs on source SHA `bf40557e25afa85ede4451a65eea77ebfa052cb8`. The tests cover the actual catalog fixture shape, exact endpoint scopes, missing/duplicate catalog data, rejection of broad scopes and wildcard fallback, expiry and WARP integration fixtures.
+
+The documentation-only follow-up run [#1049](https://github.com/brusvv/server-deployment/actions/runs/47627806883) passed both jobs on SHA `b9d5e6ed4aff952daff0269bddbc821400c04f78`.
+
+### Still NOT_RUN
+
+- disposable Panel 3.x compatibility against the exact release selected by the pinned eGamesAPI path;
+- live token creation and read-back of actual scopes/expiry;
+- successful list/get/PATCH using the least-privilege token;
+- denial of unrelated and destructive API operations;
+- live DELETE rollback and orphan-token behavior after injected failure;
+- process interruption/crash recovery between remote token creation and local persistence.
+
+Panel 2.x is out of scope. Do not mark the API integration fully accepted until the disposable Panel checks above are recorded against an exact source SHA.
