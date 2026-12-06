@@ -104,6 +104,10 @@ def fake_responses(calls):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         if url.endswith("/api/subscription-templates"):
             return {"response": {"templates": [{"uuid": "template-1"}]}}
+        if url.endswith("/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/users"):
+            return {"response": {"users": []}}
         raise AssertionError((url, method))
     return request
 
@@ -547,5 +551,61 @@ not_tty_in = io.StringIO()
 not_tty_out = io.StringIO()
 with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout", not_tty_out):
     assert api.initial_setup(Path("/tmp/unused-remnawave-api.json")) == 10
+
+
+# Route Inspector receives isolated read-only scopes for Node and Config Profile
+# selection. User listing is optional and its permission is deliberately omitted.
+ROUTE_INSPECTOR_SCOPES = [
+    "nodes:list",
+    "config-profiles:list",
+    "config-profiles:get",
+]
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    calls = []
+    output = io.StringIO()
+
+    def route_responses(url, method, headers, body=None):
+        calls.append((url, method, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            resources = [
+                {"resource": "nodes", "endpoints": [
+                    {"method": "GET", "path": "/nodes", "key": "nodes:list"}
+                ]},
+                {"resource": "config-profiles", "endpoints": [
+                    {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                ]},
+            ]
+            return {"response": {"wildcard": "*", "resources": resources}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "route-inspector-token"}}
+        if url.endswith("/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL, state, consumers=("route-inspector",),
+            token_name="server-deployment-route-inspector",
+            http_json_fn=route_responses,
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    token_request = next(item for item in calls if item[0].endswith("/api/tokens"))
+    assert token_request[2]["scopes"] == ROUTE_INSPECTOR_SCOPES
+    assert saved["consumers"] == ["route-inspector"]
+    assert not any(item[0].endswith("/users") for item in calls)
+    assert "route-inspector-token" not in output.getvalue()
+
+with tempfile.TemporaryDirectory() as temp:
+    # status-route-inspector must behave exactly like the other read-only status
+    # actions and must not require a controlling TTY.
+    state = Path(temp) / "missing-route-inspector.json"
+    assert api.main(["status-route-inspector", "--state-file", str(state)]) == 10
 
 print("Shared Remnawave API tests passed.")
