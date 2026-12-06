@@ -238,6 +238,38 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert report["decision"]["limitations"]  # missing source IP / attrs are explicit
 
+    snapshot_no_match_args = argparse.Namespace(
+        destination="spotify.com", network="tcp", port=443, config=str(path),
+        inbound_tag="vless-in", target_ip=["203.0.113.8"], source_ip=None,
+        source_port=0, user="admin", protocol="tls", attribute=[],
+    )
+    with patch.object(
+        mod,
+        "runtime_xray",
+        return_value={"binary": "/usr/local/bin/rw-core", "version": "Xray test", "process": True, "container": "remnanode"},
+    ), patch.object(
+        mod, "_docker_container", return_value="remnanode"
+    ), patch.object(
+        mod,
+        "core_route_test",
+        return_value={
+            "ok": False,
+            "error": "common: not enough information for making a decision (gRPC code: 2)",
+            "rpc_responded": True,
+        },
+    ), patch.object(
+        mod, "resolve_dns", return_value={"status": "RESOLVED", "A": [], "AAAA": [], "ttl": None}
+    ):
+        snapshot_default = mod.inspect(snapshot_no_match_args)
+    assert snapshot_default["decision"]["status"] == "DEFAULT_OUTBOUND"
+    assert snapshot_default["decision"]["outboundTag"] is None
+    assert snapshot_default["decision"]["fallback"]["firstOutboundCandidate"] == {
+        "tag": "direct",
+        "protocol": "freedom",
+        "source": str(path),
+        "runtimeVerified": False,
+    }
+
 # Current RemnaNode may not persist the assembled Xray JSON file. The
 # abstract-socket Route Test must still run when the container exists.
 dynamic_args = argparse.Namespace(
@@ -386,9 +418,16 @@ with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
      patch.object(mod, "core_route_test", side_effect=fake_not_enough), \
      patch.object(mod, "resolve_dns", return_value={"status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None}):
     insufficient = mod.inspect(auto_dns_args)
-assert insufficient["decision"]["status"] == "NO_RULE_MATCH"
+assert insufficient["decision"]["status"] == "DEFAULT_OUTBOUND"
 assert insufficient["decision"]["confidence"] == "PARTIAL"
-assert "default-outbound fallback" in insufficient["decision"]["limitations"][-1]
+assert insufficient["decision"]["matchedRule"] is False
+assert insufficient["decision"]["fallback"]["strategy"] == "FIRST_OUTBOUND"
+assert insufficient["decision"]["fallback"]["outboundTag"] is None
+assert insufficient["decision"]["fallback"]["firstOutboundCandidate"] is None
+assert any(
+    "does not return the default outbound tag" in item
+    for item in insufficient["decision"]["limitations"]
+)
 assert insufficient["runtime"]["coreApi"] == "RESPONDED"
 assert insufficient["runtime"]["process"] is True
 assert seen_context["TargetIPs"]
@@ -405,6 +444,8 @@ with contextlib.redirect_stdout(render_output):
 assert "User        : admin" in render_output.getvalue()
 assert "Protocol    : tls" in render_output.getvalue()
 assert "Source IP   : not supplied" in render_output.getvalue()
+assert "Fallback    : first configured outbound (Xray default)" in render_output.getvalue()
+assert "Fallback tag: not exposed by TestRoute" in render_output.getvalue()
 
 # Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
 source_args = argparse.Namespace(source_ip=None)
