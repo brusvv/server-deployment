@@ -946,6 +946,93 @@ def render(report: dict[str, Any]) -> None:
 
 
 
+def render_quick(report: dict[str, Any]) -> None:
+    """Render the operator-facing compact result; keep diagnostics in render()."""
+    target = report["target"]
+    selection = report.get("panelSelection") or {}
+    decision = report["decision"]
+    context = report.get("context") or {}
+    runtime = report.get("runtime") or {}
+
+    print("\nQUICK ROUTE CHECK")
+    print("─" * 58)
+    destination = target["value"]
+    port = target.get("port")
+    network = str(target.get("network") or "tcp").upper()
+    protocol = str(context.get("protocol") or "any").upper()
+    print(f"Target   : {destination}:{port} / {network} / {protocol}")
+    if selection:
+        print(
+            f"Node     : {selection.get('node', 'unknown')} "
+            f"({selection.get('nodeUuid') or 'UUID unavailable'})"
+        )
+        print(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)")
+    if context.get("inboundTag"):
+        print(f"Inbound  : {context['inboundTag']}")
+    else:
+        print("Inbound  : any (not specified)")
+    if context.get("user"):
+        print(f"User     : {context['user']}")
+    else:
+        print("User     : any (not specified)")
+
+    if runtime.get("coreApi") == "RESPONDED":
+        print("Core API : available — TestRoute responded")
+    elif runtime.get("coreApi") == "UNAVAILABLE":
+        print("Core API : unavailable")
+    else:
+        print("Core API : not confirmed")
+
+    status = decision.get("status")
+    if status == "CORE_CONFIRMED":
+        print("\nResult   : MATCHED")
+        print(f"Outbound : {decision.get('outboundTag') or 'not returned'}")
+        groups = decision.get("outboundGroupTags") or []
+        if groups:
+            print("Balancer : " + " → ".join(groups))
+    elif status == "DEFAULT_OUTBOUND":
+        print("\nResult   : DEFAULT OUTBOUND")
+        print("Rule     : no explicit routing rule matched")
+        fallback = decision.get("fallback") or {}
+        candidate = fallback.get("firstOutboundCandidate") or {}
+        if candidate.get("tag"):
+            protocol_name = candidate.get("protocol") or "unknown"
+            print(f"Candidate: {candidate['tag']} ({protocol_name})")
+            print(
+                "Evidence : first outbound in selected Panel profile "
+                f"({fallback.get('firstOutboundCandidate', {}).get('source') or 'config snapshot'}); "
+                "not runtime-confirmed"
+            )
+        else:
+            print("Candidate: tag unavailable")
+        print("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.")
+    else:
+        print("\nResult   : NOT CONFIRMED")
+        print(f"Reason   : {decision.get('reason') or 'Core route test did not complete.'}")
+
+    dns = report.get("dns") or {}
+    if target.get("kind") == "domain":
+        print(
+            f"DNS      : {len(dns.get('A') or [])} A / "
+            f"{len(dns.get('AAAA') or [])} AAAA answers supplied to TestRoute"
+        )
+
+    coverage = []
+    if not context.get("sourceIP"):
+        coverage.append("source IP omitted")
+    if not context.get("attributes"):
+        coverage.append("attributes omitted")
+    if not context.get("inboundTag"):
+        coverage.append("inbound filter omitted")
+    if not context.get("user"):
+        coverage.append("user filter omitted")
+    if coverage:
+        print("Coverage : " + "; ".join(coverage))
+    print("Mode     : read-only; no connection was opened to the destination.")
+    print("─" * 58)
+
+
+
 def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
     minimum = 0 if allow_zero else 1
     while True:
@@ -958,8 +1045,13 @@ def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
         print(f"Enter a number from {minimum} to {count}.")
 
 
-def select_panel_context(*, destination: str = "") -> dict[str, Any]:
-    """Select the local Node's active Config Profile, one/all Inbounds and optional user."""
+def select_panel_context(
+    *,
+    destination: str = "",
+    quick: bool = False,
+    all_inbounds: bool = False,
+) -> dict[str, Any]:
+    """Select a local Node and its active Config Profile, then inbound/user context."""
     try:
         catalog = load_panel_catalog()
     except InspectorCatalogError as exc:
@@ -979,8 +1071,12 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
             "cannot redirect TestRoute to another server."
         )
 
-    print("\nPANEL CATALOG — select the Node installed on THIS server.")
-    print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
+    if quick:
+        print("\nNODE + ACTIVE CONFIG — select the Node and its currently active Config Profile.")
+        print("The live TestRoute can test only the profile active on the selected local Node.")
+    else:
+        print("\nPANEL CATALOG — select the Node installed on THIS server.")
+        print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
     for index, node in enumerate(nodes, start=1):
         profile_name = node["profile"]["name"] if node.get("profile") else "no active Config Profile"
         status = "connected" if node["isConnected"] else "disconnected"
@@ -1003,7 +1099,11 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
         print("WARNING: selected Panel Node is disconnected; Panel state may be stale.")
 
     profile = node["profile"]
-    print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
+    if quick:
+        print(f"\nSelected config: {profile['name']} — ACTIVE on {node['name']}")
+        print("Inactive profiles are not offered for a live test: TestRoute uses the running Core.")
+    else:
+        print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
     profile_detail = load_profile_config_snapshot(node["profileUuid"])
     profile_snapshot = None
     if profile_detail.get("available"):
@@ -1029,14 +1129,29 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
     if not inbounds:
         raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
     print("Active Inbounds:")
-    print("  0. Test all active Inbounds separately")
-    for index, inbound in enumerate(inbounds, start=1):
-        details = " / ".join(
-            value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
+    if quick and all_inbounds:
+        selected_inbounds = inbounds
+        inbound_index = 0
+        print("  All active Inbounds will be tested separately.")
+    else:
+        if quick:
+            print("  0. No inbound filter")
+        else:
+            print("  0. Test all active Inbounds separately")
+        for index, inbound in enumerate(inbounds, start=1):
+            details = " / ".join(
+                value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
+            )
+            print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
+        inbound_prompt = (
+            "Inbound [0 = any / number]: " if quick
+            else "Inbound [0 = all / number]: "
         )
-        print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
-    inbound_index = _choose_number("Inbound [0 = all / number]: ", len(inbounds), allow_zero=True)
-    selected_inbounds = inbounds if inbound_index == 0 else [inbounds[inbound_index - 1]]
+        inbound_index = _choose_number(inbound_prompt, len(inbounds), allow_zero=True)
+        if quick:
+            selected_inbounds = [{"tag": ""}] if inbound_index == 0 else [inbounds[inbound_index - 1]]
+        else:
+            selected_inbounds = inbounds if inbound_index == 0 else [inbounds[inbound_index - 1]]
 
     users = catalog.get("users") or []
     selected_user = ""
@@ -1063,7 +1178,11 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
         "profile_snapshot": profile_snapshot,
         "profile_snapshot_status": profile_detail.get("status"),
         "inbound_tags": [entry["tag"] for entry in selected_inbounds],
-        "inbounds_selected": "ALL" if inbound_index == 0 else "SINGLE",
+        "inbounds_selected": (
+            "NONE" if quick and inbound_index == 0
+            else "ALL" if inbound_index == 0
+            else "SINGLE"
+        ),
         "user": selected_user,
     }
 
@@ -1091,17 +1210,51 @@ def _interactive_source_ip(args: argparse.Namespace) -> None:
 
 
 def _interactive_protocol(args: argparse.Namespace) -> None:
+    """Mirror 3x-ui's Route Tester protocol hints for Xray TestRoute."""
     print("\nProtocol context:")
-    print("  1. TLS (HTTPS/SNI)")
-    print("  2. HTTP")
-    print("  3. Do not specify protocol")
-    choice = _choose_number("Protocol [1/2/3]: ", 3)
-    if choice == 1:
-        args.protocol = "tls"
-    elif choice == 2:
-        args.protocol = "http"
-    else:
-        args.protocol = ""
+    print("  1. HTTP")
+    print("  2. TLS")
+    print("  3. QUIC")
+    print("  4. BitTorrent")
+    print("  5. Do not specify protocol")
+    choice = _choose_number("Protocol [1/2/3/4/5]: ", 5)
+    args.protocol = {
+        1: "http",
+        2: "tls",
+        3: "quic",
+        4: "bittorrent",
+        5: "",
+    }[choice]
+
+
+def _interactive_network(args: argparse.Namespace) -> None:
+    print("\nNetwork:")
+    print("  1. TCP")
+    print("  2. UDP")
+    choice = _choose_number("Network [1/2]: ", 2)
+    args.network = "tcp" if choice == 1 else "udp"
+
+
+def _interactive_port(args: argparse.Namespace) -> None:
+    default = int(getattr(args, "port", 443) or 443)
+    try:
+        raw = input(f"Port [{default}]: ").strip()
+    except (EOFError, UnicodeDecodeError):
+        raise InspectorError("Port input was interrupted") from None
+    if not raw:
+        args.port = default
+        return
+    if not raw.isdigit() or not 0 <= int(raw) <= 65535:
+        raise InspectorError("Port must be an integer from 0 to 65535")
+    args.port = int(raw)
+
+
+def _interactive_show_details() -> bool:
+    try:
+        answer = input("\nShow the full diagnostic report? [y/N]: ").strip().lower()
+    except (EOFError, UnicodeDecodeError):
+        return False
+    return answer in {"y", "yes", "д", "да"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1119,7 +1272,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--attribute", action="append", default=[], help="Xray routing attribute key=value; repeat as needed")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     parser.add_argument("--no-panel-context", action="store_true", help="Do not fetch Panel selections in interactive mode")
+    parser.add_argument("--quick", action="store_true", help="Render a compact 3x-ui-style route test result")
+    parser.add_argument("--all-inbounds", action="store_true", help="With --quick, test every active Inbound separately")
     args = parser.parse_args(argv)
+    if args.all_inbounds and not args.quick:
+        parser.error("--all-inbounds requires --quick")
     try:
         interactive = not args.destination
         if interactive and not sys.stdin.isatty():
@@ -1128,15 +1285,22 @@ def main(argv: list[str] | None = None) -> int:
             if interactive:
                 args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
                 args.destination, _ = normalize_target(args.destination)
+                if args.quick:
+                    _interactive_port(args)
+                    _interactive_network(args)
                 _interactive_protocol(args)
             selected_context = None
             if interactive and not args.no_panel_context:
-                selected_context = select_panel_context(destination=args.destination)
+                selected_context = select_panel_context(
+                    destination=args.destination,
+                    quick=args.quick,
+                    all_inbounds=args.all_inbounds,
+                )
                 args.user = args.user or selected_context["user"]
                 inbound_selection = selected_context["inbound_tags"]
             else:
                 inbound_selection = [args.inbound_tag]
-            if interactive:
+            if interactive and not args.quick:
                 _interactive_source_ip(args)
             return selected_context, inbound_selection
 
@@ -1177,7 +1341,15 @@ def main(argv: list[str] | None = None) -> int:
             for index, report in enumerate(reports, start=1):
                 if len(reports) > 1:
                     print(f"\n========== INBOUND {index}/{len(reports)} ==========")
-                render(report)
+                if args.quick:
+                    render_quick(report)
+                else:
+                    render(report)
+            if args.quick and interactive and _interactive_show_details():
+                for index, report in enumerate(reports, start=1):
+                    if len(reports) > 1:
+                        print(f"\n========== DETAILS {index}/{len(reports)} ==========")
+                    render(report)
         return 0
     except (InspectorError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
