@@ -276,8 +276,10 @@ def run_bridge_wizard(dry_run: bool = False):
             os.kill(pid, 9)
             raise AssertionError("bridge wizard timed out")
         try:
-            _, status = os.waitpid(pid, os.WNOHANG)
-            if status is None:
+            waited, final_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = final_status
+            elif waited == 0:
                 _, status = os.waitpid(pid, 0)
         except ChildProcessError:
             pass
