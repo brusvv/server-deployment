@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import pty
 import select
 import shutil
@@ -66,9 +67,13 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         if inputs.startswith(b"10"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
-            assert routing_expected in rendered, rendered
+            assert routing_expected in plain, plain
+            one_digit = plain.index("1.   ")
+            two_digit = plain.index("10. ")
+            assert one_digit == two_digit, (one_digit, two_digit, plain)
 
 def run():
     run_management_menu("en")
