@@ -193,7 +193,7 @@ A single-host loopback simulation is not evidence for this test.
 
 ### P1 — Remnawave API token least-privilege acceptance
 
-On a disposable Panel matching the supported deployment versions:
+On a disposable **Remnawave Panel 3.0.0+** matching the version selected by the supported eGamesAPI installation path:
 - authenticate as administrator and read `GET /api/tokens/scopes`;
 - verify the installer resolves the exact list, get and update scopes for Config Profiles from the live catalog;
 - create the token and confirm the returned `scopes` contain only those required permissions and the expiry is 365 days;
@@ -202,7 +202,7 @@ On a disposable Panel matching the supported deployment versions:
 - verify token reuse, expiry handling, revocation rollback and secret-safe logs;
 - confirm the eGamesAPI Subscription Page token remains unchanged.
 
-If the Panel does not expose a complete, unambiguous fine-grained scope catalog, setup must stop before minting a token; do not restore wildcard permissions as a compatibility workaround.
+Panel 2.x is explicitly out of scope and does not need to be tested. For the supported 3.0.0+ target, if the Panel does not expose the documented scope catalog (`wildcard` plus grouped `resources`/`endpoints`) or does not advertise the exact fine-grained permissions, setup must stop before minting a token; do not restore wildcard permissions as a compatibility workaround.
 
 ## Acceptance record
 
@@ -258,3 +258,12 @@ GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/r
 - Integration and filesystem regressions — success.
 - Tests cover administrator-JWT retrieval of the scope catalog, exact Config Profile list/get/update scope selection, rejection of resource-wide read/write scopes in place of fine-grained endpoint scopes, fail-closed behavior when required permissions are missing, 365-day expiry, WARP integration fixtures and the existing token rollback contract.
 - This is mock/CI evidence. Live Panel scope-catalog compatibility and permission-denial checks remain NOT_RUN.
+
+
+## Supported Remnawave Panel baseline
+
+- Minimum supported version: **3.0.0**.
+- Panel 2.x compatibility is not a project goal; no 2.x test matrix is required.
+- API token scope catalog contract: administrator-only `GET /api/tokens/scopes`, response envelope `response`, `wildcard`, grouped `resources`, and per-resource `endpoints` entries containing `key`, `method`, and `path`.
+- Automated tests reject missing catalog fields, duplicate Config Profiles resource groups, missing/ambiguous endpoint mappings, resource-wide scope substitutions and wildcard fallback.
+- Live acceptance should target the Panel 3.x version actually selected by the pinned eGamesAPI install path. Do not claim compatibility with every historical 3.x release unless each is tested.
