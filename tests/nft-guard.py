@@ -150,8 +150,8 @@ with tempfile.TemporaryDirectory() as temp:
         rules_file=rules_path,
     )
     assert "set -eu" in hook
-    assert "nft -c -f" in hook
-    assert "nft -f" in hook
+    assert '"$NFT" -c -f' in hook
+    assert '"$NFT" -f' in hook
     assert 'case "$CURRENT" in' in hook
     assert "server-deployment:ru-guard:v1" in hook
     assert "printf '%s\\n' 'delete table inet rw-guard'" in hook
