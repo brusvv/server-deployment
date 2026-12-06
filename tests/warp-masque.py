@@ -244,3 +244,22 @@ with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
      patch.object(wm.sys, "stdout", cancel_output):
     assert wm.cli() == 130
 assert "Cancelled by Ctrl+C" in cancel_output.getvalue()
+
+# The selected language is shared with the installer and can be found from a direct sudo launch.
+with tempfile.TemporaryDirectory() as temp:
+    language_dir = Path(temp) / ".config" / "server-deployment"
+    language_dir.mkdir(parents=True)
+    (language_dir / "selected_language").write_text("ru\n", encoding="utf-8")
+    assert wm.resolve_language({"HOME": temp}) == "ru"
+    assert wm.resolve_language({"HOME": temp, "SD_LANGUAGE": "en"}) == "en"
+
+# The complete WARP menu uses the saved Russian language and colors both heading rules.
+localized_output = _TTYOutput()
+with patch.object(wm.sys, "stdout", localized_output), \
+     patch.dict(wm.os.environ, {"SD_LANGUAGE": "ru"}, clear=True), \
+     patch("builtins.input", return_value="0"):
+    wm.menu(dict(wm.DEFAULTS))
+localized = localized_output.getvalue()
+assert "Управление Cloudflare WARP / MASQUE" in localized
+assert "Назад" in localized and "Back" not in localized
+assert f"{chr(27)}[1;36m╰" in localized
