@@ -493,3 +493,80 @@ Apply safety:
 - [Архитектура установщика](02_architecture/INSTALLER_ARCHITECTURE.md).
 - [Контракт конфигурации](02_architecture/CONFIGURATION_CONTRACT.md).
 
+
+
+## 13. Реализация Domain Route Inspector: Xray TestRoute
+
+В ветке feature/domain-route-inspector-mvp реализован read-only адаптер к штатному **RoutingService.TestRoute** для актуального RemnaNode.
+
+### 13.1 Транспорт и обнаружение
+
+В текущем RemnaNode Xray API не следует вызывать через Panel REST API, Node management port или предположительный TCP :61000.
+
+Node формирует Xray API config с сервисами **HandlerService**, **StatsService** и **RoutingService**, а API inbound слушает абстрактный Unix socket. Имя сокета динамически генерируется при старте и сохраняется в **/run/s6/container_environment/XTLS_API_SOCKET_PATH**. Node подключает SDK к этому адресу через **unix-abstract** resolver.
+
+Inspector использует read-only **docker inspect** для обнаружения работающего **remnanode**, а затем запускает короткий Node.js helper через **docker exec -i --workdir /opt/app**. Helper:
+- загружает те же **@grpc/grpc-js**, **nice-grpc** и **@remnawave/xtls-sdk**, которые находятся в runtime image (entrypoint для module resolution — **/opt/app/dist/main.js**);
+- читает динамическое имя abstract socket;
+- повторяет совместимый с RemnaNode **AbstractUdsResolver**;
+- вызывает **api.router.rawClient.testRoute()** с deadline 7 секунд;
+- выставляет **PublishResult: false** и закрывает gRPC channel.
+
+Если используется нестандартный образ/расположение приложения, допустимы только явные локальные overrides:
+- **SD_XRAY_CONTAINER** — имя контейнера (по умолчанию remnanode);
+- **SD_XRAY_NODE_WORKDIR** — рабочий каталог в контейнере (по умолчанию /opt/app);
+- **SD_XRAY_NODE_ENTRY** — JS entrypoint для createRequire (по умолчанию /opt/app/dist/main.js).
+
+Никакой TCP-порт не открывается и не сканируется. Panel API token не используется. Если сокет, SDK, routing service или Core недоступны, результат — **BLOCKED**, не предположительный outbound.
+
+Upstream contracts:
+- [RemnaNode app module and abstract-socket SDK connection](https://github.com/remnawave/node/blob/main/src/app.module.ts)
+- [RemnaNode abstract Unix resolver](https://github.com/remnawave/node/blob/main/src/common/utils/unix-abstract.resolver.ts)
+- [RemnaNode-generated Xray API inbound and registered services](https://github.com/remnawave/node/blob/main/libs/contract/constants/xray/stats.ts)
+- [Remnawave XTLS SDK RouterService](https://github.com/remnawave/xtls-sdk/blob/main/src/router/router.service.ts)
+- [Xray RoutingService protobuf contract](https://github.com/XTLS/Xray-core/blob/main/app/router/command/command.proto)
+
+### 13.2 RoutingContext
+
+Inspector передаёт поля, которые реально поддерживаются Xray **RoutingContext**:
+- destination: **TargetDomain** либо **TargetIPs**;
+- **Network**: TCP = 2, UDP = 3;
+- **TargetPort**;
+- optional **InboundTag**, **SourceIPs**, **SourcePort**, **User**, **Protocol**, **Attributes**.
+
+CLI flags:
+- **--inbound-tag**
+- **--target-ip** (repeatable, для нескольких A/AAAA адресов или IP/CIDR/GeoIP условий)
+- **--source-ip**, **--source-port**
+- **--user**, **--protocol**
+- **--attribute key=value** (repeatable)
+
+Для интерактивного запуска Manage сначала запрашивается домен/IP; остальные context-поля можно пропустить. Если поле не задано, Inspector явно перечисляет связанные ограничения в отчёте. Например, без **InboundTag** нельзя считать проверенными правила с фильтром по inbound; без **TargetIPs** не проверяются IP/CIDR/GeoIP matcher'ы для домена.
+
+Системный DNS остаётся только справочной информацией. Inspector намеренно не подставляет результат системного resolver в **TargetIPs**: это могло бы не совпасть с DNS-контекстом Xray. Оператор может передать адреса явно через **--target-ip**.
+
+### 13.3 Что означает Core-confirmed
+
+**CORE_CONFIRMED** означает, что запущенный Xray Core выполнил **RoutingService.TestRoute** и вернул выбранный **OutboundTag** и, когда применимо, **OutboundGroupTags** для переданного контекста.
+
+Это **не** означает:
+- что был открыт TCP/UDP connection к destination;
+- что outbound endpoint доступен или успешно установил туннель;
+- что был проверен DNS lookup, TLS handshake или реальная клиентская сессия;
+- что проверен следующий узел A→B или конечный маршрут каскада.
+
+**TestRoute** возвращает routing context с выбранным outbound, но не предоставляет идентификатор совпавшего **ruleTag**. Поэтому **matchedRuleTag** намеренно остаётся null; Inspector не пытается угадать правило по одному outbound tag.
+
+**PublishResult=false** исключает публикацию тестового результата в routing statistics stream. Сам запрос read-only и не меняет активный config.
+
+### 13.4 Acceptance границы
+
+CI покрывает:
+- построение protobuf RoutingContext и enum TCP/UDP;
+- IPv4/IPv6 byte encoding;
+- передачу контекста адаптеру и разбор ответа;
+- обработку gRPC error / недоступности;
+- запуск Route Test при отсутствии persisted JSON config;
+- запрет выдавать DIRECT при отсутствии контейнера или ошибки RPC.
+
+Эти тесты используют mock границы Docker/gRPC. Они не доказывают live runtime совместимость с каждым образом Node. Перед production acceptance нужно запустить Inspector на тестовом/целевом VPS с точным Node image и подтвердить, что XRAY_ROUTE_TEST = PASS. Cascade A→B остаётся отдельной двухузловой проверкой.
