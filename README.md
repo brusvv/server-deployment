@@ -423,6 +423,7 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `checks/` — read-only audits and guarded eGamesAPI adapters.
 - `tests/` — regression tests.
 - `docs/` — [structured documentation index](docs/README.md), architecture (including [shared Remnawave API auth](docs/02_architecture/REMNAWAVE_API_AUTH.md)), workstreams, validation plans and historical baselines.
+- [Client Whitelist manual sources and DLC update process](docs/client-whitelist-sources.md).
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
