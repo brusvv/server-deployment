@@ -3,7 +3,7 @@
 > **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
 > **Documentation/CI baseline:** `b9d5e6ed4aff952daff0269bddbc821400c04f78` (2026-12-06)
 > **Latest source-code CI baseline:** `bf40557e25afa85ede4451a65eea77ebfa052cb8` (2026-12-06)  
-> **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
+> **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md). The detailed Routing Protection test matrix is maintained in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
 
 ## Evidence policy
 
@@ -40,17 +40,19 @@ The eGamesAPI combined Panel + Node path remains explicitly documented as not re
 
 ### Remnawave API authentication and Routing Protection
 
-The active branch contains shared Remnawave API code and a Routing Protection implementation/test surface, including whitelist renderers/API, server guard and nftables guard modules. This is materially different from the earlier fingerprint-hardening branch, where those components were absent.
+The active branch contains shared Remnawave API code and Routing Protection components: Client Whitelist (five subscription-template formats), Server RU Guard for Xray Config Profiles, and nftables RU Guard. Their detailed test matrix, expected behavior, fault injection, rollback, runtime checks and acceptance gates are specified in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
+
+**Important API permission gap:** the current shared token resolver requests only `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. However, Client Whitelist uses the same shared token for `GET /api/subscription-templates`, `GET /api/subscription-templates/{uuid}` and `PATCH /api/subscription-templates`. Therefore the current token contract does not yet demonstrate that Client Whitelist can authenticate these operations. Do not mark Client Whitelist live-ready until the exact Subscription Template endpoint scopes have been read from the supported Panel's `GET /api/tokens/scopes` catalog and resolved fail-closed. Do not guess scope names or fall back to wildcard/resource-wide grants.
 
 Source presence and local tests do not establish:
-- that API token creation, persistence, refresh/revocation and failure recovery work against the exact supported live Panel version;
-- that the live Panel exposes the exact fine-grained Config Profile scopes expected by the installer;
-- that a created token contains only `config-profiles:list`, `config-profiles:get` and `config-profiles:update`, with a 365-day lifetime and no wildcard/resource-wide grants;
-- that the API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
-- that remote token revocation is accepted by the supported live Panel and that failure after token creation does not leave an unnoticed orphan token;
-- that whitelist provenance and fail-closed behavior are correct for all real operator inputs;
-- that Xray and nftables guards behave safely on every supported Ubuntu/Debian host and coexist with existing firewall rules;
-- that Routing Protection is wired into the intended profile/install workflow and can be rolled back after partial failure.
+- that the live Panel exposes exact fine-grained scopes for every actual shared-token consumer (Subscription Templates and Config Profiles);
+- that the created token contains only the minimum endpoint scopes required by enabled consumers, with a 365-day lifetime and no wildcard/resource-wide grants;
+- that token creation, persistence, revocation and failure recovery work against the exact supported live Panel version;
+- that API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
+- that whitelist provenance, five-format rendering, Panel apply/read-back and compensation rollback work against real templates and clients;
+- that Xray RU Guard policy, DNS preflight, apply/reload and rollback behave correctly against a real Panel and Xray runtime;
+- that nftables RU Guard applies safely in the kernel, coexists with existing firewall managers, preserves SSH/control-plane access and survives reboot;
+- that all three components are wired into the intended installer/menu workflow with independent opt-in, preview, confirmation, status and safe disable.
 
 These points need explicit acceptance evidence before being described as production-ready.
 
