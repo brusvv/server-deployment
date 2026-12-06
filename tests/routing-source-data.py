@@ -2,6 +2,7 @@
 """Source-data parity, RU-zone preflight and pinned DLC expansion regressions."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import ipaddress
 import json
@@ -71,6 +72,13 @@ assert manifest["client_whitelist"]["legacy_geoip_cleanup_tags"] == [
 assert manifest["validation"] == {
     "require_ru_zone_overlap_check": True,
     "minimum_ru_zone_records": 1000,
+}
+assert manifest["guide"]["expected_expansion"] == {
+    "dlc_suffix_domains": 2921,
+    "combined_suffix_domains": 2953,
+    "exact_domains": 282,
+    "total_domains": 3235,
+    "cidrs": 18,
 }
 assert manifest["source"]["files"] == {
     "whitelist.py": "4960e5e7bbb2b68282d545232a4850001f0848786ad8800eb5a970a7f2d05217",
@@ -184,8 +192,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert ru_metadata["checked_proxy_cidr_count"] == 18
     assert ru_metadata["overlap_check"] == "passed"
 
+    fixture_manifest = copy.deepcopy(manifest)
+    fixture_manifest["guide"]["expected_expansion"] = {
+        "dlc_suffix_domains": len(tags),
+        "combined_suffix_domains": len(tags) + 41,
+        "exact_domains": 1,
+        "total_domains": len(tags) + 42,
+        "cidrs": 18,
+    }
     expanded = expand_client_whitelist(
-        manifest,
+        fixture_manifest,
         data,
         ru_zone_path=ru_zone,
     )
@@ -228,31 +244,62 @@ with tempfile.TemporaryDirectory() as temp:
     raises(DLCExpansionError, expand_dlc_tags, ["../outside"], data)
 
     # Generated lists are deterministic, carry verified provenance, and are private.
+    # This separate fixture deliberately satisfies the real runbook counts:
+    # small parser fixtures above must never be treated as trusted apply artifacts.
+    expected = manifest["guide"]["expected_expansion"]
+    trusted_source = {
+        "archive_sha256": manifest["source"]["archive_sha256"],
+        "guide_sha256": manifest["guide"]["sha256"],
+        "dlc_release": manifest["dlc"]["release"],
+        "dlc_commit": manifest["dlc"]["commit"],
+        "target_counts": manifest["guide"]["target_counts"],
+        "expected_expansion": expected,
+        "ru_zone": ru_metadata,
+    }
+    trusted_artifact = ExpandedClientList(
+        suffix_domains=tuple(
+            f"suffix-{index:04d}.domain.invalid"
+            for index in range(expected["combined_suffix_domains"])
+        ),
+        exact_domains=tuple(
+            f"exact-{index:04d}.exact.invalid"
+            for index in range(expected["exact_domains"])
+        ),
+        networks=tuple(sorted(
+            str(ipaddress.ip_network(f"198.18.{index}.0/24"))
+            for index in range(expected["cidrs"])
+        )),
+        source_metadata=trusted_source,
+    )
     output = root / "state" / "client-whitelist.txt"
-    digest = write_expansion(output, expanded)
-    assert output.read_text(encoding="utf-8") == expanded.render()
+    digest = write_expansion(output, trusted_artifact)
+    assert output.read_text(encoding="utf-8") == trusted_artifact.render()
     assert hashlib.sha256(output.read_bytes()).hexdigest() == digest
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     sidecar = Path(str(output) + ".manifest.json")
     assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
     assert stat.S_IMODE(output.parent.stat().st_mode) == 0o700
     loaded = load_generated_expansion(output)
-    assert loaded.suffix_domains == expanded.suffix_domains
-    assert loaded.exact_domains == expanded.exact_domains
-    assert loaded.networks == expanded.networks
+    assert loaded.suffix_domains == trusted_artifact.suffix_domains
+    assert loaded.exact_domains == trusted_artifact.exact_domains
+    assert loaded.networks == trusted_artifact.networks
     assert loaded.source_metadata["ru_zone"]["sha256"] == ru_metadata["sha256"]
 
     first = output.read_bytes()
-    write_expansion(output, expanded)
+    write_expansion(output, trusted_artifact)
     assert output.read_bytes() == first
 
-    # Any post-generation edit invalidates the provenance sidecar.
-    output.write_text(output.read_text(encoding="utf-8") + "domain:tampered.invalid\n", encoding="utf-8")
-    raises(DLCExpansionError, load_generated_expansion, output)
-
-    # A missing ru.zone can never produce a trusted artifact.
+    # A small or custom-count artifact must not pass the production provenance gate.
+    raises(DLCExpansionError, write_expansion, root / "state" / "untrusted-counts.txt", expanded)
     no_metadata = ExpandedClientList(("example.com",), (), ())
     raises(DLCExpansionError, write_expansion, root / "state" / "untrusted.txt", no_metadata)
+
+    # Any post-generation edit invalidates the provenance sidecar.
+    output.write_text(
+        output.read_text(encoding="utf-8") + "domain:tampered.invalid\\n",
+        encoding="utf-8",
+    )
+    raises(DLCExpansionError, load_generated_expansion, output)
 
     outside = root / "outside"
     outside.write_text("domain:escape.invalid\n", encoding="utf-8")

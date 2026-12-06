@@ -19,6 +19,12 @@ guide:
     dlc_tags: 34
     extra_domains: 41
     extra_cidrs: 18
+  expected_expansion:
+    dlc_suffix_domains: 2921
+    combined_suffix_domains: 2953
+    exact_domains: 282
+    total_domains: 3235
+    cidrs: 18
 dlc:
   repository: https://github.com/v2fly/domain-list-community.git
   release: '20261205032744'

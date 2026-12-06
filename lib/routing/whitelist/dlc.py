@@ -167,7 +167,11 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         "archive_baseline",
         {"dlc_tags", "extra_domains", "extra_cidrs"},
     )
-    guide = _mapping(root["guide"], "guide", {"file", "sha256", "target_counts"})
+    guide = _mapping(
+        root["guide"],
+        "guide",
+        {"file", "sha256", "target_counts", "expected_expansion"},
+    )
     if not isinstance(guide["file"], str) or not guide["file"].strip():
         raise DLCExpansionError("guide.file must be a non-empty string")
     if not isinstance(guide["sha256"], str) or not _SHA256_RE.fullmatch(guide["sha256"]):
@@ -181,6 +185,18 @@ def load_source_manifest(path: str | Path = DEFAULT_MANIFEST) -> dict:
         for count_name, count in values.items():
             if type(count) is not int or count < 1:
                 raise DLCExpansionError(f"{section_name}.{count_name} must be a positive integer")
+    expected_expansion = _mapping(
+        root["guide"]["expected_expansion"],
+        "guide.expected_expansion",
+        {"dlc_suffix_domains", "combined_suffix_domains", "exact_domains", "total_domains", "cidrs"},
+    )
+    for count_name, count in expected_expansion.items():
+        if type(count) is not int or count < 1:
+            raise DLCExpansionError(f"guide.expected_expansion.{count_name} must be a positive integer")
+    if expected_expansion["combined_suffix_domains"] + expected_expansion["exact_domains"] != expected_expansion["total_domains"]:
+        raise DLCExpansionError("guide expected domain counts are internally inconsistent")
+    if expected_expansion["cidrs"] != target_counts["extra_cidrs"]:
+        raise DLCExpansionError("guide expected CIDR count does not match the target input count")
     validation = _mapping(
         root["validation"],
         "validation",
@@ -432,6 +448,17 @@ def expand_client_whitelist(
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
     suffix, exact = expand_dlc_tags(dlc["tags"], data_dir)
+    expected_counts = manifest["guide"]["expected_expansion"]
+    if len(suffix) != expected_counts["dlc_suffix_domains"]:
+        raise DLCExpansionError(
+            f"DLC suffix count mismatch: guide expects {expected_counts['dlc_suffix_domains']}, "
+            f"pinned checkout produced {len(suffix)}"
+        )
+    if len(exact) != expected_counts["exact_domains"]:
+        raise DLCExpansionError(
+            f"DLC exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
+            f"pinned checkout produced {len(exact)}"
+        )
 
     manual_domains = parse_rule_lines(
         client["extra_domains"], expected="domains", default_domain_kind="suffix"
@@ -445,6 +472,22 @@ def expand_client_whitelist(
     }
 
     networks = parse_rule_lines(client["extra_cidrs"], expected="ipv4")
+    if len(suffix_set) != expected_counts["combined_suffix_domains"]:
+        raise DLCExpansionError(
+            f"combined suffix count mismatch: guide expects {expected_counts['combined_suffix_domains']}, "
+            f"generated {len(suffix_set)}"
+        )
+    if len(exact_set) != expected_counts["exact_domains"]:
+        raise DLCExpansionError(
+            f"combined exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
+            f"generated {len(exact_set)}"
+        )
+    if len(suffix_set) + len(exact_set) != expected_counts["total_domains"]:
+        raise DLCExpansionError("generated domain total does not match the runbook acceptance count")
+    if len(networks) != expected_counts["cidrs"]:
+        raise DLCExpansionError(
+            f"generated CIDR count mismatch: guide expects {expected_counts['cidrs']}, generated {len(networks)}"
+        )
     ru_zone_metadata = None
     if networks and manifest["validation"]["require_ru_zone_overlap_check"]:
         if ru_zone_path is None:
@@ -464,12 +507,15 @@ def expand_client_whitelist(
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
         "target_counts": manifest["guide"]["target_counts"],
+        "expected_expansion": expected_counts,
         "ru_zone": ru_zone_metadata,
     }
     return ExpandedClientList(
         suffix_domains=tuple(sorted(suffix_set)),
         exact_domains=tuple(sorted(exact_set)),
-        networks=tuple(rule.token() for rule in networks if isinstance(rule, NetworkRule)),
+        networks=tuple(sorted(
+            rule.token() for rule in networks if isinstance(rule, NetworkRule)
+        )),
         source_metadata=source_metadata,
     )
 
@@ -543,6 +589,56 @@ def _atomic_private_write(path: Path, content: bytes) -> None:
         raise
 
 
+def _validate_expansion_provenance(
+    source: Any,
+    *,
+    suffix_count: int,
+    exact_count: int,
+    cidr_count: int,
+) -> None:
+    if not isinstance(source, dict):
+        raise DLCExpansionError("generated whitelist source provenance is not an object")
+    current = load_source_manifest()
+    required_equal = {
+        "archive_sha256": current["source"]["archive_sha256"],
+        "guide_sha256": current["guide"]["sha256"],
+        "dlc_release": current["dlc"]["release"],
+        "dlc_commit": current["dlc"]["commit"],
+        "target_counts": current["guide"]["target_counts"],
+        "expected_expansion": current["guide"]["expected_expansion"],
+    }
+    for key, expected_value in required_equal.items():
+        if source.get(key) != expected_value:
+            raise DLCExpansionError(
+                f"generated whitelist provenance is stale or mismatched: {key}"
+            )
+    expected = current["guide"]["expected_expansion"]
+    if (
+        suffix_count != expected["combined_suffix_domains"]
+        or exact_count != expected["exact_domains"]
+        or suffix_count + exact_count != expected["total_domains"]
+        or cidr_count != expected["cidrs"]
+    ):
+        raise DLCExpansionError(
+            "generated whitelist output does not match the pinned runbook counts"
+        )
+    ru_meta = source.get("ru_zone")
+    if not isinstance(ru_meta, dict) or ru_meta.get("overlap_check") != "passed":
+        raise DLCExpansionError("generated whitelist lacks a successful RU-zone overlap check")
+    if not isinstance(ru_meta.get("sha256"), str) or not _SHA256_RE.fullmatch(ru_meta["sha256"]):
+        raise DLCExpansionError("generated whitelist RU-zone SHA-256 is missing or invalid")
+    minimum = current["validation"]["minimum_ru_zone_records"]
+    if (
+        type(ru_meta.get("raw_record_count")) is not int
+        or ru_meta["raw_record_count"] < minimum
+        or type(ru_meta.get("unique_network_count")) is not int
+        or ru_meta["unique_network_count"] < minimum
+    ):
+        raise DLCExpansionError("generated whitelist RU-zone snapshot is below the safety threshold")
+    if ru_meta.get("checked_proxy_cidr_count") != cidr_count:
+        raise DLCExpansionError("generated whitelist RU-zone evidence does not cover every proxy CIDR")
+
+
 def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
     """Atomically write a private list and checksum/provenance sidecar."""
     output = Path(path).expanduser().absolute()
@@ -557,11 +653,17 @@ def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
         for component in (candidate, *candidate.parents):
             if component.is_symlink():
                 raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
-    if not isinstance(expanded.source_metadata, dict):
-        raise DLCExpansionError("generated whitelist has no verified source metadata")
-    ru_meta = expanded.source_metadata.get("ru_zone")
-    if not isinstance(ru_meta, dict) or ru_meta.get("overlap_check") != "passed":
-        raise DLCExpansionError("generated whitelist lacks a successful RU-zone overlap check")
+    counts = {
+        "suffix_domains": len(expanded.suffix_domains),
+        "exact_domains": len(expanded.exact_domains),
+        "cidrs": len(expanded.networks),
+    }
+    _validate_expansion_provenance(
+        expanded.source_metadata,
+        suffix_count=counts["suffix_domains"],
+        exact_count=counts["exact_domains"],
+        cidr_count=counts["cidrs"],
+    )
 
     parent = output.parent
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -573,11 +675,7 @@ def write_expansion(path: str | Path, expanded: ExpandedClientList) -> str:
         "kind": "server-deployment-client-whitelist",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "output_sha256": digest,
-        "counts": {
-            "suffix_domains": len(expanded.suffix_domains),
-            "exact_domains": len(expanded.exact_domains),
-            "cidrs": len(expanded.networks),
-        },
+        "counts": counts,
         "source": expanded.source_metadata,
     }
     # The sidecar is replaced last. If the second write fails, any old sidecar
@@ -629,6 +727,15 @@ def load_generated_expansion(path: str | Path) -> ExpandedClientList:
         raise DLCExpansionError("generated whitelist guide hash is missing or invalid")
     if not isinstance(source.get("dlc_commit"), str) or not _COMMIT_RE.fullmatch(source["dlc_commit"]):
         raise DLCExpansionError("generated whitelist DLC commit is missing or invalid")
+    expected = source.get("expected_expansion")
+    required_expected_keys = {
+        "dlc_suffix_domains", "combined_suffix_domains", "exact_domains",
+        "total_domains", "cidrs",
+    }
+    if not isinstance(expected, dict) or set(expected) != required_expected_keys:
+        raise DLCExpansionError("generated whitelist expected-expansion manifest is invalid")
+    if any(type(value) is not int or value < 1 for value in expected.values()):
+        raise DLCExpansionError("generated whitelist expected-expansion counts are invalid")
     if not isinstance(ru_meta.get("sha256"), str) or not _SHA256_RE.fullmatch(ru_meta["sha256"]):
         raise DLCExpansionError("generated whitelist RU-zone SHA-256 is missing or invalid")
     if type(ru_meta.get("raw_record_count")) is not int or ru_meta["raw_record_count"] < 1000:
@@ -660,6 +767,12 @@ def load_generated_expansion(path: str | Path) -> ExpandedClientList:
         "cidrs": len(networks),
     }:
         raise DLCExpansionError("generated whitelist counts do not match provenance")
+    _validate_expansion_provenance(
+        source,
+        suffix_count=len(suffix),
+        exact_count=len(exact),
+        cidr_count=len(networks),
+    )
     if not suffix and not exact and not networks:
         raise DLCExpansionError("generated whitelist is empty")
     return ExpandedClientList(suffix, exact, networks, source_metadata=source)
