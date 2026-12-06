@@ -486,6 +486,18 @@
         "symlink_support"
       ],
       "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
+    },
+    {
+      "id": "domain-route-inspector-mvp",
+      "path": "tests/domain-route-inspector.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests destination normalization, local Xray config inventory, secret-permission fail-closed behavior and BLOCKED Core Route Test contract. Does not claim a route or call live Panel/Node."
     }
   ],
   "required_coverage": [
