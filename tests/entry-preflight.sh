@@ -65,4 +65,4 @@ if SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
 fi
 grep -Fq "Set WEB_DOMAIN in config/domains.env" "$tmp/standard.out"
 
-echo "Cascade Entry domain-independent preflight tests passed."
+echo "Cascade Entry domain-independent preflight and validation tests passed."
