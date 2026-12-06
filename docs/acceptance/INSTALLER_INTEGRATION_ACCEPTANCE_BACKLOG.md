@@ -28,9 +28,15 @@ No claim of a fully provisioned Entry or complete cascade is permitted until the
 
 ### P0 — Make CI completion observable and reproducible
 
-Observed on base HEAD: push run `47264544445` (#720) was cancelled. A rerun
-was requested; the retry remained in progress during this audit and its logs
-were not yet available. Therefore there is no verified CI PASS for this HEAD.
+Observed on base HEAD: push run `47264544445` (#720) was cancelled after the
+10-minute job timeout. Its log shows `tests/backup-archive-validation.py`
+passed and the runner entered `tests/installer-orchestration.py`, after which
+no further test output was produced. The PTY harness used blocking `os.read()`
+inside loops whose deadline could not interrupt the blocking read. A test-only
+fix now uses `select.select()` before reading in all four PTY loops, so the
+existing 10–15 second deadlines can fire and report a useful timeout instead
+of consuming the full CI limit. This fix is on the audit branch; it has not yet
+been validated by a completed CI run.
 
 Acceptance:
 - A push run for the exact audited SHA completes successfully.
@@ -173,6 +179,18 @@ Only after B and A independently pass:
 - teardown in documented order and verify unrelated B inbounds survive.
 
 A single-host/loopback simulation is not evidence for this test.
+
+## CI timeout investigation (audit branch)
+
+- Root cause isolated from job logs: blocking PTY reads in
+  `tests/installer-orchestration.py` made its advertised deadlines ineffective.
+- Fix committed on the audit branch: `0cf84c83757e21ca52e4a6960075397b0b11b97f`
+  and `e45d1ea79dc572103a836667d863472aaccaa254`.
+- All four PTY read loops now wait with `select.select()` before calling
+  `os.read()`. The test still needs an actual CI run to establish whether the
+  installer interactions pass or reveal a real prompt/dispatcher failure.
+- The workflow's `timeout-minutes: 10` remains unchanged; do not hide a slow or
+  hanging test by merely increasing the timeout.
 
 ## Current acceptance status
 
