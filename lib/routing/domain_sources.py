@@ -79,6 +79,20 @@ def _string_list(value: Any, label: str, *, allow_empty: bool = False) -> list[s
     return result
 
 
+def parse_domain_source_document_text(raw: bytes | str) -> dict[str, Any]:
+    """Parse editor YAML while rejecting duplicate keys."""
+    try:
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        if not isinstance(text, str) or len(text.encode("utf-8")) > _MAX_FILE_BYTES:
+            raise DomainSourceError("source override document exceeds 256 KiB")
+        document = yaml.load(text, Loader=_UniqueSafeLoader)
+    except DomainSourceError:
+        raise
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise DomainSourceError(f"invalid source override YAML: {exc}") from exc
+    return validate_domain_source_document(document)
+
+
 def validate_domain_source_document(document: Any) -> dict[str, Any]:
     """Validate a complete source override document and normalize its structure."""
     if not isinstance(document, dict):
@@ -123,7 +137,7 @@ def validate_domain_source_document(document: Any) -> dict[str, Any]:
         )
 
     cidrs = _string_list(
-        client["extra_cidrs"], "client_whitelist.extra_cidrs", allow_empty=True
+        client["extra_cidrs"], "client_whitelist.extra_cidrs"
     )
     try:
         parsed_cidrs = parse_rule_lines(cidrs, expected="ipv4")
