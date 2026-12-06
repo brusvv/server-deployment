@@ -20,10 +20,11 @@ guide:
     extra_domains: 41
     extra_cidrs: 18
   expected_expansion:
-    dlc_suffix_domains: 2921
-    combined_suffix_domains: 2953
-    exact_domains: 282
-    total_domains: 3235
+    # DLC counts for pinned commit 3b638b55; combined counts are informational baselines.
+    dlc_suffix_domains: 2927
+    combined_suffix_domains: 2959
+    exact_domains: 284
+    total_domains: 3243
     cidrs: 18
 dlc:
   repository: https://github.com/v2fly/domain-list-community.git
@@ -65,67 +66,10 @@ dlc:
   - hbo
   - supercell
 client_whitelist:
-  extra_domains:
-  - gemini.google.com
-  - aistudio.google.com
-  - googleapis.com
-  - gstatic.com
-  - googleusercontent.com
-  - clients6.google.com
-  - google.com
-  - accounts.google.com
-  - gvt1.com
-  - gvt2.com
-  - gvt3.com
-  - home-connect.com
-  - singlekey-id.com
-  - bosch-home.com
-  - bosch-home.ru
-  - bsh-group.com
-  - spaceship.com
-  - spaceship.dev
-  - spacemail.com
-  - spaceship-cdn.com
-  - api.revved.com
-  - miro.com
-  - miroapp.com
-  - kinogo.ec
-  - kinogo.biz
-  - kinogo.la
-  - kinogo.zone
-  - kinogo.no
-  - kinogo.is
-  - kinogo.ai
-  - kinogo.moi
-  - lordfilm.bar
-  - lordfilm.pics
-  - lordfilm.free
-  - lordfilmx13.ink
-  - lfx.rest
-  - image.tmdb.org
-  - lordserial.fun
-  - lordserial.mobi
-  - lordserial.su
-  - lordserial-2026.click
-  extra_cidrs:
-  - 91.108.4.0/22
-  - 91.108.8.0/22
-  - 91.108.12.0/22
-  - 91.108.16.0/22
-  - 91.108.20.0/22
-  - 91.108.56.0/22
-  - 91.105.192.0/23
-  - 149.154.160.0/20
-  - 185.76.151.0/24
-  - 74.125.0.0/16
-  - 142.250.0.0/15
-  - 172.217.0.0/16
-  - 173.194.0.0/16
-  - 209.85.128.0/17
-  - 216.58.192.0/19
-  - 216.239.32.0/19
-  - 64.233.160.0/19
-  - 108.177.0.0/17
+  manual_lists:
+    suffix_domains: config/routing/lists/custom/client-extra-domains.txt
+    exact_domains: config/routing/lists/custom/client-extra-exact-domains.txt
+    ipv4_cidrs: config/routing/lists/custom/client-extra-cidrs.txt
   geoip_proxy_tags: []
   legacy_geoip_cleanup_tags:
   - telegram
