@@ -150,7 +150,7 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
-The menu exposes guarded operations: create/list/restore project backups, configure the shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and an **Uninstall** submenu with two separate actions: remove installed components or remove Server Deployment files only. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
+The menu exposes guarded operations: create/list/restore project backups, configure the shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and an **Uninstall** submenu with two separate actions: remove installed components or remove Server Deployment files only. The new **Routing & Protection** submenu provides read-only status and previews for Client Whitelist, Xray Server RU Guard and nftables RU Guard, plus pinned DLC preparation and local whitelist-artifact generation. Client Whitelist uses a separate least-privilege API token; it does not broaden the Config Profile token. This first increment deliberately offers no live Apply/Disable actions from Manage. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
 
