@@ -263,3 +263,32 @@ assert "RoutingService.TestRoute" in mod.NODE_ROUTE_TEST_SCRIPT or "testRoute" i
 assert "PublishResult: false" in mod.NODE_ROUTE_TEST_SCRIPT
 assert "unix-abstract:///" in mod.NODE_ROUTE_TEST_SCRIPT
 print("Domain Route Inspector tests passed (Core TestRoute adapter mocked; live Node not contacted).")
+
+
+# DNS A/AAAA answers are passed into Xray TestRoute automatically.
+auto_dns_args = argparse.Namespace(
+    destination="2ip.ru", network="tcp", port=443, config=None,
+    inbound_tag="vless-in", target_ip=[], source_ip=None, source_port=0,
+    user="", protocol="tls", attribute=["tls.server_name=2ip.ru"],
+)
+seen_context = {}
+def fake_not_enough(_container, context):
+    seen_context.update(context)
+    return {
+        "ok": False,
+        "error": "common: not enough information for making a decision (gRPC code: 2)",
+        "rpc_responded": True,
+    }
+
+with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch.object(mod, "runtime_xray", return_value={"binary": "rw-core", "version": "Xray test", "process": False, "container": "remnanode"}), \
+     patch.object(mod, "core_route_test", side_effect=fake_not_enough), \
+     patch.object(mod, "resolve_dns", return_value={"status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None}):
+    insufficient = mod.inspect(auto_dns_args)
+assert insufficient["decision"]["status"] == "INSUFFICIENT_CONTEXT"
+assert insufficient["runtime"]["coreApi"] == "RESPONDED"
+assert insufficient["runtime"]["process"] is True
+assert seen_context["TargetIPs"]
+assert ipaddress.ip_address(base64.b64decode(seen_context["TargetIPs"][0])) == ipaddress.ip_address("188.40.167.82")
+assert any(item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "WARNING" for item in insufficient["checks"])

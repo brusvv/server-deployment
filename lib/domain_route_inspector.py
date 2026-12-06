@@ -752,8 +752,8 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             "id": "DNS_CONTEXT",
             "status": "WARNING",
             "message": (
-                "System DNS is informational only and is not passed to Core TestRoute. "
-                "Supply --target-ip to include known destination IPs in the routing context."
+                "System DNS A/AAAA answers are included as TargetIPs when available. "
+                "The Core may use a different DNS resolver; pass --target-ip to override them."
             ),
         })
     return report
@@ -894,7 +894,7 @@ def _interactive_protocol(args: argparse.Namespace) -> None:
     print("  1. TLS (HTTPS/SNI)")
     print("  2. HTTP")
     print("  3. Do not specify protocol")
-    choice = _choose_number("Protocol [1/2/3, default 1]: ", 3, allow_zero=True)
+    choice = _choose_number("Protocol [1/2/3]: ", 3)
     if choice == 0 or choice == 1:
         args.protocol = "tls"
         args.attribute = list(args.attribute or []) + [f"tls.server_name={args.destination}"]
