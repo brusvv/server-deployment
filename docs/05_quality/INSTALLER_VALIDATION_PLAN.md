@@ -99,3 +99,12 @@ GitHub Actions run [#1009](https://github.com/brusvv/server-deployment/actions/r
 - Integration and filesystem regressions — success.
 
 The preceding run #1008 failed because the new Entry preflight fixture did not export the port variables expected by the child process. The fixture was corrected in `d6398e7`; this was a test-harness issue, not a reason to weaken port validation. This confirms CI suites only. Disposable-VM installation, disposable Panel API compatibility, real nftables/Xray runtime and two-node A→B routing remain NOT_RUN.
+
+
+## Latest CI result — API token lifecycle hardening — 06.12.2026
+
+GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/runs/47626396988) passed both jobs on exact SHA `1b40a02c8c56e521260bbe0a9253c1e1811e84a0`.
+
+The API-auth regressions now also cover the cleanup contract after token minting: a failed Config Profile validation or local persistence step attempts `DELETE /api/tokens/{uuid}` with the short-lived administrator JWT; if cleanup fails, the original setup error is preserved and a warning identifies the token UUID without printing the one-time token secret. Admin JWT token-management requests include `X-Remnawave-Client-Type: browser` for both local and remote HTTPS Panel URLs; forwarded-IP/proto headers remain restricted to loopback.
+
+This is mock/CI evidence only. A disposable Panel test of actual token create/list/delete behavior and interrupted-process recovery remains NOT_RUN. The new source baseline is `1b40a02c8c56e521260bbe0a9253c1e1811e84a0`.
