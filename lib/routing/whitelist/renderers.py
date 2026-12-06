@@ -185,11 +185,18 @@ def render_xray_template(
             return True
         return False
 
-    catchalls = [rule for rule in kept if is_catch_all(rule)]
-    if catchalls:
-        if len(catchalls) != 1 or catchalls[0].get("outboundTag") != direct_tag:
+    catchall_positions = [
+        index for index, rule in enumerate(kept) if is_catch_all(rule)
+    ]
+    if catchall_positions:
+        if len(catchall_positions) != 1 or catchall_positions[0] != len(kept) - 1:
             raise RendererError(
-                "Xray template has an unowned non-direct or ambiguous catch-all rule"
+                "Xray template has multiple or non-final catch-all rules"
+            )
+        catchall = kept[catchall_positions[0]]
+        if catchall.get("outboundTag") != direct_tag:
+            raise RendererError(
+                "Xray template has an unowned non-direct catch-all rule"
             )
     else:
         kept.append({

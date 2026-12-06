@@ -86,6 +86,12 @@ xray_bad["routing"]["rules"].append({
     "type": "field", "network": "tcp,udp", "outboundTag": "proxy"
 })
 raises(RendererError, render_xray_template, xray_bad, DATA)
+xray_bad_order = copy.deepcopy(xray_template)
+xray_bad_order["routing"]["rules"] = [
+    {"type": "field", "network": "tcp,udp", "outboundTag": "direct"},
+    {"type": "field", "domain": ["domain:later.example"], "outboundTag": "proxy"},
+]
+raises(RendererError, render_xray_template, xray_bad_order, DATA)
 
 # sing-box: current action/outbound schema, two separate OR groups and exact
 # ownership-state removal without deleting unrelated rules/rule-sets.
