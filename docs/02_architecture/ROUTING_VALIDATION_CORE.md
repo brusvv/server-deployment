@@ -348,6 +348,21 @@ Warnings:
 
 Нельзя показывать просто «будет proxy», если известен только outbound tag, но не подтверждён следующий сетевой hop.
 
+### Дополнение: проверка контракта Xray gRPC по материалам server-manager-1
+
+Проверена ветка `brusvv/server-manager-1:feat/users-only-backup-restore` на commit `5118aac5178fe1e2bc0dfdcd51cc7cb82c96ba46`.
+
+Подтверждённые сведения:
+- Remnawave Panel API обслуживает `127.0.0.1:3000`; это REST API панели, не Xray Router API.
+- RemnaNode работает как контейнер `remnanode`, `network_mode: host`; его Xray — rw-core внутри контейнера.
+- В `docs/ENGINEER.md` указано, что статистика RAM берётся через Xray gRPC `GetSysStats` на `:61000`.
+- Порт `2222` в настройках Node — management/control связи ноды с Panel; он не подтверждён как публичный Route Test API.
+- В указанной ветке не найден вызов `RoutingService.TestRoute`, его protobuf контракт, клиент или forwarding endpoint.
+
+Следствие: цифра `:61000` подтверждает только наличие gRPC Stats endpoint в описанной архитектуре. Она НЕ доказывает, что на том же listener зарегистрирован `RoutingService`, что сервис доступен локальному CLI, что включён reflection или что его auth/security policy допускает диагностический вызов. Поэтому нельзя просто отправить туда `TestRoute` и объявить маршрут.
+
+Для следующего шага требуются точный образ/tag/digest `remnawave/node` и соответствующий rw-core commit/build, затем проверка зарегистрированных gRPC services/proto в этом релизе. Только после этого добавлять адаптер. Не сканировать порты и не экспериментировать с production gRPC endpoint в обычном режиме Inspector.
+
 ## 6. Режимы работы и единый Apply workflow
 
 Единые режимы для Installer, Manage и CLI:
