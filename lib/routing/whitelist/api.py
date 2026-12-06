@@ -304,12 +304,13 @@ def _api_call(
 
 
 def _load_panel_credentials(
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     *,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     panel = remnawave_api.get_managed_config(
         state_file,
+        consumers=("subscription-templates",),
         api_call_fn=api_call_fn,
     )
     if not isinstance(panel, dict) or not panel.get("token"):
@@ -737,7 +738,7 @@ def _apply_plan(
 def preview_client_whitelist(
     expanded_list_path: str | Path,
     *,
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
@@ -803,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help="verified generated list and adjacent provenance sidecar",
     )
-    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
+    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE))
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
     parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
