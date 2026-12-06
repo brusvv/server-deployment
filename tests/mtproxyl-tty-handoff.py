@@ -80,7 +80,16 @@ def main():
         assert "MTProxyL_HANDOFF_TTY_MARKER" in output, output
         assert result_file.read_text(encoding="utf-8") == "tty"
 
-        # The stage must preserve a failing external installer exit code.
+        # Exit 10 is reserved for an intentional optional-stage skip by the parent
+        # installer. An external installer returning 10 is a failure, not a decline.
+        result_file.unlink()
+        env["HANDOFF_EXIT_CODE"] = "10"
+        failed_status, failed_output = run_in_pty(module, env)
+        assert failed_status == 11, failed_output
+        assert "failed with exit code 10" in failed_output, failed_output
+        assert "completed; interactive output was not persisted" not in failed_output
+
+        # Other external installer failures retain their original exit code.
         result_file.unlink()
         env["HANDOFF_EXIT_CODE"] = "37"
         failed_status, failed_output = run_in_pty(module, env)
