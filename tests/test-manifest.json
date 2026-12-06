@@ -28,8 +28,7 @@
       "suite": "fast",
       "evidence_level": "local_config_fixture",
       "requires": [
-        "bash",
-        "python3"
+        "bash"
       ],
       "notes": "Runs the real preflight module in a disposable fixture without domains.env: Entry host-preparation must pass without WEB_DOMAIN, while Standard must still fail closed. Port checks use a fake ss command."
     },
