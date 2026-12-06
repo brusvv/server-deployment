@@ -25,8 +25,12 @@ DEFAULT_STATE_FILE = Path(
     )
 )
 TOKEN_NAME = "server-deployment-api"
-TOKEN_EXPIRES_DAYS = 3650
-TOKEN_SCOPES = ["*"]
+TOKEN_EXPIRES_DAYS = 365
+TOKEN_REQUIRED_ENDPOINTS = (
+    ("GET", "/config-profiles"),
+    ("GET", "/config-profiles/{uuid}"),
+    ("PATCH", "/config-profiles"),
+)
 PROFILE_LIST_PATH = "/api/config-profiles"
 
 
@@ -147,6 +151,56 @@ def admin_api_headers(url: str, admin_access_token: str) -> dict[str, str]:
     # headers remain limited to loopback by api_headers().
     headers["X-Remnawave-Client-Type"] = "browser"
     return headers
+
+
+def resolve_token_scopes(scope_catalog: dict) -> list[str]:
+    """Resolve the narrowest advertised scopes for current Config Profile operations."""
+    catalog = unwrap_response(scope_catalog)
+    resources = catalog.get("resources") if isinstance(catalog, dict) else None
+    if not isinstance(resources, list):
+        raise RemnawaveAPIError(
+            "Panel scope catalog is incompatible; refusing to create a wildcard API token"
+        )
+
+    resource = next(
+        (item for item in resources
+         if isinstance(item, dict) and item.get("resource") == "config-profiles"),
+        None,
+    )
+    endpoints = resource.get("endpoints") if isinstance(resource, dict) else None
+    if not isinstance(endpoints, list):
+        raise RemnawaveAPIError(
+            "Panel scope catalog has no Config Profiles endpoint permissions; refusing a wildcard token"
+        )
+
+    resolved: list[str] = []
+    for method, expected_path in TOKEN_REQUIRED_ENDPOINTS:
+        matches = []
+        for endpoint in endpoints:
+            if not isinstance(endpoint, dict):
+                continue
+            endpoint_method = endpoint.get("method")
+            endpoint_path = endpoint.get("path")
+            if not isinstance(endpoint_method, str) or not isinstance(endpoint_path, str):
+                continue
+            normalized_path = "/" + endpoint_path.strip().lstrip("/")
+            if normalized_path.startswith("/api/"):
+                normalized_path = normalized_path[4:]
+            if endpoint_method.upper() == method and normalized_path == expected_path:
+                matches.append(endpoint)
+        if len(matches) != 1:
+            raise RemnawaveAPIError(
+                f"Panel scope catalog does not uniquely describe {method} {expected_path}; refusing a wildcard API token"
+            )
+        scope = matches[0].get("key")
+        if not isinstance(scope, str) or not scope or scope == "*":
+            raise RemnawaveAPIError(
+                f"Panel did not advertise a fine-grained scope for {method} {expected_path}; refusing a wildcard API token"
+            )
+        resolved.append(scope)
+
+    # Preserve order while removing any duplicate scope names.
+    return list(dict.fromkeys(resolved))
 
 
 def jwt_role(token: str) -> str | None:
@@ -339,10 +393,18 @@ def create_api_token(
             "Remnawave login did not return an administrator access token"
         )
 
-    # The current pinned Remnawave/eGamesAPI integration exposes wildcard
-    # scopes. Keep the payload compatible, but make its broad access explicit.
+    # Read the Panel's own permission catalog so this remains compatible
+    # with its exact deployed API version. Fail closed if fine-grained scopes
+    # cannot be resolved; never silently fall back to wildcard access.
+    scope_catalog = http_json_fn(
+        url + "/api/tokens/scopes",
+        "GET",
+        admin_api_headers(url, access_token),
+    )
+    scopes = resolve_token_scopes(scope_catalog)
     print(
-        "WARNING: Remnawave API token requests scopes=['*'] and expires in 3650 days."
+        "Requesting Config Profiles API scopes: " + ", ".join(scopes)
+        + f"; token expires in {TOKEN_EXPIRES_DAYS} days."
     )
     minted = unwrap_response(
         http_json_fn(
@@ -352,7 +414,7 @@ def create_api_token(
             {
                 "name": TOKEN_NAME,
                 "expiresInDays": TOKEN_EXPIRES_DAYS,
-                "scopes": TOKEN_SCOPES,
+                "scopes": scopes,
             },
         )
     )
