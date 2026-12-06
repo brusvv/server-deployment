@@ -39,6 +39,7 @@ from routing.common.models import normalize_domain  # noqa: E402
 
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
 DEFAULT_ZONE_FILE = Path("/etc/nftables.d/ru.zone")
+DEFAULT_BACKUP_DIR = remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups"
 PROFILE_LIST_PATH = "/api/config-profiles"
 PROFILE_BY_UUID_PATH = "/api/config-profiles/"
 PROFILE_PATCH_PATH = "/api/config-profiles"
