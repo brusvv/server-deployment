@@ -1,0 +1,423 @@
+# Routing Validation Core — архитектура, реализация и UX-план
+
+**Статус:** проектное предложение для ветки `feature/remnawave-api-auth-and-fresh-install`. Документ не утверждает, что описанные здесь новые возможности уже реализованы или прошли runtime acceptance.
+
+**Назначение:** определить единый способ проверять Routing Profiles, генерируемые конфигурации, Xray routing, ссылки на объекты, GeoData и nftables, а также дать оператору возможность заранее увидеть, куда пойдёт конкретный домен или IP.
+
+## 1. Цели и границы
+
+Нужно развить существующую подсистему Routing & Protection, не создавать параллельную реализацию.
+
+Сохраняются существующие компоненты:
+- `lib/routing/common/models.py` — типизированная модель доменов, suffix/exact и CIDR, нормализация IDNA;
+- `lib/routing/profiles/` — загрузка YAML Routing Profiles, проверка схемы, совместимости ролей и ссылок на списки;
+- `lib/routing/whitelist/` — DLC expansion, рендереры Xray/sing-box/Mihomo/Stash/Clash и Panel API orchestration;
+- `lib/routing/server_guard.py` — Server Xray RU Guard;
+- `lib/routing/nft_guard.py` — nftables RU Guard.
+
+Новые возможности должны использовать существующую модель, а не дублировать парсинг доменов и CIDR.
+
+Подсистема не должна:
+- менять поведение Standard и обычного Extended без явного выбора;
+- автоматически создавать живой A→B bridge там, где он ещё не реализован и не принят;
+- применять конфигурацию в режимах check или preview;
+- трактовать mocked/unit tests как доказательство работы реального Panel, Xray или Linux kernel.
+
+## 2. Предлагаемая структура Validation Core
+
+Добавить слой `lib/routing/validation/`:
+
+```text
+lib/routing/
+  common/models.py
+  profiles/
+  validation/
+    __init__.py
+    orchestrator.py
+    report.py
+    profile.py
+    xray.py
+    references.py
+    geodata.py
+    nftables.py
+  whitelist/
+  server_guard.py
+  nft_guard.py
+```
+
+Ответственность модулей:
+
+| Модуль | Назначение |
+|---|---|
+| `orchestrator.py` | Последовательно запускает применимые проверки и агрегирует результат |
+| `report.py` | Единый тип результата, severity, code, field path, message и remediation |
+| `profile.py` | Routing Profile schema, role/install-profile compatibility и policy invariants |
+| `xray.py` | Проверка итогового Xray routing payload |
+| `references.py` | Ссылочная целостность inboundTag, outboundTag, balancerTag, selector и fallback |
+| `geodata.py` | Проверка доступности GeoIP/GeoSite-файлов, категорий и атрибутов |
+| `nftables.py` | Проверка сетевых наборов, ownership, конфликтов и сгенерированного ruleset |
+
+`common/models.py` остаётся источником типизированной нормализации доменов/CIDR. Не делать из него универсальный парсер Xray.
+
+## 3. Единый контракт ValidationReport
+
+Каждая проверка возвращает машинно-читаемый результат. Предлагаемые статусы:
+- `PASS` — проверка выполнена и пройдена;
+- `WARNING` — неблокирующее замечание;
+- `FAILED` — конфигурация некорректна, Apply запрещён;
+- `BLOCKED` — проверку нельзя завершить из-за отсутствующей зависимости или неизвестного состояния;
+- `NOT_RUN` — проверка неприменима или не запускалась, с обязательным указанием причины.
+
+Пример:
+
+```json
+{
+  "status": "FAILED",
+  "profile": "foreign-single",
+  "checks": [
+    {"id": "PROFILE_COMPATIBILITY", "status": "PASS"},
+    {
+      "id": "OUTBOUND_REFERENCES",
+      "status": "FAILED",
+      "errors": [{
+        "path": "routing.rules[4].outboundTag",
+        "code": "UNKNOWN_OUTBOUND_TAG",
+        "message": "Referenced outbound does not exist: proxy-ru"
+      }]
+    },
+    {"id": "XRAY_ENGINE", "status": "NOT_RUN", "reason": "blocked by reference errors"}
+  ]
+}
+```
+
+Результат должен включать:
+- версию схемы и валидатора;
+- ID и версию выбранного Routing Profile;
+- install profile и server role;
+- source/config SHA-256;
+- версии/пути движков и GeoData;
+- список checks с ID, status, severity, code, JSON path, человекочитаемым сообщением и рекомендацией;
+- общий итог и причину блокировки.
+
+Секреты, токены, UUID клиентов и приватные данные в отчёт не включать.
+
+## 4. Слои валидации
+
+### 4.1 Profile и source validation
+
+Переиспользовать текущий profile loader и типизированный parser. Проверять:
+- schema version и unknown/duplicate keys;
+- ID и совместимость Routing Profile с install profile и server role;
+- обязательные поля и policy invariants;
+- ссылки на списки, допустимые типы записей;
+- пустые, повреждённые, устаревшие и недоступные источники;
+- symlink/path traversal и происхождение источников;
+- целостность сгенерированных файлов по sidecar/hash.
+
+Проверка должна различать исходные данные, сгенерированный артефакт и активное состояние.
+
+### 4.2 Structural Xray validation
+
+Для финального сгенерированного Config Profile проверять:
+- JSON shape, типы и допустимые поля;
+- уникальность outbound/balancer tags;
+- обязательные DIRECT/BLOCK только там, где это требование выбранной политики;
+- наличие outboundTag и balancerTag;
+- ссылки balancer.selector и fallbackTag;
+- inboundTag по актуальному inventory соответствующего Node, не только по одному Config Profile;
+- корректность port/sourcePort и диапазонов;
+- корректность IP/CIDR;
+- корректность regexp;
+- пустые условия, конфликтующие matcher-поля и неизвестные значения;
+- сохранять unknown extension fields, если они допустимы upstream, а не удалять их ради жёсткой локальной схемы.
+
+Нужно учитывать порядок правил Xray: раннее правило может затенять более позднее. Сообщать о доказуемом shadowing как WARNING/FAILED по policy; не пытаться вычислять произвольную логику всех matcher комбинаций собственным неполным анализатором.
+
+### 4.3 Reference validation
+
+Создать реестры tags:
+- outbound tags из финального Config Profile и разрешённых runtime/subscription источников, если они применимы;
+- balancer tags;
+- inbound tags из Node inventory / API или подтверждённого локального источника;
+- встроенные и зарезервированные значения по контракту конкретного Xray release.
+
+Не путать Config Profile с фактическим runtime inventory. Если inventory недоступен, ссылки на runtime inbounds получают BLOCKED, а не ложный PASS.
+
+### 4.4 GeoData validation
+
+Проверять:
+- какой asset directory действительно использует целевой Xray;
+- наличие и читаемость необходимых geosite/geoip/ext-файлов;
+- синтаксис ссылок, правильный тип GeoIP/GeoSite;
+- существование category code;
+- существование используемых category attributes;
+- совместимость с конкретной версией GeoData.
+
+Не пытаться проверять обычные домены через GeoData. DNS-resolution применяется отдельно, когда политика действительно требует проверки актуальных адресов (например, Guard ALLOW preflight).
+
+### 4.5 Validation by Xray Core
+
+Окончательную проверку допустимости Xray routing выполнять штатным конфигурационным загрузчиком Xray Core, а не самописным regex parser.
+
+Предлагается небольшой Go helper, собираемый против той же закреплённой версии Xray Core, что используется целевым RemnaNode. Для routing-блока использовать соответствующий core config loader / RouterConfig.Build() либо актуальный публичный API конкретного закреплённого release.
+
+Контракт helper:
+- stdin: только финальный routing payload и необходимые несекретные metadata;
+- stdout: JSON ValidationReport fragment;
+- stderr: диагностические сообщения без секретов;
+- exit 0: core build прошёл;
+- exit code non-zero: ошибка валидации или невозможность проверки;
+- версию helper и core указывать явно.
+
+Перед запуском сверять версию helper с целевым Node Core. Несовпадение или отсутствие нужных GeoData — BLOCKED. Нельзя автоматически скачивать и запускать непроверенный бинарник. Сборка/доставка helper должна быть закреплена по версии и checksum.
+
+Core build доказывает, что соответствующий блок может быть построен данным loader. Это не гарантирует, что полный конфиг Panel/Node успешно применится и запустится. Для этого нужны disposable Node acceptance и runtime health/read-back.
+
+### 4.6 nftables validation
+
+Переиспользовать `nft_guard.py`, расширяя его по отдельному плану:
+- проверка полного source snapshot и CIDR;
+- IPv4 и IPv6 при наличии подтверждённых источников обоих семейств;
+- обнаружение пересечений и непреднамеренного покрытия управляющих адресов;
+- подтверждение ownership собственной таблицы и hook;
+- совместимость с UFW/iptables/nftables и существующим firewall;
+- сохранение SSH/control-plane пути;
+- `nft -c` для полного candidate batch;
+- preview/diff, backup, apply, read-back, compensation rollback.
+
+Пока нет проверенного IPv6 RU-zone источника и принятой IPv6 реализации, отчёт должен явно указывать IPv4-only coverage. Не обозначать это как dual-stack protection.
+
+## 5. Domain Route Inspector — интерактивная проверка сайта
+
+Это отдельная пользовательская возможность поверх Validation Core. Оператор вводит домен/IP, например `ozon.ru`, и получает объяснение, какой маршрут будет выбран текущей конфигурацией.
+
+### 5.1 Принцип
+
+Проверка должна отвечать на вопрос: «Как текущая или подготовленная конфигурация обработает подключение к этому назначению?»
+
+Нужно различать два режима:
+
+1. **Current / Active** — проверка реально применённой конфигурации и активного состояния движка.
+2. **Preview / Candidate** — проверка конфигурации, которая только подготовлена для Apply, но ещё не применена.
+
+В отчёте всегда указывать режим, snapshot/config hash, Node/role, версию движка и время проверки. Не выдавать preview за фактическое состояние.
+
+### 5.2 Ввод и нормализация
+
+- принимать hostname, FQDN или IP; scheme/path не принимать в поле домена (например, `https://ozon.ru/catalog` должен попросить ввести `ozon.ru`);
+- нормализовать регистр, trailing dot и IDNA;
+- проверять доменный синтаксис через существующий `normalize_domain()`;
+- при необходимости разрешать A и AAAA с TTL и timestamp;
+- не считать DNS единственным источником истины: Xray может маршрутизировать по домену, IP, sniffed protocol, inbound, user, port и network;
+- позволять задать контекст проверки: Node/role, inbound, TCP/UDP, порт, user/email, sniffed protocol;
+- если контекст не задан, использовать явно описанный default test context и предупреждать, что реальный клиентский поток может отличаться.
+
+### 5.3 Предлагаемый pipeline
+
+1. Получить актуальный active или candidate config snapshot.
+2. Нормализовать введённый hostname/IP.
+3. Для домена получить A/AAAA (если DNS необходимо для проверки IP/CIDR matcher); зафиксировать ответы и TTL.
+4. Создать тестовый RoutingContext с выбранными inbound/network/port/user/protocol.
+5. Сначала выполнить диагностический проход по правилам с сохранением индекса, комментария/имени и условия, которое совпало.
+6. Получить фактическое решение от маршрутизатора Xray Core через штатный Route Test API, если он доступен для данного target Node/version.
+7. Сопоставить результат core с диагностическим pass и вывести правило/условия. Если достоверно определить rule index нельзя, показать только доказанное решение и перечислить неопределённость; не угадывать.
+8. Рассчитать следующий hop/bridge/egress policy только если он явно смоделирован и доступен. Для A→B проверять обе стороны отдельно и отображать всю цепочку.
+9. Вывести результат и ограничения.
+
+Предпочтительно использовать встроенный Route Test/diagnostic интерфейс Xray Core, если он доступен в целевой версии. Обычный `TestRoute` может вернуть outbound/balancer, но не обязательно rule index и не всегда все входные metadata; это требует проверки по закреплённой версии Core. Если нужен собственный trace, он должен использовать ту же matcher реализацию/порядок Xray и быть помечен как диагностический, а не как источник истины.
+
+### 5.4 Отображение результата
+
+Для `ozon.ru` UI может показать, например (условный сценарий, НЕ фактический текущий результат):
+
+```text
+Domain: ozon.ru
+Mode: Preview
+Node: VPS B / Exit
+
+Decision: BLOCK
+Matched rule: #3 — RU domain block
+Matcher: geosite:category-ru
+Outbound: BLOCK
+
+DNS:
+  A: <resolved addresses>
+  AAAA: <resolved addresses>
+
+Reason:
+  Domain matched the RU-domain block rule.
+
+Warnings:
+  Actual result can differ for another inbound, user, port,
+  network, protocol or a changed DNS response.
+```
+
+Реальное значение не должно быть захардкожено. Вывод строится только по полученному config snapshot и ответу движка.
+
+Другие возможные маршруты:
+- `DIRECT`;
+- `PROXY / outbound tag`;
+- `BALANCER / balancer tag` с выбранным target, если его можно подтвердить;
+- `BRIDGE A → B → outbound`;
+- `BLOCK`;
+- `DEFAULT OUTBOUND`, если ни одно правило не совпало;
+- `UNKNOWN / BLOCKED`, если не хватает состояния для достоверного вывода.
+
+### 5.5 DNS и CDN caveats
+
+- Для доменного правила Xray может использовать имя домена; DNS-ответы сами по себе не должны менять domain match.
+- Для IP/CIDR/GeoIP-правил результат может зависеть от DNS answer, domainStrategy, sniffing и порядка правил.
+- CDN возвращает динамические и географически различные IP. Сохранять набор ответов, TTL и resolver; не объявлять их вечными.
+- Один и тот же сайт может иметь разные ответы для A и B, IPv4/IPv6, TCP/UDP и разных клиентов.
+- DNS resolution failure даёт неполный результат (BLOCKED/partial), а не вывод «пойдёт direct».
+- Для домена с несколькими IP полезно показывать decision для каждого адреса и итог «mixed», если пути различаются.
+
+### 5.6 A→B cascade view
+
+Для каскадной схемы показывать отдельные hops:
+- VPS A: inbound -> matched rule -> DIRECT либо SS bridge outbound;
+- если выбран bridge, VPS B: соответствующий inbound -> Server RU Guard -> final outbound/BLOCK;
+- состояние bridge и доступность Node должны быть проверены;
+- если B недоступен, не предполагать direct fallback; показывать отказ/unknown согласно действительной политике;
+- проверять leak protection отдельными runtime-тестами.
+
+### 5.7 Условия достоверности
+
+Каждое отображение маркировать:
+- **Core-confirmed** — решение подтверждено Route Test API работающего движка;
+- **Config-simulated** — вычислено на snapshot без runtime подтверждения;
+- **Partial** — отдельные matcher/next hops не удалось подтвердить;
+- **Blocked** — отсутствует обязательный config, Node, geodata или DNS.
+
+Нельзя показывать просто «будет proxy», если известен только outbound tag, но не подтверждён следующий сетевой hop.
+
+## 6. Режимы работы и единый Apply workflow
+
+Единые режимы для Installer, Manage и CLI:
+
+### Check
+- только чтение;
+- не создавать временные production artifacts и не изменять Panel/Node/firewall;
+- полный ValidationReport;
+- отсутствующие зависимости — BLOCKED.
+
+### Preview
+- собрать все будущие артефакты;
+- проверить source/config hashes;
+- построить candidate Config Profiles и subscription templates;
+- выполнить structural/reference/GeoData/Xray/nft checks;
+- показать diff и план изменений;
+- никаких live PATCH, firewall apply или перезапуска.
+
+### Apply
+- требовать явное подтверждение и root/operator context;
+- повторить preflight непосредственно перед записью;
+- проверить, что snapshot не изменился после Preview;
+- создать приватные резервные копии;
+- применять независимые компоненты транзакционными шагами;
+- после каждого шага выполнять read-back и, где применимо, runtime health check;
+- при неудаче выполнять compensation в обратном порядке;
+- не перетирать более новое внешнее состояние;
+- показывать полный статус rollback и путь recovery backup.
+
+Panel API, Node runtime, nftables и subscription templates не образуют одну настоящую транзакцию. Оркестратор должен реализовывать Saga/compensating transactions с явным журналом шагов, а не обещать атомарный rollback.
+
+## 7. Installer profiles и Manage integration
+
+| Install profile | Routing Profile | Политика |
+|---|---|---|
+| Standard | не включать автоматически | текущее поведение без изменений |
+| Extended | не включать автоматически | текущее поведение без изменений |
+| Extended+ | `foreign-single` | Client Whitelist + Xray RU Guard + nftables RU Guard |
+| Cascade A / Entry | `ru-entry` только после готовности Entry Node и bridge | RU direct, foreign via bridge |
+| Cascade B / Exit | `foreign-exit` | Server Guard; Client Whitelist выключен по умолчанию |
+
+Extended+ — вариант комплектации Extended, не новая топология. В нём Routing Protection является обязательным этапом. Если компонент не прошёл проверку или не применился, установщик не должен сообщать о полном успехе Extended+.
+
+Обычные Standard и Extended не должны незаметно менять поведение.
+
+Routing Protection должна быть доступна:
+- как этап Extended+ installation;
+- из Manage server для последующей настройки/обслуживания;
+- в read-only check и preview;
+- как отдельные операции статуса, preview, apply и disable для каждого компонента.
+
+Cascade A нельзя считать готовым только потому, что YAML profile описывает bridge. До включения трафика необходима завершённая Entry Node lifecycle и L5 A→B acceptance.
+
+## 8. API scopes и блокеры
+
+Текущий shared API token contract в `lib/remnawave_api.py` запрашивает Config Profile scopes. Client Whitelist также использует Subscription Templates API. До live применения Whitelist:
+- прочитать фактический `GET /api/tokens/scopes` каталог поддерживаемой Panel;
+- получить точные granular scopes для GET list/detail и PATCH Subscription Templates;
+- включить только реально объявленные точные permissions;
+- fail closed при отсутствии, неоднозначности или слишком широком scope;
+- не использовать wildcard/resource-wide grants.
+
+API scope discovery должен быть конфигурационно осведомлённым: выдавать только права активных consumers, не добавлять права неиспользуемых функций.
+
+## 9. Тестирование и acceptance
+
+Расширить существующие тесты, не дублировать тестовые entry points:
+- `tests/routing-core.py` — модели, профили, политика;
+- `tests/whitelist-renderers.py` — безопасное и повторяемое построение шаблонов;
+- `tests/whitelist-api.py` — API план, read-back, concurrency и rollback;
+- `tests/server-guard.py` — Config Profile merge/apply/rollback;
+- `tests/nft-guard.py` — nft candidate, ownership, failure injection и restore;
+- добавить `tests/routing-validation.py` — единый report/orchestrator/reference checks;
+- добавить `tests/domain-route-inspector.py` — нормализация, DNS fixtures, contexts, per-IP mixed paths, route decisions и confidence labels;
+- интегрировать новые тесты в `tests/ci-fast.sh` и manifest.
+
+Acceptance уровни:
+- L0 source audit;
+- L1 unit/regression;
+- L2 mocked integration;
+- L3 disposable Remnawave Panel;
+- L4 disposable VM с настоящими Xray/nftables/systemd;
+- L5 тестовые подписки/клиенты и реальные направления трафика на двух узлах.
+
+CI не доказывает L3–L5. Live acceptance фиксировать по точному SHA и среде.
+
+## 10. Предлагаемая последовательность разработки
+
+1. **Validation Core MVP:** ValidationReport, orchestrator, profile/source/reference structural checks.
+2. **Xray Core adapter:** pinned Go helper, версия/asset contract, тесты реальных ошибочных и корректных конфигураций.
+3. **Domain Route Inspector:** сначала Config-simulated с ясными limitations, далее Core-confirmed на disposable/live read-only Node.
+4. **Safe apply orchestration:** общий журнал Saga, preview hashes, optimistic concurrency и проверяемые compensation steps.
+5. **API permissions:** закрыть Subscription Templates scope gap на disposable Panel.
+6. **nftables IPv6:** после подтверждения полноценного IPv6 RU-zone источника и отдельной runtime acceptance.
+7. **Extended+ / Manage integration:** только после успешных предыдущих блокеров.
+8. **L3–L5 acceptance:** Panel, VM, single-node и two-node cascade.
+
+## 11. Критерии готовности
+
+Validation Core:
+- единый report формируется во всех entry points;
+- каждая ошибка имеет код и точный path;
+- неизвестное состояние не выдаётся за PASS;
+- Check/Preview не изменяют live-состояние;
+- Xray helper version соответствует target Node;
+- reference inventory различает Panel config и runtime Node inventory.
+
+Domain Route Inspector:
+- принимает hostname/IP и валидирует ввод;
+- показывает active или candidate snapshot;
+- позволяет задавать inbound/network/port/user/protocol;
+- выводит подтверждённое решение, совпавшее правило, outbound/balancer и известные следующие hops;
+- отдельно показывает DNS A/AAAA, TTL, per-IP decisions и mixed outcomes;
+- при недостатке данных показывает Partial/Blocked вместо выдуманного результата;
+- для cascade показывает оба узла, только если доступны обе конфигурации и их runtime state;
+- результат воспроизводим по hash snapshot и времени проверки.
+
+Apply safety:
+- ни один FAILED/BLOCKED обязательной проверки не допускается к Apply;
+- операции подтверждаются отдельно, резервируются и read-back проверяются;
+- fault injection доказывает компенсацию на одноразовых средах;
+- более новое внешнее состояние не перезаписывается при rollback.
+
+## 12. Связанные документы
+
+- [Общая архитектура Routing & Protection](02_architecture/ROUTING_PROTECTION_ARCHITECTURE.md).
+- [Подробный план runtime acceptance](05_quality/ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
+- [Архитектура установщика](02_architecture/INSTALLER_ARCHITECTURE.md).
+- [Контракт конфигурации](02_architecture/CONFIGURATION_CONTRACT.md).
+
