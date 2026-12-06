@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Discover, preview and transactionally apply Client Whitelist templates.
 
-This module uses the shared Server Deployment Remnawave API token. It never
+This module uses a dedicated Server Deployment API token scoped only to
+Subscription Template list/detail/update operations. It never reuses the
+Config Profile token or eGamesAPI's Subscription Page token. It never
 creates/deletes Panel objects or VPN users. Template discovery is read-only;
 apply is a sequence of compensating PATCH/read-back operations, not a Panel
 transaction.
