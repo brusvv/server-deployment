@@ -580,7 +580,14 @@ def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("Remnawave API setup skipped: an interactive terminal is required.")
         return 10
-    answer = input("Configure the shared Remnawave API token now? [y/N]: ").strip().lower()
+    try:
+        answer = input("Configure the shared Remnawave API token now? [y/N]: ").strip().lower()
+    except (UnicodeDecodeError, EOFError):
+        print(
+            "Remnawave API setup skipped: terminal input could not be decoded. "
+            "Retry later from Manage server using an English keyboard and y/n."
+        )
+        return 10
     if answer not in ("y", "yes", "д", "да"):
         print("Remnawave API setup skipped; it can be configured later from Manage server.")
         return 10
