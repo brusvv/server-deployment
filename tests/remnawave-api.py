@@ -602,6 +602,22 @@ with tempfile.TemporaryDirectory() as temp:
     assert not any(item[0].endswith("/users") for item in calls)
     assert "route-inspector-token" not in output.getvalue()
 
+    # The newly stored token can be read again with the same exact scope
+    # contract; validation must not require users:list.
+    reuse_calls = []
+    def route_catalog_reads(panel, method, path, body=None):
+        reuse_calls.append(path)
+        if path == "/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=route_catalog_reads
+    )
+    assert reused == saved
+    assert reuse_calls == ["/nodes", "/api/config-profiles"]
+
 with tempfile.TemporaryDirectory() as temp:
     # status-route-inspector must behave exactly like the other read-only status
     # actions and must not require a controlling TTY.
