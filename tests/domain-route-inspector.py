@@ -267,6 +267,8 @@ with tempfile.TemporaryDirectory() as temp:
         "tag": "direct",
         "protocol": "freedom",
         "source": str(path),
+        "sourceType": "LOCAL_CONFIG_SNAPSHOT",
+        "profileName": None,
         "runtimeVerified": False,
     }
 
