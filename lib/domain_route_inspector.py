@@ -620,7 +620,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
     runtime = runtime_xray(container)
     limitations = context_limitations(context, kind)
     report: dict[str, Any] = {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "tool": "domain-route-inspector",
         "mode": "ACTIVE_READ_ONLY",
         "target": {
@@ -734,25 +734,58 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         })
     else:
         error_text = route.get("error", "Core Route Test failed.")
-        no_rule_match = "not enough information for making a decision" in error_text.casefold()
+        no_rule_match = "not enough information" in error_text.casefold()
         rpc_responded = bool(route.get("rpc_responded"))
         if rpc_responded:
             runtime["coreApi"] = "RESPONDED"
             runtime["process"] = True
             runtime["processEvidence"] = "RoutingService.TestRoute RPC returned a gRPC response"
         if no_rule_match and rpc_responded:
-            report["decision"]["status"] = "NO_RULE_MATCH"
+            # Follow the same user-facing contract as 3x-ui: an Xray
+            # ErrNoClue means no explicit rule matched, so normal dispatch
+            # uses the first configured outbound. TestRoute does not return
+            # that default outbound's tag.
+            fallback: dict[str, Any] = {
+                "strategy": "FIRST_OUTBOUND",
+                "outboundTag": None,
+                "tagEvidence": "NOT_RETURNED_BY_TEST_ROUTE",
+                "firstOutboundCandidate": None,
+            }
+            snapshot = report.get("snapshot") or {}
+            snapshot_routing = snapshot.get("routing") or {}
+            snapshot_outbounds = snapshot_routing.get("outbounds") or []
+            if isinstance(snapshot_outbounds, list) and snapshot_outbounds:
+                first_outbound = snapshot_outbounds[0]
+                if isinstance(first_outbound, dict) and first_outbound.get("tag"):
+                    fallback["firstOutboundCandidate"] = {
+                        "tag": first_outbound["tag"],
+                        "protocol": first_outbound.get("protocol"),
+                        "source": snapshot.get("configPath"),
+                        "runtimeVerified": False,
+                    }
+
+            report["decision"]["status"] = "DEFAULT_OUTBOUND"
+            # The Core confirms the no-rule result and Xray's fallback policy;
+            # the concrete outbound tag is not part of the TestRoute response.
             report["decision"]["confidence"] = "PARTIAL"
+            report["decision"]["matchedRule"] = False
+            report["decision"]["fallback"] = fallback
             report["decision"]["reason"] = (
-                "Xray Router did not match an explicit routing rule for the supplied context "
-                "(common.ErrNoClue). This is not proof of a blocked route."
+                "No explicit Xray routing rule matched (common.ErrNoClue). "
+                "Normal Xray dispatch uses the default (first configured) outbound. "
+                "TestRoute does not return that fallback outbound's tag."
             )
             report["decision"]["limitations"] = report["decision"]["limitations"] + [
-                "Normal Xray dispatch falls back to the default outbound when no rule matches (usually the first configured outbound). TestRoute calls Router.PickRoute directly and does not return that default-outbound fallback, so the final outbound is not confirmed."
+                "RoutingService.TestRoute confirms that no explicit rule matched but does not return the default outbound tag."
             ]
+            if fallback["firstOutboundCandidate"]:
+                report["decision"]["limitations"].append(
+                    "The first outbound candidate comes from the local config snapshot only; "
+                    "it is not confirmed as the active runtime outbound order."
+                )
             check_message = (
-                "No explicit routing rule matched. Normal traffic may use the default outbound; "
-                "TestRoute does not expose that fallback. Original Core response: " + error_text
+                "No explicit routing rule matched. Xray's normal dispatcher uses the default "
+                "(first configured) outbound. Its tag is not exposed by TestRoute."
             )
             check_status = "WARNING"
         else:
@@ -818,7 +851,19 @@ def render(report: dict[str, Any]) -> None:
         print(f"DNS note    : {dns.get('note', '')}")
     decision = report["decision"]
     print(f"Decision    : {decision['status']} — {decision['reason']}")
-    if decision.get("outboundTag"):
+    fallback = decision.get("fallback")
+    if fallback:
+        print("Fallback    : first configured outbound (Xray default)")
+        candidate = fallback.get("firstOutboundCandidate")
+        if candidate:
+            candidate_protocol = candidate.get("protocol") or "protocol unknown"
+            print(
+                f"First tag   : {candidate['tag']} ({candidate_protocol}) — "
+                "config snapshot only; not runtime-confirmed"
+            )
+        else:
+            print("Fallback tag: not exposed by TestRoute")
+    elif decision.get("outboundTag"):
         print(f"Outbound    : {decision['outboundTag']}")
     if decision.get("outboundGroupTags"):
         print(f"Balancer    : {', '.join(decision['outboundGroupTags'])}")
