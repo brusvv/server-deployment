@@ -4,9 +4,9 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "CI_PASS_MOCKED_API_LIVE_PANEL_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47609444525 passed Fast/static and Integration/filesystem regressions for commit b2ba83617003b52640ea4669d68704b5bea8cd7e. This includes Routing Core, guide/archive source reconciliation, RU-zone preflight fixtures, five template renderers and mocked Remnawave template discovery/preview/apply/read-back/rollback. Live API compatibility on the deployed Panel, actual template fixtures and client runtime acceptance remain pending.",
-    "last_verified_sha": "b2ba83617003b52640ea4669d68704b5bea8cd7e",
+    "result": "PENDING_CI_LIVE_PANEL_AND_NODE_ACCEPTANCE",
+    "scope": "Client Whitelist API manager passed GitHub Actions run 47609444525 for commit b2ba83617003b52640ea4669d68704b5bea8cd7e. This change adds source-backed Server Xray RU Guard generation and mocked Config Profile preview/apply/rollback. It requires a real current ru.zone, current DNS allowlist checks and live Config Profile/Node restart acceptance; no live Panel mutation is claimed.",
+    "last_verified_sha": "539d9650f3bd9e4b9ba2ac8c5868d7098d132214",
     "workflow_run_id": 47609444525
   },
   "tests": [
@@ -446,6 +446,20 @@
         "symlink_support"
       ],
       "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Tests type/name discovery, ambiguous-template selectors, read-only preview, backup permissions, successful apply/read-back, idempotence, optimistic concurrency, ambiguous timeout after Panel commit, reverse rollback and incomplete rollback reporting. No live Panel is mutated."
+    },
+    {
+      "id": "server-xray-ru-guard",
+      "path": "tests/server-guard.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched."
     }
   ],
   "required_coverage": [
@@ -560,6 +574,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture_and_fault_injection",
       "description": "Mock API coverage for five-template discovery, preview, backup, PATCH/read-back, concurrency protection and reverse rollback; live compatibility with the deployed Remnawave version remains required."
+    },
+    {
+      "id": "acceptance-server-xray-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked Config Profile read/patch/read-back with DNS/RU-zone preflight, exact legacy ownership and reverse rollback; live target Node restart and runtime Xray traffic acceptance remain required."
     }
   ]
 }

@@ -234,6 +234,10 @@ router_export:
 
 ### 5.2 `server_bh.py` → Server Xray RU Guard
 
+Исходный скрипт подтверждённо реализует ровно три managed groups: ALLOW,
+RU-domain BLOCK и `geoip:ru` BLOCK. `geoip:private` и `bittorrent` в нём не
+создаются и должны оставаться существующими пользовательскими/runbook rules.
+
 Исходная функция:
 
 - Получает `Config Profile` из локального Remnawave API.
@@ -699,12 +703,11 @@ DLC source manifest закрепляет release `20261205032744` и полны�
 - требует RU-zone preflight: минимум 1,000 unique IPv4 records и нулевое пересечение с любым из 18 client proxy CIDR;
 - делает dry-run summary либо atomically writes mode-0600 generated output вместе с SHA-256/provenance sidecar.
 
-Это ещё не доказывает live-совместимость с используемой версией Remnawave.
-Pure renderers для пяти Subscription Template форматов и отдельный API manager
-для discovery/preview/apply/read-back/rollback реализованы, но требуют
-проверки на disposable Panel и реальных subscription clients. Также не
-импортируется/генерируется полный RU IPv4/IPv6 database; пока он отсутствует,
-Server RU Guard остаётся fail-closed и не может быть установлен.
+Pure renderers и отдельные API managers для пяти Subscription Templates и
+Server Xray RU Guard реализованы с mock/fixture tests, но пока не доказали
+live-совместимость на disposable Panel/Node. Полный RU IPv4/IPv6 database и
+nftables application ещё не реализованы; для Xray Guard требуется текущий
+`ru.zone` snapshot и DNS preflight allowlist перед любым apply.
 
 
 ## 17. Client Whitelist renderer v1 — offline implementation
@@ -822,3 +825,79 @@ tests проверяют discovery, selectors, read-only preview, backup permiss
 Panel commit, reverse rollback и сообщение о неполном rollback. Live
 совместимость с конкретной Panel build, реальные пять templates и клиенты
 остаётся обязательным acceptance на disposable окружении.
+
+
+## 20. Server Xray RU Guard v1 — source-backed implementation
+
+Добавлен `lib/routing/server_guard.py`. Он использует общий
+`remnawave_api.get_managed_config()`, не создаёт отдельный token store и
+не читает токен из старого файла eGamesAPI/Subscription Page.
+
+### Правила и ownership
+
+Из исходного `server_bh.py` мигрированы без расширения поведения:
+
+1. ALLOW: 16 исходных доменов с русским TLD/именной зоной.
+2. RU-domain BLOCK: `geosite:category-ru` плюс 8 source domain suffix rules.
+3. RU-IP BLOCK: `geoip:ru`.
+
+Исходник содержал bare ALLOW domains, хотя описание runbook заявляло suffix
+matching. Новая реализация явно нормализует их в `domain:<suffix>`, чтобы
+получить задуманное покрытие поддоменов. ALLOW находится перед обоими BLOCK
+правилами, поскольку Xray применяет first-match-wins.
+
+Удаляются только точные signatures трёх известных source-generated rules из
+старого/нового поколения. Правила с дополнительными полями, частичными
+маркерами и все остальные правила сохраняются. Проверяется наличие
+`DIRECT/freedom` и `BLOCK/blackhole` outbounds; они не пересоздаются и
+не заменяются. `geoip:private`, `bittorrent`, пользовательские маршруты,
+inbounds и все outbounds остаются без изменений.
+
+Важно: runbook упоминает `geoip:private` и `bittorrent` как группы, однако
+фактический `server_bh.py` их не создаёт. Они не добавляются автоматически.
+
+### DNS и RU-zone safety gate
+
+До preview/apply модуль требует:
+- IPv4 `ru.zone` — регулярный файл, не symlink, не более 32 MiB;
+- минимум 1,000 записей и 1,000 уникальных валидных IPv4 CIDR;
+- разрешение всех 16 ALLOW names через системный resolver;
+- отсутствие пересечений каждого полученного A address с RU networks.
+
+Поскольку handoff не содержит IPv6 RU database, любой AAAA result останавливает
+операцию. Он не считается заведомо вне RU. DNS check — снимок текущего
+разрешения, не постоянная гарантия географии CDN/Anycast; повторный preview и
+apply повторяют DNS check.
+
+### Config Profile API
+
+Подтверждённый SDK контракт:
+- `GET /api/config-profiles` для списка;
+- `GET /api/config-profiles/{uuid}` для полного объекта;
+- `PATCH /api/config-profiles` с `{uuid, config}`.
+
+Выбор выполняется по точному `--profile-name`; при нуле или нескольких
+совпадениях операция прекращается. Preview только читает и строит hash/counts.
+Apply требует TTY и точную строку `APPLY`, делает mode-0600 backup полного
+Config Profile config, проверяет отсутствие конкурентного изменения перед
+PATCH, читает результат обратно и делает compensating restore при ошибке,
+включая timeout после возможного Panel commit.
+
+После успешного API apply требуется restart/redeploy целевого RemnaNode/Xray:
+сам API manager не перезапускает Node и не утверждает, что runtime уже загрузил
+новый Config Profile. Mock tests не доказывают live API/Node acceptance.
+
+### CLI
+
+```bash
+python3 lib/routing/server_guard.py preview \
+  --profile-name "Exact Config Profile name" \
+  --ru-zone /etc/nftables.d/ru.zone
+
+python3 lib/routing/server_guard.py apply \
+  --profile-name "Exact Config Profile name" \
+  --ru-zone /etc/nftables.d/ru.zone
+```
+
+Backup сохраняется по умолчанию в
+`/var/lib/server-deployment/routing/backups/`. Команды не перезапускают Node.

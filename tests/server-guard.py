@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Mocked Remnawave API and fixtures for Server Xray RU Guard."""
+from __future__ import annotations
+
+import copy
+import ipaddress
+import json
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import uuid as uuidlib
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import remnawave_api  # noqa: E402
+from routing.server_guard import (  # noqa: E402
+    DEFAULT_SOURCE_FILE,
+    PROFILE_LIST_PATH,
+    PROFILE_PATCH_PATH,
+    ServerGuardAPIError,
+    ServerGuardApplyCancelled,
+    ServerGuardError,
+    apply_server_ru_guard,
+    build_xray_guard_config,
+    load_guard_source,
+    load_ru_zone,
+    preview_server_ru_guard,
+    validate_allow_domains,
+)
+
+
+def raises(error_type, function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except error_type:
+        return
+    raise AssertionError(f"expected {error_type.__name__} from {function.__name__}")
+
+
+def write_zone(path: Path, count: int = 1100) -> None:
+    # Private/test-only RFC6598 networks, disjoint from the allow resolver fixture.
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, count + 1)
+    ]
+    path.write_text("# test RU zone\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def fake_resolver(domain: str):
+    # Unique globally-disjoint test-only documentation/benchmark addresses.
+    last = (sum(domain.encode("utf-8")) % 200) + 1
+    return [f"198.18.0.{last}", f"198.18.1.{last}"]
+
+
+def profile_config() -> dict:
+    return {
+        "log": {"loglevel": "warning"},
+        "inbounds": [
+            {
+                "tag": "vless-in",
+                "protocol": "vless",
+                "settings": {
+                    "clients": [{"id": "PRIVATE-CLIENT-UUID"}]
+                },
+            }
+        ],
+        "outbounds": [
+            {"tag": "DIRECT", "protocol": "freedom", "settings": {}},
+            {"tag": "BLOCK", "protocol": "blackhole", "settings": {}},
+            {"tag": "custom-out", "protocol": "freedom", "settings": {}},
+        ],
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": [
+                {
+                    "type": "field",
+                    "ip": ["geoip:private"],
+                    "protocol": ["bittorrent"],
+                    "outboundTag": "BLOCK",
+                },
+                {
+                    "type": "field",
+                    "domain": ["domain:operator.example"],
+                    "outboundTag": "custom-out",
+                },
+                {
+                    "type": "field",
+                    "network": "tcp,udp",
+                    "outboundTag": "DIRECT",
+                },
+            ],
+        },
+    }
+
+
+class FakePanel:
+    def __init__(self):
+        self.profile_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile"))
+        self.profile_name = "Production Foreign Node"
+        self.config = profile_config()
+        self.original_config = copy.deepcopy(self.config)
+        self.calls = []
+        self.profile_get_count = 0
+        self.concurrent_change_on_second_get = False
+        self.concurrent_change_done = False
+        self.fail_after_commit = False
+        self.fail_after_commit_used = False
+        self.fail_rollback = False
+
+    def __call__(self, panel, method, path, body=None):
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if method == "GET" and path == "/api/config-profiles":
+            return {
+                "configProfiles": [
+                    {"uuid": self.profile_uuid, "name": self.profile_name}
+                ]
+            }
+        if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
+            self.profile_get_count += 1
+            if self.concurrent_change_on_second_get and self.profile_get_count == 2:
+                self.config["routing"]["rules"].append({
+                    "type": "field",
+                    "domain": ["domain:operator-added.example"],
+                    "outboundTag": "custom-out",
+                })
+                self.concurrent_change_done = True
+            return {
+                "uuid": self.profile_uuid,
+                "name": self.profile_name,
+                "config": copy.deepcopy(self.config),
+            }
+        if method == "PATCH" and path == PROFILE_PATCH_PATH:
+            if not isinstance(body, dict) or set(body) != {"uuid", "config"}:
+                raise AssertionError("Config Profile PATCH must contain only uuid/config")
+            if body["uuid"] != self.profile_uuid or not isinstance(body["config"], dict):
+                raise AssertionError("Config Profile PATCH UUID/config mismatch")
+            if self.fail_rollback and self.fail_after_commit_used and body["config"] == self.original_config:
+                raise remnawave_api.RemnawaveAPIError("simulated Config Profile rollback failure")
+            self.config = copy.deepcopy(body["config"])
+            if self.fail_after_commit and not self.fail_after_commit_used:
+                self.fail_after_commit_used = True
+                raise remnawave_api.RemnawaveAPIError("simulated timeout after Panel commit")
+            return {"response": {"updated": True}}
+        raise AssertionError((method, path, body))
+
+
+def setup_state(root: Path) -> Path:
+    path = root / "state" / "remnawave" / "api.json"
+    remnawave_api.save_config(
+        {
+            "url": "http://127.0.0.1:3000",
+            "token": "test-token-not-a-real-secret",
+            "tokenSource": "server-deployment",
+        },
+        path,
+    )
+    return path
+
+
+# Source migration and exact rule contract.
+source = load_guard_source(DEFAULT_SOURCE_FILE)
+assert len(source.ru_domain_rules) == 9
+assert source.ru_domain_rules[0] == "geosite:category-ru"
+assert "domain:xn--p1ai" in source.ru_domain_rules
+assert len(source.allow_domains) == 16
+assert "google.ru" in source.allow_domains
+assert "lordserial.su" in source.allow_domains
+assert "geoip:ru" in source.block_ip_tags
+
+# A profile keeps user rules, inbound secrets and non-Guard outbounds. Only
+# exact signatures from previous server_bh generations are replaced.
+legacy_allow = {
+    "type": "field",
+    "domain": list(source.allow_domains),  # old source emitted bare domains
+    "outboundTag": "DIRECT",
+}
+legacy_domain_block = {
+    "type": "field",
+    "domain": list(source.ru_domain_rules),
+    "outboundTag": "BLOCK",
+}
+legacy_ip_block = {
+    "type": "field",
+    "ip": ["geoip:ru"],
+    "outboundTag": "BLOCK",
+}
+legacy_similar_user_rule = {
+    "type": "field",
+    "domain": ["google.ru", "domain:operator.example"],
+    "outboundTag": "DIRECT",
+}
+original = profile_config()
+original["routing"]["rules"] = [
+    legacy_allow,
+    legacy_domain_block,
+    legacy_ip_block,
+    legacy_similar_user_rule,
+    original["routing"]["rules"][0],
+    original["routing"]["rules"][1],
+    original["routing"]["rules"][2],
+]
+updated = build_xray_guard_config(original, source)
+rules = updated["routing"]["rules"]
+assert rules[0]["outboundTag"] == "DIRECT"
+assert rules[0]["domain"] == ["domain:" + item for item in source.allow_domains]
+assert rules[1]["domain"] == list(source.ru_domain_rules)
+assert rules[1]["outboundTag"] == "BLOCK"
+assert rules[2]["ip"] == ["geoip:ru"]
+assert rules[2]["outboundTag"] == "BLOCK"
+assert legacy_similar_user_rule in rules
+assert original["routing"]["rules"][4] in rules  # geoip:private + bittorrent
+assert original["routing"]["rules"][5] in rules  # user custom route
+assert rules[-1] == original["routing"]["rules"][-1]  # DIRECT catch-all remains last
+assert updated["inbounds"] == original["inbounds"]
+assert updated["outbounds"] == original["outbounds"]
+assert updated["routing"]["domainStrategy"] == "IPIfNonMatch"
+assert build_xray_guard_config(updated, source) == updated
+
+# Outbounds required by source policy must already exist and have safe protocols.
+bad_outbounds = copy.deepcopy(original)
+bad_outbounds["outbounds"][0]["protocol"] = "blackhole"
+raises(ServerGuardError, build_xray_guard_config, bad_outbounds, source)
+missing_block = copy.deepcopy(original)
+missing_block["outbounds"] = [item for item in missing_block["outbounds"] if item["tag"] != "BLOCK"]
+raises(ServerGuardError, build_xray_guard_config, missing_block, source)
+
+# RU-zone and live DNS preflight: all 16 allow names must resolve, every IPv4
+# must be outside ru.zone, and any AAAA fails because no IPv6 zone was supplied.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    zone = load_ru_zone(zone_path)
+    assert zone.raw_record_count == 1100
+    assert zone.unique_network_count == 1100
+    resolved = validate_allow_domains(source.allow_domains, zone, resolver=fake_resolver)
+    assert resolved.domain_count == 16
+    assert resolved.address_count == 32
+    assert resolved.ipv4_address_count == 32
+    assert len(resolved.dns_sha256) == 64
+
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["100.64.0.1"],
+    )
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["2001:db8::1"],
+    )
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: [],
+    )
+    short = root / "short.zone"
+    write_zone(short, count=10)
+    raises(ServerGuardError, load_ru_zone, short)
+    invalid = root / "invalid.zone"
+    write_zone(invalid, count=1099)
+    with invalid.open("a", encoding="utf-8") as handle:
+        handle.write("not-a-cidr\n")
+    raises(ServerGuardError, load_ru_zone, invalid)
+    duplicate_only = root / "duplicate.zone"
+    duplicate_only.write_text("100.64.0.1/32\n" * 1100, encoding="utf-8")
+    raises(ServerGuardError, load_ru_zone, duplicate_only)
+
+# Read-only preview discovers the exact Config Profile by name and does not PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert preview["profile"]["name"] == fake.profile_name
+    assert preview["generated_rules"] == {
+        "allow_domains": 16,
+        "ru_domain_rules": 9,
+        "ru_ip_rules": 1,
+    }
+    assert preview["allow_dns_preflight"]["result"] == "passed"
+    assert preview["restart_required"] is True
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Duplicate profile names are ambiguous and cannot reach PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_list = fake.__call__
+
+    def duplicate_name_api(panel, method, path, body=None):
+        if method == "GET" and path == PROFILE_LIST_PATH:
+            response = original_list(panel, method, path, body)
+            response["configProfiles"].append({
+                "uuid": str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "duplicate-profile")),
+                "name": fake.profile_name,
+            })
+            return response
+        return original_list(panel, method, path, body)
+
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=duplicate_name_api,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Explicit confirmation required. Apply writes only config, makes a private
+# full-config backup, and the next invocation is idempotent.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    raises(
+        ServerGuardApplyCancelled,
+        apply_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        confirmed=False,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert applied["applied"] is True
+    assert applied["restart_required"] is True
+    assert fake.config["routing"]["rules"][:3] == build_xray_guard_config(
+        original_config, source
+    )["routing"]["rules"][:3]
+    assert original_config["routing"]["rules"] == profile_config()["routing"]["rules"]
+    assert fake.config["routing"]["rules"][-1] == {
+        "type": "field", "network": "tcp,udp", "outboundTag": "DIRECT"
+    }
+    assert fake.config["inbounds"] == original_config["inbounds"]
+    backup = Path(applied["backup"])
+    assert backup.is_file()
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backup.parent.stat().st_mode) == 0o700
+    saved = json.loads(backup.read_text(encoding="utf-8"))
+    assert saved["config"] == original_config
+    assert "test-token-not-a-real-secret" not in backup.read_text(encoding="utf-8")
+    patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
+    second = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert second["applied"] is False
+    assert second["reason"] == "already_current"
+    assert patches_after == patches_before
+
+# If another operator changes the profile after preview, do not overwrite or rollback them.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.concurrent_change_on_second_get = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "concurrent profile state was preserved" in str(exc)
+    else:
+        raise AssertionError("concurrent Config Profile edit was overwritten")
+    assert fake.concurrent_change_done is True
+    assert any(
+        rule.get("domain") == ["domain:operator-added.example"]
+        for rule in fake.config["routing"]["rules"]
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# A timeout after Panel commit is treated as ambiguous; old config is PATCHed back.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    fake.fail_after_commit = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "original Config Profile was restored" in str(exc)
+    else:
+        raise AssertionError("ambiguous Config Profile PATCH timeout was swallowed")
+    assert fake.config == original_config
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 2
+
+# If compensation itself fails, report incomplete rollback and point to recovery backup.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.fail_after_commit = True
+    fake.fail_rollback = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "rollback was incomplete" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("incomplete Config Profile rollback was swallowed")
+
+print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")

@@ -59,7 +59,9 @@ store; it does not reuse eGamesAPI's Subscription Page token. It is a standalone
 tool, not yet an installer/management-menu stage. Its tests use a mock Panel
 and do not prove compatibility with the currently deployed Panel version.
 
-Xray Config Profile Guard, nftables generation/application, Router Export
-management and Extended+ installer integration remain separate implementation
-increments. The shipped policy files do not assert that live routing rules
+Server Xray RU Guard now has a standalone preview/apply CLI with source-owned
+rule generation, DNS/RU-zone validation and compensating Config Profile
+rollback. It is not yet a management-menu or installer stage. nftables
+generation/application, Router Export management and Extended+ installer
+integration remain separate implementation increments. The shipped policy files do not assert that live routing rules
 have been installed.
