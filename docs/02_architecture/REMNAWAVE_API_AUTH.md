@@ -4,10 +4,7 @@
 
 Server Deployment has multiple integrations that need an authenticated Remnawave Panel API connection. The API token lifecycle belongs in one shared library, not inside an individual feature such as WARP/MASQUE.
 
-The shared entry point is `lib/remnawave_api.py`. Current and planned consumers include:
-- WARP/MASQUE Config Profile operations;
-- future Routing & Protection profile/list management;
-- future guarded migration and reconciliation tools.
+The shared entry point is `lib/remnawave_api.py`. The current runtime consumer of the shared Config Profile token is WARP/MASQUE. The API setup/manage stage creates and validates the credential; it is not a separate feature consumer. Routing Protection, migration and reconciliation are future consumers only: do not assume they currently use this token or require additional scopes.
 
 The eGamesAPI Subscription Page token is a separate credential for the subscription-page service. It is created during the eGamesAPI install flow and stored in its Compose configuration. Server Deployment does not extract, reuse or overwrite it.
 
@@ -20,7 +17,8 @@ The eGamesAPI Subscription Page token is a separate credential for the subscript
 5. The helper posts to `/api/auth/login`, checks that the returned access-token payload carries `role=ADMIN`, then creates a Server Deployment API token through `POST /api/tokens`.
 6. The new token is immediately tested using `GET /api/config-profiles`.
 7. Only after that request succeeds is the credential saved to shared local state.
-8. WARP and future integrations reuse the same validated credential. An explicit 401/403 may trigger re-authentication; timeouts and server errors do not cause unnecessary token minting.
+8. WARP/MASQUE reuses the validated credential. An explicit 401/403 may trigger re-authentication; timeouts and server errors do not cause unnecessary token minting.
+9. If validation or local persistence fails after the remote token has been minted, the helper attempts `DELETE /api/tokens/{uuid}` with the still-in-memory administrator JWT. If cleanup itself fails, it reports the token UUID without printing the one-time token secret and preserves the original setup error.
 
 This role-claim check is a guard, not JWT signature verification. The Panel validates the issued API token on actual API calls.
 
@@ -70,7 +68,7 @@ The token lifetime is now 365 days rather than 3650. The current payload is ther
 }
 ```
 
-The shared token currently covers Config Profile operations only. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required on the Panel 3.x version selected for the supported install path. There is no acceptance requirement for Panel 2.x.
+The shared token currently covers Config Profile operations used by WARP/MASQUE only. A source audit of the current branch found no active Routing Protection consumer of this shared token; its API integration remains future work. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required on the Panel 3.x version selected for the supported install path. There is no acceptance requirement for Panel 2.x.
 
 ## URL and proxy policy
 
@@ -127,3 +125,17 @@ Fast tests cover:
 - the API stage's order after Panel readiness.
 
 A live acceptance test against the pinned Remnawave Panel API is still required. It must confirm token creation, the exact scopes/expiry behavior, token reuse, and that the eGamesAPI Subscription Page credential remains untouched.
+
+
+## Token lifecycle rollback contract
+
+Token creation is a remote side effect and is treated as a small transaction:
+- the Panel response must include both the token UUID and the one-time token secret;
+- if the UUID is present but the secret is missing, immediate revocation is attempted;
+- after token creation, Config Profile list validation must succeed before the credential is persisted;
+- a validation or persistence failure triggers a DELETE rollback using the administrator JWT;
+- a failed rollback is surfaced as a warning containing the UUID only; the original setup failure remains the primary error;
+- the administrator JWT is held in memory only and is never written to shared state;
+- token-management calls use `X-Remnawave-Client-Type: browser`; forwarded-IP/proto headers are added only for loopback requests.
+
+Automated tests cover the rollback paths and secret-safe warning behavior. They do not prove that a live Panel accepts the DELETE request or that a process crash between remote minting and local persistence is recovered automatically.
