@@ -138,6 +138,9 @@ def http_json(url: str, method: str, headers: dict[str, str], body=None):
     try:
         with urllib.request.urlopen(request, timeout=25) as response:
             raw = response.read()
+            response_status = getattr(response, "status", "unknown")
+            response_content_type = response.headers.get("Content-Type", "unknown")
+            response_path = urllib.parse.urlsplit(response.geturl()).path
     except urllib.error.HTTPError as exc:
         # Authentication failures stay deliberately generic. For other HTTP
         # errors, expose only whitelisted diagnostic fields from Remnawave's
@@ -163,7 +166,25 @@ def http_json(url: str, method: str, headers: dict[str, str], body=None):
     try:
         return json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError):
-        raise RemnawaveAPIError("Remnawave API returned invalid JSON") from None
+        # Never include the response body here: POST /api/tokens returns the
+        # one-time API secret inside JSON. Metadata identifies HTML/proxy
+        # responses without leaking a token or arbitrary upstream content.
+        request_path = urllib.parse.urlsplit(url).path
+        content_type = " ".join(str(response_content_type).split())[:100]
+        final_path = response_path or request_path
+        detail = (
+            f" for {method.upper()} {request_path} "
+            f"(HTTP {response_status}, Content-Type: {content_type}, "
+            f"{len(raw)} bytes; final path: {final_path})"
+        )
+        if method.upper() == "POST" and request_path.rstrip("/") == "/api/tokens":
+            detail += (
+                ". Token creation may have reached the Panel; check its API-token "
+                "list for a newly created entry before retrying"
+            )
+        raise RemnawaveAPIError(
+            "Remnawave API returned invalid JSON" + detail
+        ) from None
 
 
 def _safe_panel_message(value: str) -> str:
