@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert "accounts.google.fixture.invalid" not in exact
 
     expanded = expand_client_whitelist(manifest, data)
-    assert len(expanded.suffix_domains) == len(tags) + 35
+    assert len(expanded.suffix_domains) == len(tags) + 1 + 35  # recursive google include
     assert len(expanded.exact_domains) == 1
     assert len(expanded.networks) == 9
     assert "domain:gemini.google.com" in expanded.render()
