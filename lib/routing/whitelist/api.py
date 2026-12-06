@@ -762,7 +762,7 @@ def apply_client_whitelist(
     expanded_list_path: str | Path,
     *,
     confirmed: bool = False,
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
