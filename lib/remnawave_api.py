@@ -58,6 +58,9 @@ TOKEN_SCOPE_REQUIREMENTS = {
                 ("GET", "/config-profiles", "config-profiles:list"),
             ),
         },
+        "optional_resources": {
+            "users": (("GET", "/users", "users:list"),),
+        },
     },
 }
 PROFILE_LIST_PATH = "/api/config-profiles"
@@ -252,6 +255,35 @@ def resolve_token_scopes(
                     )
                 resolved.append(expected_scope)
 
+        optional_map = requirement.get("optional_resources", {})
+        if isinstance(optional_map, dict):
+            for resource_name, optional_endpoints in optional_map.items():
+                optional_resources = [
+                    item for item in resources
+                    if isinstance(item, dict) and item.get("resource") == resource_name
+                ]
+                if len(optional_resources) != 1:
+                    continue
+                optional_catalog = optional_resources[0].get("endpoints")
+                if not isinstance(optional_catalog, list):
+                    continue
+                for method, expected_path, expected_scope in optional_endpoints:
+                    normalized_matches = []
+                    for endpoint in optional_catalog:
+                        if not isinstance(endpoint, dict):
+                            continue
+                        endpoint_method = endpoint.get("method")
+                        endpoint_path = endpoint.get("path")
+                        if not isinstance(endpoint_method, str) or not isinstance(endpoint_path, str):
+                            continue
+                        normalized_path = "/" + endpoint_path.strip().lstrip("/")
+                        if normalized_path.startswith("/api/"):
+                            normalized_path = normalized_path[4:]
+                        if endpoint_method.upper() == method and normalized_path == expected_path:
+                            normalized_matches.append(endpoint)
+                    if len(normalized_matches) == 1 and normalized_matches[0].get("key") == expected_scope:
+                        resolved.append(expected_scope)
+
     return list(dict.fromkeys(resolved))
 
 
@@ -366,17 +398,31 @@ def _assert_token_consumers(
             "Stored managed API token scopes do not exactly match the requested consumers"
         )
     stored_scopes = set(scopes)
+    optional_scopes: set[str] = set()
+    for consumer in selected:
+        requirement = TOKEN_SCOPE_REQUIREMENTS[consumer]
+        optional_map = requirement.get("optional_resources", {})
+        if isinstance(optional_map, dict):
+            for endpoints in optional_map.values():
+                for endpoint in endpoints:
+                    if isinstance(endpoint, (tuple, list)) and len(endpoint) == 3:
+                        optional_scopes.add(endpoint[2])
+    optional_route_inspector_scopes = (
+        required_scopes | optional_scopes
+        if selected == ("route-inspector",) else set()
+    )
     legacy_route_inspector_scopes = {
         "nodes:list",
         "config-profiles:list",
         "config-profiles:get",
         "users:list",
     }
-    legacy_route_inspector = (
-        selected == ("route-inspector",)
-        and stored_scopes == legacy_route_inspector_scopes
-    )
-    if stored_scopes != required_scopes and not legacy_route_inspector:
+    allowed_scope_sets = {frozenset(required_scopes)}
+    if optional_route_inspector_scopes:
+        allowed_scope_sets.add(frozenset(optional_route_inspector_scopes))
+    if selected == ("route-inspector",):
+        allowed_scope_sets.add(frozenset(legacy_route_inspector_scopes))
+    if frozenset(stored_scopes) not in allowed_scope_sets:
         raise RemnawaveAPIError(
             "Stored managed API token scopes do not exactly match the requested consumers"
         )
