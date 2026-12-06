@@ -318,25 +318,33 @@ def _assert_token_consumers(
 ) -> None:
     selected = tuple(dict.fromkeys(consumers))
     stored_consumers = panel.get("consumers") or ["config-profiles"]
-    if not isinstance(stored_consumers, list) or not set(selected).issubset(set(stored_consumers)):
+    if (
+        not isinstance(stored_consumers, list)
+        or any(not isinstance(item, str) for item in stored_consumers)
+        or not set(selected).issubset(set(stored_consumers))
+    ):
         raise RemnawaveAPIError(
             "Stored managed API token is not authorized for " + ", ".join(selected)
         )
-    # New managed tokens record their exact scopes. Preserve compatibility
-    # with older Config Profiles tokens that predate scope metadata, but never
-    # accept a template token without the exact template read/write scopes.
+
+    required_scopes = {
+        scope
+        for consumer in selected
+        for _, _, scope in TOKEN_SCOPE_REQUIREMENTS[consumer]["endpoints"]
+    }
     scopes = panel.get("scopes")
-    if "subscription-templates" in selected:
-        required = {
-            scope
-            for _, _, scope in TOKEN_SCOPE_REQUIREMENTS["subscription-templates"]["endpoints"]
-        }
-        if not isinstance(scopes, list) or not required.issubset(set(scopes)):
-            raise RemnawaveAPIError(
-                "Stored Client Whitelist API token is missing exact Subscription Template scopes"
-            )
-    if scopes is not None and not isinstance(scopes, list):
-        raise RemnawaveAPIError("Stored managed API token scopes metadata is invalid")
+    if scopes is None and selected == ("config-profiles",):
+        # Backwards compatibility for older Config Profiles tokens issued
+        # before this project started persisting the scope metadata.
+        return
+    if (
+        not isinstance(scopes, list)
+        or any(not isinstance(scope, str) for scope in scopes)
+        or set(scopes) != required_scopes
+    ):
+        raise RemnawaveAPIError(
+            "Stored managed API token scopes do not exactly match the requested consumers"
+        )
 
 
 def validate_panel_token(
