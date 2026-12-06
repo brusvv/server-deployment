@@ -21,6 +21,24 @@ assert mod.normalize_target(" OZON.RU. ") == ("ozon.ru", "domain")
 assert mod.normalize_target("пример.рф") == ("xn--e1afmkfd.xn--p1ai", "domain")
 assert mod.normalize_target("203.0.113.8") == ("203.0.113.8", "ip")
 assert mod.normalize_target("2001:db8::1") == ("2001:db8::1", "ip")
+
+# Docker container discovery uses a strict container identifier and read-only inspect.
+with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "remnanode"}, clear=False), \
+     patch.object(mod.shutil, "which", return_value="/usr/bin/docker"), \
+     patch.object(
+         mod.subprocess, "run",
+         return_value=type("Result", (), {"returncode": 0, "stdout": "true\\n", "stderr": ""})(),
+     ):
+    assert mod._docker_container() == "remnanode"
+
+with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "../../etc"}, clear=False):
+    try:
+        mod._docker_container()
+    except mod.InspectorError:
+        pass
+    else:
+        raise AssertionError("unsafe Docker container name accepted")
+
 for bad in ("", "https://ozon.ru", "ozon.ru/path", "user@ozon.ru", "*.ozon.ru", "-bad.example"):
     try:
         mod.normalize_target(bad)
