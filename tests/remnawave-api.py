@@ -298,10 +298,11 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved["tokenUuid"] == TOKEN_UUID
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[3] == {
-        "name": "server-deployment-client-whitelist",
+        "name": api.CLIENT_WHITELIST_TOKEN_NAME,
         "expiresInDays": 365,
         "scopes": TEMPLATE_SCOPES,
     }
+    assert len(mint[3]["name"]) <= 32
     assert calls[-1][0].endswith("/api/subscription-templates")
     assert "config-profiles:list" not in mint[3]["scopes"]
     assert "*" not in mint[3]["scopes"]
