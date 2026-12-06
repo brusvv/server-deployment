@@ -616,12 +616,14 @@ with tempfile.TemporaryDirectory() as temp:
     with contextlib.redirect_stdout(output):
         saved = api.configure_api(
             API_URL, state, consumers=("route-inspector",),
-            token_name="server-deployment-route-inspector",
+            token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
             http_json_fn=route_responses,
             input_fn=lambda prompt: "admin",
             password_fn=lambda prompt: "admin-password",
         )
     token_request = next(item for item in calls if item[0].endswith("/api/tokens"))
+    assert token_request[2]["name"] == api.ROUTE_INSPECTOR_TOKEN_NAME
+    assert len(token_request[2]["name"]) <= 32
     assert token_request[2]["scopes"] == ROUTE_INSPECTOR_SCOPES
     assert saved["consumers"] == ["route-inspector"]
     assert not any(item[0].endswith("/users") for item in calls)
