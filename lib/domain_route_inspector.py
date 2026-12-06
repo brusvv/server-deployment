@@ -1083,7 +1083,11 @@ def select_panel_context(
         country = f" / {node['countryCode']}" if node["countryCode"] else ""
         address = f" — {node['address']}" if node.get("address") else ""
         print(f"  {index}. {node['name']}{country}{address} — {status} — {profile_name}")
-    node_index = _choose_number("Local Node [number]: ", len(nodes))
+    node_prompt = (
+        "Node + active Config Profile [number]: " if quick
+        else "Local Node [number]: "
+    )
+    node_index = _choose_number(node_prompt, len(nodes))
     node = nodes[node_index - 1]
     print(
         "\nConfirm that this is the RemnaNode installed on THIS server. "
