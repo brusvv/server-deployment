@@ -93,9 +93,9 @@ This document is a test plan, not a test result. Record PASS/FAIL/BLOCKED/SKIPPE
 
 ## Latest CI result — 06.12.2026
 
-GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) passed both jobs on exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`:
+GitHub Actions run [#1009](https://github.com/brusvv/server-deployment/actions/runs/47619116942) passed both jobs on exact SHA `d6398e7d90c44aadc89d026739ed01fb0fb48864`:
 
-- Fast and static regressions — success.
+- Fast and static regressions — success (37 manifest tests / 18 required coverage items; includes the Cascade Entry preflight regression).
 - Integration and filesystem regressions — success.
 
-This confirms the CI suites only. Disposable-VM installation, disposable Panel API compatibility, real nftables/Xray runtime and two-node A→B routing remain NOT_RUN until separate evidence is recorded.
+The preceding run #1008 failed because the new Entry preflight fixture did not export the port variables expected by the child process. The fixture was corrected in `d6398e7`; this was a test-harness issue, not a reason to weaken port validation. This confirms CI suites only. Disposable-VM installation, disposable Panel API compatibility, real nftables/Xray runtime and two-node A→B routing remain NOT_RUN.
