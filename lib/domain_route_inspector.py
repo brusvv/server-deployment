@@ -78,19 +78,113 @@ def _safe_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def discover_config(explicit: str | None) -> Path | None:
+def _docker_container() -> str | None:
+    configured = os.environ.get("SD_XRAY_CONTAINER", "remnanode").strip()
+    if not configured:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", configured):
+        raise InspectorError("Unsafe SD_XRAY_CONTAINER name")
+    docker = shutil.which("docker")
+    if not docker:
+        return None
+    try:
+        proc = subprocess.run(
+            [docker, "inspect", "--format", "{{.State.Running}}", configured],
+            capture_output=True, text=True, timeout=4, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return configured if proc.returncode == 0 and proc.stdout.strip() == "true" else None
+
+
+def _docker_exec(container: str, *argv: str, timeout: int = 5) -> subprocess.CompletedProcess:
+    docker = shutil.which("docker")
+    if not docker:
+        raise InspectorError("Docker CLI is required to inspect the remnanode container")
+    try:
+        return subprocess.run(
+            [docker, "exec", container, *argv],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InspectorError(f"Could not inspect remnanode container: {exc}") from None
+
+
+def discover_config(explicit: str | None) -> tuple[Path | None, str | None]:
     if explicit:
-        return Path(explicit)
+        return Path(explicit), None
     env = os.environ.get("SD_XRAY_CONFIG")
     candidates = ([Path(env)] if env else []) + list(DEFAULT_CONFIG_CANDIDATES)
     for candidate in candidates:
         if candidate.exists() and not candidate.is_symlink():
-            return candidate
-    return None
+            return candidate, None
+
+    # server-manager-1 runs Xray inside remnanode with host networking.
+    # Inspect the canonical container without changing its state. We only
+    # read a config after proving it is a regular, non-symlink file.
+    container = _docker_container()
+    if container:
+        for candidate in (
+            "/etc/xray/config.json",
+            "/usr/local/etc/xray/config.json",
+            "/app/config.json",
+            "/opt/remnanode/config.json",
+        ):
+            check = _docker_exec(
+                container, "sh", "-c",
+                'test -f "$1" && test ! -L "$1" && stat -c "%a" "$1"',
+                "sh", candidate,
+            )
+            if check.returncode != 0:
+                continue
+            mode = check.stdout.strip().splitlines()[-1] if check.stdout.strip() else ""
+            try:
+                permissions = int(mode, 8)
+            except ValueError:
+                continue
+            if permissions & 0o077:
+                raise InspectorError(
+                    f"Unsafe permissions on {container}:{candidate}; expected 0600 or stricter"
+                )
+            return Path(candidate), container
+    return None, None
 
 
-def runtime_xray() -> dict[str, Any]:
-    result: dict[str, Any] = {"binary": None, "version": None, "process": False}
+def read_config(path: Path, container: str | None) -> dict[str, Any]:
+    if container:
+        proc = _docker_exec(container, "cat", str(path), timeout=5)
+        if proc.returncode != 0:
+            raise InspectorError(f"Cannot read Xray config from {container}:{path}")
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            raise InspectorError(f"Cannot parse Xray config in {container}:{path}: {exc}") from None
+        if not isinstance(data, dict):
+            raise InspectorError("Xray config root must be an object")
+        return data
+    return _safe_json(path)
+
+
+def runtime_xray(container: str | None = None) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "binary": None, "version": None, "process": False, "container": container,
+    }
+    if container:
+        for binary in ("xray", "/usr/local/bin/xray", "/usr/bin/xray"):
+            proc = _docker_exec(container, binary, "version", timeout=4)
+            if proc.returncode == 0:
+                lines = (proc.stdout or proc.stderr).strip().splitlines()
+                result["binary"] = binary
+                result["version"] = lines[0][:200] if lines else None
+                break
+        process = _docker_exec(
+            container, "sh", "-c",
+            "pgrep -x xray >/dev/null 2>&1 || pgrep -f '[x]ray run' >/dev/null 2>&1",
+            timeout=3,
+        )
+        result["process"] = process.returncode == 0
+        return result
+
     binary = shutil.which("xray")
     if binary:
         result["binary"] = binary
@@ -217,7 +311,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         raise InspectorError("Network must be tcp or udp")
     if not 1 <= args.port <= 65535:
         raise InspectorError("Port must be from 1 to 65535")
-    path = discover_config(args.config)
+    path, container = discover_config(args.config)
     report: dict[str, Any] = {
         "schemaVersion": 1,
         "tool": "domain-route-inspector",
@@ -228,7 +322,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             "network": args.network,
             "port": args.port,
         },
-        "runtime": runtime_xray(),
+        "runtime": runtime_xray(container),
         "decision": {
             "status": "BLOCKED",
             "confidence": "BLOCKED",
