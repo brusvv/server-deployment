@@ -16,7 +16,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.common.models import DomainRule, NetworkRule, parse_list_file  # noqa: E402
+from routing.common.models import (
+    DomainRule, NetworkRule, parse_list_file, parse_rule_lines,
+)  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
     DLCExpansionError,
     ExpandedClientList,
@@ -99,6 +101,9 @@ assert len(allow_domains) == 16
 
 custom = ROOT / "config/routing/lists/custom"
 extra_domains = parse_list_file(custom / "client-extra-domains.txt", expected="suffix")
+extra_exact_domains = parse_list_file(
+    custom / "client-extra-exact-domains.txt", expected="exact"
+)
 extra_cidrs = parse_list_file(custom / "client-extra-cidrs.txt", expected="ipv4")
 allow_list = parse_list_file(custom / "ru-hosts-outside-ru.txt", expected="suffix")
 ru_suffixes = parse_list_file(
@@ -106,9 +111,22 @@ ru_suffixes = parse_list_file(
     expected="suffix",
 )
 assert len(extra_domains) == 41
-assert {item.domain for item in extra_domains if isinstance(item, DomainRule)} == set(
-    manifest["client_whitelist"]["extra_domains"]
-)
+assert len(extra_exact_domains) == 0
+manual_domain_tokens = {
+    item.token()
+    for item in (*extra_domains, *extra_exact_domains)
+    if isinstance(item, DomainRule)
+}
+manifest_domain_tokens = {
+    item.token()
+    for item in parse_rule_lines(
+        manifest["client_whitelist"]["extra_domains"],
+        expected="domains",
+        drop_shadowed_exact=False,
+    )
+    if isinstance(item, DomainRule)
+}
+assert manual_domain_tokens == manifest_domain_tokens
 assert len(extra_cidrs) == 18
 assert {str(item.network) for item in extra_cidrs if isinstance(item, NetworkRule)} == set(
     manifest["client_whitelist"]["extra_cidrs"]
@@ -171,9 +189,9 @@ with tempfile.TemporaryDirectory() as temp:
     suffix, exact = expand_dlc_tags(["youtube"], data)
     assert "google.fixture.invalid" in suffix
     assert "youtube.fixture.invalid" in suffix
-    assert "api.youtube.fixture.invalid" not in exact
+    assert "api.youtube.fixture.invalid" in exact
     assert "login.youtube.example" in exact
-    assert "accounts.google.fixture.invalid" not in exact
+    assert "accounts.google.fixture.invalid" in exact
 
     # A missing ru.zone must block whitelist generation; source data is not enough.
     raises(DLCExpansionError, expand_client_whitelist, manifest, data)
@@ -196,8 +214,8 @@ with tempfile.TemporaryDirectory() as temp:
     fixture_manifest["guide"]["expected_expansion"] = {
         "dlc_suffix_domains": len(tags),
         "combined_suffix_domains": len(tags) + 41,
-        "exact_domains": 1,
-        "total_domains": len(tags) + 42,
+        "exact_domains": 3,
+        "total_domains": len(tags) + 44,
         "cidrs": 18,
     }
     expanded = expand_client_whitelist(
@@ -206,7 +224,7 @@ with tempfile.TemporaryDirectory() as temp:
         ru_zone_path=ru_zone,
     )
     assert len(expanded.suffix_domains) == len(tags) + 41
-    assert len(expanded.exact_domains) == 1
+    assert len(expanded.exact_domains) == 3
     assert len(expanded.networks) == 18
     assert "domain:google.com" in expanded.render()
     assert "domain:bosch-home.ru" in expanded.render()
@@ -253,6 +271,11 @@ with tempfile.TemporaryDirectory() as temp:
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
         "target_counts": manifest["guide"]["target_counts"],
+        "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+        "dlc_expansion": {
+            "suffix_domains": expected["dlc_suffix_domains"],
+            "exact_domains": expected["exact_domains"],
+        },
         "expected_expansion": expected,
         "ru_zone": ru_metadata,
     }
