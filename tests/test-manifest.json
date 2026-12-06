@@ -511,6 +511,20 @@
         "PyYAML"
       ],
       "notes": "Covers read-only local status, separate token metadata boundaries, pinned DLC preparation, local list artifact generation, preview-only CLI actions and secret redaction. Does not prove live Panel scopes, real ru.zone completeness or kernel behaviour."
+    },
+    {
+      "id": "client-whitelist-domain-sources",
+      "path": "tests/domain-sources.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_git_fixture",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
     }
   ],
   "required_coverage": [
