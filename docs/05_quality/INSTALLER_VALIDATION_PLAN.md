@@ -89,3 +89,13 @@ Stop on unexpected listener ownership, failed health checks, unknown config/sour
 ## 8. Current status
 
 This document is a test plan, not a test result. Record PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN against the exact SHA using [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md). A workflow run must be completed for the exact target commit before CI is marked PASS. No live VPS, disposable-VM or two-VPS acceptance is implied by this documentation update.
+
+
+## Latest CI result — 06.12.2026
+
+GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) passed both jobs on exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+
+This confirms the CI suites only. Disposable-VM installation, disposable Panel API compatibility, real nftables/Xray runtime and two-node A→B routing remain NOT_RUN until separate evidence is recorded.
