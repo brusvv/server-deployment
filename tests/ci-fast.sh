@@ -21,6 +21,7 @@ python3 -m py_compile \
   lib/warp_masque.py \
   lib/remnawave_api.py \
   lib/domain_route_inspector.py \
+  lib/routing/inspector_catalog.py \
   lib/routing/common/models.py \
   lib/routing/profiles/__init__.py \
   lib/routing/whitelist/dlc.py \
@@ -48,6 +49,7 @@ python3 -m py_compile \
   tests/warp-masque.py \
   tests/remnawave-api.py \
   tests/domain-route-inspector.py \
+  tests/routing-inspector-catalog.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
@@ -78,6 +80,7 @@ python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-api.py
 python3 tests/domain-route-inspector.py
+python3 tests/routing-inspector-catalog.py
 python3 tests/routing-core.py
 python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py

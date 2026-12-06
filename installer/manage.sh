@@ -129,7 +129,7 @@ manage_uninstall_menu() {
     printf '%s\n' '  ──────────────────────────────────────────────────────'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/3/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
       2) bash "$ROOT_DIR/modules/10-uninstall-self.sh"; exit $? ;;
@@ -145,6 +145,7 @@ manage_validate_menu() {
     _menu_title "$(_menu_t manage_validate)" "$(_menu_t manage_select)"
     _menu_option '1.' "$(_menu_t manage_validate)"
     _menu_option '2.' "$(_menu_t manage_domain_route)"
+    _menu_option '3.' "$(_menu_t manage_route_inspector_api)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
@@ -152,6 +153,7 @@ manage_validate_menu() {
     case "$choice" in
       1) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
       2) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
+      3) manage_run "$(_menu_t manage_route_inspector_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-route-inspector ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

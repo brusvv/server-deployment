@@ -69,6 +69,7 @@ declare -gA MENU_TEXT=(
   [manage_bridge]="Configure Shadowsocks Bridge"
   [manage_validate]="Configuration and preflight checks"
   [manage_domain_route]="Domain Route Inspector (read-only)"
+  [manage_route_inspector_api]="Configure read-only Route Inspector API token"
   [manage_routing]="Routing & Protection"
   [manage_routing_notice]="Checks, previews and local Whitelist source editing. No Panel or firewall changes are applied here."
   [manage_routing_status]="Component status (read-only)"

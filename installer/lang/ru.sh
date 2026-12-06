@@ -69,6 +69,7 @@ declare -gA MENU_TEXT=(
   [manage_bridge]="Настройка Shadowsocks Bridge"
   [manage_validate]="Проверка конфигурации и preflight"
   [manage_domain_route]="Проверка маршрута домена (только чтение)"
+  [manage_route_inspector_api]="Настроить read-only API-токен валидатора"
   [manage_routing]="Маршрутизация и защита"
   [manage_routing_notice]="Проверки, предпросмотр и локальные источники Whitelist. Panel и firewall не изменяются."
   [manage_routing_status]="Состояние компонентов (только чтение)"

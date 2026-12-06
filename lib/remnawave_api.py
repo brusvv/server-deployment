@@ -27,6 +27,9 @@ DEFAULT_STATE_FILE = Path(
 DEFAULT_CLIENT_WHITELIST_STATE_FILE = (
     DEFAULT_STATE_DIR / "remnawave" / "client-whitelist-api.json"
 )
+DEFAULT_ROUTE_INSPECTOR_STATE_FILE = (
+    DEFAULT_STATE_DIR / "remnawave" / "route-inspector-api.json"
+)
 TOKEN_NAME = "server-deployment-api"
 CLIENT_WHITELIST_TOKEN_NAME = "server-deployment-client-whitelist"
 TOKEN_EXPIRES_DAYS = 365
@@ -46,6 +49,17 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ("GET", "/subscription-templates/{uuid}", "subscription-template:get"),
             ("PATCH", "/subscription-templates", "subscription-template:update"),
         ),
+    },
+    # Separate least-privilege token used only to populate Route Inspector menus.
+    "route-inspector": {
+        "resources": {
+            "nodes": (("GET", "/nodes", "nodes:list"),),
+            "config-profiles": (
+                ("GET", "/config-profiles", "config-profiles:list"),
+                ("GET", "/config-profiles/{uuid}", "config-profiles:get"),
+            ),
+            "users": (("GET", "/users", "users:list"),),
+        },
     },
 }
 PROFILE_LIST_PATH = "/api/config-profiles"
@@ -194,49 +208,51 @@ def resolve_token_scopes(
     resolved: list[str] = []
     for consumer in selected:
         requirement = TOKEN_SCOPE_REQUIREMENTS[consumer]
-        resource_name = requirement["resource"]
-        resource_matches = [
-            item for item in resources
-            if isinstance(item, dict) and item.get("resource") == resource_name
-        ]
-        if len(resource_matches) != 1:
-            raise RemnawaveAPIError(
-                f"Panel scope catalog does not uniquely describe {resource_name}; "
-                "refusing a wildcard API token"
-            )
-        endpoints = resource_matches[0].get("endpoints")
-        if not isinstance(endpoints, list):
-            raise RemnawaveAPIError(
-                f"Panel scope catalog has no {resource_name} endpoint permissions; "
-                "refusing a wildcard token"
-            )
-
-        for method, expected_path, expected_scope in requirement["endpoints"]:
-            matches = []
-            for endpoint in endpoints:
-                if not isinstance(endpoint, dict):
-                    continue
-                endpoint_method = endpoint.get("method")
-                endpoint_path = endpoint.get("path")
-                if not isinstance(endpoint_method, str) or not isinstance(endpoint_path, str):
-                    continue
-                normalized_path = "/" + endpoint_path.strip().lstrip("/")
-                if normalized_path.startswith("/api/"):
-                    normalized_path = normalized_path[4:]
-                if endpoint_method.upper() == method and normalized_path == expected_path:
-                    matches.append(endpoint)
-            if len(matches) != 1:
+        resource_map = requirement.get("resources") or {
+            requirement["resource"]: requirement["endpoints"]
+        }
+        for resource_name, required_endpoints in resource_map.items():
+            resource_matches = [
+                item for item in resources
+                if isinstance(item, dict) and item.get("resource") == resource_name
+            ]
+            if len(resource_matches) != 1:
                 raise RemnawaveAPIError(
-                    f"Panel scope catalog does not uniquely describe {method} {expected_path}; "
+                    f"Panel scope catalog does not uniquely describe {resource_name}; "
                     "refusing a wildcard API token"
                 )
-            scope = matches[0].get("key")
-            if scope != expected_scope:
+            endpoints = resource_matches[0].get("endpoints")
+            if not isinstance(endpoints, list):
                 raise RemnawaveAPIError(
-                    f"Panel did not advertise the required fine-grained scope {expected_scope} "
-                    f"for {method} {expected_path}; refusing a broader API token"
+                    f"Panel scope catalog has no {resource_name} endpoint permissions; "
+                    "refusing a wildcard token"
                 )
-            resolved.append(expected_scope)
+            for method, expected_path, expected_scope in required_endpoints:
+                matches = []
+                for endpoint in endpoints:
+                    if not isinstance(endpoint, dict):
+                        continue
+                    endpoint_method = endpoint.get("method")
+                    endpoint_path = endpoint.get("path")
+                    if not isinstance(endpoint_method, str) or not isinstance(endpoint_path, str):
+                        continue
+                    normalized_path = "/" + endpoint_path.strip().lstrip("/")
+                    if normalized_path.startswith("/api/"):
+                        normalized_path = normalized_path[4:]
+                    if endpoint_method.upper() == method and normalized_path == expected_path:
+                        matches.append(endpoint)
+                if len(matches) != 1:
+                    raise RemnawaveAPIError(
+                        f"Panel scope catalog does not uniquely describe {method} {expected_path}; "
+                        "refusing a wildcard API token"
+                    )
+                scope = matches[0].get("key")
+                if scope != expected_scope:
+                    raise RemnawaveAPIError(
+                        f"Panel did not advertise the required fine-grained scope {expected_scope} "
+                        f"for {method} {expected_path}; refusing a broader API token"
+                    )
+                resolved.append(expected_scope)
 
     return list(dict.fromkeys(resolved))
 
@@ -359,6 +375,25 @@ def validate_panel_token(
         raise RemnawaveAPIError("Unsupported or empty API token consumer selection")
     results: dict[str, dict] = {}
     for consumer in selected:
+        if consumer == "route-inspector":
+            nodes = _call(panel, "GET", "/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            users = _call(panel, "GET", "/users", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            node_items = nodes if isinstance(nodes, list) else (
+                nodes.get("nodes") if isinstance(nodes, dict) else None
+            )
+            if not isinstance(node_items, list):
+                raise RemnawaveAPIError("Panel API response is incompatible; expected Node list")
+            if not isinstance(profiles, dict) or not isinstance(profiles.get("configProfiles"), list):
+                raise RemnawaveAPIError("Panel API response is incompatible; expected response.configProfiles")
+            if not isinstance(users, dict) or not isinstance(users.get("users"), list):
+                raise RemnawaveAPIError("Panel API response is incompatible; expected response.users")
+            results[consumer] = {
+                "nodes": node_items,
+                "configProfiles": profiles["configProfiles"],
+                "users": users["users"],
+            }
+            continue
         if consumer == "config-profiles":
             path, expected_key = PROFILE_LIST_PATH, "configProfiles"
         else:
@@ -375,6 +410,7 @@ def validate_panel_token(
                 f"Panel API response is incompatible; expected response.{expected_key}"
             )
         results[consumer] = result
+
     return results[selected[0]] if len(selected) == 1 else results
 
 
@@ -715,16 +751,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist"),
+        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector"),
         help="configure/status the shared Config Profile token or the separate least-privilege Client Whitelist token",
     )
     parser.add_argument("--state-file", default=None)
     args = parser.parse_args(argv)
     try:
         whitelist_consumer = args.action.endswith("client-whitelist")
-        consumers = ("subscription-templates",) if whitelist_consumer else ("config-profiles",)
+        route_inspector_consumer = args.action.endswith("route-inspector")
+        consumers = (
+            ("route-inspector",) if route_inspector_consumer
+            else (("subscription-templates",) if whitelist_consumer else ("config-profiles",))
+        )
         default_state = (
-            DEFAULT_CLIENT_WHITELIST_STATE_FILE if whitelist_consumer else DEFAULT_STATE_FILE
+            DEFAULT_ROUTE_INSPECTOR_STATE_FILE if route_inspector_consumer
+            else (DEFAULT_CLIENT_WHITELIST_STATE_FILE if whitelist_consumer else DEFAULT_STATE_FILE)
         )
         state_file = args.state_file or str(default_state)
         if args.action in ("status", "status-client-whitelist"):
