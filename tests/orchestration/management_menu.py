@@ -68,6 +68,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        if inputs.startswith(b"8"):
+            if language == "en":
+                assert "Domain Route Inspector (read-only)" in plain, plain
+                assert "Configure read-only Route Inspector API token" in plain, plain
+            assert "[1/2/3/0]" in plain, plain
         if inputs.startswith(b"10"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
@@ -83,6 +88,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
 def run():
     run_management_menu("en")
     run_management_menu("ru")
+    run_management_menu("en", b"8\n0\n0\n")
     run_management_menu("en", b"10\n0\n0\n")
     run_management_menu("ru", b"10\n0\n0\n")
     print("Installer management menu tests passed.")
