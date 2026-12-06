@@ -391,6 +391,20 @@
         "python3"
       ],
       "notes": "Tests the shared Panel API token lifecycle, HTTPS/loopback URL policy, administrator login, full-scope token payload, secure storage, legacy WARP token migration, and auth-vs-transient failure behavior. Live compatibility against a disposable Remnawave Panel remains required."
+    },
+    {
+      "id": "routing-core",
+      "path": "tests/routing-core.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests typed domain/CIDR parsing, suffix/exact semantics, IDNA normalization, versioned Routing Profile loading, installation-role compatibility, missing/empty list fail-closed behavior, and traversal/symlink rejection. Does not mutate Panel, Xray or nftables."
     }
   ],
   "required_coverage": [
@@ -477,6 +491,13 @@
       "priority": "P1",
       "evidence_level": "live_api_smoke",
       "description": "Issue and verify the shared Server Deployment token against the pinned Remnawave Panel API; prove reuse, 401/403 re-authentication, secure file permissions and that the eGamesAPI Subscription Page token remains separate."
+    },
+    {
+      "id": "acceptance-routing-core",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Routing Profile schema and list parser safety; does not prove live routing datasets, Subscription Template API compatibility or firewall application."
     }
   ]
 }

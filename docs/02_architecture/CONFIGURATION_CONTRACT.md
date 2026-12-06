@@ -8,6 +8,8 @@
 | `config/ports.env` | Bridge port/settings и сетевые порты |
 | `config/services.env` | Пути к сервисам и имена unit |
 | `config/warp-masque.env.example` | Необязательные WARP/MASQUE overrides |
+| `config/routing/profiles/*.yaml` | Версионируемые политики маршрутизации, независимые от install profiles |
+| `config/routing/lists/` | Источники доменов и CIDR; до миграции полного набора исходного архива строгая проверка профиля не допускает применение |
 
 ## Backup settings
 
@@ -15,6 +17,11 @@
 - `BACKUP_SOURCE_DIR` — каталог, из которого команда list получает архивы; по умолчанию равен `BACKUP_DIR`.
 
 Оба значения проверяются как абсолютные непустые пути вне корня файловой системы; прямые symlink и path traversal запрещены. Каталоги должны быть доступны root. `BACKUP_SOURCE_DIR` используется только для просмотра архивов верхнего уровня (`*.tar.gz`); архивы с ошибкой структурной проверки отображаются как `INVALID`. Документированный интерфейс относится к `.tar.gz` файловым архивам проекта, а не к PostgreSQL custom-format dump.
+
+## Routing Core dependency
+
+- Python-модули Routing Profile используют PyYAML. На Ubuntu пакет устанавливается как `python3-yaml`; CI устанавливает PyYAML для выбранного Python через pip.
+- Отсутствующие или пустые обязательные routing lists являются ошибкой валидации, а не поводом пропустить часть политики.
 
 ## Секреты
 

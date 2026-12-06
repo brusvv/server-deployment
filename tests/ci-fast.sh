@@ -20,6 +20,8 @@ python3 -m py_compile \
   lib/haproxy_config.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
+  lib/routing/common/models.py \
+  lib/routing/profiles/__init__.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/backup-archive-tests.py \
@@ -37,6 +39,7 @@ python3 -m py_compile \
   tests/orchestration/bridge_wizard.py \
   tests/warp-masque.py \
   tests/remnawave-api.py \
+  tests/routing-core.py \
   tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
@@ -56,5 +59,6 @@ python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-api.py
+python3 tests/routing-core.py
 
 echo "Fast/static suite passed."

@@ -1,11 +1,11 @@
 # Routing & Protection — архитектура и аудит исходного VPN-комплекта
 
-**Статус документа:** целевая архитектура и аудит источника; реализация Routing & Protection в этой ветке ещё не начата.  
+**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков и loader/validator Routing Profiles). Client Whitelist renderers, live API apply, Xray RU Guard, nftables Guard, Router Export и установочная стадия остаются будущими этапами.  
 **Проверенная ветка:** `test/user-migration-fault-injection`  
 **Проверенный HEAD:** `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5`  
 **Назначение:** зафиксировать архитектуру маршрутизации и защиты, сохранить функциональную полноту исходного комплекта и отделить реально реализованный код от требований runbook и будущего поведения.
 
-> Этот документ не означает, что правила уже установлены на VPS или что панель, Xray, nftables и маршрутизаторы уже управляются новым модулем. До появления кода и тестов все описанные ниже новые пути и механизмы являются проектным решением.
+> Наличие Routing Core означает только проверку модели данных и совместимости Routing Profiles. Оно не означает, что правила уже установлены на VPS или что панель, Xray, nftables и маршрутизаторы уже управляются новым модулем. Все изменения live-конфигурации требуют отдельных renderers, guarded apply/rollback и acceptance tests.
 
 ## 1. Основное архитектурное решение
 
@@ -449,19 +449,29 @@ Routing & Protection интегрируется отдельной стадие�
 - Проверка ожидаемого egress для whitelist-сервисов, direct fallback и RU blocks.
 - Проверка nft counters и состояния Remnawave Node после применения.
 
-## 10. Текущая реализация `server-deployment` и недостающая работа
+## 10. Текущая реализация server-deployment и недостающая работа
 
-На проверенном HEAD `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5` в ветке уже существуют четыре install profiles, `installer/manage.sh`, WARP/MASQUE stage и отдельные eGamesAPI cascade adapters. Но Routing & Protection как самостоятельная подсистема пока отсутствует:
+На момент исходного аудита в ветке отсутствовала подсистема Routing & Protection. В целевой ветке feature/remnawave-api-auth-and-fresh-install теперь реализован первый ограниченный инкремент — Routing Core v1:
 
-- нет `config/routing/`;
-- нет `lib/routing/`;
-- нет Routing Profile loader/validator;
-- нет клиентских template renderers;
-- нет RU Guard для Config Profile;
-- нет nftables RU Guard генератора/manager;
-- нет Router Export;
-- нет пункта Routing & Protection в `installer/manage.sh`;
-- нет optional `routing-protection` stage и соответствующих тестов.
+- создана типизированная модель suffix/exact domains и IPv4/IPv6 CIDR в lib/routing/common/models.py;
+- добавлена нормализация IDNA hostname, дедупликация и удаление exact-записей, уже покрытых suffix;
+- добавлен безопасный YAML loader и validator Routing Profiles в lib/routing/profiles/__init__.py;
+- добавлены шаблоны foreign-single, ru-entry, foreign-exit и custom в config/routing/profiles/;
+- добавлены unit/fixture tests tests/routing-core.py, подключённые к fast CI;
+- строгая проверка ссылок на list files отклоняет отсутствующие/пустые обязательные файлы, traversal и symlink.
+
+При этом следующие части ещё не реализованы:
+
+- импорт полного исходного набора router-curated.txt, service lists, RU domain/IP datasets и проверка их контрольных сумм;
+- DLC checkout/pinning, tag expansion, кэширование и проверка полноты;
+- пять Subscription Template renderers (Xray, sing-box, Mihomo, Stash, Clash), Panel GET/PATCH, preview/apply/read-back;
+- Server Xray RU Guard для Remnawave Config Profile;
+- nftables RU Guard: загрузка IP базы, IPv4/IPv6 ruleset, атомарное применение, persistence и rollback;
+- Router Export flat/grouped/curated outputs;
+- управление Routing & Protection через installer/manage.sh;
+- stage routing-protection и профиль установки remnawave-extended-plus.
+
+Отсутствующие list files намеренно не заменены фиктивными или приблизительными данными. Поэтому шаблоны routing policy пока нельзя применить с validate_files=True; это fail-closed состояние, пока не выполнен source-data migration. Никакого изменения Panel, Xray или firewall Routing Core v1 не выполняет.
 
 Существующий A→B Geo Bridge — отдельная географическая маршрутизация на стороне Entry. Он не заменяет Client Whitelist и не является реализацией Server RU Guard. Текущий bridge adapter только ограничивает/адаптирует eGamesAPI workflow; фактическое создание inbounds/outbounds/rules и firewall остаётся отдельным live workflow. Поэтому при реализации необходимо сохранить границу между:
 
@@ -644,3 +654,25 @@ ALLOW_DOMAINS = [
 7. WARP/MASQUE остаётся отдельной возможностью; его включение не должно менять выбранную политику Client Whitelist или Guard без отдельного согласованного правила.
 
 **Статус:** проектное решение для реализации. Пока stage, renderers и проверки Routing & Protection не добавлены в код целевой ветки, Extended+ не должен появляться в пользовательском меню как рабочий вариант.
+
+
+## 15. Routing Core v1 — реализация в целевой ветке
+
+Первый инкремент ограничен общим data model и безопасным чтением Routing Profiles.
+
+### Реализованные контракты
+
+- Domain suffix (domain:) и exact hostname (full:) представлены разными типами.
+- Домены приводятся к lower-case ASCII IDNA; одна завершающая DNS root dot нормализуется, некорректные labels отклоняются.
+- IPv4 и IPv6 представлены отдельными CIDR network objects; одиночный IP без prefix не принимается.
+- Дубликаты удаляются с сохранением исходного порядка; exact hostname удаляется только если его уже покрывает suffix rule.
+- YAML загружается через SafeLoader с отказом при duplicate keys, unknown schema fields, неизвестной версии schema и несовпадении filename/id.
+- Routing Profile проверяется на совместимость с install profile/server role. ru-entry не может включить Client Whitelist или RU Guard; foreign-exit требует оба серверных Guard слоя и выключенный Client Whitelist; foreign-single требует все три функции.
+- Путь каждого list file должен быть относительным, находиться внутри config/routing/lists/, быть regular file и не содержать symlink/traversal.
+- При отсутствии обязательного списка или при пустом/невалидном содержимом строгая проверка прерывается.
+
+### Зависимости и границы
+
+Для YAML требуется PyYAML: в Ubuntu он устанавливается пакетом python3-yaml; CI устанавливает PyYAML для выбранной версии Python. Стадия modules/01-system.sh устанавливает только библиотеку парсинга; никакой live routing компонент от этого не активируется.
+
+Тест tests/routing-core.py покрывает parser, IDNA, CIDR families, suffix/exact, role compatibility, missing/empty lists, traversal, symlink, duplicate YAML keys и filename/id mismatch. Этот уровень проверки не доказывает правильность источников данных, API схем Remnawave, совместимость клиентских шаблонов или реальную блокировку трафика.

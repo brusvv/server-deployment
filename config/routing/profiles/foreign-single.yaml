@@ -1,0 +1,38 @@
+schema_version: 1
+id: foreign-single
+compatible_install_profiles:
+  - remnawave-standard
+  - remnawave-extended
+  - remnawave-extended-plus
+
+client_whitelist:
+  enabled: true
+  default_route: direct
+  proxy_lists:
+    - services/google.txt
+    - services/youtube.txt
+    - services/telegram.txt
+    - services/discord.txt
+    - services/openai.txt
+    - services/meta.txt
+
+server_ru_guard:
+  xray:
+    enabled: true
+    ru_domain_list: geo/ru-domain-suffix.txt
+    ru_ipv4_list: geo/ru-ipv4.txt
+    allow_lists:
+      - custom/ru-hosts-outside-ru.txt
+  nftables:
+    enabled: true
+    ipv4_list: geo/ru-ipv4.txt
+    ipv6_list: geo/ru-ipv6.txt
+    hooks:
+      - output
+      - forward
+
+router_export:
+  enabled: true
+  include:
+    - client_whitelist
+    - router/curated.txt
