@@ -858,6 +858,12 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
         print(f"  {index}. {node['name']}{country}{address} — {status} — {profile_name}")
     node_index = _choose_number("Local Node [number]: ", len(nodes))
     node = nodes[node_index - 1]
+    print(
+        "\nConfirm that this is the RemnaNode installed on THIS server. "
+        "TestRoute will still execute only inside the local container."
+    )
+    if _choose_number("Is this the local Node? [1 = yes / 0 = cancel]: ", 1, allow_zero=True) == 0:
+        raise InspectorError("Node selection cancelled; no route test was executed.")
     if not node.get("profileUuid") or not node.get("profile"):
         raise InspectorError(f"Node {node['name']!r} has no active Config Profile in Remnawave.")
     if node.get("isDisabled"):
@@ -898,6 +904,8 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
 
     return {
         "node_name": node["name"],
+        "node_uuid": node["uuid"],
+        "node_verification": "OPERATOR_CONFIRMED",
         "profile_name": profile["name"],
         "inbound_tags": [entry["tag"] for entry in selected_inbounds],
         "inbounds_selected": "ALL" if inbound_index == 0 else "SINGLE",
@@ -959,6 +967,8 @@ def main(argv: list[str] | None = None) -> int:
             if selected:
                 report["panelSelection"] = {
                     "node": selected["node_name"],
+                    "nodeUuid": selected["node_uuid"],
+                    "nodeVerification": selected["node_verification"],
                     "configProfile": selected["profile_name"],
                     "inboundTag": inbound_tag or None,
                     "inboundsMode": selected["inbounds_selected"],
