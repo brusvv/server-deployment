@@ -83,8 +83,7 @@ _menu_option() {
   local number="$1" title="$2" description="${3:-}"
   # Reserve a three-character number column so one- and two-digit options
   # share the same title position.
-  printf '  %-3s' "$number"
-  _menu_style '1;36'; printf '\r  '; printf '%s' "$number"; _menu_reset
+  _menu_style '1;36'; printf '  %-3s' "$number"; _menu_reset
   printf ' %s\n' "$title"
   [[ -z "$description" ]] || printf '      %s\n' "$description"
 }
