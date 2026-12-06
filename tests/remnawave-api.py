@@ -639,8 +639,14 @@ scope_catalog_with_optional_users = {
 assert api.resolve_token_scopes(
     scope_catalog_with_optional_users, consumers=("route-inspector",)
 ) == ["nodes:list", "config-profiles:list", "users:list"]
+scope_catalog_without_users = {
+    "response": {
+        "wildcard": "*",
+        "resources": scope_catalog_with_optional_users["response"]["resources"][:2],
+    }
+}
 assert api.resolve_token_scopes(
-    SCOPE_CATALOG, consumers=("route-inspector",)
+    scope_catalog_without_users, consumers=("route-inspector",)
 ) == ["nodes:list", "config-profiles:list"]
 
 # Exact compatibility for the token schema issued before least-privilege
