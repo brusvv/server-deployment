@@ -41,6 +41,13 @@ def section(text):
     print(color("1;37", text))
     print(color("2", "─" * max(12, len(text))))
 
+def menu_option(number, label, tone="1;37"):
+    """Render a consistent menu row with a cyan index and a styled label."""
+    print(" " + color("1;36", f"{number}.") + " " + color(tone, label))
+
+def menu_prompt(prompt):
+    return input(color("1;36", prompt))
+
 def status(kind, text):
     styles = {"ok": ("32", "✓"), "info": ("36", "·"), "warn": ("33", "⚠"), "error": ("31", "✗")}
     code, symbol = styles[kind]
@@ -497,16 +504,16 @@ def probe(cfg):
 def menu(cfg):
     while True:
         heading("Cloudflare WARP / MASQUE manager")
-        print("1. Configure Remnawave API")
-        print("2. Register / re-register WARP device")
-        print("3. Enable / update WARP in Config Profile")
-        print("4. Change routing policy")
-        print("5. Switch transport (HTTP/2 / HTTP/3)")
-        print("6. Disable WARP in Config Profile")
-        print("7. Status / endpoint probe")
-        print("8. Inspect Config Profile (read-only)")
-        print("0. Back")
-        choice=input("Select: ").strip()
+        menu_option(1, "Configure Remnawave API")
+        menu_option(2, "Register / re-register WARP device")
+        menu_option(3, "Enable / update WARP in Config Profile")
+        menu_option(4, "Change routing policy")
+        menu_option(5, "Switch transport (HTTP/2 / HTTP/3)")
+        menu_option(6, "Disable WARP in Config Profile", "1;31")
+        menu_option(7, "Status / endpoint probe", "1;32")
+        menu_option(8, "Inspect Config Profile (read-only)", "1;36")
+        menu_option(0, "Back")
+        choice=menu_prompt("Select: ").strip()
         try:
             if choice=="0": return
             if choice=="1": configure_panel(cfg)
@@ -536,8 +543,9 @@ def menu(cfg):
                 else: print("Cancelled.")
             elif choice=="7":
                 creds=read_json(paths(cfg)["creds"],{}); managed=read_json(paths(cfg)["managed"],{})
-                print(f"Registration: {'present' if creds else 'not registered'}")
-                print(f"Managed Config Profiles: {len(managed)}")
+                registration = color("1;32", "present") if creds else color("1;33", "not registered")
+                print(f"Registration: {registration}")
+                print(f"Managed Config Profiles: {color('1;36', str(len(managed)))}")
                 if creds: print(f"Endpoint: {creds.get('endpoint')}:{cfg['WARP_MASQUE_ENDPOINT_PORT']}; addresses: {', '.join(creds.get('address',[]))}")
                 if creds: probe(cfg)
             elif choice=="8":
@@ -572,6 +580,10 @@ def main():
     else: raise WarpError("Usage: warp_masque.py [menu|initial|status]")
 
 if __name__=="__main__":
-    try: main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\\n" + color("1;33", "Cancelled by Ctrl+C. Returning to the shell."))
+        sys.exit(130)
     except (WarpError,OSError,ValueError,KeyError) as exc:
         print(f"ERROR: {exc}",file=sys.stderr); sys.exit(1)
