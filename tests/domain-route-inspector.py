@@ -262,6 +262,39 @@ with tempfile.TemporaryDirectory() as temp:
 assert "RoutingService.TestRoute" in mod.NODE_ROUTE_TEST_SCRIPT or "testRoute" in mod.NODE_ROUTE_TEST_SCRIPT
 assert "PublishResult: false" in mod.NODE_ROUTE_TEST_SCRIPT
 assert "unix-abstract:///" in mod.NODE_ROUTE_TEST_SCRIPT
+
+# Interactive selector runs the local container test, supports all Inbounds,
+# and returns only tags/labels (never client UUIDs).
+selector_catalog = {
+    "nodes": [{
+        "uuid": "node-local",
+        "name": "Local Node",
+        "address": "local.example",
+        "countryCode": "NL",
+        "isConnected": True,
+        "isDisabled": False,
+        "profile": {"uuid": "profile-id", "name": "Production"},
+        "profileUuid": "profile-id",
+        "activeInbounds": [
+            {"tag": "vless-reality", "type": "VLESS", "network": "tcp", "security": "reality"},
+            {"tag": "trojan-tls", "type": "TROJAN", "network": "tcp", "security": "tls"},
+        ],
+    }],
+    "users": [{"username": "alice", "email": "alice@example.test"}],
+    "users_available": True,
+    "user_count_returned": 1,
+}
+answers = iter(["1", "0", "1"])
+with patch.object(mod, "load_panel_catalog", return_value=selector_catalog), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch.object("builtins.input", side_effect=lambda prompt: next(answers)):
+    selected = mod.select_panel_context(destination="2ip.ru")
+assert selected["inbound_tags"] == ["vless-reality", "trojan-tls"]
+assert selected["inbounds_selected"] == "ALL"
+assert selected["user"] == "alice"
+assert selected["node_name"] == "Local Node"
+assert selected["profile_name"] == "Production"
+
 print("Domain Route Inspector tests passed (Core TestRoute adapter mocked; live Node not contacted).")
 
 
