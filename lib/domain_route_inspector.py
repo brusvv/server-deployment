@@ -8,6 +8,7 @@ publish routing statistics, or modify Panel, Node, Xray, or firewall configurati
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
 import base64
 import hashlib
 import ipaddress
@@ -957,17 +958,27 @@ def main(argv: list[str] | None = None) -> int:
         interactive = not args.destination
         if interactive and not sys.stdin.isatty():
             raise InspectorError("Destination is required in non-interactive mode")
-        if interactive:
-            args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
-            args.destination, _ = normalize_target(args.destination)
-            _interactive_protocol(args)
-        selected = None
-        if interactive and not args.no_panel_context:
-            selected = select_panel_context(destination=args.destination)
-            args.user = args.user or selected["user"]
-            inbound_tags = selected["inbound_tags"]
+        def collect_interactive_context():
+            if interactive:
+                args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
+                args.destination, _ = normalize_target(args.destination)
+                _interactive_protocol(args)
+            selected_context = None
+            if interactive and not args.no_panel_context:
+                selected_context = select_panel_context(destination=args.destination)
+                args.user = args.user or selected_context["user"]
+                inbound_selection = selected_context["inbound_tags"]
+            else:
+                inbound_selection = [args.inbound_tag]
+            return selected_context, inbound_selection
+
+        if args.json:
+            # Keep machine-readable stdout clean; interactive prompts and
+            # catalogue menus are sent to stderr when JSON output is requested.
+            with redirect_stdout(sys.stderr):
+                selected, inbound_tags = collect_interactive_context()
         else:
-            inbound_tags = [args.inbound_tag]
+            selected, inbound_tags = collect_interactive_context()
         reports = []
         for inbound_tag in inbound_tags:
             args.inbound_tag = inbound_tag
