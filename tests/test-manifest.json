@@ -5,9 +5,9 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "CI_PASS_LIVE_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47549761739 (run #943) passed Fast/static and Integration/filesystem regressions for code commit 56d839fdfcacf9316a6ce0f0b02f8f20756fe9d0. Subsequent commits only updated installation/architecture documentation. Live Remnawave Panel API, pinned eGamesAPI deployment and two-VPS client-traffic acceptance remain pending.",
-    "last_verified_sha": "56d839fdfcacf9316a6ce0f0b02f8f20756fe9d0",
-    "workflow_run_id": 47549761739
+    "scope": "GitHub Actions run 47603926865 passed Fast/static and Integration/filesystem regressions for code commit 862ba582c603ed6c3e3f2b030254adc4e16a42c1. Routing Core parser/profile tests are covered. Live Remnawave API apply, original routing-data parity, Subscription Template rendering, Xray/nftables apply and disposable-VPS traffic acceptance remain pending.",
+    "last_verified_sha": "862ba582c603ed6c3e3f2b030254adc4e16a42c1",
+    "workflow_run_id": 47603926865
   },
   "tests": [
     {
