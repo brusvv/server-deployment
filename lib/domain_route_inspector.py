@@ -9,6 +9,7 @@ remains BLOCKED until a pinned Node/Xray adapter is implemented.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -147,7 +148,10 @@ def discover_config(explicit: str | None) -> tuple[Path | None, str | None]:
                     f"Unsafe permissions on {container}:{candidate}; expected 0600 or stricter"
                 )
             return Path(candidate), container
-    return None, None
+    # Current RemnaNode builds its live Xray API config dynamically; it is
+    # not necessarily persisted to one of the legacy JSON paths above.
+    # Preserve the container handle so RoutingService.TestRoute can still run.
+    return None, container
 
 
 def read_config(path: Path, container: str | None) -> dict[str, Any]:
@@ -170,7 +174,10 @@ def runtime_xray(container: str | None = None) -> dict[str, Any]:
         "binary": None, "version": None, "process": False, "container": container,
     }
     if container:
-        for binary in ("xray", "/usr/local/bin/xray", "/usr/bin/xray"):
+        for binary in (
+            "rw-core", "/usr/local/bin/rw-core",
+            "xray", "/usr/local/bin/xray", "/usr/bin/xray",
+        ):
             proc = _docker_exec(container, binary, "version", timeout=4)
             if proc.returncode == 0:
                 lines = (proc.stdout or proc.stderr).strip().splitlines()
@@ -179,13 +186,13 @@ def runtime_xray(container: str | None = None) -> dict[str, Any]:
                 break
         process = _docker_exec(
             container, "sh", "-c",
-            "pgrep -x xray >/dev/null 2>&1 || pgrep -f '[x]ray run' >/dev/null 2>&1",
+            "pgrep -x xray >/dev/null 2>&1 || pgrep -x rw-core >/dev/null 2>&1 || pgrep -f '[x]ray run' >/dev/null 2>&1",
             timeout=3,
         )
         result["process"] = process.returncode == 0
         return result
 
-    binary = shutil.which("xray")
+    binary = shutil.which("rw-core") or shutil.which("xray")
     if binary:
         result["binary"] = binary
         try:
@@ -307,84 +314,139 @@ def resolve_dns(host: str) -> dict[str, Any]:
 
 def inspect(args: argparse.Namespace) -> dict[str, Any]:
     destination, kind = normalize_target(args.destination)
-    if args.network not in {"tcp", "udp"}:
-        raise InspectorError("Network must be tcp or udp")
-    if not 1 <= args.port <= 65535:
-        raise InspectorError("Port must be from 1 to 65535")
-    path, container = discover_config(args.config)
+    network = getattr(args, "network", "tcp")
+    port = getattr(args, "port", 443)
+    context = build_routing_context(args, destination, kind)
+    path, config_container = discover_config(getattr(args, "config", None))
+    # A config file may be absent on current RemnaNode versions because the
+    # effective Xray config is generated dynamically. The container is still
+    # needed for the local abstract-socket RoutingService API.
+    container = config_container or _docker_container()
+    runtime = runtime_xray(container)
+    limitations = context_limitations(context, kind)
     report: dict[str, Any] = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "tool": "domain-route-inspector",
         "mode": "ACTIVE_READ_ONLY",
         "target": {
             "value": destination,
             "kind": kind,
-            "network": args.network,
-            "port": args.port,
+            "network": network,
+            "port": port,
+            "targetIPs": list(getattr(args, "target_ip", None) or []),
         },
-        "runtime": runtime_xray(container),
+        "context": {
+            "inboundTag": context["InboundTag"] or None,
+            "sourceIP": getattr(args, "source_ip", None),
+            "sourcePort": context["SourcePort"],
+            "user": context["User"] or None,
+            "protocol": context["Protocol"] or None,
+            "attributes": context["Attributes"],
+            "completeness": "PARTIAL" if limitations else "EXPLICIT",
+        },
+        "runtime": runtime,
         "decision": {
             "status": "BLOCKED",
             "confidence": "BLOCKED",
             "outboundTag": None,
-            "reason": (
-                "No verified Xray RoutingService adapter is configured; "
-                "the local JSON inventory is not used to invent a route."
-            ),
+            "outboundGroupTags": [],
+            "matchedRuleTag": None,
+            "reason": "A live Core Route Test has not completed.",
+            "limitations": limitations,
         },
         "checks": [],
     }
-    if path is None:
+
+    if path is not None:
+        config = read_config(path, config_container)
+        raw_for_hash = json.dumps(
+            config, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        config_hash = hashlib.sha256(raw_for_hash).hexdigest()
+        config_label = f"{config_container}:{path}" if config_container else str(path)
+        report["snapshot"] = {
+            "configPath": config_label,
+            "source": "docker-container" if config_container else "host-file",
+            "sha256": config_hash,
+            "routing": inventory(config),
+        }
+        report["checks"].append({
+            "id": "XRAY_CONFIG_READ",
+            "status": "PASS",
+            "message": f"Read-only config snapshot parsed from {config_label}.",
+        })
+    else:
         report["checks"].append({
             "id": "XRAY_CONFIG_DISCOVERY",
-            "status": "BLOCKED",
+            "status": "WARNING" if container else "BLOCKED",
             "message": (
-                "No known local Xray config path found. "
-                "Set SD_XRAY_CONFIG or pass --config."
+                "No persisted config file was found. Current RemnaNode can build "
+                "the effective Xray API config dynamically; live routing will be "
+                "confirmed by RoutingService.TestRoute."
+                if container else
+                "No known local Xray config path found. Set SD_XRAY_CONFIG or pass --config."
             ),
         })
+
+    if container:
+        try:
+            route = core_route_test(container, context)
+        except InspectorError as exc:
+            route = {"ok": False, "error": str(exc)}
+    else:
+        route = {
+            "ok": False,
+            "error": "No running remnanode container was discovered; Core Route Test is unavailable.",
+        }
+
+    if route.get("ok"):
+        outbound_tag = route.get("outboundTag")
+        report["decision"] = {
+            "status": "CORE_CONFIRMED",
+            "confidence": "CORE_CONFIRMED",
+            "outboundTag": outbound_tag,
+            "outboundGroupTags": route.get("outboundGroupTags", []),
+            # TestRoute returns the selected routing context but not the
+            # matching rule's ruleTag; do not infer it from the outbound.
+            "matchedRuleTag": None,
+            "reason": (
+                "Selected outbound returned by the running Xray RoutingService.TestRoute "
+                "for the supplied RoutingContext. This is a route decision, not a connectivity test."
+            ),
+            "limitations": limitations + [
+                "Xray TestRoute does not expose the matched ruleTag; matchedRuleTag is intentionally null.",
+                "The RPC does not open a connection, test outbound reachability, or verify a cascade's next hop.",
+            ],
+            "coreResponse": {
+                "targetDomain": route.get("targetDomain", ""),
+                "targetPort": route.get("targetPort", port),
+                "network": route.get("network", 0),
+            },
+        }
+        report["checks"].append({
+            "id": "XRAY_ROUTE_TEST",
+            "status": "PASS",
+            "message": (
+                f"RoutingService.TestRoute selected outbound "
+                f"{outbound_tag or '(empty)'}; PublishResult=false."
+            ),
+        })
+    else:
+        report["decision"]["reason"] = route.get("error", "Core Route Test failed.")
         report["checks"].append({
             "id": "XRAY_ROUTE_TEST",
             "status": "BLOCKED",
-            "message": (
-                "Core Route Test cannot be called through the Remnawave "
-                "Panel API token."
-            ),
+            "message": route.get("error", "Core Route Test failed."),
         })
-        return report
-    config = read_config(path, container)
-    raw_for_hash = json.dumps(
-        config, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-    config_hash = hashlib.sha256(raw_for_hash).hexdigest()
-    config_label = f"{container}:{path}" if container else str(path)
-    report["snapshot"] = {
-        "configPath": config_label,
-        "source": "docker-container" if container else "host-file",
-        "sha256": config_hash,
-        "routing": inventory(config),
-    }
-    report["checks"].append({
-        "id": "XRAY_CONFIG_READ",
-        "status": "PASS",
-        "message": f"Read-only config snapshot parsed from {config_label}.",
-    })
-    report["checks"].append({
-        "id": "XRAY_ROUTE_TEST",
-        "status": "BLOCKED",
-        "message": (
-            "Route Test requires a Node/Xray RoutingService adapter; "
-            "no route has been inferred from JSON alone."
-        ),
-    })
+
     if kind == "domain":
         report["dns"] = resolve_dns(destination)
         report["checks"].append({
             "id": "DNS_CONTEXT",
             "status": "WARNING",
             "message": (
-                "DNS is informational and came from the server system resolver, "
-                "not necessarily Xray's configured DNS."
+                "System DNS is informational only and is not passed to Core TestRoute. "
+                "Supply --target-ip to include known destination IPs in the routing context."
             ),
         })
     return report
@@ -414,7 +476,19 @@ def render(report: dict[str, Any]) -> None:
         print(f"DNS note    : {dns.get('note', '')}")
     decision = report["decision"]
     print(f"Decision    : {decision['status']} — {decision['reason']}")
-    print("\nNo live traffic was sent. No Panel, Xray or firewall state was changed.")
+    if decision.get("outboundTag"):
+        print(f"Outbound    : {decision['outboundTag']}")
+    if decision.get("outboundGroupTags"):
+        print(f"Balancer    : {', '.join(decision['outboundGroupTags'])}")
+    if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
+        print("Rule tag    : not exposed by Xray TestRoute")
+    if report.get("context", {}).get("inboundTag"):
+        print(f"Inbound tag : {report['context']['inboundTag']}")
+    if decision.get("limitations"):
+        print("\nContext / coverage notes:")
+        for note in decision["limitations"]:
+            print(f"  - {note}")
+    print("\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.")
     if report.get("checks"):
         print("\nChecks:")
         for check in report["checks"]:
@@ -427,6 +501,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--network", choices=("tcp", "udp"), default="tcp")
     parser.add_argument("--port", type=int, default=443)
     parser.add_argument("--config", help="Explicit Xray JSON config path (read-only)")
+    parser.add_argument("--inbound-tag", default="", help="Inbound tag to include in the Core routing context")
+    parser.add_argument("--target-ip", action="append", default=[], help="Resolved destination IP; repeat for multiple A/AAAA values")
+    parser.add_argument("--source-ip", help="Client source IP to include in the routing context")
+    parser.add_argument("--source-port", type=int, default=0, help="Client source port (0 = unspecified)")
+    parser.add_argument("--user", default="", help="Inbound user/email used by user-based routing rules")
+    parser.add_argument("--protocol", default="", help="Sniffed protocol used by protocol-based rules")
+    parser.add_argument("--attribute", action="append", default=[], help="Xray routing attribute key=value; repeat as needed")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     args = parser.parse_args(argv)
     try:
@@ -434,6 +515,20 @@ def main(argv: list[str] | None = None) -> int:
             if not sys.stdin.isatty():
                 raise InspectorError("Destination is required in non-interactive mode")
             args.destination = input("Domain or IP [e.g. ozon.ru]: ").strip()
+            if not args.inbound_tag:
+                args.inbound_tag = input("Inbound tag [optional; Enter to skip]: ").strip()
+            if not args.user:
+                args.user = input("Inbound user/email [optional; Enter to skip]: ").strip()
+            if not args.protocol:
+                args.protocol = input("Sniffed protocol [optional; Enter to skip]: ").strip()
+            if not args.source_ip:
+                args.source_ip = input("Client source IP [optional; Enter to skip]: ").strip() or None
+            if not args.target_ip and "://" not in args.destination:
+                raw_target_ips = input(
+                    "Resolved destination IP(s), comma-separated [optional; Enter to skip]: "
+                ).strip()
+                if raw_target_ips:
+                    args.target_ip = [value.strip() for value in raw_target_ips.split(",") if value.strip()]
         report = inspect(args)
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
