@@ -316,8 +316,9 @@ def resolve_dns(host: str) -> dict[str, Any]:
         "observedAt": int(started),
         "ttl": None,
         "note": (
-            "System resolver does not expose DNS TTL; this is context only, "
-            "not a Core routing input."
+            "System resolver does not expose DNS TTL. These A/AAAA answers are "
+            "passed to TestRoute as TargetIPs; the Core may use a different DNS "
+            "resolver or resolve a different address during real traffic."
         ),
     }
 
