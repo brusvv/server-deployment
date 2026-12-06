@@ -84,12 +84,7 @@ with tempfile.TemporaryDirectory() as temp:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(contents, encoding="utf-8")
 
-    put("services/google.txt", "domain:google.com\ndomain:googleapis.com\n")
-    put("services/youtube.txt", "domain:youtube.com\ndomain:googlevideo.com\n")
-    put("services/telegram.txt", "domain:telegram.org\n149.154.160.0/20\n")
-    put("services/discord.txt", "domain:discord.com\n")
-    put("services/openai.txt", "domain:openai.com\n")
-    put("services/meta.txt", "domain:facebook.com\ndomain:instagram.com\n")
+    put("services/client-whitelist.txt", "domain:google.com\ndomain:youtube.com\n149.154.160.0/20\n")
     put("geo/ru-domain-suffix.txt", "domain:ru\ndomain:su\ndomain:xn--p1ai\n")
     put("geo/ru-ipv4.txt", "198.51.100.0/24\n")
     put("geo/ru-ipv6.txt", "2001:db8:1::/48\n")
@@ -150,7 +145,7 @@ with tempfile.TemporaryDirectory() as temp:
     )
 
     # Missing and empty required lists must fail closed.
-    (lists / "services" / "discord.txt").unlink()
+    (lists / "services" / "client-whitelist.txt").unlink()
     raises(
         RoutingProfileError,
         load_profile,
@@ -159,7 +154,7 @@ with tempfile.TemporaryDirectory() as temp:
         lists_root=lists,
         validate_files=True,
     )
-    put("services/discord.txt", "# no entries yet\n")
+    put("services/client-whitelist.txt", "# no entries yet\n")
     raises(
         RoutingProfileError,
         load_profile,

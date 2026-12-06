@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "CI_PASS_LIVE_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47603926865 passed Fast/static and Integration/filesystem regressions for code commit 862ba582c603ed6c3e3f2b030254adc4e16a42c1. Routing Core parser/profile tests are covered. Live Remnawave API apply, original routing-data parity, Subscription Template rendering, Xray/nftables apply and disposable-VPS traffic acceptance remain pending.",
-    "last_verified_sha": "862ba582c603ed6c3e3f2b030254adc4e16a42c1",
-    "workflow_run_id": 47603926865
+    "result": "PENDING_CI_LIVE_ACCEPTANCE_PENDING",
+    "scope": "Routing Core v1 previously passed GitHub Actions run 47603989338. This commit adds exact VPN handoff source data and pinned DLC expansion tests; current SHA must pass CI before acceptance is recorded. Live Subscription Template apply/render, RU IP source and Xray/nftables apply and disposable-VPS traffic acceptance remain pending.",
+    "last_verified_sha": "8587081af2386b23d74a6b4e70ce64618cdeed18",
+    "workflow_run_id": 47603989338
   },
   "tests": [
     {
@@ -405,6 +405,20 @@
         "symlink_support"
       ],
       "notes": "Tests typed domain/CIDR parsing, suffix/exact semantics, IDNA normalization, versioned Routing Profile loading, installation-role compatibility, missing/empty list fail-closed behavior, and traversal/symlink rejection. Does not mutate Panel, Xray or nftables."
+    },
+    {
+      "id": "routing-source-data",
+      "path": "tests/routing-source-data.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit_and_source_hash",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Checks original handoff SHA-256 provenance, exact 33/35/9 and 9/16 source list counts, byte-exact curated router list, DLC include recursion/cycle/missing-tag behavior, suffix/exact semantics, deterministic private atomic generation. Does not apply Panel or firewall changes."
     }
   ],
   "required_coverage": [
@@ -498,6 +512,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture",
       "description": "Routing Profile schema and list parser safety; does not prove live routing datasets, Subscription Template API compatibility or firewall application."
+    },
+    {
+      "id": "acceptance-routing-source-data",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_pinned_source",
+      "description": "Exact handoff data parity and deterministic pinned DLC expansion; does not prove live Subscription Template schema or server Guard runtime."
     }
   ]
 }

@@ -23,6 +23,5 @@ server_ru_guard:
       - forward
 
 router_export:
-  enabled: true
-  include:
-    - router/curated.txt
+  enabled: false
+  include: []

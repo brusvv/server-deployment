@@ -1,6 +1,6 @@
 # Routing & Protection — архитектура и аудит исходного VPN-комплекта
 
-**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков и loader/validator Routing Profiles). Client Whitelist renderers, live API apply, Xray RU Guard, nftables Guard, Router Export и установочная стадия остаются будущими этапами.  
+**Статус документа:** целевая архитектура и аудит источника; Routing Core v1 частично реализован в feature/remnawave-api-auth-and-fresh-install (типизированный parser списков, loader/validator Routing Profiles, точный source-data import и pinned DLC expansion). Subscription Template renderers/live API apply, Xray RU Guard, nftables Guard и управление Router Export остаются будущими этапами.  
 **Проверенная ветка:** `test/user-migration-fault-injection`  
 **Проверенный HEAD:** `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5`  
 **Назначение:** зафиксировать архитектуру маршрутизации и защиты, сохранить функциональную полноту исходного комплекта и отделить реально реализованный код от требований runbook и будущего поведения.
@@ -463,7 +463,7 @@ Routing & Protection интегрируется отдельной стадие�
 При этом следующие части ещё не реализованы:
 
 - импорт полного исходного набора router-curated.txt, service lists, RU domain/IP datasets и проверка их контрольных сумм;
-- DLC checkout/pinning, tag expansion, кэширование и проверка полноты;
+- автоматический bootstrap/download DLC checkout и service-list refresh orchestration; сам verifier/recursive expander для точного pinned commit уже реализован;
 - пять Subscription Template renderers (Xray, sing-box, Mihomo, Stash, Clash), Panel GET/PATCH, preview/apply/read-back;
 - Server Xray RU Guard для Remnawave Config Profile;
 - nftables RU Guard: загрузка IP базы, IPv4/IPv6 ruleset, атомарное применение, persistence и rollback;
@@ -676,3 +676,27 @@ ALLOW_DOMAINS = [
 Для YAML требуется PyYAML: в Ubuntu он устанавливается пакетом python3-yaml; CI устанавливает PyYAML для выбранной версии Python. Стадия modules/01-system.sh устанавливает только библиотеку парсинга; никакой live routing компонент от этого не активируется.
 
 Тест tests/routing-core.py покрывает parser, IDNA, CIDR families, suffix/exact, role compatibility, missing/empty lists, traversal, symlink, duplicate YAML keys и filename/id mismatch. Этот уровень проверки не доказывает правильность источников данных, API схем Remnawave, совместимость клиентских шаблонов или реальную блокировку трафика.
+
+
+## 16. Source data import and DLC expansion
+
+Исходный `vpn-handoff.tar.gz` проверен по SHA-256
+`428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797`.
+Все пять переносимых исходных файлов совпали с хешами раздела 13. Данные разложены
+в `config/routing/sources/` и `config/routing/lists/`; legacy Python-скрипты
+не запускаются и не копируются в `modules/`.
+
+DLC source manifest закрепляет release `20261205032744` и полный commit
+`3b638b55da25c985a89e9e00fe124030dea87eab` репозитория
+`v2fly/domain-list-community`. Release tag опубликован 2026-12-05 и immutable.
+`lib/routing/whitelist/dlc.py`:
+- проверяет origin, exact HEAD и чистое состояние локального Git checkout;
+- рекурсивно раскрывает `include:`, отказывает при missing tag/cycle/path escape;
+- различает `domain:` suffix и `full:` exact, игнорирует `regexp:`/`keyword:`;
+- объединяет DLC с 35 ручными доменами и 9 ручными IPv4 CIDR;
+- делает dry-run summary либо atomically writes mode-0600 generated output.
+
+Это ещё не применяет правила к Remnawave. Требуются отдельные пять Subscription
+Template renderers, Panel API preview/apply/read-back и проверка реальных
+Subscription Templates. Также не импортируется/генерируется RU IP database;
+пока она отсутствует, Guard остаётся fail-closed и не может быть установлен.

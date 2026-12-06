@@ -43,13 +43,15 @@
 | `lib/warp_masque.py` | WARP/MASQUE logic |
 | `lib/routing/common/models.py` | Типизированная модель domain suffix/exact и IPv4/IPv6 CIDR, нормализация и парсер списков |
 | `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
+| `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
 
 ## Routing configuration
 
 | Путь | Назначение |
 |---|---|
 | `config/routing/profiles/*.yaml` | Шаблоны foreign-single, ru-entry, foreign-exit и custom; это routing policy, а не install profile |
-| `config/routing/lists/README.md` | Контракт источников данных; реальные списки не заполняются приближенными значениями |
+| `config/routing/lists/` | Исходные client/RU lists и точный curated router list; runtime DLC output создаётся отдельно |
+| `config/routing/sources/*.yaml` | SHA-256 provenance и literal inventory оригинального VPN handoff |
 
 ## Checks
 
@@ -83,6 +85,7 @@
 | `tests/installer-system-guard.py` | PTY regression: declining mandatory system preparation must not invoke apt-get/install |
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
 | `tests/routing-core.py` | Domain/CIDR parser, Routing Profile schema, role compatibility and list-path safety |
+| `tests/routing-source-data.py` | Exact source hashes/counts, curated list parity and DLC expansion regressions |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
 | `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |

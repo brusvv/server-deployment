@@ -1,0 +1,17 @@
+# Exact ALLOW_DOMAINS values from server_bh.py; source comments describe suffix matching.
+domain:google.ru
+domain:youtube.ru
+domain:blogspot.ru
+domain:googlevideo.ru
+domain:googleusercontent.ru
+domain:gstatic.ru
+domain:ggpht.ru
+domain:googleapis.ru
+domain:ytimg.ru
+domain:lordserial.su
+domain:bosch-home.ru
+domain:dell.ru
+domain:dell.com.ru
+domain:disney.ru
+domain:intel.ru
+domain:jetbrains.ru

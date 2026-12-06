@@ -9,12 +9,7 @@ client_whitelist:
   enabled: true
   default_route: direct
   proxy_lists:
-    - services/google.txt
-    - services/youtube.txt
-    - services/telegram.txt
-    - services/discord.txt
-    - services/openai.txt
-    - services/meta.txt
+    - services/client-whitelist.txt
 
 server_ru_guard:
   xray:
@@ -32,7 +27,5 @@ server_ru_guard:
       - forward
 
 router_export:
-  enabled: true
-  include:
-    - client_whitelist
-    - router/curated.txt
+  enabled: false
+  include: []

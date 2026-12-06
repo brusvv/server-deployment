@@ -1,0 +1,104 @@
+schema_version: 1
+source:
+  archive: vpn-handoff.tar.gz
+  archive_sha256: 428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797
+  files:
+    whitelist.py: 4960e5e7bbb2b68282d545232a4850001f0848786ad8800eb5a970a7f2d05217
+    server_bh.py: 5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb
+    gen_ru_guard.py: 6e52f473c4851edf4a6324af618c37a69bb7711e514c9bd9f53e65deb673f6f5
+    router_list.py: 4d30c866ab68d7317638af38bbbd47b074dfdbab105e8a96cb24126fcc252122
+    router-curated.txt: 6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96
+dlc:
+  repository: https://github.com/v2fly/domain-list-community.git
+  release: '20261205032744'
+  commit: 3b638b55da25c985a89e9e00fe124030dea87eab
+  tags:
+  - youtube
+  - meta
+  - whatsapp
+  - telegram
+  - discord
+  - twitter
+  - linkedin
+  - signal
+  - soundcloud
+  - patreon
+  - medium
+  - rutracker
+  - bbc
+  - speedtest
+  - category-ai-!cn
+  - openai
+  - anthropic
+  - notion
+  - jetbrains
+  - docker
+  - canva
+  - slack
+  - atlassian
+  - intel
+  - dell
+  - hp
+  - cisco
+  - oracle
+  - netflix
+  - spotify
+  - disney
+  - hbo
+  - supercell
+client_whitelist:
+  extra_domains:
+  - gemini.google.com
+  - aistudio.google.com
+  - googleapis.com
+  - gstatic.com
+  - googleusercontent.com
+  - clients6.google.com
+  - home-connect.com
+  - singlekey-id.com
+  - bosch-home.com
+  - bsh-group.com
+  - spaceship.com
+  - spaceship.dev
+  - spacemail.com
+  - spaceship-cdn.com
+  - api.revved.com
+  - miro.com
+  - miroapp.com
+  - kinogo.ec
+  - kinogo.biz
+  - kinogo.la
+  - kinogo.zone
+  - kinogo.no
+  - kinogo.is
+  - kinogo.ai
+  - kinogo.moi
+  - lordfilm.bar
+  - lordfilm.pics
+  - lordfilm.free
+  - lordfilmx13.ink
+  - lfx.rest
+  - image.tmdb.org
+  - lordserial.fun
+  - lordserial.mobi
+  - lordserial-2026.click
+  - lordserial.su
+  extra_cidrs:
+  - 91.108.4.0/22
+  - 91.108.8.0/22
+  - 91.108.12.0/22
+  - 91.108.16.0/22
+  - 91.108.20.0/22
+  - 91.108.56.0/22
+  - 91.105.192.0/23
+  - 149.154.160.0/20
+  - 185.76.151.0/24
+  geoip_proxy_tags: []
+  legacy_geoip_cleanup_tags:
+  - telegram
+  - google
+  - facebook
+  - twitter
+  - netflix
+  proxy_tag: proxy
+  direct_tag: direct
