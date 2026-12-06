@@ -31,6 +31,7 @@ if str(_LIB) not in sys.path:
 from routing.inspector_catalog import (  # noqa: E402
     InspectorCatalogError,
     load_panel_catalog,
+    load_profile_config_snapshot,
 )
 
 
@@ -621,7 +622,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
     runtime = runtime_xray(container)
     limitations = context_limitations(context, kind)
     report: dict[str, Any] = {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "tool": "domain-route-inspector",
         "mode": "ACTIVE_READ_ONLY",
         "target": {
@@ -652,6 +653,12 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         },
         "checks": [],
     }
+    panel_profile_snapshot = getattr(args, "panel_profile_snapshot", None)
+    if isinstance(panel_profile_snapshot, dict):
+        report["panelProfileSnapshot"] = panel_profile_snapshot
+    panel_profile_status = getattr(args, "panel_profile_snapshot_status", None)
+    if isinstance(panel_profile_status, str):
+        report["panelProfileSnapshotStatus"] = panel_profile_status
 
     if path is not None:
         config = read_config(path, config_container)
@@ -755,13 +762,27 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             snapshot = report.get("snapshot") or {}
             snapshot_routing = snapshot.get("routing") or {}
             snapshot_outbounds = snapshot_routing.get("outbounds") or []
+            candidate_source = snapshot.get("configPath")
+            candidate_source_type = "LOCAL_CONFIG_SNAPSHOT"
+            candidate_profile_name = None
+            if not isinstance(snapshot_outbounds, list) or not snapshot_outbounds:
+                panel_snapshot = report.get("panelProfileSnapshot") or {}
+                panel_routing = panel_snapshot.get("routing") or {}
+                panel_outbounds = panel_routing.get("outbounds") or []
+                if isinstance(panel_outbounds, list) and panel_outbounds:
+                    snapshot_outbounds = panel_outbounds
+                    candidate_source = "Remnawave " + str(panel_snapshot.get("source") or "profile")
+                    candidate_source_type = "PANEL_PROFILE_SNAPSHOT"
+                    candidate_profile_name = panel_snapshot.get("profileName")
             if isinstance(snapshot_outbounds, list) and snapshot_outbounds:
                 first_outbound = snapshot_outbounds[0]
                 if isinstance(first_outbound, dict) and first_outbound.get("tag"):
                     fallback["firstOutboundCandidate"] = {
                         "tag": first_outbound["tag"],
                         "protocol": first_outbound.get("protocol"),
-                        "source": snapshot.get("configPath"),
+                        "source": candidate_source,
+                        "sourceType": candidate_source_type,
+                        "profileName": candidate_profile_name,
                         "runtimeVerified": False,
                     }
 
@@ -780,10 +801,17 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
                 "RoutingService.TestRoute confirms that no explicit rule matched but does not return the default outbound tag."
             ]
             if fallback["firstOutboundCandidate"]:
-                report["decision"]["limitations"].append(
-                    "The first outbound candidate comes from the local config snapshot only; "
-                    "it is not confirmed as the active runtime outbound order."
-                )
+                candidate = fallback["firstOutboundCandidate"]
+                if candidate.get("sourceType") == "PANEL_PROFILE_SNAPSHOT":
+                    report["decision"]["limitations"].append(
+                        "The first outbound candidate comes from the selected Remnawave Config Profile snapshot; "
+                        "it is not confirmed as the active runtime outbound order."
+                    )
+                else:
+                    report["decision"]["limitations"].append(
+                        "The first outbound candidate comes from the local config snapshot only; "
+                        "it is not confirmed as the active runtime outbound order."
+                    )
             check_message = (
                 "No explicit routing rule matched. Xray's normal dispatcher uses the default "
                 "(first configured) outbound. Its tag is not exposed by TestRoute."
@@ -828,6 +856,27 @@ def render(report: dict[str, Any]) -> None:
             "Node match  : operator-confirmed only; local TestRoute does not "
             "prove that this Panel Node is the local container."
         )
+    panel_profile = report.get("panelProfileSnapshot")
+    if panel_profile:
+        print(
+            f"Panel config: {panel_profile.get('profileName') or selection.get('configProfile')} "
+            f"({panel_profile.get('source')}; snapshot, not runtime-confirmed)"
+        )
+        panel_routing = panel_profile.get("routing") or {}
+        print(
+            "Panel rules : "
+            f"{panel_routing.get('ruleCount', 0)}; Panel outbounds: "
+            + ", ".join(
+                f"{item.get('tag')} ({item.get('protocol') or 'unknown'})"
+                for item in panel_routing.get("outbounds", [])
+                if isinstance(item, dict) and item.get("tag")
+            )
+        )
+    elif report.get("panelProfileSnapshotStatus") == "MISSING_SCOPE":
+        print(
+            "Panel config: not fetched; token has list-only access. "
+            "Optional scopes: config-profiles:get / config-profiles:get-computed"
+        )
     print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
     api_status = report["runtime"].get("coreApi")
     if api_status == "RESPONDED":
@@ -860,7 +909,7 @@ def render(report: dict[str, Any]) -> None:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
             print(
                 f"First tag   : {candidate['tag']} ({candidate_protocol}) — "
-                "config snapshot only; not runtime-confirmed"
+                f"{candidate.get('source') or 'config snapshot'}; not runtime-confirmed"
             )
         else:
             print("Fallback tag: not exposed by TestRoute")
@@ -955,6 +1004,27 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
 
     profile = node["profile"]
     print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
+    profile_detail = load_profile_config_snapshot(node["profileUuid"])
+    profile_snapshot = None
+    if profile_detail.get("available"):
+        profile_snapshot = {
+            "profileUuid": profile_detail["profileUuid"],
+            "profileName": profile_detail.get("profileName") or profile["name"],
+            "source": profile_detail["source"],
+            "runtimeVerified": False,
+            "routing": inventory(profile_detail["config"]),
+        }
+        print(
+            f"Profile details: loaded from Remnawave {profile_snapshot['source']} "
+            "(informational snapshot; not runtime-confirmed)"
+        )
+    elif profile_detail.get("status") == "MISSING_SCOPE":
+        print(
+            "Profile details: unavailable — current token has list-only access. "
+            "Optional scopes: config-profiles:get / config-profiles:get-computed."
+        )
+    else:
+        print("Profile details: unavailable from Panel; Node/Inbound selection can continue.")
     inbounds = node.get("activeInbounds") or []
     if not inbounds:
         raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
@@ -989,6 +1059,9 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
         "node_uuid": node["uuid"],
         "node_verification": "OPERATOR_CONFIRMED",
         "profile_name": profile["name"],
+        "profile_uuid": node["profileUuid"],
+        "profile_snapshot": profile_snapshot,
+        "profile_snapshot_status": profile_detail.get("status"),
         "inbound_tags": [entry["tag"] for entry in selected_inbounds],
         "inbounds_selected": "ALL" if inbound_index == 0 else "SINGLE",
         "user": selected_user,
@@ -1023,12 +1096,10 @@ def _interactive_protocol(args: argparse.Namespace) -> None:
     print("  2. HTTP")
     print("  3. Do not specify protocol")
     choice = _choose_number("Protocol [1/2/3]: ", 3)
-    if choice == 0 or choice == 1:
+    if choice == 1:
         args.protocol = "tls"
-        args.attribute = list(args.attribute or []) + [f"tls.server_name={args.destination}"]
     elif choice == 2:
         args.protocol = "http"
-        args.attribute = list(args.attribute or []) + [f"http.host={args.destination}"]
     else:
         args.protocol = ""
 
@@ -1079,6 +1150,9 @@ def main(argv: list[str] | None = None) -> int:
         reports = []
         for inbound_tag in inbound_tags:
             args.inbound_tag = inbound_tag
+            if selected:
+                args.panel_profile_snapshot = selected.get("profile_snapshot")
+                args.panel_profile_snapshot_status = selected.get("profile_snapshot_status")
             report = inspect(args)
             if selected:
                 report["panelSelection"] = {
@@ -1086,6 +1160,8 @@ def main(argv: list[str] | None = None) -> int:
                     "nodeUuid": selected["node_uuid"],
                     "nodeVerification": selected["node_verification"],
                     "configProfile": selected["profile_name"],
+                    "profileUuid": selected.get("profile_uuid"),
+                    "profileSnapshotStatus": selected.get("profile_snapshot_status"),
                     "inboundTag": inbound_tag or None,
                     "inboundsMode": selected["inbounds_selected"],
                 }
