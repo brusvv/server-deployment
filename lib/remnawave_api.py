@@ -56,7 +56,6 @@ TOKEN_SCOPE_REQUIREMENTS = {
             "nodes": (("GET", "/nodes", "nodes:list"),),
             "config-profiles": (
                 ("GET", "/config-profiles", "config-profiles:list"),
-                ("GET", "/config-profiles/{uuid}", "config-profiles:get"),
             ),
         },
     },
@@ -362,8 +361,22 @@ def _assert_token_consumers(
     if (
         not isinstance(scopes, list)
         or any(not isinstance(scope, str) for scope in scopes)
-        or set(scopes) != required_scopes
     ):
+        raise RemnawaveAPIError(
+            "Stored managed API token scopes do not exactly match the requested consumers"
+        )
+    stored_scopes = set(scopes)
+    legacy_route_inspector_scopes = {
+        "nodes:list",
+        "config-profiles:list",
+        "config-profiles:get",
+        "users:list",
+    }
+    legacy_route_inspector = (
+        selected == ("route-inspector",)
+        and stored_scopes == legacy_route_inspector_scopes
+    )
+    if stored_scopes != required_scopes and not legacy_route_inspector:
         raise RemnawaveAPIError(
             "Stored managed API token scopes do not exactly match the requested consumers"
         )
