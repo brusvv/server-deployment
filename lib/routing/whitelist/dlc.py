@@ -8,6 +8,7 @@ generated list to Subscription Templates is a separate guarded operation.
 from __future__ import annotations
 
 import argparse
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -40,6 +41,7 @@ from routing.common.models import (  # noqa: E402
 )
 
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, apply_source_override  # noqa: E402
+from routing.source_provider import load_provider_config  # noqa: E402
 
 DEFAULT_MANIFEST = _ROOT / "config/routing/sources/client-whitelist.yaml"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -148,6 +150,18 @@ def load_source_manifest(
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise DLCExpansionError(f"cannot read source manifest {manifest_path}: {exc}") from exc
 
+    try:
+        provider_config, provider_digest = load_provider_config()
+    except Exception as exc:
+        raise DLCExpansionError(f"active domain provider config is invalid: {exc}") from exc
+    if provider_config is not None:
+        document = copy.deepcopy(document)
+        document["dlc"]["repository"] = provider_config["repository"]
+        document["dlc"]["release"] = "provider:" + provider_config["ref"]
+        document["dlc"]["commit"] = provider_config["commit"]
+        document["dlc"]["tags"] = list(provider_config["tags"])
+        document["guide"]["target_counts"]["dlc_tags"] = len(provider_config["tags"])
+
     root = _mapping(
         document,
         "manifest",
@@ -215,9 +229,13 @@ def load_source_manifest(
         raise DLCExpansionError("validation.minimum_ru_zone_records must be an integer >= 1000")
 
     dlc = _mapping(root["dlc"], "dlc", {"repository", "release", "commit", "tags"})
-    if dlc["repository"] != _ALLOWED_REPOSITORY:
+    if provider_config is None and dlc["repository"] != _ALLOWED_REPOSITORY:
         raise DLCExpansionError("DLC repository does not match the reviewed v2fly source")
-    if not isinstance(dlc["release"], str) or not _RELEASE_RE.fullmatch(dlc["release"]):
+    if provider_config is not None and dlc["repository"] != provider_config["repository"]:
+        raise DLCExpansionError("active DLC repository does not match the private provider pin")
+    if not isinstance(dlc["release"], str) or not dlc["release"].strip():
+        raise DLCExpansionError("DLC release/ref marker must be non-empty")
+    if provider_config is None and not _RELEASE_RE.fullmatch(dlc["release"]):
         raise DLCExpansionError("DLC release must be a YYYYMMDDHHMMSS tag")
     if not isinstance(dlc["commit"], str) or not _COMMIT_RE.fullmatch(dlc["commit"]):
         raise DLCExpansionError("DLC commit must be a full 40-character SHA")
@@ -274,14 +292,22 @@ def load_source_manifest(
         raise DLCExpansionError("proxy_tag and direct_tag must be non-empty strings")
     if proxy_tag == direct_tag:
         raise DLCExpansionError("proxy_tag and direct_tag must differ")
-    if overrides_path is None:
-        return root
-    try:
-        return apply_source_override(root, path=overrides_path)
-    except Exception as exc:
-        if isinstance(exc, DLCExpansionError):
-            raise
-        raise DLCExpansionError(f"invalid operator source overrides: {exc}") from exc
+    effective = root
+    if overrides_path is not None:
+        try:
+            effective = apply_source_override(root, path=overrides_path)
+        except Exception as exc:
+            if isinstance(exc, DLCExpansionError):
+                raise
+            raise DLCExpansionError(f"invalid operator source overrides: {exc}") from exc
+    if provider_config is not None:
+        effective["_source_provider_id"] = provider_config["provider_id"]
+        effective["_source_provider_sha256"] = provider_digest
+        existing_digest = effective.get("_source_overrides_sha256")
+        effective["_source_overrides_sha256"] = hashlib.sha256(
+            (provider_digest + ":" + str(existing_digest or "")).encode("ascii")
+        ).hexdigest()
+    return effective
 
 
 def _safe_tag_path(base: Path, tag: str) -> Path:
@@ -309,7 +335,12 @@ def _safe_tag_path(base: Path, tag: str) -> Path:
     return resolved
 
 
-def expand_dlc_tags(tags: list[str], data_dir: str | Path) -> tuple[list[str], list[str]]:
+def expand_dlc_tags(
+    tags: list[str],
+    data_dir: str | Path,
+    *,
+    reject_unsupported: bool = False,
+) -> tuple[list[str], list[str]]:
     """Expand recursive include directives, failing on missing tags and cycles."""
     root = Path(data_dir)
     suffix: set[str] = set()
@@ -341,6 +372,11 @@ def expand_dlc_tags(tags: list[str], data_dir: str | Path) -> tuple[list[str], l
                         raise DLCExpansionError(f"{tag}:{line_number}: empty include directive")
                     visit(included)
                 elif entry.startswith(("regexp:", "keyword:")):
+                    if reject_unsupported:
+                        directive = entry.split(":", 1)[0]
+                        raise DLCExpansionError(
+                            f"{tag}:{line_number}: {directive}: rules are not supported by all Client Whitelist renderers; choose a domain:/full: category"
+                        )
                     continue
                 elif entry.startswith("full:"):
                     try:
@@ -460,7 +496,10 @@ def expand_client_whitelist(
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
-    suffix, exact = expand_dlc_tags(dlc["tags"], data_dir)
+    suffix, exact = expand_dlc_tags(
+        dlc["tags"], data_dir,
+        reject_unsupported=manifest.get("_source_provider_id", "v2fly") != "v2fly",
+    )
     expected_counts = manifest["guide"]["expected_expansion"]
     has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
     if not has_source_overrides:
@@ -532,6 +571,8 @@ def expand_client_whitelist(
         "guide_sha256": manifest["guide"]["sha256"],
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
+        "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
+        "source_repository": manifest["dlc"]["repository"],
         "target_counts": manifest["guide"]["target_counts"],
         "expected_expansion": expected_counts,
         "ru_zone": ru_zone_metadata,
@@ -575,12 +616,15 @@ def verify_dlc_checkout(repo_dir: str | Path, manifest: dict) -> Path:
     if top != repo_real:
         raise DLCExpansionError("DLC checkout path is not the Git repository root")
     remote = git("remote", "get-url", "origin").removesuffix(".git").rstrip("/")
-    if remote not in {
-        "https://github.com/v2fly/domain-list-community",
-        "git@github.com:v2fly/domain-list-community",
-        "ssh://git@github.com/v2fly/domain-list-community",
-    }:
-        raise DLCExpansionError("DLC checkout origin does not match the reviewed repository")
+    expected_remote = manifest["dlc"]["repository"].removesuffix(".git").rstrip("/")
+    allowed_remote_forms = {expected_remote}
+    if expected_remote == "https://github.com/v2fly/domain-list-community":
+        allowed_remote_forms.update({
+            "git@github.com:v2fly/domain-list-community",
+            "ssh://git@github.com/v2fly/domain-list-community",
+        })
+    if remote not in allowed_remote_forms:
+        raise DLCExpansionError("DLC checkout origin does not match the active source provider repository")
     head = git("rev-parse", "--verify", "HEAD")
     if head != manifest["dlc"]["commit"]:
         raise DLCExpansionError(
