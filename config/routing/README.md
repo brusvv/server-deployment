@@ -54,10 +54,16 @@ template immediately before PATCH, reads each update back, and attempts
 reverse-order compensating rollback on any failure.
 
 The API manager consumes only a generated whitelist accepted by
-`load_generated_expansion()`, and uses the shared Server Deployment token
-store; it does not reuse eGamesAPI's Subscription Page token. It is a standalone
-tool, not yet an installer/management-menu stage. Its tests use a mock Panel
-and do not prove compatibility with the currently deployed Panel version.
+`load_generated_expansion()`. It uses a dedicated Server Deployment token
+stored at `/var/lib/server-deployment/remnawave/client-whitelist-api.json`,
+scoped only to the exact Subscription Template list/detail/update endpoints.
+The Config Profile token remains in `remnawave/api.json`; neither token reuses
+eGamesAPI's Subscription Page token. The Manage server menu now exposes
+read-only status, pinned DLC preparation, local list generation and
+Subscription Template preview. Live Apply remains a separate explicit
+operation and is not part of this first Manage integration increment. Tests
+use a mock Panel and do not prove compatibility with the currently deployed
+Panel version.
 
 Server Xray RU Guard now has a standalone preview/apply CLI with source-owned
 rule generation, DNS/RU-zone validation and compensating Config Profile
