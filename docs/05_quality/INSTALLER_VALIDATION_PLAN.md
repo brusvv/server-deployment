@@ -139,3 +139,24 @@ GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/r
 - Tests validate the real catalog envelope (`wildcard`, grouped `resources`, endpoint `key/method/path`), reject a missing wildcard field and duplicate Config Profiles resource groups, and reject broad resource scopes in place of exact endpoint scopes.
 - Documentation now sets Remnawave Panel 3.0.0+ as the minimum supported baseline. Panel 2.x is out of scope.
 - Live disposable Panel acceptance remains NOT_RUN; the CI suite uses fixtures and does not prove live Panel behavior.
+
+
+## API token least-privilege status — 06.12.2026
+
+The shared API token implementation has been tightened and documented:
+- Panel baseline: Remnawave Panel 3.0.0+; Panel 2.x excluded.
+- Before minting, the helper reads the administrator-only scope catalog and validates its `wildcard`, `resources` and endpoint `key/method/path` contract.
+- The only current token grants are `config-profiles:list`, `config-profiles:get` and `config-profiles:update`.
+- Token lifetime is 365 days.
+- Missing, ambiguous or broad-only scope data fails closed; no wildcard fallback.
+- Admin-JWT management calls carry `X-Remnawave-Client-Type: browser`; forwarded headers remain loopback-only.
+- Post-mint validation/persistence failures trigger a DELETE rollback attempt. Cleanup warnings do not expose the one-time secret.
+- Current shared-token consumer: WARP/MASQUE. Routing Protection is not yet a consumer of this shared credential.
+
+### Latest exact CI evidence
+
+GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/runs/47627742454) passed both jobs on source SHA `bf40557e25afa85ede4451a65eea77ebfa052cb8`.
+
+The documentation follow-up, run [#1049](https://github.com/brusvv/server-deployment/actions/runs/47627806883), passed both jobs on current documentation HEAD `b9d5e6ed4aff952daff0269bddbc821400c04f78`.
+
+CI evidence is automated/mock evidence only. The disposable Panel 3.x acceptance remains NOT_RUN, including real scope catalog compatibility, token creation and expiry read-back, Config Profile list/get/PATCH, denial of unrelated/destructive calls, live DELETE rollback and interrupted-process recovery. No disposable VM, live firewall runtime or two-node bridge acceptance is implied by these runs.
