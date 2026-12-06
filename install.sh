@@ -193,7 +193,11 @@ run_stage() {
   # Child stage stderr is piped through tee, so it is not a TTY. Enable the
   # same ANSI level colors for the live console, but strip them from the log.
   SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 \
-   | tee >(sed -u 
+   | tee >(sed -u 's/\\x1B\\[[0-9;]*m//g' >> "$_log_file")
+ else
+  bash "$ROOT_DIR/modules/$file"
+ fi
+}
 run_optional_stage(){
  local name="$1" file="$2" result
  if run_stage "$name" "$file"; then
