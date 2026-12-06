@@ -81,8 +81,11 @@ _menu_show_status() {
 _menu_section() { _menu_style '1;37'; printf '\n  %s\n' "$1"; _menu_reset; }
 _menu_option() {
   local number="$1" title="$2" description="${3:-}"
-  _menu_style '1;36'; printf '  %s' "$number"; _menu_reset
-  printf '  %s\n' "$title"
+  # Reserve a three-character number column so one- and two-digit options
+  # share the same title position.
+  printf '  %-3s' "$number"
+  _menu_style '1;36'; printf '\r  '; printf '%s' "$number"; _menu_reset
+  printf ' %s\n' "$title"
   [[ -z "$description" ]] || printf '      %s\n' "$description"
 }
 _menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
