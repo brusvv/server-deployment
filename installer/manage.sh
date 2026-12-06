@@ -158,6 +158,41 @@ manage_validate_menu() {
   done
 }
 
+manage_routing_menu() {
+  local choice profile_name
+  while true; do
+    _menu_title "$(_menu_t manage_routing)" "$(_menu_t manage_routing_notice)"
+    _menu_option '1.' "$(_menu_t manage_routing_status)"
+    _menu_option '2.' "$(_menu_t manage_routing_setup_whitelist_api)"
+    _menu_option '3.' "$(_menu_t manage_routing_prepare_dlc)"
+    _menu_option '4.' "$(_menu_t manage_routing_source_preview)"
+    _menu_option '5.' "$(_menu_t manage_routing_build_whitelist)"
+    _menu_option '6.' "$(_menu_t manage_routing_templates_preview)"
+    _menu_option '7.' "$(_menu_t manage_routing_server_guard_preview)"
+    _menu_option '8.' "$(_menu_t manage_routing_nft_guard_preview)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
+      2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
+      3) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
+      4) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
+      5) manage_run "$(_menu_t manage_routing_build_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-build ;;
+      6) manage_run "$(_menu_t manage_routing_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
+      7)
+        profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+        profile_name="\${profile_name:-StealConfig}"
+        manage_run "$(_menu_t manage_routing_server_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" server-guard-preview --profile-name "$profile_name"
+        ;;
+      8) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -173,10 +208,11 @@ manage_menu() {
     _menu_option '7.' "$(_menu_t manage_bridge)"
     _menu_option '8.' "$(_menu_t manage_validate)"
     _menu_option '9.' "$(_menu_t manage_uninstall)"
+    _menu_option '10.' "$(_menu_t manage_routing)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–10/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
@@ -187,6 +223,7 @@ manage_menu() {
       7) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
       8) manage_validate_menu ;;
       9) manage_uninstall_menu ;;
+      10) manage_routing_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
