@@ -56,6 +56,7 @@ python3 -m py_compile \
   tests/nft-guard.py \
   tests/routing-protection-manager.py \
   tests/domain-sources.py \
+  tests/domain-sources.py \
   tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
