@@ -120,7 +120,7 @@ modules/
 Имена каталогов и ответственность:
 
 - `lib/routing/common/` — общая модель домена/CIDR, нормализация, валидация, атомарная запись и общие ошибки.
-- `lib/routing/profiles/` — чтение профиля, проверка схемы, совместимости с `Standard` / `Extended` / `Cascade A` / `Cascade B`, разрешение ссылок на списки.
+- `lib/routing/profiles/` — чтение профиля, проверка схемы, совместимости с `Standard` / `Extended` / `Extended+` / `Cascade A` / `Cascade B`, разрешение ссылок на списки.
 - `lib/routing/whitelist/` — DLC expansion, подготовка клиентского whitelist и рендереры каждого формата подписки.
 - `lib/routing/guard/xray/` — отдельная работа с серверным Config Profile и RU исключениями/блокировками.
 - `lib/routing/guard/nftables/` — получение/проверка zone-файлов, построение nft ruleset, применение и восстановление.
@@ -152,6 +152,7 @@ id: foreign-single
 compatible_install_profiles:
   - remnawave-standard
   - remnawave-extended
+  - remnawave-extended-plus
 
 client_whitelist:
   enabled: true
@@ -606,6 +607,8 @@ ALLOW_DOMAINS = [
 ## 14. Вариант установки Extended+
 
 **Extended+ — это расширенная комплектация одиночного зарубежного сервера на базе Extended.** Она не меняет топологию Panel + локальная Node, не заменяет Extended и не затрагивает Cascade A/B.
+
+Идентификатор профиля установки: `remnawave-extended-plus`; целевой файл: `profiles/remnawave-extended-plus/profile.sh`. Это новый профиль комплектации, который повторяет базовые стадии Extended и добавляет обязательную `routing-protection`.
 
 ### Состав
 

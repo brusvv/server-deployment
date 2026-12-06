@@ -18,6 +18,8 @@ MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптируе
 
 Одиночный зарубежный сервер с той же базовой топологией, что Extended, но с включённым при первоначальной установке Routing & Protection. Вариант Extended остаётся без изменений.
 
+Целевой ID: `remnawave-extended-plus`; целевой файл профиля: `profiles/remnawave-extended-plus/profile.sh`. В меню это отдельный выбор внутри семейства Extended.
+
 Целевые стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → routing-protection → validate → warp-masque`.
 
 Для Extended+ действительный общий Remnawave API token и стадия `routing-protection` обязательны. Client Whitelist, Server Xray RU Guard и nftables RU Guard включаются с политикой `foreign-single`. MTProxyL, HAProxy и WARP/MASQUE остаются optional; Router Export предлагается как отдельный выбор. При ошибке обязательной части требуется rollback или явный переход к базовому Extended — тихий пропуск whitelist/Guard недопустим.

@@ -28,7 +28,7 @@ Cascade A выполняет подготовку хоста. Она не уст
 
 Cascade B разворачивает Panel и локальный Exit Node; живой Shadowsocks bridge автоматически не создаётся.
 
-Extended+ — проектируемая комплектация Extended, а не новая серверная топология. Она добавит обязательную стадию Routing & Protection после настройки общего API-доступа. Client Whitelist, Server Xray RU Guard и nftables RU Guard будут включены; базовый Extended сохранит прежнее поведение. До реализации stage и acceptance tests Extended+ не должен быть доступен как рабочий пункт меню.
+Extended+ — проектируемая комплектация Extended, а не новая серверная топология. Она добавит обязательную стадию Routing & Protection после настройки общего API-доступа. Client Whitelist, Server Xray RU Guard и nftables RU Guard будут включены; базовый Extended сохранит прежнее поведение. До реализации stage и acceptance tests Extended+ не должен быть доступен как рабочий пункт меню. Выбор следует разместить как подпункт семейства Extended: `Extended` или `Extended+`; пункты Standard и Cascade не меняются.
 
 ## Контракт меню и диспетчера
 
