@@ -29,6 +29,7 @@ MANIFEST = {
         "repository": pm.ALLOWED_DLC_REPOSITORY,
         "release": "20261205032744",
         "commit": "3b638b55da25c985a89e9e00fe124030dea87eab",
+        "tags": ["youtube", "google"],
     },
     "client_whitelist": {
         "extra_domains": ["example.com", "example.net"],
