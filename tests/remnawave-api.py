@@ -104,6 +104,14 @@ except api.RemnawaveAPIError as exc:
     assert "refusing" in str(exc)
 else:
     raise AssertionError("missing fine-grained scopes accepted")
+broad_catalog = json.loads(json.dumps(SCOPE_CATALOG))
+broad_catalog["response"]["resources"][0]["endpoints"][0]["key"] = "config-profiles:read"
+try:
+    api.resolve_token_scopes(broad_catalog)
+except api.RemnawaveAPIError as exc:
+    assert "config-profiles:list" in str(exc)
+else:
+    raise AssertionError("resource-wide read scope accepted in place of fine-grained list scope")
 
 
 # A new token is created only after administrator login and is not saved until
