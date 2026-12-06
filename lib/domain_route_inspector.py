@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only Domain Route Inspector MVP.
+"""Read-only Domain Route Inspector using RemnaNode's local Xray Route Test.
 
-This stage validates the query and inventories the local Xray runtime/config.
-It deliberately does NOT infer an outbound: current Remnawave Panel API
-credentials are not Xray RoutingService credentials, so Core-confirmed routing
-remains BLOCKED until a pinned Node/Xray adapter is implemented.
+The tool submits a caller-supplied RoutingContext to Xray RoutingService.TestRoute
+inside the existing remnanode container. It does not open a destination connection,
+publish routing statistics, or modify Panel, Node, Xray, or firewall configuration.
 """
 from __future__ import annotations
 
@@ -206,7 +205,7 @@ def runtime_xray(container: str | None = None) -> dict[str, Any]:
             pass
     try:
         proc = subprocess.run(
-            ["pgrep", "-x", "xray"], capture_output=True, text=True,
+            ["sh", "-c", "pgrep -x xray >/dev/null 2>&1 || pgrep -x rw-core >/dev/null 2>&1"], capture_output=True, text=True,
             timeout=2, check=False,
         )
         result["process"] = proc.returncode == 0
