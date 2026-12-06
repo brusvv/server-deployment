@@ -121,3 +121,10 @@ GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/r
 - Automated tests cover scope-catalog parsing, the exact Config Profile list/get/update scopes, rejection of resource-wide read/write permissions, refusal to mint a wildcard token when scope discovery is incomplete, 365-day expiry, WARP token setup and existing rollback behavior.
 
 The run does not exercise a live Panel. Exact scope catalog compatibility across supported Panel 3.x releases, successful list/get/PATCH with the created token, denial of unrelated/destructive operations, and actual expiry behavior remain NOT_RUN.
+
+
+## Remnawave Panel version scope
+
+The supported minimum is **Remnawave Panel 3.0.0+**. Panel 2.x is intentionally out of scope and will not be included in the test matrix. Live API-token acceptance should be performed against the Panel 3.x release actually selected by the pinned eGamesAPI install path; this does not imply support for every historical 3.x release.
+
+The scope-catalog contract is checked against the Panel response shape: `response.wildcard`, `response.resources[]`, and each resource's `endpoints[]` entries with `key`, `method` and `path`. Automated tests reject missing or duplicate catalog data and any substitution of resource-wide permissions for the exact Config Profile endpoint scopes.
