@@ -153,6 +153,70 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# A local persistence failure also triggers remote token revocation.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def successful_api(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "not-persisted"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {}
+        raise AssertionError((url, method))
+
+    with patch.object(api, "save_config", side_effect=OSError("disk full")):
+        try:
+            api.configure_api(API_URL, state, http_json_fn=successful_api,
+                              input_fn=lambda prompt: "admin",
+                              password_fn=lambda prompt: "password")
+        except api.RemnawaveAPIError as exc:
+            assert "disk full" in str(exc)
+        else:
+            raise AssertionError("persistence failure was swallowed")
+    deletion = next(item for item in calls if item[1] == "DELETE")
+    assert deletion[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert not state.exists()
+
+# Failed cleanup is reported without replacing the original setup error or
+# printing the one-time token secret.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def failed_cleanup(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
+        if url.endswith("/api/config-profiles"):
+            raise api.RemnawaveAPIError("validation failed")
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            raise api.RemnawaveAPIError("delete forbidden")
+        raise AssertionError((url, method))
+
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        try:
+            api.configure_api(API_URL, state, http_json_fn=failed_cleanup,
+                              input_fn=lambda prompt: "admin",
+                              password_fn=lambda prompt: "password")
+        except api.RemnawaveAPIError as exc:
+            assert "validation failed" in str(exc)
+        else:
+            raise AssertionError("validation failure was swallowed")
+    assert TOKEN_UUID in errors.getvalue()
+    assert "may still be active" in errors.getvalue()
+    assert "orphan-candidate" not in errors.getvalue()
+
+
+
 # An explicit 401/403 permits re-authentication; a transient failure does not.
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
