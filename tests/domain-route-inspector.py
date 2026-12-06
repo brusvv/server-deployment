@@ -282,6 +282,50 @@ assert "RoutingService.TestRoute" in mod.NODE_ROUTE_TEST_SCRIPT or "testRoute" i
 assert "PublishResult: false" in mod.NODE_ROUTE_TEST_SCRIPT
 assert "unix-abstract:///" in mod.NODE_ROUTE_TEST_SCRIPT
 
+
+# The interactive batch runner issues one independent inspection per selected
+# inbound and keeps each inbound tag attached to its own JSON result.
+import contextlib
+import io
+
+class _InteractiveInput(io.StringIO):
+    def isatty(self):
+        return True
+
+batch_answers = iter(["2ip.ru", "1"])
+batch_calls = []
+def fake_inspect(args):
+    batch_calls.append(args.inbound_tag)
+    return {
+        "target": {"value": args.destination},
+        "context": {"inboundTag": args.inbound_tag},
+        "decision": {"status": "CORE_CONFIRMED"},
+        "runtime": {},
+        "checks": [],
+    }
+
+batch_selection = {
+    "node_name": "Local Node",
+    "node_uuid": "node-local",
+    "node_verification": "OPERATOR_CONFIRMED",
+    "profile_name": "Production",
+    "inbound_tags": ["vless-reality", "trojan-tls"],
+    "inbounds_selected": "ALL",
+    "user": "",
+}
+batch_output = io.StringIO()
+with patch.object(mod, "select_panel_context", return_value=batch_selection), \
+     patch.object(mod, "inspect", side_effect=fake_inspect), \
+     patch("builtins.input", side_effect=lambda prompt: next(batch_answers)), \
+     patch.object(mod.sys, "stdin", _InteractiveInput("")), \
+     contextlib.redirect_stdout(batch_output):
+    assert mod.main(["--json"]) == 0
+batch_report = json.loads(batch_output.getvalue())
+assert batch_calls == ["vless-reality", "trojan-tls"]
+assert [item["context"]["inboundTag"] for item in batch_report["reports"]] == batch_calls
+assert all(item["panelSelection"]["nodeVerification"] == "OPERATOR_CONFIRMED" for item in batch_report["reports"])
+
+
 # Interactive selector runs the local container test, supports all Inbounds,
 # and returns only tags/labels (never client UUIDs).
 selector_catalog = {
