@@ -235,8 +235,16 @@ DNS для route decision должен выполняться тем DNS-мех�
 `/var/lib/server-deployment/remnawave/route-inspector-api.json` с каталогом `0700` и файлом `0600`. Точный read-only scope set:
 
 - `nodes:list` — `GET /nodes`;
-- `config-profiles:list` — `GET /config-profiles`;
-- `config-profiles:get` — `GET /config-profiles/{uuid}`.
+- `config-profiles:list` — `GET /config-profiles`.
+
+`config-profiles:get` не запрашивается: каталог использует только список
+Config Profiles для сопоставления `activeConfigProfileUuid` с именем.
+Предыдущие токены с точным старым набором read-only scopes
+(`nodes:list`, `config-profiles:list`, `config-profiles:get`, `users:list`)
+принимаются для совместимости; любые дополнительные scopes, включая write
+или wildcard, отклоняются. Новые токены получают только два реально используемых
+scope. Старый `users:list` остаётся необязательным: он может заполнить User menu,
+но не требуется для проверки маршрута.
 
 Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
 
