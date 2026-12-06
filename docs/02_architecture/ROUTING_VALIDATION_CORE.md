@@ -242,9 +242,11 @@ Config Profiles для сопоставления `activeConfigProfileUuid` с �
 Предыдущие токены с точным старым набором read-only scopes
 (`nodes:list`, `config-profiles:list`, `config-profiles:get`, `users:list`)
 принимаются для совместимости; любые дополнительные scopes, включая write
-или wildcard, отклоняются. Новые токены получают только два реально используемых
-scope. Старый `users:list` остаётся необязательным: он может заполнить User menu,
-но не требуется для проверки маршрута.
+или wildcard, отклоняются. Новые токены получают два обязательных scope. Дополнительно
+`users:list` запрашивается только если Panel явно объявляет точную пару
+`GET /users` → `users:list`; без неё токен остаётся Node/Profile-only, а
+User context пропускается. Для проверки маршрута доступ к User directory не
+требуется.
 
 Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
 
