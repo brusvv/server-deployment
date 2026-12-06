@@ -505,7 +505,7 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "mocked_panel_api",
+      "evidence_level": "unit",
       "requires": [
         "python3"
       ],
