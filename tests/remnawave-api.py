@@ -112,6 +112,32 @@ def fake_responses(calls):
     return request
 
 
+# HTTP 400 diagnostics expose only safe, typed fields from the Panel response.
+validation_error = {
+    "message": "Bad Request Exception",
+    "statusCode": 400,
+    "errors": [{
+        "validation": "isEnum",
+        "code": "invalid_enum_value",
+        "message": "token=do-not-print-this",
+        "path": ["scopes"],
+    }],
+}
+detail = api._panel_http_error_detail(json.dumps(validation_error).encode("utf-8"))
+assert "Bad Request Exception" in detail
+assert "scopes (isEnum)" in detail
+assert "do-not-print-this" not in detail
+business_error = {
+    "message": "Rejected Bearer top.secret.value; password=hunter2",
+    "errorCode": "API_TOKEN_REJECTED",
+}
+detail = api._panel_http_error_detail(json.dumps(business_error).encode("utf-8"))
+assert "API_TOKEN_REJECTED" in detail
+assert "Bearer [redacted]" in detail
+assert "hunter2" not in detail
+assert "top.secret.value" not in detail
+assert api._panel_http_error_detail(b"<html>proxy error</html>") == ""
+
 # Scope resolution uses the exact endpoint catalog and refuses wildcard fallback.
 assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
 assert api.resolve_token_scopes(
