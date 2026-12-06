@@ -22,6 +22,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+_ROOT = Path(__file__).resolve().parents[1]
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+from routing.inspector_catalog import (  # noqa: E402
+    InspectorCatalogError,
+    load_panel_catalog,
+)
+
 
 DEFAULT_CONFIG_CANDIDATES = (
     Path("/opt/remnanode/config.json"),
@@ -411,6 +421,7 @@ const { createRequire } = require('node:module');
         message: error && error.message ? error.message : String(error),
         code: error && error.code !== undefined ? error.code : null,
         details: error && error.details ? error.details : null,
+        rpcResponded: Boolean(error && error.code !== undefined),
       },
     }) + '\n');
   } finally {
@@ -435,7 +446,13 @@ def _ip_to_base64(value: str, field: str) -> str:
     return base64.b64encode(packed).decode("ascii")
 
 
-def build_routing_context(args: argparse.Namespace, destination: str, kind: str) -> dict[str, Any]:
+def build_routing_context(
+    args: argparse.Namespace,
+    destination: str,
+    kind: str,
+    *,
+    target_ips_override: list[str] | None = None,
+) -> dict[str, Any]:
     network = getattr(args, "network", "tcp")
     if network not in {"tcp", "udp"}:
         raise InspectorError("Network must be tcp or udp")
@@ -448,7 +465,11 @@ def build_routing_context(args: argparse.Namespace, destination: str, kind: str)
     if not isinstance(source_port, int) or not 0 <= source_port <= 65535:
         raise InspectorError("Source port must be from 0 to 65535")
 
-    target_values = list(getattr(args, "target_ip", None) or [])
+    target_values = list(
+        target_ips_override
+        if target_ips_override is not None
+        else (getattr(args, "target_ip", None) or [])
+    )
     if kind == "ip":
         target_values.insert(0, destination)
     target_ips = list(dict.fromkeys(
@@ -535,11 +556,11 @@ def core_route_test(container: str, context: dict[str, Any]) -> dict[str, Any]:
                 message = f"{message} (gRPC code: {code})"
         else:
             message = str(error)
-        return {"ok": False, "error": message}
+        return {"ok": False, "error": message, "rpc_responded": bool(error.get("rpcResponded")) or code is not None}
     route = result.get("result")
     if not isinstance(route, dict):
         return {"ok": False, "error": "Core Route Test response has no routing result"}
-    return {"ok": True, **route}
+    return {"ok": True, "rpc_responded": True, **route}
 
 
 def context_limitations(context: dict[str, Any], kind: str) -> list[str]:
@@ -575,7 +596,15 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
     destination, kind = normalize_target(args.destination)
     network = getattr(args, "network", "tcp")
     port = getattr(args, "port", 443)
-    context = build_routing_context(args, destination, kind)
+    dns_report = resolve_dns(destination) if kind == "domain" else None
+    supplied_target_ips = list(getattr(args, "target_ip", None) or [])
+    effective_target_ips = supplied_target_ips or (
+        (dns_report.get("A", []) + dns_report.get("AAAA", []))
+        if dns_report and dns_report.get("status") == "RESOLVED" else []
+    )
+    context = build_routing_context(
+        args, destination, kind, target_ips_override=effective_target_ips
+    )
     path, config_container = discover_config(getattr(args, "config", None))
     # A config file may be absent on current RemnaNode versions because the
     # effective Xray config is generated dynamically. The container is still
@@ -592,7 +621,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             "kind": kind,
             "network": network,
             "port": port,
-            "targetIPs": list(getattr(args, "target_ip", None) or []),
+            "targetIPs": effective_target_ips,
         },
         "context": {
             "inboundTag": context["InboundTag"] or None,
@@ -664,6 +693,7 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         # process-inspection utilities cannot identify rw-core by process name.
         runtime["process"] = True
         runtime["processEvidence"] = "RoutingService.TestRoute responded"
+        runtime["coreApi"] = "RESPONDED"
         outbound_tag = route.get("outboundTag")
         report["decision"] = {
             "status": "CORE_CONFIRMED",
@@ -696,15 +726,28 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
             ),
         })
     else:
-        report["decision"]["reason"] = route.get("error", "Core Route Test failed.")
+        error_text = route.get("error", "Core Route Test failed.")
+        insufficient = "not enough information for making a decision" in error_text.casefold()
+        rpc_responded = bool(route.get("rpc_responded"))
+        if rpc_responded:
+            runtime["coreApi"] = "RESPONDED"
+            runtime["process"] = True
+            runtime["processEvidence"] = "RoutingService.TestRoute RPC returned a gRPC response"
+        report["decision"]["status"] = "INSUFFICIENT_CONTEXT" if insufficient else "BLOCKED"
+        report["decision"]["confidence"] = "INSUFFICIENT_CONTEXT" if insufficient else "BLOCKED"
+        report["decision"]["reason"] = error_text
+        if insufficient:
+            report["decision"]["limitations"] = report["decision"]["limitations"] + [
+                "Xray Core answered the RPC, but the supplied RoutingContext was insufficient to decide a route. Select the active inbound and, when needed, a user/protocol context."
+            ]
         report["checks"].append({
             "id": "XRAY_ROUTE_TEST",
-            "status": "BLOCKED",
-            "message": route.get("error", "Core Route Test failed."),
+            "status": "WARNING" if insufficient else "BLOCKED",
+            "message": error_text,
         })
 
     if kind == "domain":
-        report["dns"] = resolve_dns(destination)
+        report["dns"] = dns_report
         report["checks"].append({
             "id": "DNS_CONTEXT",
             "status": "WARNING",
@@ -723,7 +766,13 @@ def render(report: dict[str, Any]) -> None:
     print(f"Destination : {target['value']}")
     print(f"Network     : {target['network'].upper()} / {target['port']}")
     print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
-    print(f"Xray process: {'running' if report['runtime']['process'] else 'not detected'}")
+    api_status = report["runtime"].get("coreApi")
+    if api_status == "RESPONDED":
+        print("Core API    : responded to TestRoute")
+    elif api_status == "UNAVAILABLE":
+        print("Core API    : unavailable")
+    else:
+        print(f"Core process: {'detected' if report['runtime']['process'] else 'not detected by process probe'}")
     snapshot = report.get("snapshot")
     if snapshot:
         routing = snapshot["routing"]
@@ -759,6 +808,103 @@ def render(report: dict[str, Any]) -> None:
             print(f"  [{check['status']}] {check['id']}: {check['message']}")
 
 
+
+def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
+    minimum = 0 if allow_zero else 1
+    while True:
+        try:
+            raw = input(prompt).strip()
+        except (EOFError, UnicodeDecodeError):
+            raise InspectorError("Interactive selection was interrupted") from None
+        if raw.isdigit() and minimum <= int(raw) <= count:
+            return int(raw)
+        print(f"Enter a number from {minimum} to {count}.")
+
+
+def select_panel_context() -> dict[str, Any]:
+    """Select the local Node's active Config Profile, Inbound and optional user."""
+    try:
+        catalog = load_panel_catalog()
+    except InspectorCatalogError as exc:
+        raise InspectorError(
+            f"{exc}\nConfigure it from Manage server → Configuration and preflight → "
+            "Configure read-only Route Inspector API token."
+        ) from None
+
+    nodes = catalog["nodes"]
+    if not nodes:
+        raise InspectorError("No Remnawave Nodes were returned by the Panel API.")
+
+    print("\nPANEL CATALOG — select the Node installed on THIS server.")
+    print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
+    for index, node in enumerate(nodes, start=1):
+        profile_name = node["profile"]["name"] if node.get("profile") else "no active Config Profile"
+        status = "connected" if node["isConnected"] else "disconnected"
+        country = f" / {node['countryCode']}" if node["countryCode"] else ""
+        print(f"  {index}. {node['name']}{country} — {status} — {profile_name}")
+    node_index = _choose_number("Local Node [number]: ", len(nodes))
+    node = nodes[node_index - 1]
+    if not node.get("profileUuid") or not node.get("profile"):
+        raise InspectorError(f"Node {node['name']!r} has no active Config Profile in Remnawave.")
+    if node.get("isDisabled"):
+        print("WARNING: selected Panel Node is disabled.")
+    if not node.get("isConnected"):
+        print("WARNING: selected Panel Node is disconnected; Panel state may be stale.")
+
+    profile = node["profile"]
+    print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
+    inbounds = node.get("activeInbounds") or []
+    if not inbounds:
+        raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
+    print("Active Inbounds:")
+    for index, inbound in enumerate(inbounds, start=1):
+        details = " / ".join(
+            value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
+        )
+        print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
+    inbound_index = _choose_number("Inbound [number]: ", len(inbounds))
+    inbound = inbounds[inbound_index - 1]
+
+    users = catalog.get("users") or []
+    selected_user = ""
+    if users:
+        shown_users = users[:50]
+        print("\nOptional user context (0 = no user):")
+        for index, user in enumerate(shown_users, start=1):
+            suffix = f" <{user['email']}>" if user.get("email") else ""
+            print(f"  {index}. {user['username']}{suffix}")
+        if len(users) > 50 or catalog.get("user_count_returned", 0) >= 25:
+            print("  The Panel may have returned only the first page of users.")
+        user_index = _choose_number("User [0 = no user]: ", len(shown_users), allow_zero=True)
+        if user_index:
+            selected_user = shown_users[user_index - 1]["username"]
+    else:
+        print("\nNo active users were returned; User context will be omitted.")
+
+    return {
+        "node_name": node["name"],
+        "profile_name": profile["name"],
+        "inbound_tag": inbound["tag"],
+        "user": selected_user,
+    }
+
+
+def _interactive_protocol(args: argparse.Namespace) -> None:
+    print("\nProtocol context:")
+    print("  1. TLS (HTTPS/SNI)")
+    print("  2. HTTP")
+    print("  3. Do not specify protocol")
+    choice = _choose_number("Protocol [1/2/3, default 1]: ", 3, allow_zero=True)
+    if choice == 0 or choice == 1:
+        args.protocol = "tls"
+        args.attribute = list(args.attribute or []) + [f"tls.server_name={args.destination}"]
+    elif choice == 2:
+        args.protocol = "http"
+        args.attribute = list(args.attribute or []) + [f"http.host={args.destination}"]
+    else:
+        args.protocol = ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", nargs="?", help="Hostname or IP to inspect")
@@ -773,26 +919,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--protocol", default="", help="Sniffed protocol used by protocol-based rules")
     parser.add_argument("--attribute", action="append", default=[], help="Xray routing attribute key=value; repeat as needed")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    parser.add_argument("--no-panel-context", action="store_true", help="Do not fetch Panel selections in interactive mode")
     args = parser.parse_args(argv)
     try:
-        if not args.destination:
-            if not sys.stdin.isatty():
-                raise InspectorError("Destination is required in non-interactive mode")
-            args.destination = input("Domain or IP [e.g. ozon.ru]: ").strip()
-            if not args.inbound_tag:
-                args.inbound_tag = input("Inbound tag [optional; Enter to skip]: ").strip()
-            if not args.user:
-                args.user = input("Inbound user/email [optional; Enter to skip]: ").strip()
-            if not args.protocol:
-                args.protocol = input("Sniffed protocol [optional; Enter to skip]: ").strip()
-            if not args.source_ip:
-                args.source_ip = input("Client source IP [optional; Enter to skip]: ").strip() or None
-            if not args.target_ip and "://" not in args.destination:
-                raw_target_ips = input(
-                    "Resolved destination IP(s), comma-separated [optional; Enter to skip]: "
-                ).strip()
-                if raw_target_ips:
-                    args.target_ip = [value.strip() for value in raw_target_ips.split(",") if value.strip()]
+        interactive = not args.destination
+        if interactive and not sys.stdin.isatty():
+            raise InspectorError("Destination is required in non-interactive mode")
+        if interactive and not args.no_panel_context:
+            selected = select_panel_context()
+            args.inbound_tag = args.inbound_tag or selected["inbound_tag"]
+            args.user = args.user or selected["user"]
+            args.selected_node_name = selected["node_name"]
+            args.selected_profile_name = selected["profile_name"]
+        if interactive:
+            args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
+            _interactive_protocol(args)
         report = inspect(args)
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
