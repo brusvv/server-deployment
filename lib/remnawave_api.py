@@ -168,15 +168,15 @@ def http_json(url: str, method: str, headers: dict[str, str], body=None):
 def _safe_panel_message(value: str) -> str:
     """Bound and redact a human-readable message from a Panel error DTO."""
     message = " ".join(value.split())
-    message = re.sub(r"(?i)\\bbearer\\s+[^\\s,;]+", "Bearer [redacted]", message)
+    message = re.sub(r"(?i)\bbearer\s+[^\s,;]+", "Bearer [redacted]", message)
     message = re.sub(
-        r"\\b[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{8,}\\b",
+        r"\b[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,}\b",
         "[redacted-jwt]",
         message,
     )
     message = re.sub(
-        r"(?i)\\b(token|secret|password)(\\s*[:=]\\s*)[^\\s,;]+",
-        r"\\1\\2[redacted]",
+        r"(?i)\b(token|secret|password)(\s*[:=]\s*)[^\s,;]+",
+        r"\1\2[redacted]",
         message,
     )
     return message[:240]
@@ -235,7 +235,6 @@ def _panel_http_error_detail(raw: bytes) -> str:
             details.append("validation: " + ", ".join(validation_items))
 
     return " — ".join(part for part in details if part)[:600]
-
 
 def api_call(
     panel: dict,
