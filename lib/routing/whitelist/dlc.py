@@ -133,7 +133,7 @@ def _unique_strings(value: Any, label: str, *, allow_empty: bool = False) -> lis
 def load_source_manifest(
     path: str | Path = DEFAULT_MANIFEST,
     *,
-    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    overrides_path: str | Path | None = DEFAULT_OVERRIDE_FILE,
 ) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
@@ -274,6 +274,8 @@ def load_source_manifest(
         raise DLCExpansionError("proxy_tag and direct_tag must be non-empty strings")
     if proxy_tag == direct_tag:
         raise DLCExpansionError("proxy_tag and direct_tag must differ")
+    if overrides_path is None:
+        return root
     try:
         return apply_source_override(root, path=overrides_path)
     except Exception as exc:
