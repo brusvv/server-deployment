@@ -53,6 +53,36 @@ Preview is read-only. Apply backs up all five original fields, re-checks each
 template immediately before PATCH, reads each update back, and attempts
 reverse-order compensating rollback on any failure.
 
+### Selectable domain-list providers
+
+The default provider remains the manifest-pinned
+`v2fly/domain-list-community`. The Manage server menu also offers
+`RoscomVPN Geosite` and a custom public GitHub repository.
+
+The selected provider is stored outside the tracked repository at
+`/var/lib/server-deployment/routing/sources/domain-provider.yaml` (0700
+directory / 0600 file). Selection resolves the chosen branch/ref to one full
+40-character commit SHA. Every provider uses its own checkout path; an existing
+checkout is never reset or repurposed for another upstream.
+
+RoscomVPN Client Whitelist exposes only proxy-oriented categories that are
+currently domain/full compatible: `youtube`, `google-play`, `telegram`,
+`twitch` and `twitch-ads`. Direct-only categories such as `category-ru`
+and `whitelist` are intentionally not offered as proxy sources. Categories
+containing `keyword:` or `regexp:` (including some current lists such as
+GitHub and `category-geoblock-ru`) are rejected for alternative providers
+rather than silently losing rules: Client Whitelist renderers currently share
+the suffix/exact/CIDR data model.
+
+A custom repository must be a public GitHub HTTPS repository with a
+`data/` directory. Each selected tag is a file at `data/<tag>`; supported
+entries are `domain:<suffix>`, `full:<hostname>` and `include:<other-tag>`.
+Unsupported `keyword:` and `regexp:` directives fail closed. For the custom
+repository you created, add these tag files to
+`https://github.com/brusvv/routing-sources` before selecting it for list
+generation. Switching provider invalidates the previously generated artifact;
+run **Prepare source → Preview → Build** again before any template preview/apply.
+
 ### Runtime source editing
 
 The Manage server menu includes **Routing & Protection → View active Whitelist

@@ -469,7 +469,7 @@ def edit_domain_source_overrides(
     current_document = render_source_document(current_manifest)
     editor_header = (
         "# Runtime Client Whitelist sources. This file is outside the Git repository.\n"
-        "# DLC tags must exist at the pinned commit; repository and commit are fixed.\n"
+        "# DLC tags must exist at the active provider commit; change providers from the manager menu.\n"
         "# extra_domains accepts bare/domain: suffix rules and full: exact-host rules.\n"
         "# extra_cidrs accepts IPv4 CIDRs only; RU-zone overlap is checked before generation.\n"
         "# Save in the editor, return here, review the diff, then type SAVE to persist.\n\n"

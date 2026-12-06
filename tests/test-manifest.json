@@ -500,6 +500,31 @@
       "notes": "Tests target normalization, Xray RoutingContext construction, IPv4/IPv6 encoding, mock adapter response/error handling, read-only TestRoute source contract, dynamic-config fallback, and fail-closed behavior. Docker/gRPC calls are mocked; no live Node route is claimed."
     },
     {
+      "id": "routing-inspector-catalog",
+      "path": "tests/routing-inspector-catalog.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_panel_api",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests read-only Node, active Config Profile, Inbound and user catalog extraction. Panel API responses are mocked; no live Panel token or Node is contacted."
+    },
+    {
+      "id": "routing-source-provider",
+      "path": "tests/source-provider.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting and fail-closed provider identity."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",

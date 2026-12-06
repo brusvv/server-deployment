@@ -32,6 +32,43 @@ sudo bash manage.sh
 
 Вернуться назад можно через `0`.
 
+## Выбор источника доменных списков Client Whitelist
+
+В меню **Управление сервером → 10. Маршрутизация и защита → 11. Выбрать
+провайдер доменных списков** можно выбрать:
+
+- **v2fly** — остаётся значением по умолчанию и использует commit из tracked manifest.
+- **RoscomVPN Geosite** — можно выбрать proxy-категории YouTube, Google Play,
+  Telegram, Twitch и Twitch Ads.
+- **Custom** — публичный GitHub HTTPS репозиторий, branch/tag и список tags.
+
+CLI эквивалент:
+
+```bash
+sudo python3 lib/routing/protection_manager.py source-provider-show
+sudo python3 lib/routing/protection_manager.py source-provider-select
+sudo python3 lib/routing/protection_manager.py prepare-dlc
+sudo python3 lib/routing/protection_manager.py client-source-preview
+sudo python3 lib/routing/protection_manager.py client-build
+```
+
+Выбранный branch фиксируется на full commit SHA в приватном файле
+`/var/lib/server-deployment/routing/sources/domain-provider.yaml`. Для
+каждого provider/commit создаётся отдельный checkout, ранее подготовленный
+v2fly checkout не перезаписывается.
+
+Твой `brusvv/routing-sources` репозиторий пока содержит только README. Перед
+выбором Custom добавь в него `data/<tag>` файлы. Поддерживаются строки
+`domain:example.org`, `full:host.example.org` и `include:another-tag`.
+`keyword:` и `regexp:` для альтернативных источников сейчас отвергаются,
+чтобы ни один renderer не потерял часть правил.
+
+RoscomVPN direct categories (`whitelist`, `category-ru`, Steam и другие
+direct-наборы) не смешиваются с Client Whitelist, который направляет выбранные
+домены через proxy. Категории с неподдерживаемыми директивами также не
+предлагаются. После смены источника требуется заново выполнить prepare,
+preview и build: старый generated artifact становится устаревшим.
+
 ## 2. Проверка конфигурации и preflight
 
 Путь:

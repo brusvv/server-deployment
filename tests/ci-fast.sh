@@ -51,6 +51,7 @@ python3 -m py_compile \
   tests/remnawave-api.py \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
+  tests/source-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
@@ -82,6 +83,7 @@ python3 tests/warp-masque.py
 python3 tests/remnawave-api.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
+python3 tests/source-provider.py
 python3 tests/routing-core.py
 python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py
