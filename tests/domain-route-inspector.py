@@ -416,7 +416,10 @@ with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
      patch.object(mod, "_docker_container", return_value="remnanode"), \
      patch.object(mod, "runtime_xray", return_value={"binary": "rw-core", "version": "Xray test", "process": False, "container": "remnanode"}), \
      patch.object(mod, "core_route_test", side_effect=fake_not_enough), \
-     patch.object(mod, "resolve_dns", return_value={"status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None}):
+     patch.object(mod, "resolve_dns", return_value={
+         "status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None,
+         "note": "System resolver A/AAAA answers are passed to TestRoute as TargetIPs.",
+     }):
     insufficient = mod.inspect(auto_dns_args)
 assert insufficient["decision"]["status"] == "DEFAULT_OUTBOUND"
 assert insufficient["decision"]["confidence"] == "PARTIAL"
