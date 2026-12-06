@@ -234,7 +234,7 @@ DNS для route decision должен выполняться тем DNS-мех�
 **API credentials:** Route Inspector использует отдельное хранилище
 `/var/lib/server-deployment/remnawave/route-inspector-api.json` с каталогом `0700` и файлом `0600`. Точный read-only scope set:
 
-- `nodes:list` — `GET /nodes`;
+- `nodes:list` — `GET /api/nodes`;
 - `config-profiles:list` — `GET /config-profiles`.
 
 `config-profiles:get` не запрашивается: каталог использует только список
@@ -244,11 +244,11 @@ Config Profiles для сопоставления `activeConfigProfileUuid` с �
 принимаются для совместимости; любые дополнительные scopes, включая write
 или wildcard, отклоняются. Новые токены получают два обязательных scope. Дополнительно
 `users:list` запрашивается только если Panel явно объявляет точную пару
-`GET /users` → `users:list`; без неё токен остаётся Node/Profile-only, а
+`GET /api/users` → `users:list`; без неё токен остаётся Node/Profile-only, а
 User context пропускается. Для проверки маршрута доступ к User directory не
 требуется.
 
-Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
+Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /api/users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
 
 **Core adapter:** текущий MVP вызывает SDK внутри существующего контейнера `remnanode`, используя локальный abstract Unix socket RemnaNode. В RPC передаётся `PublishResult=false`. Успешный ответ подтверждает только то, что локальный Xray RoutingService обработал переданный RoutingContext и выбрал outbound. Это не connectivity test и не проверка фактического сетевого выхода/каскада.
 
