@@ -243,6 +243,33 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("template-only API token was accepted for Config Profiles")
 
+    # The token store is not trusted as a scope source if the persisted scope
+    # list has been broadened or the exact granular metadata is missing.
+    api.save_config({**saved, "scopes": TEMPLATE_SCOPES + ["*"]}, state)
+    try:
+        api.get_managed_config(
+            state, consumers=("subscription-templates",),
+            api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "exactly match" in str(exc)
+    else:
+        raise AssertionError("broadened template token scopes were accepted")
+
+    api.save_config(
+        {key: value for key, value in saved.items() if key != "scopes"},
+        state,
+    )
+    try:
+        api.get_managed_config(
+            state, consumers=("subscription-templates",),
+            api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "exactly match" in str(exc)
+    else:
+        raise AssertionError("template token without stored exact scopes was accepted")
+
 # A newly minted token is revoked with the admin JWT when validation fails.
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
