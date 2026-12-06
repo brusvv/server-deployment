@@ -71,9 +71,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"10"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
-            one_digit = plain.index("1.   ")
-            two_digit = plain.index("10. ")
-            assert one_digit == two_digit, (one_digit, two_digit, plain)
+            one_title = "Create a backup" if language == "en" else "Создать резервную копию"
+            two_title = routing_expected
+            one_line = next(line for line in plain.splitlines() if one_title in line)
+            two_line = next(line for line in plain.splitlines() if two_title in line)
+            assert one_line.index(one_title) == two_line.index(two_title), (one_line, two_line)
 
 def run():
     run_management_menu("en")
