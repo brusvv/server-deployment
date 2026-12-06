@@ -127,7 +127,8 @@ def validate_domain_source_document(document: Any) -> dict[str, Any]:
     )
     try:
         parsed_domains = parse_rule_lines(
-            domains, expected="domains", default_domain_kind="suffix"
+            domains, expected="domains", default_domain_kind="suffix",
+            drop_shadowed_exact=False,
         )
     except RoutingDataError as exc:
         raise DomainSourceError(f"invalid client whitelist domain source: {exc}") from exc
