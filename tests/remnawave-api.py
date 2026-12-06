@@ -367,6 +367,23 @@ with tempfile.TemporaryDirectory() as temp:
     assert manual.exists()
 
 
+# A malformed terminal input must safely skip optional first-run setup.
+class _TestTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    captured = _TestTTY()
+    malformed_input = UnicodeDecodeError("utf-8", b"\\xd0", 0, 1, "invalid continuation byte")
+    with patch.object(api.sys, "stdin", _TestTTY("")), \
+         patch.object(api.sys, "stdout", captured), \
+         patch("builtins.input", side_effect=malformed_input):
+        result = api.initial_setup(state)
+    assert result == 10
+    assert "could not be decoded" in captured.getvalue()
+    assert not state.exists()
+
 # A manually managed canonical credential file is never silently overwritten.
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
