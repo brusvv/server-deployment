@@ -2,15 +2,15 @@
 
 ## Standard
 
-Стадии: `preflight → backup → system → remnawave → validate`.
+Стадии: `preflight → backup → system → remnawave → api → validate`.
 
-eGamesAPI combined mode устанавливает Panel + локальную Node, subscription page и reverse proxy. Upstream предупреждает, что комбинированный Panel + Node режим не рекомендуется для production.
+eGamesAPI combined mode устанавливает Panel + локальную Node, subscription page и reverse proxy. Upstream предупреждает, что комбинированный Panel + Node режим не рекомендуется для production. Стадия `api` опциональна: общий Remnawave API token можно настроить позднее через Manage server.
 
 ## Extended
 
-Стадии: `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque`.
+Стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque`.
 
-MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптирует уже существующую MTProxyL custom config и требует подходящий активный backend.
+API token, MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптирует уже существующую MTProxyL custom config и требует подходящий активный backend.
 
 ## Extended+
 
@@ -32,9 +32,9 @@ MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптируе
 
 ## Cascade B / Panel + Exit
 
-Стадии: `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque`.
+Стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque`.
 
-Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge.
+API token, MTProxyL, HAProxy и WARP/MASQUE — optional stages. Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge.
 
 ## Общие правила
 
