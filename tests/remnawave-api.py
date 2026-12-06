@@ -736,6 +736,108 @@ assert api.resolve_token_scopes(
     "config-profiles:get", "config-profiles:get-computed",
 ]
 
+# Reconfiguring an existing list-only Route Inspector token asks before
+# replacement. Declining preserves the working token without minting anything.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    calls = []
+
+    def existing_token_reads(url, method, headers, body=None):
+        calls.append((url, method, headers.get("Authorization"), body))
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    declined = api.configure_api(
+        API_URL, state, consumers=("route-inspector",),
+        token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
+        http_json_fn=existing_token_reads,
+        input_fn=lambda prompt: "n",
+        password_fn=lambda prompt: "unused",
+    )
+    assert declined == existing
+    assert not any(url.endswith("/api/tokens") for url, *_ in calls)
+    assert api.read_config(state) == existing
+
+# Accepting the upgrade mints and validates the expanded read-only token first,
+# stores it, then attempts to revoke the previous token.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    new_uuid = "550e8400-e29b-41d4-a716-446655440001"
+    upgrade_calls = []
+
+    def upgraded_responses(url, method, headers, body=None):
+        upgrade_calls.append((url, method, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return {"response": {"wildcard": "*", "resources": [
+                {"resource": "nodes", "endpoints": [
+                    {"method": "GET", "path": "/nodes", "key": "nodes:list"},
+                ]},
+                {"resource": "config-profiles", "endpoints": [
+                    {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
+                ]},
+                {"resource": "users", "endpoints": [
+                    {"method": "GET", "path": "/users", "key": "users:list"},
+                ]},
+            ]}}
+        if url.endswith("/api/tokens") and method == "POST":
+            return {"response": {"uuid": new_uuid, "token": "new-route-token"}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {"response": {"isDeleted": True}}
+        raise AssertionError((url, method, body))
+
+    def upgrade_inputs(prompt):
+        if "Recreate it" in prompt:
+            return "y"
+        if "administrator login" in prompt:
+            return "admin"
+        raise AssertionError(prompt)
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        upgraded = api.configure_api(
+            API_URL, state, consumers=("route-inspector",),
+            token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
+            http_json_fn=upgraded_responses,
+            input_fn=upgrade_inputs,
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert upgraded["tokenUuid"] == new_uuid
+    assert upgraded["scopes"] == [
+        "nodes:list", "config-profiles:list", "config-profiles:get",
+        "config-profiles:get-computed", "users:list",
+    ]
+    assert api.read_config(state) == upgraded
+    assert any(url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE"
+               for url, method, _ in upgrade_calls)
+
 # Previously issued tokens can carry any subset of the advertised optional scopes.
 # Arbitrary write scopes are still rejected.
 # A token issued before profile-detail support with only the three scopes
