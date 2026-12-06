@@ -303,7 +303,7 @@ selector_catalog = {
     "users_available": True,
     "user_count_returned": 1,
 }
-answers = iter(["1", "0", "1"])
+answers = iter(["1", "1", "0", "1"])
 with patch.object(mod, "load_panel_catalog", return_value=selector_catalog), \
      patch.object(mod, "_docker_container", return_value="remnanode"), \
      patch("builtins.input", side_effect=lambda prompt: next(answers)):
@@ -313,6 +313,8 @@ assert selected["inbounds_selected"] == "ALL"
 assert selected["user"] == "alice"
 assert selected["node_name"] == "Local Node"
 assert selected["profile_name"] == "Production"
+assert selected["node_verification"] == "OPERATOR_CONFIRMED"
+assert selected["node_uuid"] == "node-local"
 
 
 
