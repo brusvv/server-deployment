@@ -73,7 +73,7 @@ exit 0
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", "SD_LANGUAGE=ru", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", "SD_LANGUAGE=ru", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -119,9 +119,12 @@ exit 0
         profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
         return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
-def assert_case(name, inputs, expected, *, fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
-    output, stages, code = run_profile(inputs, fail, optional, optional_fail)
+def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
+    output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
+    if expected:
+        expected_profiles = [profile] * len(expected)
+        assert profile_ids == expected_profiles, f"{name}: profile context {profile_ids!r} != {expected_profiles!r}\n{output}"
     assert code == expected_code, f"{name}: exit {code} != {expected_code}\n{output}"
     for phrase in output_contains:
         assert phrase in output, f"{name}: missing output {phrase!r}\n{output}"
