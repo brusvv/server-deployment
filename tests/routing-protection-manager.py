@@ -29,7 +29,11 @@ MANIFEST = {
         "repository": pm.ALLOWED_DLC_REPOSITORY,
         "release": "20261205032744",
         "commit": "3b638b55da25c985a89e9e00fe124030dea87eab",
-    }
+    },
+    "client_whitelist": {
+        "extra_domains": ["example.com", "example.net"],
+        "extra_cidrs": ["198.18.0.0/24"],
+    },
 }
 EXPANDED = ExpandedClientList(
     suffix_domains=("example.com", "example.net"),
@@ -74,6 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
         sha256="a" * 64, raw_record_count=1200, unique_network_count=1100
     )), \
          patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "load_source_override", return_value=(None, None)), \
          patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
          patch.object(pm, "load_generated_expansion", return_value=EXPANDED), \
          patch.object(pm, "load_guard_source"), \
@@ -93,6 +98,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert report["mode"] == "READ_ONLY_STATUS"
     assert report["ru_zone"]["status"] == "PASS"
     assert report["client_whitelist"]["manifest"] == "PASS"
+    assert report["client_whitelist"]["domain_sources"]["override_active"] is False
+    assert report["client_whitelist"]["domain_sources"]["extra_domains"] == 2
+    assert report["client_whitelist"]["domain_sources"]["extra_cidrs"] == 1
     assert report["client_whitelist"]["dlc_checkout"] == "PASS"
     assert report["client_whitelist"]["generated_artifact"]["status"] == "PASS"
     assert report["client_whitelist"]["api_credentials"]["status"] == "PRESENT"
