@@ -761,11 +761,13 @@ full_color_report = {
         },
     },
     "decision": {
-        **panel_fallback["decision"],
         "status": "CORE_CONFIRMED",
+        "confidence": "HIGH",
         "reason": "Matched explicit rule",
         "outboundTag": "BLOCK",
         "outboundGroupTags": ["DIRECT"],
+        "matchedRuleTag": None,
+        "limitations": [],
     },
 }
 full_tty = _TTYBuffer()
