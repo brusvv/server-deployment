@@ -53,6 +53,30 @@ Preview is read-only. Apply backs up all five original fields, re-checks each
 template immediately before PATCH, reads each update back, and attempts
 reverse-order compensating rollback on any failure.
 
+### Runtime source editing
+
+The Manage server menu includes **Routing & Protection → View active Whitelist
+sources** and **Edit Whitelist domain sources**. The editor manages three
+source inputs without modifying the tracked repository:
+- the DLC tag selection (the repository and full commit remain pinned);
+- custom suffix/exact domains for Client Whitelist;
+- additional IPv4 CIDRs for Client Whitelist.
+
+The active override is stored at
+`/var/lib/server-deployment/routing/sources/client-whitelist-overrides.yaml`
+with directory mode `0700` and file mode `0600`. The editor validates domain
+syntax, IPv4 CIDRs, duplicate/covered entries and every DLC tag against the
+already-prepared pinned checkout. It shows a diff and requires the operator to
+type `SAVE`. Replacing an existing override first creates a private backup
+under `/var/lib/server-deployment/routing/backups/domain-sources/`.
+
+The override SHA-256 is included in generated-list provenance. Changing any
+source makes an earlier generated list stale; Client Whitelist preview/apply
+rejects it until a new list is generated and passes the current RU-zone overlap
+check. The editor does not update the Panel, subscription templates, Xray
+Config Profiles or nftables. Server RU Guard's domain rules and its
+outside-RU ALLOW list remain a separate source file.
+
 The API manager consumes only a generated whitelist accepted by
 `load_generated_expansion()`. It uses a dedicated Server Deployment token
 stored at `/var/lib/server-deployment/remnawave/client-whitelist-api.json`,
