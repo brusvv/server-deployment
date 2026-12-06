@@ -65,6 +65,7 @@ declare -gA MENU_TEXT=(
   [manage_audit]="Аудит сервера / каскада"
   [manage_bridge]="Настройка Shadowsocks Bridge"
   [manage_validate]="Проверка конфигурации и preflight"
+  [manage_domain_route]="Проверка маршрута домена (только чтение)"
   [manage_uninstall]="Удаление"
   [manage_uninstall_components]="Удалить установленные компоненты (включая Docker volumes и данные)"
   [manage_uninstall_self]="Удалить Server Deployment (установленные сервисы не затрагивать)"
