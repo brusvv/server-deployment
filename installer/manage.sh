@@ -149,7 +149,7 @@ manage_validate_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
       2) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
