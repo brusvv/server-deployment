@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PENDING_CI_LIVE_PANEL_ACCEPTANCE_PENDING",
-    "scope": "Routing Core, source-data reconciliation, pinned DLC checks and RU-zone preflight passed GitHub Actions run 47608699877 on commit ff226ae972f2b05d6431cd0782f70f0d54e3330f. This commit adds mocked Remnawave API discovery, preview, backup, apply/read-back and compensating rollback for all five client template formats. Live target-version API and client runtime acceptance remain pending.",
-    "last_verified_sha": "ff226ae972f2b05d6431cd0782f70f0d54e3330f",
-    "workflow_run_id": 47608699877
+    "result": "CI_PASS_MOCKED_API_LIVE_PANEL_ACCEPTANCE_PENDING",
+    "scope": "GitHub Actions run 47609444525 passed Fast/static and Integration/filesystem regressions for commit b2ba83617003b52640ea4669d68704b5bea8cd7e. This includes Routing Core, guide/archive source reconciliation, RU-zone preflight fixtures, five template renderers and mocked Remnawave template discovery/preview/apply/read-back/rollback. Live API compatibility on the deployed Panel, actual template fixtures and client runtime acceptance remain pending.",
+    "last_verified_sha": "b2ba83617003b52640ea4669d68704b5bea8cd7e",
+    "workflow_run_id": 47609444525
   },
   "tests": [
     {
