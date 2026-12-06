@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import pty
+import select
 import shutil
 import subprocess
 import tempfile
@@ -78,6 +79,9 @@ exit 0
         deadline = time.time() + 15
         while time.time() < deadline:
             try:
+                readable, _, _ = select.select([fd], [], [], 0.1)
+                if not readable:
+                    continue
                 chunk = os.read(fd, 4096)
                 if not chunk:
                     break
