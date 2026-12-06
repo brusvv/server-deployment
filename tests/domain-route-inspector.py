@@ -705,6 +705,79 @@ assert "Result   : MATCHED" in matched_render_output.getvalue()
 assert "Outbound : warp-masque" in matched_render_output.getvalue()
 assert "Balancer : proxy-auto → exit-eu" in matched_render_output.getvalue()
 
+
+# DIRECT is green and BLOCK is red only on interactive terminals.
+class _TTYBuffer(io.StringIO):
+    def isatty(self):
+        return True
+
+
+with patch.dict(os.environ):
+    os.environ.pop("NO_COLOR", None)
+    assert mod._format_outbound_tag("DIRECT", stream=_TTYBuffer()) == "\033[32mDIRECT\033[0m"
+    assert mod._format_outbound_tag("direct", stream=_TTYBuffer()) == "\033[32mdirect\033[0m"
+    assert mod._format_outbound_tag("BLOCK", stream=_TTYBuffer()) == "\033[31mBLOCK\033[0m"
+    assert mod._format_outbound_tag("warp-masque", stream=_TTYBuffer()) == "warp-masque"
+    assert mod._format_outbound_tag("DIRECT", stream=io.StringIO()) == "DIRECT"
+    with patch.dict(os.environ, {"NO_COLOR": ""}):
+        assert mod._format_outbound_tag("BLOCK", stream=_TTYBuffer()) == "BLOCK"
+
+# The same colors are used for quick candidates, matched routes, full-report
+# Panel snapshots and locally discovered outbound lists.
+quick_tty = _TTYBuffer()
+with patch.dict(os.environ):
+    os.environ.pop("NO_COLOR", None)
+    with contextlib.redirect_stdout(quick_tty):
+        mod.render_quick(quick_report)
+quick_tty_text = quick_tty.getvalue()
+assert "\033[32mDIRECT\033[0m" in quick_tty_text
+
+blocked_quick = {
+    **matched_quick,
+    "decision": {
+        "status": "CORE_CONFIRMED", "outboundTag": "BLOCK",
+        "outboundGroupTags": ["DIRECT"],
+    },
+}
+blocked_tty = _TTYBuffer()
+with patch.dict(os.environ):
+    os.environ.pop("NO_COLOR", None)
+    with contextlib.redirect_stdout(blocked_tty):
+        mod.render_quick(blocked_quick)
+blocked_tty_text = blocked_tty.getvalue()
+assert "Outbound : \033[31mBLOCK\033[0m" in blocked_tty_text
+assert "Balancer : \033[32mDIRECT\033[0m" in blocked_tty_text
+
+full_color_report = {
+    **panel_fallback,
+    "panelProfileSnapshot": {
+        **panel_fallback["panelProfileSnapshot"],
+        "routing": {
+            **panel_fallback["panelProfileSnapshot"]["routing"],
+            "outbounds": [
+                {"tag": "DIRECT", "protocol": "freedom"},
+                {"tag": "BLOCK", "protocol": "blackhole"},
+            ],
+        },
+    },
+    "decision": {
+        **panel_fallback["decision"],
+        "status": "CORE_CONFIRMED",
+        "reason": "Matched explicit rule",
+        "outboundTag": "BLOCK",
+        "outboundGroupTags": ["DIRECT"],
+    },
+}
+full_tty = _TTYBuffer()
+with patch.dict(os.environ):
+    os.environ.pop("NO_COLOR", None)
+    with contextlib.redirect_stdout(full_tty):
+        mod.render(full_color_report)
+full_tty_text = full_tty.getvalue()
+assert "Panel outbounds: \033[32mDIRECT\033[0m (freedom), \033[31mBLOCK\033[0m (blackhole)" in full_tty_text
+assert "Outbound    : \033[31mBLOCK\033[0m" in full_tty_text
+assert "Balancer    : \033[32mDIRECT\033[0m" in full_tty_text
+
 # Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
 source_args = argparse.Namespace(source_ip=None)
 with patch("builtins.input", return_value=" 203.0.113.9 "):
