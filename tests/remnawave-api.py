@@ -626,11 +626,13 @@ with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout",
     assert api.initial_setup(Path("/tmp/unused-remnawave-api.json")) == 10
 
 
-# Route Inspector receives isolated read-only scopes for Node and Config Profile
-# selection. User listing is optional and its permission is deliberately omitted.
+# Route Inspector requires only Node/Profile list scopes. Profile detail and
+# user listing are included only when the Panel advertises their exact GET scopes.
 ROUTE_INSPECTOR_SCOPES = [
     "nodes:list",
     "config-profiles:list",
+    "config-profiles:get",
+    "config-profiles:get-computed",
 ]
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "route-inspector-api.json"
@@ -649,6 +651,7 @@ with tempfile.TemporaryDirectory() as temp:
                 {"resource": "config-profiles", "endpoints": [
                     {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
                     {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
                 ]},
             ]
             return {"response": {"wildcard": "*", "resources": resources}}
@@ -677,8 +680,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert not any(item[0].endswith("/users") for item in calls)
     assert "route-inspector-token" not in output.getvalue()
 
-    # The newly stored token can be read again with the same exact scope
-    # contract; validation must not require users:list.
+    # The newly stored token can be read again with the same mandatory scopes;
+    # optional user/profile-detail scopes do not alter Node/Profile selection.
     reuse_calls = []
     def route_catalog_reads(panel, method, path, body=None):
         reuse_calls.append(path)
@@ -704,7 +707,9 @@ scope_catalog_with_optional_users = {
                 {"method": "GET", "path": "/nodes", "key": "nodes:list"}
             ]},
             {"resource": "config-profiles", "endpoints": [
-                {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"}
+                {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
             ]},
             {"resource": "users", "endpoints": [
                 {"method": "GET", "path": "/users", "key": "users:list"}
@@ -714,7 +719,10 @@ scope_catalog_with_optional_users = {
 }
 assert api.resolve_token_scopes(
     scope_catalog_with_optional_users, consumers=("route-inspector",)
-) == ["nodes:list", "config-profiles:list", "users:list"]
+) == [
+    "nodes:list", "config-profiles:list", "config-profiles:get",
+    "config-profiles:get-computed", "users:list",
+]
 scope_catalog_without_users = {
     "response": {
         "wildcard": "*",
@@ -723,11 +731,40 @@ scope_catalog_without_users = {
 }
 assert api.resolve_token_scopes(
     scope_catalog_without_users, consumers=("route-inspector",)
-) == ["nodes:list", "config-profiles:list"]
+) == [
+    "nodes:list", "config-profiles:list",
+    "config-profiles:get", "config-profiles:get-computed",
+]
 
-# Exact compatibility for the token schema issued before least-privilege
-# tightening: users:list and config-profiles:get are recognized only together
-# with the exact previous Route Inspector scope set; arbitrary additions fail.
+# Previously issued tokens can carry any subset of the advertised optional scopes.
+# Arbitrary write scopes are still rejected.
+# A token issued before profile-detail support with only the three scopes
+# shown in the operator's current token remains usable for list-based selection.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "existing-list-only-route-token.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    calls = []
+    def existing_route_api(panel, method, path, body=None):
+        calls.append(path)
+        if path == "/api/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused_existing = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=existing_route_api
+    )
+    assert reused_existing == existing
+    assert calls == ["/api/nodes", "/api/config-profiles"]
+
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "legacy-route-inspector-api.json"
     legacy = {
