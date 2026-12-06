@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PENDING_CI_LIVE_PANEL_AND_NODE_ACCEPTANCE",
-    "scope": "Client Whitelist API manager passed GitHub Actions run 47609444525 for commit b2ba83617003b52640ea4669d68704b5bea8cd7e. This change adds source-backed Server Xray RU Guard generation and mocked Config Profile preview/apply/rollback. It requires a real current ru.zone, current DNS allowlist checks and live Config Profile/Node restart acceptance; no live Panel mutation is claimed.",
-    "last_verified_sha": "539d9650f3bd9e4b9ba2ac8c5868d7098d132214",
-    "workflow_run_id": 47609444525
+    "result": "CI_PASS_MOCKED_PANEL_LIVE_NODE_ACCEPTANCE_PENDING",
+    "scope": "GitHub Actions run 47610319895 passed Fast/static and Integration/filesystem regressions for commit fe392d21537005e2659530e0029b80dea8aec369. Coverage includes Server Xray RU Guard source migration, exact legacy-rule ownership, first-match ordering, preserving user rules/outbounds, ru.zone completeness and DNS A/AAAA preflight, mocked Config Profile discovery/preview/apply, protected backup, optimistic concurrency and compensating rollback. Live ru.zone/DNS state, target Panel compatibility, RemnaNode restart and real traffic acceptance remain pending.",
+    "last_verified_sha": "fe392d21537005e2659530e0029b80dea8aec369",
+    "workflow_run_id": 47610319895
   },
   "tests": [
     {
