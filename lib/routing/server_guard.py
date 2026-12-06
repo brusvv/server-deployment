@@ -123,12 +123,17 @@ class GuardPlan:
                 "raw_records": self.zone.raw_record_count,
                 "unique_ipv4_networks": self.zone.unique_network_count,
             },
+            "allow_match": {
+                "mode": "domain suffix",
+                "scope": "each of the 16 apex names and all of their subdomains",
+            },
             "allow_dns_preflight": {
                 "domains": self.allow_resolution.domain_count,
                 "addresses": self.allow_resolution.address_count,
                 "ipv4_addresses": self.allow_resolution.ipv4_address_count,
                 "sha256": self.allow_resolution.dns_sha256,
                 "result": "passed",
+                "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
                 "ipv6_policy": "AAAA results rejected until a verified IPv6 RU-zone source exists",
             },
             "restart_required": True,
@@ -801,6 +806,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ServerGuardApplyCancelled("apply requires an interactive TTY")
             print("This will PATCH the selected Remnawave Config Profile.")
             print("A private full-config backup, optimistic concurrency check and read-back will run.")
+            print("ALLOW uses domain: suffix matching: apex names and all subdomains are allowed.")
+            print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
             answer = input("Type APPLY to continue: ").strip()
             result = apply_server_ru_guard(
