@@ -363,6 +363,14 @@ assert all(item["panelSelection"]["nodeVerification"] == "OPERATOR_CONFIRMED" fo
 # --quick uses a compact 3x-ui-style form: destination, port, network,
 # protocol, then Node + its active Config Profile; it skips source-IP prompts.
 quick_answers_main = iter(["spotify.com", "", "1", "2", "n"])
+quick_prompts_main = []
+
+
+def quick_main_input(prompt):
+    quick_prompts_main.append(prompt)
+    return next(quick_answers_main)
+
+
 quick_selection_main = {
     "node_name": "Steal",
     "node_uuid": "node-local",
@@ -398,7 +406,7 @@ def quick_main_inspect(args):
 quick_main_output = io.StringIO()
 with patch.object(mod, "select_panel_context", return_value=quick_selection_main) as quick_selector, \
      patch.object(mod, "inspect", side_effect=quick_main_inspect), \
-     patch("builtins.input", side_effect=lambda prompt: next(quick_answers_main)), \
+     patch("builtins.input", side_effect=quick_main_input), \
      patch.object(mod.sys, "stdin", _InteractiveInput("")), \
      contextlib.redirect_stdout(quick_main_output):
     assert mod.main(["--quick"]) == 0
@@ -414,7 +422,8 @@ quick_selector.assert_called_once_with(
 )
 assert "QUICK ROUTE CHECK" in quick_main_output.getvalue()
 assert "Outbound : warp-masque" in quick_main_output.getvalue()
-assert "Show the full diagnostic report?" in quick_main_output.getvalue()
+assert any("Show the full diagnostic report?" in prompt for prompt in quick_prompts_main)
+assert not any("Client source IP" in prompt for prompt in quick_prompts_main)
 
 
 # Interactive selector runs the local container test, supports all Inbounds,
