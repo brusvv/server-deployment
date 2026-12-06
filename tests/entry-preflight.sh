@@ -31,8 +31,9 @@ EOF
 chmod +x "$tmp/bin/ss"
 
 if ! SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
-  SD_INSTALL_PROFILE=remnawave-cascade-entry PATH="$tmp/bin:$PATH" \
-  bash "$fixture/modules/00-preflight.sh" >"$tmp/entry.out" 2>&1; then
+  SD_INSTALL_PROFILE=remnawave-cascade-entry \
+  PUBLIC_HTTP_PORT=80 PUBLIC_HTTPS_PORT=443 SS_BRIDGE_ENABLED=0 SS_BRIDGE_PORT=9999 \
+  PATH="$tmp/bin:$PATH" bash "$fixture/modules/00-preflight.sh" >"$tmp/entry.out" 2>&1; then
   cat "$tmp/entry.out" >&2
   echo "Entry host preflight should pass without application domains." >&2
   exit 1
@@ -42,8 +43,9 @@ grep -Fq "Preflight completed" "$tmp/entry.out"
 
 # The same missing-domain fixture must still fail closed for the regular profile.
 if SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
-  SD_INSTALL_PROFILE=remnawave-standard PATH="$tmp/bin:$PATH" \
-  bash "$fixture/modules/00-preflight.sh" >"$tmp/standard.out" 2>&1; then
+  SD_INSTALL_PROFILE=remnawave-standard \
+  PUBLIC_HTTP_PORT=80 PUBLIC_HTTPS_PORT=443 SS_BRIDGE_ENABLED=0 SS_BRIDGE_PORT=9999 \
+  PATH="$tmp/bin:$PATH" bash "$fixture/modules/00-preflight.sh" >"$tmp/standard.out" 2>&1; then
   cat "$tmp/standard.out" >&2
   echo "Standard preflight must continue requiring WEB_DOMAIN." >&2
   exit 1
