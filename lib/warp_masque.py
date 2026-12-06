@@ -26,6 +26,99 @@ DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-
 WarpError = remnawave_api.RemnawaveAPIError
 PanelAuthError = remnawave_api.RemnawaveAuthError
 
+def resolve_language(environ=None):
+    """Reuse the installer's saved language, including direct sudo launches."""
+    env = os.environ if environ is None else environ
+    selected = str(env.get("SD_LANGUAGE", "")).strip().lower()
+    if selected in ("ru", "en"):
+        return selected
+    home = Path(env.get("HOME") or Path.home())
+    sudo_user = str(env.get("SUDO_USER", "")).strip()
+    if sudo_user:
+        try:
+            import pwd
+            home = Path(pwd.getpwnam(sudo_user).pw_dir)
+        except (ImportError, KeyError, OSError):
+            pass
+        config_home = home / ".config"
+    else:
+        config_home = Path(env.get("XDG_CONFIG_HOME") or (home / ".config"))
+    language_file = config_home / "server-deployment" / "selected_language"
+    try:
+        selected = language_file.read_text(encoding="utf-8").strip().lower()
+    except (OSError, UnicodeError):
+        selected = ""
+    return selected if selected in ("ru", "en") else "en"
+
+
+_RU = {
+    "Cloudflare WARP / MASQUE manager": "Управление Cloudflare WARP / MASQUE",
+    "Configure Remnawave API": "Настроить API Remnawave",
+    "Register / re-register WARP device": "Зарегистрировать / перерегистрировать WARP",
+    "Enable / update WARP in Config Profile": "Включить / обновить WARP в Config Profile",
+    "Change routing policy": "Изменить политику маршрутизации",
+    "Switch transport (HTTP/2 / HTTP/3)": "Переключить транспорт (HTTP/2 / HTTP/3)",
+    "Disable WARP in Config Profile": "Отключить WARP в Config Profile",
+    "Status / endpoint probe": "Состояние / проверка endpoint",
+    "Inspect Config Profile (read-only)": "Просмотреть Config Profile (только чтение)",
+    "Back": "Назад",
+    "Select: ": "Выбор: ",
+    "Remnawave Config Profiles": "Профили конфигурации Remnawave",
+    "Managed WARP profiles": "Профили WARP под управлением",
+    "Config Profile — read-only inspection": "Config Profile — просмотр без изменений",
+    "Name: {value}": "Имя: {value}",
+    "UUID: {value}": "UUID: {value}",
+    "Attached Nodes: {count}": "Подключено Node: {count}",
+    "Inbounds: {count}": "Входящие подключения: {count}",
+    "Outbounds: {count}": "Исходящие подключения: {count}",
+    "Routing rules: {count}": "Правила маршрутизации: {count}",
+    "Secrets and raw config values were not displayed; no changes were made.": "Секреты и исходные значения конфигурации не показывались; изменений не внесено.",
+    "The consumer registration endpoint is undocumented and may change.": "Пользовательский endpoint регистрации не документирован и может измениться.",
+    "Review Cloudflare WARP Terms: https://www.cloudflare.com/application/terms/": "Ознакомьтесь с условиями Cloudflare WARP: https://www.cloudflare.com/application/terms/",
+    "A new device is created; old registrations are not revoked automatically.": "Будет создано новое устройство; старые регистрации автоматически не отзываются.",
+    "Registration unchanged.": "Регистрация не изменена.",
+    "WARP credentials saved securely (0600); private key was not displayed.": "Данные WARP сохранены с правами 0600; закрытый ключ не выводился.",
+    "No WARP registration": "Регистрация WARP не найдена.",
+    "No WARP credentials available": "Учётные данные WARP недоступны.",
+    "Registration: present": "Регистрация: есть",
+    "Registration: not registered": "Регистрация: отсутствует",
+    "Select [{first}-{last}]: ": "Выбор [{first}-{last}]: ",
+    "Selected Config Profile: {name} ({uuid})": "Выбран Config Profile: {name} ({uuid})",
+    "Attached Node: {name} ({uuid})": "Подключённая Node: {name} ({uuid})",
+    "The manager cannot independently prove this Node is the VPS where it is running.": "Менеджер не может самостоятельно подтвердить, что эта Node запущена именно на данном VPS.",
+    "Confirm this is the local VPS Node. Type LOCAL: ": "Подтвердите, что это локальная Node данного VPS. Введите LOCAL: ",
+    "Local Node confirmation failed; no profile changes were made.": "Локальная Node не подтверждена; профиль не изменён.",
+    "Create a NEW WARP device registration? Type REGISTER: ": "Создать НОВУЮ регистрацию устройства WARP? Введите REGISTER: ",
+    "Routing policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains": "Политика маршрутизации: 0=только outbound, 1=не совпавший трафик, 2=выбранные домены",
+    "Select [0/1/2]: ": "Выбор [0/1/2]: ",
+    "Domains: ": "Домены: ",
+    "Transport h2/h3 [{transport}]: ": "Транспорт h2/h3 [{transport}]: ",
+    "Routing: 0=outbound only, 1=unmatched traffic, 2=domains: ": "Маршрутизация: 0=только outbound, 1=не совпавший трафик, 2=домены: ",
+    "Transport h2/h3 [{value}]: ": "Транспорт h2/h3 [{value}]: ",
+    "Remove WARP outbound and managed route? Type DISABLE: ": "Удалить WARP outbound и управляемое правило? Введите DISABLE: ",
+    "Cancelled.": "Отменено.",
+    "Unknown selection.": "Неизвестный пункт меню.",
+    "Xray version OK: {label}": "Версия Xray подходит: {label}",
+    "Endpoint: {endpoint}:{port}; addresses: {addresses}": "Endpoint: {endpoint}:{port}; адреса: {addresses}",
+    "UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test.": "UDP-дейтаграмма отправлена. Это только косвенная проверка доступности, не проверка рукопожатия QUIC/MASQUE.",
+    "TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified.": "TLS + ALPN h2 и закреплённый публичный ключ MASQUE endpoint проверены; выход в интернет через WARP ещё не подтверждён.",
+    "WARP outbound removed. Registration credentials retained for later re-enable.": "WARP outbound удалён. Учётные данные регистрации сохранены для повторного включения.",
+    "WARP MASQUE updated in Config Profile {name}; verify Node rollout in Panel.": "WARP MASQUE обновлён в Config Profile {name}; проверьте применение конфигурации Node в панели.",
+    "Profile backup: {path}": "Резервная копия профиля: {path}",
+    "Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ": "Настроить необязательный Cloudflare WARP через Xray MASQUE? [y/N] ",
+    "Non-interactive run: WARP MASQUE remains disabled by default.": "Неинтерактивный запуск: WARP MASQUE по умолчанию остаётся выключенным.",
+    "Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh.": "Не удалось прочитать ввод терминала; WARP/MASQUE безопасно пропущен. Настроить позже можно через ./manage.sh.",
+    "Skipped; configure later with ./manage.sh.": "Пропущено. Настроить позже можно через ./manage.sh.",
+    "Please answer y/yes or n/no (also accepts Russian layout: д/т).": "Ответьте y/yes или n/no (также поддерживается русская раскладка: д/т).",
+    "Cancelled by Ctrl+C. Returning to the shell.": "Отменено сочетанием Ctrl+C. Возврат в терминал."
+}
+
+
+def tr(message, **values):
+    rendered = _RU.get(message, message) if resolve_language() == "ru" else message
+    return rendered.format(**values) if values else rendered
+
+
 def color(code, text):
     if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
         return "\033[" + code + "m" + str(text) + "\033[0m"
@@ -34,12 +127,12 @@ def color(code, text):
 def heading(text):
     print()
     print(color("1;36", "╭─ " + text))
-    print(color("2", "╰" + "─" * max(8, len(text) + 2)))
+    print(color("1;36", "╰" + "─" * max(8, len(text) + 2)))
 
 def section(text):
     print()
     print(color("1;37", text))
-    print(color("2", "─" * max(12, len(text))))
+    print(color("1;36", "─" * max(12, len(text))))
 
 def menu_option(number, label, tone="1;37"):
     """Render a consistent menu row with a cyan index and a styled label."""
