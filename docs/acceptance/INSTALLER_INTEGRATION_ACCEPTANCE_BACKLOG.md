@@ -184,8 +184,12 @@ A single-host/loopback simulation is not evidence for this test.
 
 - Root cause isolated from job logs: blocking PTY reads in
   `tests/installer-orchestration.py` made its advertised deadlines ineffective.
-- Fix committed on the audit branch: `0cf84c83757e21ca52e4a6960075397b0b11b97f`
-  and `e45d1ea79dc572103a836667d863472aaccaa254`.
+- Fix committed on the audit branch: `0cf84c83757e21ca52e4a6960075397b0b11b97f`,
+  `e45d1ea79dc572103a836667d863472aaccaa254`, and
+  `beb50bc9f4d60b3f89345c583a61d030e80f2b69`.
+- The bridge-wizard PTY test also had an incorrect `waitpid(WNOHANG)` status
+  check that could treat a still-running child as exit code 0. It now waits for
+  the actual child status after a non-blocking poll.
 - All four PTY read loops now wait with `select.select()` before calling
   `os.read()`. The test still needs an actual CI run to establish whether the
   installer interactions pass or reveal a real prompt/dispatcher failure.
