@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert mint[1] == "POST"
     assert mint[3] == {
         "name": "server-deployment-api",
-        "expiresInDays": 3650,
+        "expiresInDays": 365,
         "scopes": EXPECTED_SCOPES,
     }
     assert mint[2]["Authorization"] == "Bearer " + ADMIN_JWT
