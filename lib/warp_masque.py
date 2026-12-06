@@ -145,7 +145,11 @@ _RU = {
     "Endpoint did not negotiate h2": "Endpoint не согласовал протокол h2.",
     "OpenSSL is required to verify the MASQUE endpoint certificate pin": "Для проверки закреплённого сертификата MASQUE endpoint необходим OpenSSL.",
     "MASQUE endpoint public-key pin does not match the registered device": "Публичный ключ MASQUE endpoint не совпадает с зарегистрированным устройством.",
-    "No managed WARP profiles": "Нет профилей WARP под управлением."
+    "No managed WARP profiles": "Нет профилей WARP под управлением.",
+    "Cloudflare WARP / MASQUE registration": "Регистрация Cloudflare WARP / MASQUE",
+    "present": "есть",
+    "not registered": "не зарегистрирована",
+    "Managed profiles: {count}": "Профилей под управлением: {count}"
 }
 
 
@@ -687,7 +691,7 @@ def initial(cfg):
         print(tr("Non-interactive run: WARP MASQUE remains disabled by default.")); return 10
     while True:
         try:
-            answer = input("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ").strip().casefold()
+            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ")).strip().casefold()
         except (UnicodeDecodeError, EOFError):
             print(tr("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh."))
             return 10
