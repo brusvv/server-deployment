@@ -267,3 +267,14 @@ GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/r
 - API token scope catalog contract: administrator-only `GET /api/tokens/scopes`, response envelope `response`, `wildcard`, grouped `resources`, and per-resource `endpoints` entries containing `key`, `method`, and `path`.
 - Automated tests reject missing catalog fields, duplicate Config Profiles resource groups, missing/ambiguous endpoint mappings, resource-wide scope substitutions and wildcard fallback.
 - Live acceptance should target the Panel 3.x version actually selected by the pinned eGamesAPI install path. Do not claim compatibility with every historical 3.x release unless each is tested.
+
+
+## CI evidence — Panel 3.0+ scope-catalog contract — 06.12.2026
+
+GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/runs/47627742454) passed both jobs on exact SHA `bf40557e25afa85ede4451a65eea77ebfa052cb8`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Tests validate the real catalog envelope (`wildcard`, grouped `resources`, endpoint `key/method/path`), reject a missing wildcard field and duplicate Config Profiles resource groups, and reject broad resource scopes in place of exact endpoint scopes.
+- Documentation now sets Remnawave Panel 3.0.0+ as the minimum supported baseline. Panel 2.x is out of scope.
+- Live disposable Panel acceptance remains NOT_RUN; the CI suite uses fixtures and does not prove live Panel behavior.
