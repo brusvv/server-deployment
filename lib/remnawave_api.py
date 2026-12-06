@@ -308,7 +308,7 @@ def create_api_token(
     input_fn: Callable = input,
     password_fn: Callable = getpass.getpass,
 ) -> tuple[str, str, str]:
-    print("\\nRemnawave administrator authorization is required to create a Server Deployment API token.")
+    print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
     username = input_fn("Panel administrator login: ").strip()
     password = password_fn("Panel administrator password (hidden): ")
     if not username or not password:
