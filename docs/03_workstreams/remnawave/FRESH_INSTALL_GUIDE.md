@@ -62,6 +62,28 @@ VPS A (RU / Entry Node)
 
 Создайте A/AAAA/CNAME-записи заранее и проверьте их с обоих VPS. Для сценариев eGamesAPI, использующих прямой выпуск сертификата и входящий трафик на 80/443, не проксируйте DNS через CDN-прокси: используйте DNS-only, если ваш конкретный сертификатный/сетевой сценарий не требует иного. Учитывайте AAAA: не оставляйте IPv6-запись, если IPv6-маршрут фактически не работает.
 
+
+### Let's Encrypt / Certbot: где лежат сертификаты и как ими управлять
+
+Certbot хранит активные сертификаты и ключи в каталоге `/etc/letsencrypt/live/<domain>/`. Для каждого домена используются:
+- `fullchain.pem` — сертификат вместе с цепочкой;
+- `privkey.pem` — закрытый ключ. Не публикуйте его, не отправляйте в чаты и не добавляйте в Git.
+
+Для текущего сервера зафиксировано по выводу Certbot:
+- `game.parallelsw.com` — сертификат успешно выпущен; файлы: `/etc/letsencrypt/live/game.parallelsw.com/fullchain.pem` и `/etc/letsencrypt/live/game.parallelsw.com/privkey.pem`; указанная дата истечения — **2027-03-06**.
+- `api.parallelsw.com` — сертификат успешно выпущен; файлы: `/etc/letsencrypt/live/api.parallelsw.com/fullchain.pem` и `/etc/letsencrypt/live/api.parallelsw.com/privkey.pem`; указанная дата истечения — **2027-03-06**.
+- `storage.parallelsw.com` — на момент записи Certbot уже начал запрос сертификата, но успешный выпуск в предоставленном выводе ещё не подтверждён. После успешного выпуска ожидаемые пути: `/etc/letsencrypt/live/storage.parallelsw.com/fullchain.pem` и `/etc/letsencrypt/live/storage.parallelsw.com/privkey.pem`.
+
+Certbot сообщил о настройке автоматического продления для первых двух сертификатов. Проверка состояния и конфигурации:
+```bash
+sudo certbot certificates
+systemctl list-timers --all | grep -i certbot || true
+sudo certbot renew --dry-run
+```
+
+Пути в `live/` обычно являются ссылками на версии файлов в `/etc/letsencrypt/archive/`. Не редактируйте файлы вручную и не удаляйте их отдельно от Certbot. Ограничьте доступ к `privkey.pem`; для проверки или настройки сервиса используйте путь к файлу, но никогда не выводите содержимое закрытого ключа. Если конкретный proxy/service не перечитывает сертификаты автоматически, после успешного продления ему может потребоваться reload через deploy hook или штатный механизм сервиса.
+
+
 ### Порты и firewall
 
 Минимальные ориентиры для базового eGamesAPI:
