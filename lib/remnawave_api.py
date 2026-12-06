@@ -542,7 +542,7 @@ def validate_panel_token(
     results: dict[str, dict] = {}
     for consumer in selected:
         if consumer == "route-inspector":
-            nodes = _call(panel, "GET", "/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            nodes = _call(panel, "GET", "/api/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             node_items = nodes if isinstance(nodes, list) else (
                 nodes.get("nodes") if isinstance(nodes, dict) else None
