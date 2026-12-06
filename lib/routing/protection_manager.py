@@ -379,11 +379,18 @@ def edit_domain_source_overrides(
             lineterm="",
         )
         print("\n".join(diff))
-        print(
-            "\nThe editor changes only Client Whitelist domain sources (DLC tags, "
-            "extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged."
-        )
-        answer = input_fn("Type SAVE to persist these source changes: ").strip()
+        if os.environ.get("SD_LANGUAGE") == "ru":
+            print(
+                "\nРедактируются только источники Client Whitelist: DLC-теги, "
+                "дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
+            )
+            answer = input_fn("Введите SAVE для сохранения изменений: ").strip()
+        else:
+            print(
+                "\nThe editor changes only Client Whitelist domain sources (DLC tags, "
+                "extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged."
+            )
+            answer = input_fn("Type SAVE to persist these source changes: ").strip()
         if answer != "SAVE":
             return {
                 "mode": "CANCELLED",
