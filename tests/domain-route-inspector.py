@@ -171,6 +171,25 @@ assert failed_route["ok"] is False
 assert "Unavailable" in failed_route["error"]
 assert "14" in failed_route["error"]
 
+# Malformed SDK error envelopes must return a diagnostic instead of crashing.
+for envelope in (
+    {"ok": False, "error": "plain SDK error"},
+    {"ok": False, "error": None},
+    {"ok": False},
+):
+    with patch.object(
+        mod,
+        "_docker_exec_input",
+        return_value=subprocess.CompletedProcess(
+            args=["docker", "exec"], returncode=0,
+            stdout=json.dumps(envelope), stderr="",
+        ),
+    ):
+        malformed = mod.core_route_test("remnanode", context)
+    assert malformed["ok"] is False
+    assert isinstance(malformed["error"], str) and malformed["error"]
+
+
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "config.json"
     path.write_text(json.dumps(config), encoding="utf-8")
