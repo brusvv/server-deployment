@@ -1,7 +1,7 @@
 # Installer and integration acceptance backlog
 
 > **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
-> **Source baseline reviewed:** `329c418569d4d5115234e5181b0d7b1bf4b278e8` (2026-12-06)  
+> **Source baseline reviewed:** `d6398e7d90c44aadc89d026739ed01fb0fb48864` (2026-12-06)  
 > **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
 
 ## Evidence policy
@@ -213,9 +213,10 @@ Use [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) for each 
 
 ## CI evidence — 06.12.2026
 
-GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) completed with conclusion `success` on exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`.
+GitHub Actions run [#1009](https://github.com/brusvv/server-deployment/actions/runs/47619116942) completed with conclusion `success` on exact SHA `d6398e7d90c44aadc89d026739ed01fb0fb48864`.
 
-- `Fast and static regressions`: success — ShellCheck, Bash syntax, Python compilation, manifest validation (36 tests / 18 required coverage items), and fast regression suite.
+- `Fast and static regressions`: success — ShellCheck, Bash syntax, Python compilation, manifest validation (37 tests / 18 required coverage items), and fast regression suite including Cascade Entry's no-domain preflight fixture.
 - `Integration and filesystem regressions`: success — PTY orchestration, system-stage consent guard, HAProxy readiness, eGamesAPI adapters, Nginx/container checks, logging and TTY hand-off, Backup/Restore safety, and bootstrap refresh.
-- The run verifies the PTY indentation correction and current CI suite only. No disposable VM, real Remnawave Panel, live nftables apply, public endpoint, or two-VM bridge was exercised.
-- CI output still warns that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20, which GitHub is forcing onto Node.js 24. This is a maintenance warning, not a failed check.
+- Run #1008 on the preceding SHA failed because the new Entry preflight test fixture omitted exported port variables; #1009 passes after the fixture was corrected. Port validation itself was not relaxed.
+- The run verifies CI only. No disposable VM, real Remnawave Panel, live nftables apply, public endpoint, or two-VM bridge was exercised.
+- CI output warns that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20, which GitHub is forcing onto Node.js 24. This is a maintenance warning, not a failed check.
