@@ -76,10 +76,10 @@ assert manifest["validation"] == {
     "minimum_ru_zone_records": 1000,
 }
 assert manifest["guide"]["expected_expansion"] == {
-    "dlc_suffix_domains": 2921,
-    "combined_suffix_domains": 2953,
-    "exact_domains": 282,
-    "total_domains": 3235,
+    "dlc_suffix_domains": 2927,
+    "combined_suffix_domains": 2959,
+    "exact_domains": 284,
+    "total_domains": 3243,
     "cidrs": 18,
 }
 assert manifest["source"]["files"] == {
