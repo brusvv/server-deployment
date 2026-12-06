@@ -238,7 +238,7 @@ DNS для route decision должен выполняться тем DNS-мех�
 
 Таким образом, для базового сценария пользователь просто выбирает Domain Route Inspector, вводит `ozon.ru`, оставляет TCP/443 и запускает проверку. Если inbound не выбран, отчёт показывает результаты по каждому обнаруженному inbound отдельно.
 
-**Статус после MVP:** CLI-точка входа и локальная read-only инвентаризация реализованы в feature branch `feature/domain-route-inspector-mvp`. См. `lib/domain_route_inspector.py`. Core-confirmed Route Test пока намеренно BLOCKED: общие Remnawave Panel API credentials не дают права/интерфейса вызвать Xray `RoutingService.TestRoute`, а Node adapter ещё не реализован. Меню запускает интерактивный ввод, но до получения проверенного Core adapter результат содержит инвентаризацию, DNS-контекст и чёткое `BLOCKED`, а не выдуманный outbound.
+**Статус после MVP:** CLI-точка входа и локальная read-only инвентаризация реализованы в feature branch `feature/domain-route-inspector-mvp`. См. `lib/domain_route_inspector.py`. Инвентаризатор также ищет запущенный `remnanode` через Docker CLI и, если находит безопасный конфиг внутри контейнера, читает его без изменения контейнера и определяет версию Xray внутри него. Это адаптация к раскладке из `server-manager-1`, где remnanode работает в Docker с host networking. Core-confirmed Route Test пока намеренно BLOCKED: общие Remnawave Panel API credentials не дают права/интерфейса вызвать Xray `RoutingService.TestRoute`, а Node adapter ещё не реализован. Меню запускает интерактивный ввод, но до получения проверенного Core adapter результат содержит инвентаризацию, DNS-контекст и чёткое `BLOCKED`, а не выдуманный outbound.
 
 #### Будущий web UI
 
