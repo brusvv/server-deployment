@@ -321,7 +321,14 @@ def edit_domain_source_overrides(
 
     current_manifest = load_source_manifest(overrides_path=override_file)
     current_document = render_source_document(current_manifest)
-    before_text = yaml.safe_dump(
+    editor_header = (
+        "# Runtime Client Whitelist sources. This file is outside the Git repository.\n"
+        "# DLC tags must exist at the pinned commit; repository and commit are fixed.\n"
+        "# extra_domains accepts bare/domain: suffix rules and full: exact-host rules.\n"
+        "# extra_cidrs accepts IPv4 CIDRs only; RU-zone overlap is checked before generation.\n"
+        "# Save in the editor, return here, review the diff, then type SAVE to persist.\n\n"
+    )
+    before_text = editor_header + yaml.safe_dump(
         current_document, allow_unicode=True, sort_keys=False, default_flow_style=False
     )
     staging_dir = remnawave_api.DEFAULT_STATE_DIR / "routing" / "staging"
@@ -361,7 +368,7 @@ def edit_domain_source_overrides(
             document = parse_domain_source_document_text(temp_path.read_bytes())
         except (OSError, DomainSourceError) as exc:
             raise ProtectionManagerError(f"edited domain source document is invalid: {exc}") from exc
-        after_text = yaml.safe_dump(
+        after_text = editor_header + yaml.safe_dump(
             document, allow_unicode=True, sort_keys=False, default_flow_style=False
         )
         if after_text == before_text:
