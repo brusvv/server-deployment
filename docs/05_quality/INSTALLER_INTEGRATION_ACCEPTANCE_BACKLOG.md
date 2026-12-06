@@ -1,7 +1,7 @@
 # Installer and integration acceptance backlog
 
 > **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
-> **Source baseline reviewed:** `d6398e7d90c44aadc89d026739ed01fb0fb48864` (2026-12-06)  
+> **Source baseline reviewed:** `1b40a02c8c56e521260bbe0a9253c1e1811e84a0` (2026-12-06)  
 > **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
 
 ## Evidence policy
@@ -44,6 +44,7 @@ The active branch contains shared Remnawave API code and a Routing Protection im
 Source presence and local tests do not establish:
 - that API token creation, persistence, refresh/revocation and failure recovery work against the exact supported live Panel version;
 - that API scopes/expiry are least-privilege and operationally appropriate;
+- that the API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
 - that whitelist provenance and fail-closed behavior are correct for all real operator inputs;
 - that Xray and nftables guards behave safely on every supported Ubuntu/Debian host and coexist with existing firewall rules;
 - that Routing Protection is wired into the intended profile/install workflow and can be rolled back after partial failure.
@@ -109,6 +110,8 @@ The local API tests do not replace a live compatibility check. Against a disposa
 - API request authentication and response parsing;
 - reconnect/replacement behavior and explicit revocation/rotation procedure;
 - interruption after remote token creation but before local persistence;
+- automated DELETE rollback after Config Profile validation or local persistence failure, using the short-lived admin JWT; verify the token UUID returned by POST /api/tokens and confirm the DELETE request is accepted;
+- remote HTTPS token-management requests include X-Remnawave-Client-Type: browser without spoofing forwarded-IP/proto headers;
 - malformed responses, expired credentials, TLS failures and Panel version incompatibility;
 - no token or login credential in terminal logs, CI logs, backups or error messages.
 
@@ -220,3 +223,13 @@ GitHub Actions run [#1009](https://github.com/brusvv/server-deployment/actions/r
 - Run #1008 on the preceding SHA failed because the new Entry preflight test fixture omitted exported port variables; #1009 passes after the fixture was corrected. Port validation itself was not relaxed.
 - The run verifies CI only. No disposable VM, real Remnawave Panel, live nftables apply, public endpoint, or two-VM bridge was exercised.
 - CI output warns that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20, which GitHub is forcing onto Node.js 24. This is a maintenance warning, not a failed check.
+
+
+## CI evidence — 06.12.2026 (API token lifecycle hardening)
+
+GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/runs/47626396988) completed successfully on exact SHA `1b40a02c8c56e521260bbe0a9253c1e1811e84a0`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Local tests cover token UUID parsing, admin-JWT DELETE rollback after Config Profile validation failure, rollback after local persistence failure, cleanup-failure warning without leaking the token secret, and the required browser client-type header on remote HTTPS admin token calls.
+- This remains automated/mock evidence. Disposable Panel acceptance for POST/GET/DELETE token management, interrupted process recovery, exact supported Panel version compatibility, and token scope/expiry suitability remain NOT_RUN.
