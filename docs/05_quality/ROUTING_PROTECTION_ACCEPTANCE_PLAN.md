@@ -5,6 +5,12 @@
 > **Общий статус:** IMPLEMENTATION_PRESENT / LOCAL_TESTS_EXIST / LIVE_ACCEPTANCE_NOT_RUN / INSTALLER_WIRING_NOT_VERIFIED.  
 > **Назначение:** зафиксировать проверяемые сценарии для Client Whitelist, Server RU Guard (Xray) и nftables RU Guard, включая API-права, безопасное применение, восстановление, перезагрузку и интеграцию в установщик.
 
+## Архитектурная спецификация
+
+Проектирование Validation Core, проверки конфигураций через Xray Core, безопасного Apply workflow и интерактивного Domain Route Inspector вынесено в отдельный документ: [ROUTING_VALIDATION_CORE.md](../02_architecture/ROUTING_VALIDATION_CORE.md).
+
+Этот acceptance plan отвечает за проверяемые сценарии и доказательства выполнения. Архитектурные решения, контракты модулей, поведение интерфейса и последовательность разработки описываются в спецификации, чтобы не дублировать их здесь.
+
 ## 1. Правила проведения
 
 ### 1.1 Уровни доказательств
