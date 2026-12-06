@@ -111,6 +111,7 @@ def ensure_pinned_dlc_checkout(
     parent = target.parent
     _reject_symlink_components(parent, "DLC checkout parent")
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cloned = False
     try:
         subprocess.run(
             [
@@ -122,6 +123,7 @@ def ensure_pinned_dlc_checkout(
             text=True,
             timeout=300,
         )
+        cloned = True
         subprocess.run(
             ["git", "-C", str(target), "checkout", "--detach", source["commit"]],
             check=True,
@@ -129,11 +131,20 @@ def ensure_pinned_dlc_checkout(
             text=True,
             timeout=120,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+        return verify_dlc_checkout(target, manifest)
+    except Exception as exc:
+        # Remove only a checkout created by this invocation. Never clean or
+        # reset a pre-existing operator directory.
+        if cloned and target.is_dir() and not target.is_symlink():
+            try:
+                shutil.rmtree(target)
+            except OSError:
+                pass
+        if isinstance(exc, ProtectionManagerError):
+            raise
         raise ProtectionManagerError(
-            f"could not fetch the pinned DLC commit {source['commit']}: {exc}"
+            f"could not fetch/verify the pinned DLC commit {source['commit']}: {exc}"
         ) from exc
-    return verify_dlc_checkout(target, manifest)
 
 
 def source_preview(
@@ -285,8 +296,21 @@ def status_report(
 
     try:
         api_config = remnawave_api.read_config()
-        if api_config.get("tokenSource") == "server-deployment":
-            report["server_xray_guard"]["panel_api_token"] = "PRESENT"
+        if (
+            api_config.get("tokenSource") == "server-deployment"
+            and "config-profiles" in (api_config.get("consumers") or ["config-profiles"])
+        ):
+            report["server_xray_guard"]["panel_api_token"] = {
+                "status": "PRESENT",
+                "consumers": api_config.get("consumers") or ["config-profiles"],
+                "scopes": api_config.get("scopes", []),
+                "token_value": "not displayed",
+            }
+        elif api_config:
+            report["server_xray_guard"]["panel_api_token"] = {
+                "status": "BLOCKED",
+                "message": "A dedicated Config Profiles token is required for Server Guard.",
+            }
     except Exception as exc:
         report["server_xray_guard"]["panel_api_token"] = "FAILED"
         report["server_xray_guard"]["token_message"] = str(exc)
