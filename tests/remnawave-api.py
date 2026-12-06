@@ -558,7 +558,6 @@ with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout",
 ROUTE_INSPECTOR_SCOPES = [
     "nodes:list",
     "config-profiles:list",
-    "config-profiles:get",
 ]
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "route-inspector-api.json"
@@ -617,6 +616,49 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert reused == saved
     assert reuse_calls == ["/nodes", "/api/config-profiles"]
+
+# Exact compatibility for the token schema issued before least-privilege
+# tightening: users:list and config-profiles:get are recognized only together
+# with the exact previous Route Inspector scope set; arbitrary additions fail.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "legacy-route-inspector-api.json"
+    legacy = {
+        "url": API_URL,
+        "token": "legacy-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": [
+            "nodes:list",
+            "config-profiles:list",
+            "config-profiles:get",
+            "users:list",
+        ],
+    }
+    api.save_config(legacy, state)
+    calls = []
+    def legacy_route_api(panel, method, path, body=None):
+        calls.append(path)
+        if path == "/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused_legacy = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=legacy_route_api
+    )
+    assert reused_legacy == legacy
+    assert calls == ["/nodes", "/api/config-profiles"]
+    api.save_config({**legacy, "scopes": legacy["scopes"] + ["config-profiles:update"]}, state)
+    try:
+        api.get_managed_config(
+            state, consumers=("route-inspector",),
+            api_call_fn=lambda *args: {},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "scopes" in str(exc)
+    else:
+        raise AssertionError("a broadened legacy Route Inspector token was accepted")
 
 with tempfile.TemporaryDirectory() as temp:
     # status-route-inspector must behave exactly like the other read-only status
