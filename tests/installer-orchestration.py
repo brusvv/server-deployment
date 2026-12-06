@@ -140,6 +140,9 @@ def run_language_selector():
             deadline = time.time() + 10
             while time.time() < deadline:
                 try:
+                    readable, _, _ = select.select([fd], [], [], 0.1)
+                    if not readable:
+                        continue
                     chunk = os.read(fd, 4096)
                     if not chunk:
                         break
