@@ -146,6 +146,10 @@ def run():
         optional="api mtproxyl haproxy warp-masque",
         output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
     )
+    output, stages, profile_ids, code = run_profile("1\n3\n0\n0\n")
+    assert stages == [] and profile_ids == [] and code == 0
+    assert "Extended+ пока недоступен" in output
+
     assert_case(
         "optional API setup failure does not abort profile",
         "1\n1\n1\n",
@@ -157,14 +161,14 @@ def run():
     )
     assert_case(
         "cascade Entry",
-        "1\n3\n1\n1\n",
+        "1\n4\n1\n1\n",
         ["preflight", "backup", "system", "validate"],
         profile="remnawave-cascade-entry",
         output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — Entry", "VPS B — Panel + Exit"),
     )
     assert_case(
         "cascade Panel + Exit",
-        "1\n3\n2\n1\n",
+        "1\n4\n2\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
         profile="remnawave-cascade-exit-panel",
         optional="api mtproxyl haproxy warp-masque",
