@@ -13,7 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "lib", "config", "modules", "checks"):
@@ -66,10 +66,15 @@ def run_management_menu(language: str = "en"):
         assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
+        if inputs.startswith(b"10"):
+            routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
+            assert routing_expected in rendered, rendered
 
 def run():
     run_management_menu("en")
     run_management_menu("ru")
+    run_management_menu("en", b"10\\n0\\n0\\n")
+    run_management_menu("ru", b"10\\n0\\n0\\n")
     print("Installer management menu tests passed.")
 
 
