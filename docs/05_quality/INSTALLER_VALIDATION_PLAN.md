@@ -114,10 +114,10 @@ This is mock/CI evidence only. A disposable Panel test of the actual scope catal
 
 ## CI result — least-privilege Remnawave API token — 06.12.2026
 
-GitHub Actions run [#1033](https://github.com/brusvv/server-deployment/actions/runs/47627165436) passed both jobs on exact SHA `cd429dd05b5dfb7ba55f0623b1bcf0ad37c6f84f`:
+GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/runs/47627296125) passed both jobs on exact SHA `4ffa60c43282553cfda06d1e61a341137d454ec6`:
 
 - Fast and static regressions — success.
 - Integration and filesystem regressions — success.
-- Automated tests cover scope-catalog parsing, the exact Config Profile list/get/update scopes, refusal to mint a wildcard token when scope discovery is incomplete, 365-day expiry, WARP token setup and existing rollback behavior.
+- Automated tests cover scope-catalog parsing, the exact Config Profile list/get/update scopes, rejection of resource-wide read/write permissions, refusal to mint a wildcard token when scope discovery is incomplete, 365-day expiry, WARP token setup and existing rollback behavior.
 
 The run does not exercise a live Panel. Exact scope catalog compatibility across supported Panel 3.x releases, successful list/get/PATCH with the created token, denial of unrelated/destructive operations, and actual expiry behavior remain NOT_RUN.
