@@ -498,6 +498,19 @@
         "python3"
       ],
       "notes": "Tests target normalization, Xray RoutingContext construction, IPv4/IPv6 encoding, mock adapter response/error handling, read-only TestRoute source contract, dynamic-config fallback, and fail-closed behavior. Docker/gRPC calls are mocked; no live Node route is claimed."
+    },
+    {
+      "id": "routing-protection-manager",
+      "path": "tests/routing-protection-manager.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Covers read-only local status, separate token metadata boundaries, pinned DLC preparation, local list artifact generation, preview-only CLI actions and secret redaction. Does not prove live Panel scopes, real ru.zone completeness or kernel behaviour."
     }
   ],
   "required_coverage": [
