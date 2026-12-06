@@ -5,6 +5,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 
+unset WEB_DOMAIN REMNAWAVE_SNI_DOMAINS HTTP_REDIRECT_DOMAINS
+
 fixture="$tmp/root"
 mkdir -p "$fixture"/{lib,modules,checks,config} "$tmp/bin"
 cp "$ROOT/lib/common.sh" "$fixture/lib/common.sh"
