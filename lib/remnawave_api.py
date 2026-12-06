@@ -139,6 +139,16 @@ def api_call(
     )
 
 
+def admin_api_headers(url: str, admin_access_token: str) -> dict[str, str]:
+    """Build browser-client headers required for admin-JWT management endpoints."""
+    headers = api_headers(url, admin_access_token)
+    # Remnawave requires this marker for admin JWT requests, including when
+    # the Panel is reached through an HTTPS reverse proxy. Forwarded-IP/proto
+    # headers remain limited to loopback by api_headers().
+    headers["X-Remnawave-Client-Type"] = "browser"
+    return headers
+
+
 def jwt_role(token: str) -> str | None:
     """Read the role claim for a preflight check; this does not verify the JWT signature."""
     try:
@@ -296,7 +306,7 @@ def revoke_api_token(
     return http_json_fn(
         normalized_url + "/api/tokens/" + urllib.parse.quote(normalized_uuid, safe=""),
         "DELETE",
-        api_headers(normalized_url, admin_access_token),
+        admin_api_headers(normalized_url, admin_access_token),
     )
 
 
@@ -338,7 +348,7 @@ def create_api_token(
         http_json_fn(
             url + "/api/tokens",
             "POST",
-            {**headers, "Authorization": "Bearer " + access_token},
+            admin_api_headers(url, access_token),
             {
                 "name": TOKEN_NAME,
                 "expiresInDays": TOKEN_EXPIRES_DAYS,
