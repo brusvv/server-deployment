@@ -58,6 +58,7 @@ from routing.whitelist.dlc import (  # noqa: E402
 )
 from routing.domain_sources import (  # noqa: E402
     DEFAULT_OVERRIDE_FILE as DEFAULT_DOMAIN_SOURCE_FILE,
+    write_source_override,
     DomainSourceError,
     load_source_override,
     parse_domain_source_document_text,
@@ -66,6 +67,17 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
+from routing.source_provider import (  # noqa: E402
+    ROSCOMVPN_REPOSITORY,
+    ROSCOMVPN_PROXY_TAGS,
+    SourceProviderError,
+    checkout_path,
+    clear_provider_config,
+    provider_summary,
+    resolve_remote_commit,
+    validate_tags,
+    write_provider_config,
+)
 
 DEFAULT_RU_ZONE = Path(
     os.environ.get("SD_RU_ZONE_FILE", str(SERVER_GUARD_ZONE))
@@ -104,17 +116,144 @@ def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
     return result.stdout.strip()
 
 
+def _active_dlc_repo_dir(manifest: dict[str, Any] | None = None) -> Path:
+    effective = manifest or load_source_manifest()
+    return checkout_path(
+        effective.get("_source_provider_id", "v2fly"),
+        effective["dlc"]["commit"],
+        state_dir=remnawave_api.DEFAULT_STATE_DIR,
+    )
+
+
+def show_domain_source_provider() -> dict[str, Any]:
+    """Read-only active-provider report."""
+    return {
+        "mode": "READ_ONLY_DOMAIN_SOURCE_PROVIDER",
+        **provider_summary(),
+        "checkout": str(_active_dlc_repo_dir()),
+        "tracked_manifest_changed": False,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
+    """Interactively select the pinned v2fly, RoscomVPN or a custom GitHub source."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ProtectionManagerError("domain source provider selection requires an interactive TTY")
+
+    current_override, _ = load_source_override()
+    previous_domains = (
+        list(current_override["client_whitelist"]["extra_domains"])
+        if current_override else None
+    )
+    previous_cidrs = (
+        list(current_override["client_whitelist"]["extra_cidrs"])
+        if current_override else None
+    )
+
+    print("\\nClient Whitelist domain source provider:")
+    print("  1. v2fly/domain-list-community (default, manifest-pinned)")
+    print("  2. RoscomVPN Geosite (proxy-oriented categories)")
+    print("  3. Custom GitHub repository (data/<tag> files)")
+    print("  0. Cancel")
+    choice = input_fn("Provider [1/2/3/0]: ").strip()
+    if choice == "0":
+        return {"mode": "CANCELLED", "provider_changed": False}
+    if choice not in {"1", "2", "3"}:
+        raise ProtectionManagerError("Invalid source provider selection")
+
+    provider_id = "v2fly"
+    tags: list[str] = []
+    repository = ""
+    ref = ""
+    if choice == "2":
+        print("\\nRoscomVPN proxy-compatible domain categories:")
+        for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
+            print(f"  {index}. {tag}")
+        print("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.")
+        raw = input_fn("Categories [1,2,3]: ").strip() or "1,2,3"
+        try:
+            indices = [int(item.strip()) for item in raw.split(",")]
+        except ValueError:
+            raise ProtectionManagerError("Categories must be comma-separated numbers") from None
+        if not indices or any(index < 1 or index > len(ROSCOMVPN_PROXY_TAGS) for index in indices):
+            raise ProtectionManagerError("A RoscomVPN category number is out of range")
+        tags = list(dict.fromkeys(ROSCOMVPN_PROXY_TAGS[index - 1] for index in indices))
+        repository = ROSCOMVPN_REPOSITORY
+        ref = "master"
+        provider_id = "roscomvpn-geosite"
+    elif choice == "3":
+        from routing.source_provider import normalize_github_repository, normalize_ref
+        repository = input_fn("GitHub repository URL [https://github.com/brusvv/routing-sources]: ").strip()
+        repository = normalize_github_repository(repository or "https://github.com/brusvv/routing-sources")
+        ref = normalize_ref(input_fn("Branch or tag [main]: ").strip() or "main")
+        raw_tags = input_fn("List tags/categories separated by commas: ").strip()
+        tags = validate_tags([item.strip() for item in raw_tags.split(",") if item.strip()])
+        provider_id = "custom"
+
+    try:
+        if provider_id == "v2fly":
+            clear_provider_config()
+            base_manifest = load_source_manifest(overrides_path=None)
+            tags = list(base_manifest["dlc"]["tags"])
+            repository = base_manifest["dlc"]["repository"]
+            ref = base_manifest["dlc"]["release"]
+            commit = base_manifest["dlc"]["commit"]
+        else:
+            commit = resolve_remote_commit(repository, ref)
+            write_provider_config({
+                "schema_version": 1,
+                "provider_id": provider_id,
+                "repository": repository,
+                "ref": ref,
+                "commit": commit,
+                "tags": tags,
+            })
+            base_manifest = load_source_manifest(overrides_path=None)
+    except (SourceProviderError, DLCExpansionError) as exc:
+        raise ProtectionManagerError(str(exc)) from exc
+
+    domains = previous_domains if previous_domains is not None else list(base_manifest["client_whitelist"]["extra_domains"])
+    cidrs = previous_cidrs if previous_cidrs is not None else list(base_manifest["client_whitelist"]["extra_cidrs"])
+    try:
+        digest = write_source_override({
+            "schema_version": 1,
+            "dlc": {"tags": tags},
+            "client_whitelist": {
+                "extra_domains": domains,
+                "extra_cidrs": cidrs,
+            },
+        })
+        effective = load_source_manifest()
+    except Exception as exc:
+        raise ProtectionManagerError(f"Could not save selected domain source provider: {exc}") from exc
+
+    return {
+        "mode": "DOMAIN_SOURCE_PROVIDER_SELECTED",
+        "provider_id": effective.get("_source_provider_id", "v2fly"),
+        "repository": effective["dlc"]["repository"],
+        "ref": ref,
+        "commit": effective["dlc"]["commit"],
+        "tags": effective["dlc"]["tags"],
+        "domain_source_override_sha256": digest,
+        "checkout": str(_active_dlc_repo_dir(effective)),
+        "prepare_required": True,
+        "generated_artifact_must_be_rebuilt": True,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
 def ensure_pinned_dlc_checkout(
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     *,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> Path:
     """Clone only the manifest-pinned repository/commit; never reset an existing checkout."""
     manifest = load_source_manifest(manifest_path)
     source = manifest["dlc"]
-    if source["repository"] != ALLOWED_DLC_REPOSITORY:
-        raise ProtectionManagerError("DLC manifest repository is not the reviewed v2fly source")
-    target = Path(repo_dir).expanduser().absolute()
+    target = Path(repo_dir or _active_dlc_repo_dir(manifest)).expanduser().absolute()
     _reject_symlink_components(target, "DLC checkout")
 
     if target.exists():
