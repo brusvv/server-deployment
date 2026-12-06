@@ -112,7 +112,14 @@ with tempfile.TemporaryDirectory() as temp:
          patch.object(wm.getpass, "getpass", return_value="admin-password"), \
          patch.object(wm, "http_json", side_effect=fake_http):
         saved = wm.configure_panel(local_cfg)
-    assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token", "tokenSource": "server-deployment"}
+    assert saved == {
+        "url": "http://127.0.0.1:3000",
+        "token": "new-api-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": "550e8400-e29b-41d4-a716-446655440000",
+        "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"],
+        "consumers": ["config-profiles"],
+    }
     assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 365, "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"]}
