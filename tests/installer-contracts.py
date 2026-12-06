@@ -52,7 +52,8 @@ def main() -> None:
     require("installer/manage.sh", 'export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"', "management helpers must share the configured state path")
     require("modules/10-uninstall-self.sh", 'rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"', "self-removal must remove the same configured state directory")
     require("installer/manage.sh", 'lib/remnawave_api.py" configure', "shared API credentials must be manageable after installation")
-    require("installer/manage.sh", "manage_validate_menu", "validation menu must preserve full check and add Domain Route Inspector")\n    require("lib/domain_route_inspector.py", "read_config(path, container)", "Inspector must read discovered remnanode config inside the container")
+    require("installer/manage.sh", "manage_validate_menu", "validation menu must preserve full check and add Domain Route Inspector")
+    require("lib/domain_route_inspector.py", "read_config(path, container)", "Inspector must read discovered remnanode config inside the container")
     require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
     require_order(
         "install.sh",
