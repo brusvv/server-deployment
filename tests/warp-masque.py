@@ -236,8 +236,8 @@ colored_menu = _TTYOutput()
 with patch.object(wm.sys, "stdout", colored_menu), patch.dict(wm.os.environ, {}, clear=True):
     wm.menu_option(1, "Configure Remnawave API")
 rendered_menu = colored_menu.getvalue()
-assert "\\x1b[1;36m1.\\x1b[0m" in rendered_menu
-assert "\\x1b[1;37mConfigure Remnawave API\\x1b[0m" in rendered_menu
+assert f"{chr(27)}[1;36m1.{chr(27)}[0m" in rendered_menu
+assert f"{chr(27)}[1;37mConfigure Remnawave API{chr(27)}[0m" in rendered_menu
 
 cancel_output = _TTYOutput()
 with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
