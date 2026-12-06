@@ -58,7 +58,6 @@ TOKEN_SCOPE_REQUIREMENTS = {
                 ("GET", "/config-profiles", "config-profiles:list"),
                 ("GET", "/config-profiles/{uuid}", "config-profiles:get"),
             ),
-            "users": (("GET", "/users", "users:list"),),
         },
     },
 }
@@ -378,7 +377,13 @@ def validate_panel_token(
         if consumer == "route-inspector":
             nodes = _call(panel, "GET", "/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
-            users = _call(panel, "GET", "/users", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            users = None
+            try:
+                users = _call(panel, "GET", "/users", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
+            except RemnawaveAPIError:
+                # User selection is optional; the route test must remain available
+                # when the Panel account cannot list users.
+                pass
             node_items = nodes if isinstance(nodes, list) else (
                 nodes.get("nodes") if isinstance(nodes, dict) else None
             )
@@ -386,12 +391,13 @@ def validate_panel_token(
                 raise RemnawaveAPIError("Panel API response is incompatible; expected Node list")
             if not isinstance(profiles, dict) or not isinstance(profiles.get("configProfiles"), list):
                 raise RemnawaveAPIError("Panel API response is incompatible; expected response.configProfiles")
-            if not isinstance(users, dict) or not isinstance(users.get("users"), list):
-                raise RemnawaveAPIError("Panel API response is incompatible; expected response.users")
+            user_items = users.get("users") if isinstance(users, dict) else None
+            if not isinstance(user_items, list):
+                user_items = []
             results[consumer] = {
                 "nodes": node_items,
                 "configProfiles": profiles["configProfiles"],
-                "users": users["users"],
+                "users": user_items,
             }
             continue
         if consumer == "config-profiles":
@@ -768,7 +774,7 @@ def main(argv: list[str] | None = None) -> int:
             else (DEFAULT_CLIENT_WHITELIST_STATE_FILE if whitelist_consumer else DEFAULT_STATE_FILE)
         )
         state_file = args.state_file or str(default_state)
-        if args.action in ("status", "status-client-whitelist"):
+        if args.action in ("status", "status-client-whitelist", "status-route-inspector"):
             return report_status(state_file)
         if args.action == "initial":
             return initial_setup(state_file)
@@ -777,7 +783,11 @@ def main(argv: list[str] | None = None) -> int:
         configure_api(
             state_file=state_file,
             consumers=consumers,
-            token_name=CLIENT_WHITELIST_TOKEN_NAME if whitelist_consumer else TOKEN_NAME,
+            token_name=(
+                "server-deployment-route-inspector"
+                if route_inspector_consumer
+                else (CLIENT_WHITELIST_TOKEN_NAME if whitelist_consumer else TOKEN_NAME)
+            ),
         )
         return 0
     except RemnawaveAPIError as exc:
