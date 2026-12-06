@@ -158,7 +158,8 @@ When started with no arguments in an interactive terminal, `./install.sh` first 
 
 1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page/reverse proxy), followed by an optional shared API-token setup. Upstream warns this combined mode is not recommended for production.
 2. **Remnawave + дополнительные компоненты** — the extended single-host profile with shared API-token setup, the network adapter, MTProxyL, HAProxy integration and optional WARP/MASQUE.
-3. **Каскад Remnawave** — asks whether this machine is VPS A (Entry) or VPS B (Panel + Exit); the shared API-token stage runs only on B.
+3. **Extended+ — защита и whitelist** — reserved menu entry for Client Whitelist, Xray Server RU Guard and nftables RU Guard. It is intentionally unavailable until Subscription Template API scopes, RU-zone/DLC source validation and guarded apply acceptance are complete. Choosing it makes no system changes.
+4. **Каскад Remnawave** — asks whether this machine is VPS A (Entry) or VPS B (Panel + Exit); the shared API-token stage runs only on B.
 
 The selected profile and its stage list are shown before confirmation. **Yes** starts it, **No** returns to profile selection, and **Exit** closes the installer. No system changes are made before the confirmation. Required system preparation and eGamesAPI installation have their own confirmations and fail closed on refusal. Optional stages distinguish a user skip (exit 10) from a failed optional integration (exit 11); both allow the required profile stages to continue, but the final summary marks the integration as incomplete. Non-interactive no-argument execution remains check-only; explicit CLI commands continue to work as before.
 
