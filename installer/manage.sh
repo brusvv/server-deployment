@@ -174,10 +174,11 @@ manage_routing_menu() {
     _menu_option '8.' "$(_menu_t manage_routing_nft_guard_preview)"
     _menu_option '9.' "$(_menu_t manage_routing_sources_show)"
     _menu_option '10.' "$(_menu_t manage_routing_sources_edit)"
+    _menu_option '11.' "$(_menu_t manage_routing_source_provider)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–10/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–11/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
       2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
@@ -193,6 +194,7 @@ manage_routing_menu() {
       8) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
       9) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
       10) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
+      11) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

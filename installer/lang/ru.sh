@@ -83,6 +83,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_profile_name]="Имя Config Profile"
   [manage_routing_sources_show]="Просмотреть активные источники доменов Whitelist"
   [manage_routing_sources_edit]="Изменить источники доменов Whitelist (редактор)"
+  [manage_routing_source_provider]="Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"
   [manage_uninstall]="Удаление"
   [manage_uninstall_components]="Удалить установленные компоненты (включая Docker volumes и данные)"
   [manage_uninstall_self]="Удалить Server Deployment (установленные сервисы не затрагивать)"

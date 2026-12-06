@@ -617,7 +617,7 @@ def build_whitelist_artifact(
 
 def status_report(
     *,
-    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    repo_dir: str | Path | None = None,
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     output: str | Path = DEFAULT_WHITELIST_OUTPUT,
     whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,

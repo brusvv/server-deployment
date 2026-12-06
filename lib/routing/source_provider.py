@@ -107,7 +107,7 @@ def validate_provider_document(value: Any) -> dict[str, Any]:
     if type(value["schema_version"]) is not int or value["schema_version"] != 1:
         raise SourceProviderError("Unsupported domain provider schema_version")
     provider_id = value["provider_id"]
-    if provider_id not in {"roscomvpn-geosite", "custom"}:
+    if not isinstance(provider_id, str) or provider_id not in {"roscomvpn-geosite", "custom"}:
         raise SourceProviderError("Only roscomvpn-geosite and custom runtime providers may be stored")
     repository = normalize_github_repository(value["repository"])
     expected = ROSCOMVPN_REPOSITORY if provider_id == "roscomvpn-geosite" else repository

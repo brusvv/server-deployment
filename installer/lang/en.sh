@@ -82,6 +82,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_nft_guard_preview]="Preview nftables Guard"
   [manage_routing_profile_name]="Config Profile name"
   [manage_routing_sources_show]="Show active Whitelist domain sources"
+  [manage_routing_sources_edit]="Choose domain-list provider (v2fly / RoscomVPN / Custom)"
   [manage_routing_sources_edit]="Edit Whitelist domain sources (editor)"
   [manage_uninstall]="Uninstall"
   [manage_uninstall_components]="Remove installed components (including Docker volumes and data)"
