@@ -675,7 +675,7 @@ def menu(cfg):
                 else: print(tr("Cancelled."))
             elif choice=="7":
                 creds=read_json(paths(cfg)["creds"],{}); managed=read_json(paths(cfg)["managed"],{})
-                registration = color("1;32", "present") if creds else color("1;33", "not registered")
+                registration = color("1;32", tr("present")) if creds else color("1;33", tr("not registered"))
                 print(tr("Registration: {state}", state=registration))
                 print(tr("Managed Config Profiles: {count}", count=color("1;36", str(len(managed)))))
                 if creds: print(tr("Endpoint: {endpoint}:{port}; addresses: {addresses}", endpoint=creds.get("endpoint"), port=cfg["WARP_MASQUE_ENDPOINT_PORT"], addresses=", ".join(creds.get("address", []))))
