@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-from source_provider import (
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_PROXY_TAGS,
     SourceProviderError,
     checkout_path,
