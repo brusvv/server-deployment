@@ -44,9 +44,9 @@ grep -Fq "Entry host preflight: application-domain checks are not applicable" "$
 grep -Fq "Preflight completed" "$tmp/entry.out"
 
 # Entry also executes the shared validation stage; it must remain domain-independent.
-if ! SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \\
-  SD_INSTALL_PROFILE=remnawave-cascade-entry \\
-  PUBLIC_HTTP_PORT=80 PUBLIC_HTTPS_PORT=443 SS_BRIDGE_ENABLED=0 SS_BRIDGE_PORT=9999 \\
+if ! SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
+  SD_INSTALL_PROFILE=remnawave-cascade-entry \
+  PUBLIC_HTTP_PORT=80 PUBLIC_HTTPS_PORT=443 SS_BRIDGE_ENABLED=0 SS_BRIDGE_PORT=9999 \
   PATH="$tmp/bin:$PATH" bash "$fixture/modules/06-validation.sh" >"$tmp/entry-validation.out" 2>&1; then
   cat "$tmp/entry-validation.out" >&2
   echo "Entry validation should pass without application domains." >&2
