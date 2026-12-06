@@ -414,18 +414,31 @@ Routing Protection должна быть доступна:
 - в read-only check и preview;
 - как отдельные операции статуса, preview, apply и disable для каждого компонента.
 
+Первый Manage increment exposes только status, pinned DLC preparation,
+local whitelist artifact generation and the three live previews. Он не
+предлагает Apply/Disable. Следующий increment добавляет guarded apply and
+verified restore paths only after live API-scope and host/firewall preflight
+acceptance.
+
 Cascade A нельзя считать готовым только потому, что YAML profile описывает bridge. До включения трафика необходима завершённая Entry Node lifecycle и L5 A→B acceptance.
 
 ## 8. API scopes и блокеры
 
-Текущий shared API token contract в `lib/remnawave_api.py` запрашивает Config Profile scopes. Client Whitelist также использует Subscription Templates API. До live применения Whitelist:
-- прочитать фактический `GET /api/tokens/scopes` каталог поддерживаемой Panel;
-- получить точные granular scopes для GET list/detail и PATCH Subscription Templates;
-- включить только реально объявленные точные permissions;
-- fail closed при отсутствии, неоднозначности или слишком широком scope;
-- не использовать wildcard/resource-wide grants.
+В `lib/remnawave_api.py` реализованы два отдельных managed token stores:
+- Config Profiles: `/var/lib/server-deployment/remnawave/api.json`;
+- Client Whitelist: `/var/lib/server-deployment/remnawave/client-whitelist-api.json`.
 
-API scope discovery должен быть конфигурационно осведомлённым: выдавать только права активных consumers, не добавлять права неиспользуемых функций.
+Второй token запрашивает только точные `subscription-template:list`,
+`subscription-template:get` и `subscription-template:update` scopes.
+Ресурс и method/path/key сверяются с фактическим `GET /api/tokens/scopes`
+самой Panel; неизвестная, неоднозначная или более широкая permission приводит
+к fail-closed. Token первого consumer не мигрируется и не повышается до прав
+второго consumer. Оба managed stores хранятся отдельно с каталогом `0700` и
+файлом `0600`; eGamesAPI Subscription Page token не переиспользуется.
+
+Runtime проверки прав на живой Panel всё ещё обязательны: mock tests не
+подтверждают, что конкретная установленная версия Panel объявляет эти exact
+scopes.
 
 ## 9. Тестирование и acceptance
 
