@@ -23,6 +23,7 @@ SPEC.loader.exec_module(api)
 ADMIN_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
 USER_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
 API_URL = "http://127.0.0.1:3000"
+REMOTE_API_URL = "https://panel.example.com"
 TOKEN_UUID = "550e8400-e29b-41d4-a716-446655440000"
 
 
@@ -56,6 +57,11 @@ assert remote_headers["Authorization"] == "Bearer secret-token"
 assert "X-Forwarded-For" not in remote_headers
 assert "X-Forwarded-Proto" not in remote_headers
 assert "X-Remnawave-Client-Type" not in remote_headers
+remote_admin_headers = api.admin_api_headers(REMOTE_API_URL, ADMIN_JWT)
+assert remote_admin_headers["Authorization"] == "Bearer " + ADMIN_JWT
+assert remote_admin_headers["X-Remnawave-Client-Type"] == "browser"
+assert "X-Forwarded-For" not in remote_admin_headers
+assert "X-Forwarded-Proto" not in remote_admin_headers
 assert api.jwt_role(ADMIN_JWT) == "ADMIN"
 assert api.jwt_role(USER_JWT) == "USER"
 assert api.jwt_role("not-a-jwt") is None
@@ -139,16 +145,21 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError((url, method))
 
     try:
-        api.configure_api(API_URL, state, http_json_fn=validation_failure,
+        api.configure_api(REMOTE_API_URL, state, http_json_fn=validation_failure,
                           input_fn=lambda prompt: "admin",
                           password_fn=lambda prompt: "password")
     except api.RemnawaveAPIError as exc:
         assert "profile endpoint unavailable" in str(exc)
     else:
         raise AssertionError("validation failure was swallowed")
+    mint = next(item for item in calls if item[0].endswith("/api/tokens") and item[1] == "POST")
+    assert mint[2]["X-Remnawave-Client-Type"] == "browser"
+    assert "X-Forwarded-For" not in mint[2]
     deletion = next(item for item in calls if item[1] == "DELETE")
     assert deletion[0].endswith("/api/tokens/" + TOKEN_UUID)
     assert deletion[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert deletion[2]["X-Remnawave-Client-Type"] == "browser"
+    assert "X-Forwarded-For" not in deletion[2]
     assert not state.exists(), "failed setup left a local token file"
 
 
