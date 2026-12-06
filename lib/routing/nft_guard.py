@@ -54,8 +54,10 @@ class NftState:
     table_owned: bool
     rules_file_exists: bool
     rules_file_bytes: bytes | None
+    rules_file_mode: int | None
     hook_file_exists: bool
     hook_file_bytes: bytes | None
+    hook_file_mode: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,8 +328,14 @@ def inspect_nft_state(
         table_owned=owned,
         rules_file_exists=rules_bytes is not None,
         rules_file_bytes=rules_bytes,
+        rules_file_mode=(
+            stat.S_IMODE(rules_path.stat().st_mode) if rules_bytes is not None else None
+        ),
         hook_file_exists=hook_bytes is not None,
         hook_file_bytes=hook_bytes,
+        hook_file_mode=(
+            stat.S_IMODE(hook_path.stat().st_mode) if hook_bytes is not None else None
+        ),
     )
 
 
@@ -356,8 +364,14 @@ def build_nft_plan(
         and state.table_text is not None
         and _is_current_table(state.table_text, zone.sha256)
     )
-    rules_file_changed = state.rules_file_bytes != table_text.encode("utf-8")
-    hook_file_changed = state.hook_file_bytes != hook_text.encode("utf-8")
+    rules_file_changed = (
+        state.rules_file_bytes != table_text.encode("utf-8")
+        or (state.rules_file_exists and state.rules_file_mode != 0o644)
+    )
+    hook_file_changed = (
+        state.hook_file_bytes != hook_text.encode("utf-8")
+        or (state.hook_file_exists and state.hook_file_mode != 0o755)
+    )
     return NftPlan(
         zone=zone,
         table_text=table_text,
@@ -433,11 +447,13 @@ def _backup(directory: Path, plan: NftPlan) -> Path:
             if plan.current.table_text is not None else None
         ),
         "rules_file_existed": plan.current.rules_file_exists,
+        "rules_file_mode": plan.current.rules_file_mode,
         "rules_file_base64": (
             base64.b64encode(plan.current.rules_file_bytes).decode("ascii")
             if plan.current.rules_file_bytes is not None else None
         ),
         "hook_file_existed": plan.current.hook_file_exists,
+        "hook_file_mode": plan.current.hook_file_mode,
         "hook_file_base64": (
             base64.b64encode(plan.current.hook_file_bytes).decode("ascii")
             if plan.current.hook_file_bytes is not None else None
@@ -460,6 +476,7 @@ def _restore_file(
     content: bytes | None,
     mode: int,
     expected_current: bytes,
+    expected_current_mode: int,
 ) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
@@ -470,6 +487,10 @@ def _restore_file(
         if path.read_bytes() != expected_current:
             raise NftGuardError(
                 f"persistent file changed externally during rollback; refusing to overwrite: {path}"
+            )
+        if stat.S_IMODE(path.stat().st_mode) != expected_current_mode:
+            raise NftGuardError(
+                f"persistent file permissions changed externally during rollback; refusing to overwrite: {path}"
             )
     except OSError as exc:
         raise NftGuardError(f"cannot verify persistent file before rollback {path}: {exc}") from exc
@@ -611,8 +632,8 @@ def apply_nft_guard(
     backup = _backup(Path(backup_dir), plan)
     rules_path = Path(rules_file)
     hook_path = Path(hook_file)
-    previous_rules_mode = stat.S_IMODE(rules_path.stat().st_mode) if plan.current.rules_file_exists else 0o644
-    previous_hook_mode = stat.S_IMODE(hook_path.stat().st_mode) if plan.current.hook_file_exists else 0o755
+    previous_rules_mode = plan.current.rules_file_mode if plan.current.rules_file_mode is not None else 0o644
+    previous_hook_mode = plan.current.hook_file_mode if plan.current.hook_file_mode is not None else 0o755
     rules_written = False
     hook_written = False
     live_attempted = False
@@ -665,6 +686,7 @@ def apply_nft_guard(
                     content=plan.current.rules_file_bytes,
                     mode=previous_rules_mode,
                     expected_current=plan.table_text.encode("utf-8"),
+                    expected_current_mode=0o644,
                 )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"rules file: {exc}")
@@ -679,6 +701,7 @@ def apply_nft_guard(
                         nft_bin=nft_bin,
                         rules_file=rules_path,
                     ).encode("utf-8"),
+                    expected_current_mode=0o755,
                 )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"if-up hook: {exc}")

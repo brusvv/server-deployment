@@ -946,9 +946,10 @@ Backup сохраняется по умолчанию в
    не перезаписывать его — вернуть explicit incomplete rollback и recovery
    backup path.
 
-Когда live table уже актуальна, а отличается только persistent hook/rules file,
-manager обновляет только эти файлы и не пересоздаёт table, не сбрасывая
-counters. If-up hook повторяет ownership check и syntax-check перед reload;
+Когда live table уже актуальна, а отличается только persistent hook/rules file
+или его mode, manager обновляет только нужный файл и не пересоздаёт table, не
+сбрасывая counters. Rules file обязан иметь mode 0644, hook — 0755; прежние
+права сохраняются в private backup. If-up hook повторяет ownership check и syntax-check перед reload;
 ошибки nft не подавляются через `|| true`.
 
 ### CLI и ограничения

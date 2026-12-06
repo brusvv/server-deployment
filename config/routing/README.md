@@ -62,8 +62,8 @@ and do not prove compatibility with the currently deployed Panel version.
 Server Xray RU Guard now has a standalone preview/apply CLI with source-owned
 rule generation, DNS/RU-zone validation and compensating Config Profile
 rollback. Transactional IPv4 nftables RU Guard now has a standalone preview/apply
-CLI, private backup, nft -c preflight, owned-table replacement, persistence hook
-and rollback. Neither is yet a management-menu or installer stage. Live kernel
+CLI, private backup, nft -c preflight, owned-table replacement, persistence hook,
+mode enforcement (`0644` rules / `0755` hook) and rollback. Neither is yet a management-menu or installer stage. Live kernel
 acceptance, full IPv6 dataset, Router Export management and Extended+ installer
 integration remain separate implementation increments. The shipped policy files do not assert that live routing rules
 have been installed.

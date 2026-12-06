@@ -5,9 +5,8 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "PENDING_CI_AND_LIVE_NFT_ACCEPTANCE",
-    "scope": "Server Xray RU Guard passed GitHub Actions run 47610319895 on fe392d21537005e2659530e0029b80dea8aec369. This commit adds the first transactional nftables RU Guard implementation and fake-runner tests for inet rw-guard table ownership, syntax-check-before-apply, backup, hook persistence, idempotence, ambiguous apply rollback and external-state protection. No live nft command, kernel rule or packet filtering has been exercised; a current ru.zone and target-VPS acceptance are still required.",
-    "last_verified_sha": "eec828626a4f6fe1b299e3ad960655aea99db9fe",
-    "workflow_run_id": 47610319895
+    "scope": "The preceding nftables implementation passed its first fake-runner CI after correcting a hook assertion. This commit additionally enforces persistent file modes (rules 0644, hook 0755), records prior modes in private backup and protects external mode changes during rollback. New CI must pass before this revision is marked accepted. No live nft command, kernel rule or packet filtering has been exercised; a current ru.zone and target-VPS acceptance remain required.",
+    "last_verified_sha": "be7e5a2c5f0860f6b656b716398e78b858e689a9"
   },
   "tests": [
     {
@@ -473,7 +472,7 @@
         "nftables_syntax_mock",
         "symlink_support"
       ],
-      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, idempotence without resetting counters when only hook is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
+      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
     }
   ],
   "required_coverage": [

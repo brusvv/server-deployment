@@ -47,7 +47,7 @@
 | `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
 | `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через общий Remnawave API token |
 | `lib/routing/server_guard.py` | Server Xray RU Guard: точные source-managed allow/block rules, DNS/RU-zone preflight, Config Profile preview/PATCH/read-back/rollback |
-| `lib/routing/nft_guard.py` | Transactional IPv4 nftables Guard: owned inet rw-guard table, checked batch replacement, backup, persistence hook and rollback |
+| `lib/routing/nft_guard.py` | Transactional IPv4 nftables Guard: owned inet rw-guard table, checked batch replacement, backup, persistence hook, mode enforcement and rollback |
 
 ## Routing configuration
 

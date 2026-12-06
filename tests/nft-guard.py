@@ -383,6 +383,36 @@ with tempfile.TemporaryDirectory() as temp:
     assert fake.table_text is None
     assert not rules.exists() and not hook.exists()
 
+# A correct hook body with the wrong mode must be repaired without replacing
+# the already-current live table or resetting counters.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "rules" / "ru-guard.nft"
+    hook = root / "hook" / "ru-guard"
+    first = apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    assert first["applied"] is True
+    live_apply_count = fake.apply_count
+    hook.chmod(0o644)
+    plan = build_nft_plan(
+        zone, nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake
+    )
+    assert plan.table_changed is False
+    assert plan.rules_file_changed is False
+    assert plan.hook_file_changed is True
+    second = apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    assert second["applied"] is True
+    assert stat.S_IMODE(hook.stat().st_mode) == 0o755
+    assert fake.apply_count == live_apply_count  # the kernel table was not reloaded
+
 # Existing exact legacy table is owned and can be migrated; the old files are
 # restored when a later read-back fails.
 with tempfile.TemporaryDirectory() as temp:
@@ -425,6 +455,8 @@ with tempfile.TemporaryDirectory() as temp:
     saved = json.loads(Path(result["backup"]).read_text(encoding="utf-8"))
     assert base64.b64decode(saved["rules_file_base64"]) == old_rules
     assert base64.b64decode(saved["hook_file_base64"]) == old_hook
+    assert saved["rules_file_mode"] == 0o600
+    assert saved["hook_file_mode"] == 0o700
 
 # A changed/unknown table after an ambiguous apply is not overwritten blindly.
 with tempfile.TemporaryDirectory() as temp:
