@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Read-only Domain Route Inspector MVP.
+
+This stage validates the query and inventories the local Xray runtime/config.
+It deliberately does NOT infer an outbound: current Remnawave Panel API
+credentials are not Xray RoutingService credentials, so Core-confirmed routing
+remains BLOCKED until a pinned Node/Xray adapter is implemented.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_CONFIG_CANDIDATES = (
+    Path("/opt/remnanode/config.json"),
+    Path("/opt/remnawave/xray/config.json"),
+    Path("/usr/local/etc/xray/config.json"),
+    Path("/etc/xray/config.json"),
+)
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+)
+
+
+class InspectorError(ValueError):
+    """Invalid query or unsafe local configuration state."""
+
+
+def normalize_target(raw: str) -> tuple[str, str]:
+    value = raw.strip()
+    if not value:
+        raise InspectorError("Destination is empty")
+    if any(ch in value for ch in "/\\?#@") or "://" in value:
+        raise InspectorError(
+            "Enter a hostname or IP only, without scheme, path, query or credentials"
+        )
+    try:
+        addr = ipaddress.ip_address(value.strip("[]"))
+        return str(addr), "ip"
+    except ValueError:
+        pass
+    if ":" in value:
+        raise InspectorError("Colon is valid only inside an IPv6 address")
+    value = value.rstrip(".").lower()
+    try:
+        value = value.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise InspectorError("Invalid IDNA hostname") from exc
+    if not DOMAIN_RE.fullmatch(value):
+        raise InspectorError("Invalid hostname syntax")
+    return value, "domain"
+
+
+def _safe_json(path: Path) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise InspectorError(f"Refusing non-regular or symlinked config: {path}")
+    if path.stat().st_mode & 0o077:
+        raise InspectorError(f"Unsafe permissions on {path}; expected 0600 or stricter")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise InspectorError(f"Cannot parse Xray config {path}: {exc}") from None
+    if not isinstance(data, dict):
+        raise InspectorError(f"Xray config root must be an object: {path}")
+    return data
+
+
+def discover_config(explicit: str | None) -> Path | None:
+    if explicit:
+        return Path(explicit)
+    env = os.environ.get("SD_XRAY_CONFIG")
+    candidates = ([Path(env)] if env else []) + list(DEFAULT_CONFIG_CANDIDATES)
+    for candidate in candidates:
+        if candidate.exists() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def runtime_xray() -> dict[str, Any]:
+    result: dict[str, Any] = {"binary": None, "version": None, "process": False}
+    binary = shutil.which("xray")
+    if binary:
+        result["binary"] = binary
+        try:
+            proc = subprocess.run(
+                [binary, "version"], capture_output=True, text=True,
+                timeout=3, check=False,
+            )
+            version = (proc.stdout or proc.stderr).strip().splitlines()
+            result["version"] = version[0][:200] if version else None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc = subprocess.run(
+            ["pgrep", "-x", "xray"], capture_output=True, text=True,
+            timeout=2, check=False,
+        )
+        result["process"] = proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return result
+
+
+def _str_list(items: Any, key: str) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    return [
+        str(item.get(key))
+        for item in items
+        if isinstance(item, dict) and item.get(key)
+    ]
+
+
+def inventory(config: dict[str, Any]) -> dict[str, Any]:
+    routing = config.get("routing")
+    routing = routing if isinstance(routing, dict) else {}
+    rules = routing.get("rules")
+    rule_summary: list[dict[str, Any]] = []
+    if isinstance(rules, list):
+        for index, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                rule_summary.append({
+                    "index": index,
+                    "state": "INVALID",
+                    "note": "Rule is not an object",
+                })
+                continue
+            rule_summary.append({
+                "index": index,
+                "type": rule.get("type"),
+                "outboundTag": rule.get("outboundTag"),
+                "balancerTag": rule.get("balancerTag"),
+                "domains": rule.get("domain", []),
+                "ips": rule.get("ip", []),
+                "network": rule.get("network"),
+                "inboundTag": rule.get("inboundTag", []),
+                "protocol": rule.get("protocol", []),
+                "port": rule.get("port"),
+                "source": rule.get("source", []),
+                "sourcePort": rule.get("sourcePort"),
+                "user": rule.get("user", []),
+                "attrs": rule.get("attrs", {}),
+                "remarks": rule.get("remarks") or rule.get("comment"),
+            })
+    outbounds = config.get("outbounds", [])
+    balancers = routing.get("balancers", [])
+    inbounds = config.get("inbounds", [])
+    return {
+        "domainStrategy": routing.get("domainStrategy", "AsIs"),
+        "ruleCount": len(rules) if isinstance(rules, list) else 0,
+        "rules": rule_summary,
+        "inbounds": _str_list(inbounds, "tag"),
+        "outbounds": [
+            {"tag": item.get("tag"), "protocol": item.get("protocol")}
+            for item in outbounds if isinstance(item, dict)
+        ] if isinstance(outbounds, list) else [],
+        "balancers": [
+            {
+                "tag": item.get("tag"),
+                "selector": item.get("selector"),
+                "strategy": item.get("strategy"),
+                "fallbackTag": item.get("fallbackTag"),
+            }
+            for item in balancers if isinstance(item, dict)
+        ] if isinstance(balancers, list) else [],
+        "hasRoutingScript": bool(routing.get("script")),
+        "hasSniffingDependentRouting": any(
+            isinstance(item, dict) and bool(item.get("sniffing"))
+            for item in inbounds if isinstance(inbounds, list)
+        ),
+    }
+
+
+def resolve_dns(host: str) -> dict[str, Any]:
+    started = time.time()
+    try:
+        infos = socket.getaddrinfo(
+            host, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM
+        )
+    except socket.gaierror as exc:
+        return {"status": "FAILED", "error": str(exc), "A": [], "AAAA": []}
+    addresses = sorted({item[4][0] for item in infos})
+    v4, v6 = [], []
+    for address in addresses:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+        (v4 if parsed.version == 4 else v6).append(address)
+    return {
+        "status": "RESOLVED",
+        "resolverContext": "system resolver on this server (not asserted to equal Xray DNS)",
+        "A": v4,
+        "AAAA": v6,
+        "observedAt": int(started),
+        "ttl": None,
+        "note": (
+            "System resolver does not expose DNS TTL; this is context only, "
+            "not a Core routing input."
+        ),
+    }
+
+
+def inspect(args: argparse.Namespace) -> dict[str, Any]:
+    destination, kind = normalize_target(args.destination)
+    if args.network not in {"tcp", "udp"}:
+        raise InspectorError("Network must be tcp or udp")
+    if not 1 <= args.port <= 65535:
+        raise InspectorError("Port must be from 1 to 65535")
+    path = discover_config(args.config)
+    report: dict[str, Any] = {
+        "schemaVersion": 1,
+        "tool": "domain-route-inspector",
+        "mode": "ACTIVE_READ_ONLY",
+        "target": {
+            "value": destination,
+            "kind": kind,
+            "network": args.network,
+            "port": args.port,
+        },
+        "runtime": runtime_xray(),
+        "decision": {
+            "status": "BLOCKED",
+            "confidence": "BLOCKED",
+            "outboundTag": None,
+            "reason": (
+                "No verified Xray RoutingService adapter is configured; "
+                "the local JSON inventory is not used to invent a route."
+            ),
+        },
+        "checks": [],
+    }
+    if path is None:
+        report["checks"].append({
+            "id": "XRAY_CONFIG_DISCOVERY",
+            "status": "BLOCKED",
+            "message": (
+                "No known local Xray config path found. "
+                "Set SD_XRAY_CONFIG or pass --config."
+            ),
+        })
+        report["checks"].append({
+            "id": "XRAY_ROUTE_TEST",
+            "status": "BLOCKED",
+            "message": (
+                "Core Route Test cannot be called through the Remnawave "
+                "Panel API token."
+            ),
+        })
+        return report
+    config = _safe_json(path)
+    config_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    report["snapshot"] = {
+        "configPath": str(path),
+        "sha256": config_hash,
+        "routing": inventory(config),
+    }
+    report["checks"].append({
+        "id": "XRAY_CONFIG_READ",
+        "status": "PASS",
+        "message": "Read-only config snapshot parsed.",
+    })
+    report["checks"].append({
+        "id": "XRAY_ROUTE_TEST",
+        "status": "BLOCKED",
+        "message": (
+            "Route Test requires a Node/Xray RoutingService adapter; "
+            "no route has been inferred from JSON alone."
+        ),
+    })
+    if kind == "domain":
+        report["dns"] = resolve_dns(destination)
+        report["checks"].append({
+            "id": "DNS_CONTEXT",
+            "status": "WARNING",
+            "message": (
+                "DNS is informational and came from the server system resolver, "
+                "not necessarily Xray's configured DNS."
+            ),
+        })
+    return report
+
+
+def render(report: dict[str, Any]) -> None:
+    target = report["target"]
+    print("\nDOMAIN ROUTE INSPECTOR — READ ONLY")
+    print("=" * 54)
+    print(f"Destination : {target['value']}")
+    print(f"Network     : {target['network'].upper()} / {target['port']}")
+    print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
+    print(f"Xray process: {'running' if report['runtime']['process'] else 'not detected'}")
+    snapshot = report.get("snapshot")
+    if snapshot:
+        routing = snapshot["routing"]
+        print(f"Config      : {snapshot['configPath']}")
+        print(f"SHA-256     : {snapshot['sha256']}")
+        print(f"Inbounds    : {', '.join(routing['inbounds']) or '(none detected)'}")
+        print(f"Outbounds   : {', '.join(x['tag'] for x in routing['outbounds']) or '(none)'}")
+        print(f"Rules       : {routing['ruleCount']} (listed in JSON report)")
+        print(f"Strategy    : {routing['domainStrategy']}")
+    dns = report.get("dns")
+    if dns:
+        print(f"DNS A       : {', '.join(dns['A']) or '(none)'}")
+        print(f"DNS AAAA    : {', '.join(dns['AAAA']) or '(none)'}")
+        print(f"DNS note    : {dns.get('note', '')}")
+    decision = report["decision"]
+    print(f"Decision    : {decision['status']} — {decision['reason']}")
+    print("\nNo live traffic was sent. No Panel, Xray or firewall state was changed.")
+    if report.get("checks"):
+        print("\nChecks:")
+        for check in report["checks"]:
+            print(f"  [{check['status']}] {check['id']}: {check['message']}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", nargs="?", help="Hostname or IP to inspect")
+    parser.add_argument("--network", choices=("tcp", "udp"), default="tcp")
+    parser.add_argument("--port", type=int, default=443)
+    parser.add_argument("--config", help="Explicit Xray JSON config path (read-only)")
+    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    args = parser.parse_args(argv)
+    try:
+        if not args.destination:
+            if not sys.stdin.isatty():
+                raise InspectorError("Destination is required in non-interactive mode")
+            args.destination = input("Domain or IP [e.g. ozon.ru]: ").strip()
+        report = inspect(args)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            render(report)
+        return 0
+    except (InspectorError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
