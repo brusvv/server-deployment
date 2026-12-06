@@ -779,6 +779,7 @@ def configure_api(
         entered = input_fn(f"Remnawave API URL [{default_url}]: ").strip()
         url = entered or default_url
     normalized_url, local = normalize_api_url(url)
+    refresh_candidate: tuple[Path, dict] | None = None
 
     for candidate_path, candidate in candidates:
         if candidate.get("url") != normalized_url or not candidate.get("token"):
@@ -797,6 +798,22 @@ def configure_api(
         except RemnawaveAuthError:
             print("Saved Server Deployment API token was rejected; requesting a replacement.")
             continue
+        candidate_scopes = set(candidate.get("scopes") or [])
+        can_enrich_profile = bool(
+            candidate_scopes.intersection({
+                "config-profiles:get",
+                "config-profiles:get-computed",
+            })
+        )
+        if consumers == ("route-inspector",) and not can_enrich_profile:
+            answer = input_fn(
+                "The saved Route Inspector token is valid but has list-only Config Profile access. "
+                "Recreate it to add optional read-only profile details advertised by the Panel? [y/N]: "
+            ).strip().lower()
+            if answer in ("y", "yes"):
+                refresh_candidate = (candidate_path, candidate)
+                print("Creating a replacement Route Inspector token; the saved token will remain active until validation succeeds.")
+                break
         if candidate_path != target:
             save_config(candidate, target)
             _delete_legacy_file(candidate_path)
@@ -860,6 +877,25 @@ def configure_api(
                 f"Could not validate or store the newly created API token: {setup_error}"
             ) from None
         raise
+    if refresh_candidate:
+        old_path, old_panel = refresh_candidate
+        if old_path != target:
+            _delete_legacy_file(old_path)
+        old_uuid = old_panel.get("tokenUuid")
+        if isinstance(old_uuid, str) and old_uuid and old_uuid != token_uuid:
+            try:
+                revoke_api_token(
+                    normalized_url,
+                    old_uuid,
+                    admin_access_token,
+                    http_json_fn=http_json_fn,
+                )
+            except Exception as cleanup_error:
+                print(
+                    "WARNING: the new Route Inspector token is active, but the previous token "
+                    f"could not be revoked: {cleanup_error}",
+                    file=sys.stderr,
+                )
     if local:
         print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
     else:
