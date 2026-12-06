@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory() as temp:
         "schema_version": 1,
         "dlc": {"tags": ["youtube", "google"]},
         "client_whitelist": {
-            "extra_domains": ["domain:custom.example", "full:login.custom.example"],
+            "extra_domains": ["domain:custom.example", "full:login.other.example"],
             "extra_cidrs": ["198.51.100.0/24"],
         },
     }
@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory() as temp:
     effective = dlc.load_source_manifest(overrides_path=override_path)
     assert effective["dlc"]["tags"] == ["youtube", "google"]
     assert effective["client_whitelist"]["extra_domains"] == [
-        "domain:custom.example", "full:login.custom.example"
+        "domain:custom.example", "full:login.other.example"
     ]
     assert effective["guide"]["target_counts"] == {
         "dlc_tags": 2, "extra_domains": 2, "extra_cidrs": 1
