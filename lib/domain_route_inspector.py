@@ -659,6 +659,11 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         }
 
     if route.get("ok"):
+        # A successful RoutingService.TestRoute RPC is direct evidence that
+        # the live Xray Core answered, even when the container's minimal
+        # process-inspection utilities cannot identify rw-core by process name.
+        runtime["process"] = True
+        runtime["processEvidence"] = "RoutingService.TestRoute responded"
         outbound_tag = route.get("outboundTag")
         report["decision"] = {
             "status": "CORE_CONFIRMED",
