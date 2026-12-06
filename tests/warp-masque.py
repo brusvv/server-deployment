@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as temp:
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"): return {"response": {"accessToken": admin_jwt}}
         if url.endswith("/api/tokens/scopes"):
-            return {"response": {"resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+            return {"response": {"wildcard": "*", "resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
                 {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
                 {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
                 {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
@@ -140,7 +140,7 @@ with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", side_effect=[
          {"response": {"accessToken": admin_jwt}},
-        {"response": {"resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+        {"response": {"wildcard": "*", "resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
             {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
             {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
             {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
