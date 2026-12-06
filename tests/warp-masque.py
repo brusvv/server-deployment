@@ -87,8 +87,8 @@ with patch.object(wm, "http_json", return_value={"response": {"ok": True}}) as r
     assert args[0] == "http://127.0.0.1:3000/api/config-profiles"
     assert args[2]["X-Forwarded-Proto"] == "https"
 
-# API-token creation follows eGamesAPI: admin login JWT -> POST /api/tokens,
-# full scopes, then the new token is validated and stored with 0600 permissions.
+# API-token creation uses the Panel scope catalog to request Config Profile permissions,
+# then validates and stores the token with 0600 permissions.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
@@ -99,6 +99,12 @@ with tempfile.TemporaryDirectory() as temp:
     def fake_http(url, method, headers, body=None):
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"): return {"response": {"accessToken": admin_jwt}}
+        if url.endswith("/api/tokens/scopes"):
+            return {"response": {"resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+                {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+                {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+                {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
+            ]}]}}
         if url.endswith("/api/tokens"): return {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000", "token": "new-api-token"}}
         if url.endswith("/api/config-profiles"): return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
@@ -109,7 +115,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token", "tokenSource": "server-deployment"}
     assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
-    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 3650, "scopes": ["*"]}
+    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 365, "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"]}
     assert mint[2]["Authorization"] == "Bearer " + admin_jwt
     assert calls[-1][0].endswith("/api/config-profiles")
     stored = wm.paths(local_cfg)["shared_panel"]
@@ -134,6 +140,11 @@ with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", side_effect=[
          {"response": {"accessToken": admin_jwt}},
+        {"response": {"resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+            {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+            {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+            {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
+        ]}] }},
          {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000"}},
          {},
      ]):
