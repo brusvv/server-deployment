@@ -213,32 +213,38 @@ Core build доказывает, что соответствующий блок 
 
 DNS для route decision должен выполняться тем DNS-механизмом и в том контексте, которые соответствуют проверяемому Xray Node. Нельзя подменять его DNS-разрешением в браузере пользователя или на произвольном management host.
 
-#### MVP: точка входа в Manage
+#### MVP: текущая CLI-реализация
 
-В первой реализации отдельный веб-интерфейс не требуется. Предлагаемая точка входа:
+Точка входа:
 
 `Manage → Validate → Domain Route Inspector`
 
-Сейчас `installer/manage.sh` уже содержит пункт `Validate` (опция 8), который запускает общую проверку через `install.sh --check`. При интеграции его нельзя молча заменить: нужно превратить пункт в submenu и сохранить существующую проверку как отдельное действие, например:
+Интерактивный сценарий в `lib/domain_route_inspector.py`:
 
-1. Full configuration check — существующий `install.sh --check`;
-2. Domain Route Inspector — новый интерактивный read-only сценарий;
-3. Back.
+1. Оператор вводит домен/IP.
+2. Выбирает TLS, HTTP или отсутствие sniffed protocol (для TLS/HTTP формируется соответствующий атрибут).
+3. Получает каталог Nodes из Panel API и выбирает Node по номеру.
+4. Явно подтверждает, что выбранная Node установлена на **текущем сервере**.
+5. Видит активный Config Profile выбранной Node и выбирает один Inbound либо `0 — все активные Inbound`.
+6. При доступности пользовательского каталога может выбрать User; отсутствие доступа к `/users` не блокирует проверку.
+7. Для каждого выбранного Inbound запускается отдельный локальный `RoutingService.TestRoute`, а результаты выводятся независимо.
 
-После выбора Domain Route Inspector терминал последовательно запрашивает:
+**Ограничение идентификации Node:** RemnaNode запускает локальный Xray Core внутри контейнера. Выбор Node в Panel не переключает RPC на другую VPS. На текущем MVP имя/UUID Node и активный Config Profile берутся из Panel, а соответствие Node текущему серверу подтверждает оператор. Поле отчёта `nodeVerification=OPERATOR_CONFIRMED` — это именно подтверждение оператора, а не машинно доказанное соответствие. Если выбрана удалённая Node, локальный TestRoute всё равно проверит локальный контейнер. Автоматический Node-to-host identity binding остаётся отдельной задачей; нельзя выдавать выбор из Panel за доказательство удалённого выполнения.
 
-1. **Mode:** Active или Preview/Candidate.
-2. **Node:** для topology `single` по умолчанию выбран единственный подтверждённый Node; его ID/имя показывается оператору. Если найдено больше одного подходящего Node, требуется явный выбор.
-3. **Domain / IP:** оператор вводит `ozon.ru` или IP. Не требуется редактировать файл или запускать отдельную SSH-команду.
-4. **Network:** TCP или UDP. Для данного сценария — TCP.
-5. **Port:** default 443 для HTTPS; оператор может изменить его.
-6. **Inbound:** по умолчанию проверить каждый обнаруженный inbound отдельно. Не выбирать случайный inbound.
-7. **User:** необязательный контекст. Если правила зависят от пользователя, отсутствие user может привести к Partial/Indeterminate.
-8. **Run check:** запустить диагностику без применения изменений.
+**API credentials:** Route Inspector использует отдельное хранилище
+`/var/lib/server-deployment/remnawave/route-inspector-api.json` с каталогом `0700` и файлом `0600`. Точный read-only scope set:
 
-Таким образом, для базового сценария пользователь просто выбирает Domain Route Inspector, вводит `ozon.ru`, оставляет TCP/443 и запускает проверку. Если inbound не выбран, отчёт показывает результаты по каждому обнаруженному inbound отдельно.
+- `nodes:list` — `GET /nodes`;
+- `config-profiles:list` — `GET /config-profiles`;
+- `config-profiles:get` — `GET /config-profiles/{uuid}`.
 
-**Статус после MVP:** CLI-точка входа и локальная read-only инвентаризация реализованы в feature branch `feature/domain-route-inspector-mvp`. См. `lib/domain_route_inspector.py`. Инвентаризатор также ищет запущенный `remnanode` через Docker CLI и, если находит безопасный конфиг внутри контейнера, читает его без изменения контейнера и определяет версию Xray внутри него. Это адаптация к раскладке из `server-manager-1`, где remnanode работает в Docker с host networking. Core-confirmed Route Test пока намеренно BLOCKED: общие Remnawave Panel API credentials не дают права/интерфейса вызвать Xray `RoutingService.TestRoute`, а Node adapter ещё не реализован. Меню запускает интерактивный ввод, но до получения проверенного Core adapter результат содержит инвентаризацию, DNS-контекст и чёткое `BLOCKED`, а не выдуманный outbound.
+Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
+
+**Core adapter:** текущий MVP вызывает SDK внутри существующего контейнера `remnanode`, используя локальный abstract Unix socket RemnaNode. В RPC передаётся `PublishResult=false`. Успешный ответ подтверждает только то, что локальный Xray RoutingService обработал переданный RoutingContext и выбрал outbound. Это не connectivity test и не проверка фактического сетевого выхода/каскада.
+
+**Статусы:** `CORE_CONFIRMED` — Xray вернул outbound; `INSUFFICIENT_CONTEXT` — Core ответил gRPC-ошибкой о недостаточном RoutingContext; `BLOCKED` — RPC или обязательная локальная зависимость недоступны. Недостаточный контекст нельзя трактовать как BLOCKED-маршрут. `matchedRuleTag` остаётся null: используемый TestRoute не возвращает подтверждённый matched rule tag. DNS A/AAAA берутся из system resolver как контекст и передаются в TargetIPs; это не доказывает совпадение system resolver с DNS-механизмом Xray.
+
+MVP реализует только **Active / read-only**. Preview/Candidate, автоматическая идентификация локальной Node, matched-rule trace, per-IP mixed-path analysis и A→B multi-hop verification не объявляются реализованными.
 
 #### Будущий web UI
 
