@@ -44,19 +44,29 @@ State is kept outside the repository. The default project backup archives applic
 
 ## Token permissions and expiry: explicit trade-off
 
-The implementation follows the token-creation payload already present in the WARP feature branch, generalized under the token name `server-deployment-api`:
+The helper now queries the deployed Panel's administrator-only `GET /api/tokens/scopes` catalog before minting a token. It resolves the fine-grained permissions for the operations currently used by WARP/MASQUE:
+
+- `GET /api/config-profiles` — list profiles;
+- `GET /api/config-profiles/{uuid}` — read a selected profile;
+- `PATCH /api/config-profiles` — update the profile configuration.
+
+The expected scope keys are `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. The implementation uses the keys advertised by the running Panel, verifies that each required method/path has exactly one catalog entry, and refuses to mint a token if the catalog is missing, ambiguous or does not expose a fine-grained permission. It never falls back to `*` or a resource-wide write permission. This makes the token's permissions follow the actual Panel API catalog instead of assuming that every supported Panel release has the same scope set.
+
+The token lifetime is now 365 days rather than 3650. The current payload is therefore equivalent to:
 
 ```json
 {
   "name": "server-deployment-api",
-  "expiresInDays": 3650,
-  "scopes": ["*"]
+  "expiresInDays": 365,
+  "scopes": [
+    "config-profiles:list",
+    "config-profiles:get",
+    "config-profiles:update"
+  ]
 }
 ```
 
-This requests wildcard/full API scopes and a 3650-day lifetime. It is a long-lived high-privilege credential and is not least-privilege. The code prints a warning before creating it. Do not silently interpret it as a restricted integration token.
-
-Before a production release, inspect the OpenAPI/schema for the exact deployed Remnawave version and determine whether fine-grained scopes can cover each consumer. If supported, split credentials by consumer or narrow scopes and reduce expiry. The current helper intentionally keeps the payload compatible with the source branch until that API contract is verified against the target version.
+The shared token currently covers Config Profile operations only. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required to verify the catalog response and the three scoped operations on the target Panel version.
 
 ## URL and proxy policy
 
