@@ -497,7 +497,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests destination normalization, local Xray config inventory, secret-permission fail-closed behavior and BLOCKED Core Route Test contract. Does not claim a route or call live Panel/Node."
+      "notes": "Tests target normalization, local Xray config inventory, secret-permission fail-closed behavior, strict remnanode Docker discovery and the BLOCKED Core Route Test contract. Does not claim a route or call live Panel/Node."
     }
   ],
   "required_coverage": [
