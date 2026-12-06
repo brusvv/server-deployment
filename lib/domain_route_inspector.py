@@ -312,6 +312,266 @@ def resolve_dns(host: str) -> dict[str, Any]:
     }
 
 
+
+# RemnaNode 2.8+ exposes the Xray gRPC API through a dynamically named
+# abstract Unix socket. Run the SDK call inside the existing container.
+NODE_ROUTE_TEST_SCRIPT = r"""
+const fs = require('node:fs');
+const { createRequire } = require('node:module');
+
+(async () => {
+  let api;
+  try {
+    const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const appRequire = createRequire(input.nodeEntry || '/opt/app/dist/main.js');
+    const { experimental } = appRequire('@grpc/grpc-js');
+    const { ChannelCredentials } = appRequire('nice-grpc');
+    const { XtlsApi } = appRequire('@remnawave/xtls-sdk');
+
+    class AbstractUdsResolver {
+      constructor(target, listener) {
+        this.endpoints = experimental.statusOrFromValue([
+          { addresses: [{ path: '\0' + target.path }] },
+        ]);
+        this.hasReturned = false;
+        this.listener = listener;
+      }
+      updateResolution() {
+        if (!this.hasReturned) {
+          this.hasReturned = true;
+          process.nextTick(() => this.listener(this.endpoints, {}, null, ''));
+        }
+      }
+      destroy() {
+        this.hasReturned = false;
+      }
+      static getDefaultAuthority() {
+        return 'localhost';
+      }
+    }
+
+    experimental.registerResolver('unix-abstract', AbstractUdsResolver);
+
+    const socketPath = fs.readFileSync(
+      '/run/s6/container_environment/XTLS_API_SOCKET_PATH', 'utf8'
+    ).trim();
+    if (!socketPath) throw new Error('XTLS_API_SOCKET_PATH is empty');
+
+    api = new XtlsApi({
+      connectionUrl: 'unix-abstract:///' + socketPath,
+      credentials: ChannelCredentials.createInsecure(),
+      options: { 'grpc.max_receive_message_length': 100000000 },
+    });
+
+    if (!api.router || !api.router.rawClient ||
+        typeof api.router.rawClient.testRoute !== 'function') {
+      throw new Error('RoutingService.TestRoute is unavailable in the bundled XTLS SDK');
+    }
+
+    const context = {
+      InboundTag: input.InboundTag || '',
+      Network: input.Network,
+      SourceIPs: (input.SourceIPs || []).map((value) => Buffer.from(value, 'base64')),
+      TargetIPs: (input.TargetIPs || []).map((value) => Buffer.from(value, 'base64')),
+      SourcePort: input.SourcePort || 0,
+      TargetPort: input.TargetPort,
+      TargetDomain: input.TargetDomain || '',
+      Protocol: input.Protocol || '',
+      User: input.User || '',
+      Attributes: input.Attributes || {},
+      OutboundGroupTags: [],
+      OutboundTag: '',
+      LocalIPs: [],
+      LocalPort: 0,
+      VlessRoute: 0,
+    };
+
+    const route = await api.router.rawClient.testRoute(
+      {
+        RoutingContext: context,
+        FieldSelectors: [],
+        PublishResult: false,
+      },
+      { deadline: Date.now() + 7000 },
+    );
+
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      result: {
+        outboundTag: route.OutboundTag || null,
+        outboundGroupTags: route.OutboundGroupTags || [],
+        targetDomain: route.TargetDomain || '',
+        targetPort: route.TargetPort || 0,
+        network: route.Network || 0,
+      },
+    }) + '\n');
+  } catch (error) {
+    process.stdout.write(JSON.stringify({
+      ok: false,
+      error: {
+        message: error && error.message ? error.message : String(error),
+        code: error && error.code !== undefined ? error.code : null,
+        details: error && error.details ? error.details : null,
+      },
+    }) + '\n');
+  } finally {
+    if (api && api.channel && typeof api.channel.close === 'function') {
+      api.channel.close();
+    }
+  }
+})().catch((error) => {
+  process.stdout.write(JSON.stringify({
+    ok: false,
+    error: { message: error && error.message ? error.message : String(error) },
+  }) + '\n');
+});
+"""
+
+
+def _ip_to_base64(value: str, field: str) -> str:
+    try:
+        packed = ipaddress.ip_address(value.strip()).packed
+    except ValueError as exc:
+        raise InspectorError(f"Invalid {field} address: {value!r}") from exc
+    return base64.b64encode(packed).decode("ascii")
+
+
+def build_routing_context(args: argparse.Namespace, destination: str, kind: str) -> dict[str, Any]:
+    network = getattr(args, "network", "tcp")
+    if network not in {"tcp", "udp"}:
+        raise InspectorError("Network must be tcp or udp")
+
+    port = getattr(args, "port", 443)
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        raise InspectorError("Port must be from 1 to 65535")
+
+    source_port = getattr(args, "source_port", 0) or 0
+    if not isinstance(source_port, int) or not 0 <= source_port <= 65535:
+        raise InspectorError("Source port must be from 0 to 65535")
+
+    target_values = list(getattr(args, "target_ip", None) or [])
+    if kind == "ip":
+        target_values.insert(0, destination)
+    target_ips = list(dict.fromkeys(
+        _ip_to_base64(value, "target IP") for value in target_values
+    ))
+
+    source_ip = getattr(args, "source_ip", None)
+    source_ips = [_ip_to_base64(source_ip, "source IP")] if source_ip else []
+
+    attributes: dict[str, str] = {}
+    for raw in getattr(args, "attribute", None) or []:
+        if "=" not in raw:
+            raise InspectorError(f"Invalid attribute {raw!r}; expected key=value")
+        key, value = raw.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if not key:
+            raise InspectorError("Routing attribute key cannot be empty")
+        attributes[key] = value
+
+    return {
+        "InboundTag": (getattr(args, "inbound_tag", None) or "").strip(),
+        "Network": 2 if network == "tcp" else 3,
+        "SourceIPs": source_ips,
+        "TargetIPs": target_ips,
+        "SourcePort": source_port,
+        "TargetPort": port,
+        "TargetDomain": destination if kind == "domain" else "",
+        "Protocol": (getattr(args, "protocol", None) or "").strip(),
+        "User": (getattr(args, "user", None) or "").strip(),
+        "Attributes": attributes,
+    }
+
+
+def _docker_exec_input(
+    container: str, payload: str, *, timeout: int = 12
+) -> subprocess.CompletedProcess:
+    docker = shutil.which("docker")
+    if not docker:
+        raise InspectorError("Docker CLI is required for the RemnaNode Core Route Test")
+    workdir = os.environ.get("SD_XRAY_NODE_WORKDIR", "/opt/app").strip() or "/opt/app"
+    if not workdir.startswith("/"):
+        raise InspectorError("SD_XRAY_NODE_WORKDIR must be an absolute path")
+    try:
+        return subprocess.run(
+            [
+                docker, "exec", "-i", "--workdir", workdir, container,
+                "node", "-e", NODE_ROUTE_TEST_SCRIPT,
+            ],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InspectorError(f"Could not call the local Xray RoutingService: {exc}") from None
+
+
+def core_route_test(container: str, context: dict[str, Any]) -> dict[str, Any]:
+    workdir = os.environ.get("SD_XRAY_NODE_WORKDIR", "/opt/app").strip() or "/opt/app"
+    node_entry = os.environ.get("SD_XRAY_NODE_ENTRY", f"{workdir.rstrip('/')}/dist/main.js")
+    payload = json.dumps(
+        {**context, "nodeEntry": node_entry},
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+    proc = _docker_exec_input(container, payload)
+    if proc.returncode != 0:
+        details = (proc.stderr or proc.stdout).strip()[-1200:]
+        return {"ok": False, "error": details or f"docker exec exited {proc.returncode}"}
+    output_lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if not output_lines:
+        return {"ok": False, "error": (proc.stderr or "Empty response from Core Route Test").strip()}
+    try:
+        result = json.loads(output_lines[-1])
+    except json.JSONDecodeError:
+        return {"ok": False, "error": "Core Route Test returned non-JSON output"}
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        error = result.get("error", {}) if isinstance(result, dict) else {}
+        if isinstance(error, dict):
+            message = error.get("message") or str(error)
+            code = error.get("code")
+            if code is not None:
+                message = f"{message} (gRPC code: {code})"
+        else:
+            message = str(error)
+        return {"ok": False, "error": message}
+    route = result.get("result")
+    if not isinstance(route, dict):
+        return {"ok": False, "error": "Core Route Test response has no routing result"}
+    return {"ok": True, **route}
+
+
+def context_limitations(context: dict[str, Any], kind: str) -> list[str]:
+    limitations: list[str] = []
+    if not context["InboundTag"]:
+        limitations.append(
+            "InboundTag was not supplied; rules constrained to a particular inbound may produce a different result."
+        )
+    if kind == "domain" and not context["TargetIPs"]:
+        limitations.append(
+            "No TargetIPs were supplied. TestRoute does not resolve DNS; IP/CIDR/GeoIP-based rules are not represented."
+        )
+    if not context["User"]:
+        limitations.append(
+            "User was not supplied; rules constrained to an inbound user may produce a different result."
+        )
+    if not context["Protocol"]:
+        limitations.append(
+            "Protocol was not supplied; protocol-based rules may produce a different result."
+        )
+    if not context["SourceIPs"]:
+        limitations.append(
+            "Source IP was not supplied; source-address rules may produce a different result."
+        )
+    if not context["Attributes"]:
+        limitations.append(
+            "No attributes were supplied; attrs-based sniffing rules may produce a different result."
+        )
+    return limitations
+
+
 def inspect(args: argparse.Namespace) -> dict[str, Any]:
     destination, kind = normalize_target(args.destination)
     network = getattr(args, "network", "tcp")
