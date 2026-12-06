@@ -8,13 +8,20 @@ Live apply remains in the component CLIs behind their typed APPLY confirmations.
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+from datetime import datetime, timezone
 from typing import Any
+
+import yaml
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LIB = _ROOT / "lib"
@@ -49,6 +56,16 @@ from routing.whitelist.dlc import (  # noqa: E402
     verify_dlc_checkout,
     write_expansion,
 )
+from routing.domain_sources import (  # noqa: E402
+    DEFAULT_OVERRIDE_FILE as DEFAULT_DOMAIN_SOURCE_FILE,
+    DomainSourceError,
+    load_source_override,
+    parse_domain_source_document_text,
+    render_source_document,
+    validate_domain_source_document,
+    write_source_override,
+)
+from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
 
 DEFAULT_RU_ZONE = Path(
     os.environ.get("SD_RU_ZONE_FILE", str(SERVER_GUARD_ZONE))
@@ -145,6 +162,247 @@ def ensure_pinned_dlc_checkout(
         raise ProtectionManagerError(
             f"could not fetch/verify the pinned DLC commit {source['commit']}: {exc}"
         ) from exc
+
+
+
+def domain_source_summary(
+    *,
+    override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
+) -> dict[str, Any]:
+    """Show the active Client Whitelist domain sources without changing state."""
+    manifest = load_source_manifest(overrides_path=override_file)
+    override, digest = load_source_override(override_file)
+    return {
+        "mode": "READ_ONLY_DOMAIN_SOURCE_SUMMARY",
+        "override_active": override is not None,
+        "override_file": str(override_file),
+        "override_sha256": digest,
+        "base_manifest": str(DEFAULT_MANIFEST),
+        "dlc": {
+            "repository": manifest["dlc"]["repository"],
+            "release": manifest["dlc"]["release"],
+            "commit": manifest["dlc"]["commit"],
+            "tags_count": len(manifest["dlc"]["tags"]),
+            "tags": list(manifest["dlc"]["tags"]),
+        },
+        "client_whitelist": {
+            "extra_domains_count": len(manifest["client_whitelist"]["extra_domains"]),
+            "extra_domains": list(manifest["client_whitelist"]["extra_domains"]),
+            "extra_cidrs_count": len(manifest["client_whitelist"]["extra_cidrs"]),
+            "extra_cidrs": list(manifest["client_whitelist"]["extra_cidrs"]),
+        },
+        "tracked_manifest_changed": False,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def _backup_domain_source_file(
+    source: Path,
+    *,
+    backup_dir: str | Path,
+) -> Path:
+    _reject_symlink_components(source, "domain source override")
+    if not source.is_file():
+        raise ProtectionManagerError(f"domain source override is not a regular file: {source}")
+    info = source.stat()
+    if info.st_size > 256 * 1024:
+        raise ProtectionManagerError("domain source override exceeds 256 KiB")
+    raw = source.read_bytes()
+    target_dir = Path(backup_dir).expanduser().absolute()
+    _reject_symlink_components(target_dir, "domain source backup")
+    target_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(target_dir, 0o700)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = target_dir / f"client-whitelist-sources-{stamp}.yaml"
+    sequence = 1
+    while target.exists():
+        target = target_dir / f"client-whitelist-sources-{stamp}-{sequence}.yaml"
+        sequence += 1
+    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target_dir))
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def save_domain_source_overrides(
+    document: dict[str, Any],
+    *,
+    confirmed: bool = False,
+    override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
+    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    backup_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Validate a complete source edit, verify pinned DLC tags and save privately."""
+    if confirmed is not True:
+        raise ProtectionManagerError("saving domain source changes requires explicit confirmation")
+    try:
+        validated = validate_domain_source_document(document)
+    except DomainSourceError as exc:
+        raise ProtectionManagerError(str(exc)) from exc
+
+    base_manifest = load_source_manifest(overrides_path=None)
+    data_dir = verify_dlc_checkout(repo_dir, base_manifest)
+    try:
+        suffix, exact = expand_dlc_tags(validated["dlc"]["tags"], data_dir)
+    except DLCExpansionError as exc:
+        raise ProtectionManagerError(f"DLC tag validation failed: {exc}") from exc
+    if not suffix and not exact:
+        raise ProtectionManagerError("selected DLC tags produced no domains")
+
+    target = Path(override_file).expanduser().absolute()
+    _reject_symlink_components(target, "domain source override")
+    old_override, old_digest = load_source_override(target)
+    canonical_before = (
+        yaml.safe_dump(old_override, allow_unicode=True, sort_keys=False)
+        if old_override is not None else None
+    )
+    canonical_after = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False)
+    if canonical_before == canonical_after:
+        return {
+            "mode": "NO_CHANGE",
+            "override_file": str(target),
+            "override_sha256": old_digest,
+            "backup": None,
+            "changes_saved": False,
+        }
+
+    backup = None
+    if target.exists():
+        chosen_backup_dir = backup_dir or (
+            remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups" / "domain-sources"
+        )
+        backup = _backup_domain_source_file(target, backup_dir=chosen_backup_dir)
+
+    try:
+        digest = write_source_override(validated, path=target)
+    except DomainSourceError as exc:
+        raise ProtectionManagerError(f"could not save domain source overrides: {exc}") from exc
+
+    effective = load_source_manifest(overrides_path=target)
+    return {
+        "mode": "DOMAIN_SOURCE_OVERRIDES_SAVED",
+        "override_file": str(target),
+        "override_sha256": digest,
+        "backup": str(backup) if backup else None,
+        "dlc_tags": len(effective["dlc"]["tags"]),
+        "extra_domains": len(effective["client_whitelist"]["extra_domains"]),
+        "extra_cidrs": len(effective["client_whitelist"]["extra_cidrs"]),
+        "dlc_suffix_domains_preview": len(suffix),
+        "dlc_exact_domains_preview": len(exact),
+        "generated_artifact_must_be_rebuilt": True,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def edit_domain_source_overrides(
+    *,
+    override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
+    repo_dir: str | Path = DEFAULT_DLC_REPO,
+    editor: str | None = None,
+    input_fn=input,
+) -> dict[str, Any]:
+    """Open the Client Whitelist source document in a local editor; SAVE is required."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ProtectionManagerError("domain source editing requires an interactive TTY")
+
+    current_manifest = load_source_manifest(overrides_path=override_file)
+    current_document = render_source_document(current_manifest)
+    before_text = yaml.safe_dump(
+        current_document, allow_unicode=True, sort_keys=False, default_flow_style=False
+    )
+    staging_dir = remnawave_api.DEFAULT_STATE_DIR / "routing" / "staging"
+    _reject_symlink_components(staging_dir, "domain source editor staging")
+    staging_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(staging_dir, 0o700)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix="client-whitelist-sources.", suffix=".yaml", dir=str(staging_dir)
+    )
+    temp_path = Path(temporary)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(before_text)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        selected_editor = editor or os.environ.get("VISUAL") or os.environ.get("EDITOR")
+        if selected_editor:
+            command = shlex.split(selected_editor)
+        elif shutil.which("nano"):
+            command = ["nano"]
+        elif shutil.which("vi"):
+            command = ["vi"]
+        else:
+            raise ProtectionManagerError("no text editor found; set EDITOR or install nano")
+        if not command or shutil.which(command[0]) is None:
+            raise ProtectionManagerError(f"editor executable not found: {command[0] if command else ''}")
+        try:
+            result = subprocess.run([*command, str(temp_path)], check=False)
+        except OSError as exc:
+            raise ProtectionManagerError(f"could not start text editor: {exc}") from exc
+        if result.returncode != 0:
+            raise ProtectionManagerError(f"text editor exited with status {result.returncode}")
+
+        try:
+            document = parse_domain_source_document_text(temp_path.read_bytes())
+        except (OSError, DomainSourceError) as exc:
+            raise ProtectionManagerError(f"edited domain source document is invalid: {exc}") from exc
+        after_text = yaml.safe_dump(
+            document, allow_unicode=True, sort_keys=False, default_flow_style=False
+        )
+        if after_text == before_text:
+            return {
+                "mode": "NO_CHANGE",
+                "override_file": str(override_file),
+                "changes_saved": False,
+            }
+
+        diff = difflib.unified_diff(
+            before_text.splitlines(),
+            after_text.splitlines(),
+            fromfile="current-sources",
+            tofile="edited-sources",
+            lineterm="",
+        )
+        print("\n".join(diff))
+        print(
+            "\nThe editor changes only Client Whitelist domain sources (DLC tags, "
+            "extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged."
+        )
+        answer = input_fn("Type SAVE to persist these source changes: ").strip()
+        if answer != "SAVE":
+            return {
+                "mode": "CANCELLED",
+                "override_file": str(override_file),
+                "changes_saved": False,
+                "panel_changed": False,
+                "firewall_changed": False,
+            }
+        return save_domain_source_overrides(
+            document,
+            confirmed=True,
+            override_file=override_file,
+            repo_dir=repo_dir,
+        )
+    finally:
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
 
 
 def source_preview(
@@ -344,6 +602,8 @@ def main(argv: list[str] | None = None) -> int:
         "action",
         choices=(
             "status",
+            "sources-show",
+            "sources-edit",
             "prepare-dlc",
             "client-source-preview",
             "client-build",
@@ -368,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
                 whitelist_api_state=args.whitelist_api_state,
                 nft_bin=args.nft_bin,
             )
+        elif args.action == "sources-show":
+            result = domain_source_summary()
+        elif args.action == "sources-edit":
+            result = edit_domain_source_overrides()
         elif args.action == "prepare-dlc":
             manifest = load_source_manifest()
             data_dir = ensure_pinned_dlc_checkout(args.repo_dir)
