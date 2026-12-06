@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+import uuid as uuidlib
+import urllib.parse
 
 import remnawave_api
 
@@ -11,6 +13,8 @@ DEFAULT_STATE_FILE = remnawave_api.DEFAULT_ROUTE_INSPECTOR_STATE_FILE
 NODES_PATH = "/api/nodes"
 PROFILES_PATH = "/api/config-profiles"
 USERS_PATH = "/api/users"
+PROFILE_DETAIL_PATH = "/api/config-profiles/{uuid}"
+PROFILE_COMPUTED_CONFIG_PATH = "/api/config-profiles/{uuid}/computed-config"
 
 
 class InspectorCatalogError(RuntimeError):
@@ -128,4 +132,74 @@ def load_panel_catalog(*, state_file: str | Path = DEFAULT_STATE_FILE, api_call_
     }
 
 
-__all__ = ["DEFAULT_STATE_FILE", "InspectorCatalogError", "load_panel_catalog"]
+def load_profile_config_snapshot(
+    profile_uuid: str,
+    *,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    api_call_fn=None,
+    managed_config_fn=None,
+) -> dict[str, Any]:
+    """Read one selected profile's config when an exact optional GET scope exists.
+
+    Prefer Remnawave's computed-config endpoint. The returned config is raw
+    only inside this process; callers must summarize it before adding it to a
+    report because profile configs can contain credentials and private keys.
+    """
+    try:
+        normalized_uuid = str(uuidlib.UUID(profile_uuid))
+    except (ValueError, TypeError, AttributeError):
+        return {"available": False, "status": "INVALID_PROFILE_UUID"}
+
+    managed_config = managed_config_fn or remnawave_api.get_managed_config
+    api_call = api_call_fn or remnawave_api.api_call
+    try:
+        panel = managed_config(state_file, consumers=("route-inspector",))
+    except Exception:
+        return {"available": False, "status": "API_CREDENTIALS_UNAVAILABLE"}
+    if not isinstance(panel, dict) or not panel.get("token"):
+        return {"available": False, "status": "API_CREDENTIALS_UNAVAILABLE"}
+
+    scopes = panel.get("scopes")
+    scopes = {item for item in scopes if isinstance(item, str)} if isinstance(scopes, list) else set()
+    if "config-profiles:get-computed" in scopes:
+        source = "COMPUTED_CONFIG"
+        path = PROFILE_COMPUTED_CONFIG_PATH.format(
+            uuid=urllib.parse.quote(normalized_uuid, safe="")
+        )
+    elif "config-profiles:get" in scopes:
+        source = "CONFIG_PROFILE"
+        path = PROFILE_DETAIL_PATH.format(
+            uuid=urllib.parse.quote(normalized_uuid, safe="")
+        )
+    else:
+        return {
+            "available": False,
+            "status": "MISSING_SCOPE",
+            "requiredScopes": ["config-profiles:get", "config-profiles:get-computed"],
+        }
+
+    try:
+        payload = api_call(panel, "GET", path)
+    except Exception:
+        return {"available": False, "status": "PROFILE_REQUEST_FAILED", "source": source}
+
+    if isinstance(payload, dict) and isinstance(payload.get("configProfile"), dict):
+        payload = payload["configProfile"]
+    config = payload.get("config") if isinstance(payload, dict) else None
+    if not isinstance(config, dict):
+        return {"available": False, "status": "PROFILE_RESPONSE_INCOMPATIBLE", "source": source}
+    returned_uuid = payload.get("uuid")
+    if isinstance(returned_uuid, str) and returned_uuid != normalized_uuid:
+        return {"available": False, "status": "PROFILE_UUID_MISMATCH", "source": source}
+
+    return {
+        "available": True,
+        "status": "LOADED",
+        "profileUuid": normalized_uuid,
+        "profileName": str(payload.get("name") or ""),
+        "source": source,
+        "config": config,
+    }
+
+
+__all__ = ["DEFAULT_STATE_FILE", "InspectorCatalogError", "load_panel_catalog", "load_profile_config_snapshot"]
