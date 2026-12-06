@@ -19,7 +19,7 @@ def fake_managed(path, *, consumers):
 
 def fake_api(panel, method, path):
     calls.append((method, path))
-    if path == "/nodes":
+    if path == "/api/nodes":
         return [{
             "uuid": node_uuid, "name": "Local Exit", "address": "exit.example",
             "countryCode": "NL", "isConnected": True, "isDisabled": False,
@@ -33,7 +33,7 @@ def fake_api(panel, method, path):
         }]
     if path == "/api/config-profiles":
         return {"configProfiles": [{"uuid": profile_uuid, "name": "Exit Profile"}]}
-    if path == "/users":
+    if path == "/api/users":
         return {"total": 2, "users": [
             {"username": "alice", "email": "alice@example.test", "status": "ACTIVE"},
             {"username": "disabled", "status": "DISABLED"},
@@ -47,11 +47,11 @@ assert node["profile"] == {"uuid": profile_uuid, "name": "Exit Profile"}
 assert node["activeInbounds"][0]["tag"] == "vless-in"
 assert [user["username"] for user in catalog["users"]] == ["alice"]
 assert catalog["user_count_returned"] == 2
-assert calls == [("GET", "/nodes"), ("GET", "/api/config-profiles"), ("GET", "/users")]
+assert calls == [("GET", "/api/nodes"), ("GET", "/api/config-profiles"), ("GET", "/api/users")]
 
 # A missing users:list permission must not prevent Node/Inbound selection.
 def no_users_api(panel, method, path):
-    if path == "/users":
+    if path == "/api/users":
         raise RuntimeError("HTTP 403")
     return fake_api(panel, method, path)
 optional_catalog = load_panel_catalog(api_call_fn=no_users_api, managed_config_fn=fake_managed)
