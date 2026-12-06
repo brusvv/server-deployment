@@ -519,14 +519,125 @@ with contextlib.redirect_stdout(panel_render):
 assert "COMPUTED_CONFIG; snapshot, not runtime-confirmed" in panel_render.getvalue()
 assert "First tag   : DIRECT (freedom) — Remnawave COMPUTED_CONFIG; not runtime-confirmed" in panel_render.getvalue()
 
-# The interactive protocol menu supplies only Protocol. It must not synthesize
-# undocumented TLS-SNI or HTTP-host attributes.
-for answer, expected_protocol in (("1", "tls"), ("2", "http"), ("3", "")):
+# The protocol menu mirrors 3x-ui's HTTP/TLS/QUIC/BitTorrent choices
+# and supplies only Protocol, never undocumented TLS-SNI or HTTP-host attrs.
+for answer, expected_protocol in (
+    ("1", "http"), ("2", "tls"), ("3", "quic"),
+    ("4", "bittorrent"), ("5", ""),
+):
     protocol_args = argparse.Namespace(destination="spotify.com", attribute=[])
     with patch("builtins.input", return_value=answer):
         mod._interactive_protocol(protocol_args)
     assert protocol_args.protocol == expected_protocol
     assert protocol_args.attribute == []
+
+# Quick form defaults to TCP/443, accepts an alternate port and UDP, and validates ranges.
+port_args = argparse.Namespace(port=443)
+with patch("builtins.input", return_value=""):
+    mod._interactive_port(port_args)
+assert port_args.port == 443
+with patch("builtins.input", return_value="8443"):
+    mod._interactive_port(port_args)
+assert port_args.port == 8443
+with patch("builtins.input", return_value="1"):
+    mod._interactive_network(port_args)
+assert port_args.network == "tcp"
+with patch("builtins.input", return_value="2"):
+    mod._interactive_network(port_args)
+assert port_args.network == "udp"
+for bad_port in ("-1", "65536", "https"):
+    try:
+        with patch("builtins.input", return_value=bad_port):
+            mod._interactive_port(port_args)
+    except mod.InspectorError as exc:
+        assert "0 to 65535" in str(exc)
+    else:
+        raise AssertionError(f"invalid quick-test port accepted: {bad_port!r}")
+
+# Quick selection binds the selected Node to its active Config Profile.
+quick_answers = iter(["1", "1", "0", "0"])
+with patch.object(mod, "load_panel_catalog", return_value=selector_catalog), \
+     patch.object(
+         mod, "load_profile_config_snapshot",
+         return_value={
+             "available": True, "status": "LOADED",
+             "profileUuid": "11111111-1111-4111-8111-111111111111",
+             "profileName": "Production", "source": "COMPUTED_CONFIG",
+             "config": {"outbounds": [{"tag": "DIRECT", "protocol": "freedom"}]},
+         },
+     ), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch("builtins.input", side_effect=lambda prompt: next(quick_answers)):
+    quick_selected = mod.select_panel_context(destination="spotify.com", quick=True)
+assert quick_selected["profile_name"] == "Production"
+assert quick_selected["inbounds_selected"] == "NONE"
+assert quick_selected["inbound_tags"] == [""] 
+assert quick_selected["user"] == ""
+
+# The separate batch quick-check option selects every active inbound with one
+# Node/Profile selection and does not prompt for an individual inbound.
+all_inbound_answers = iter(["1", "1", "0"])
+with patch.object(mod, "load_panel_catalog", return_value=selector_catalog), \
+     patch.object(
+         mod, "load_profile_config_snapshot",
+         return_value={"available": False, "status": "MISSING_SCOPE"},
+     ), \
+     patch.object(mod, "_docker_container", return_value="remnanode"), \
+     patch("builtins.input", side_effect=lambda prompt: next(all_inbound_answers)):
+    all_selected = mod.select_panel_context(
+        destination="spotify.com", quick=True, all_inbounds=True
+    )
+assert all_selected["inbounds_selected"] == "ALL"
+assert all_selected["inbound_tags"] == ["vless-reality", "trojan-tls"]
+
+# Quick output is intentionally concise and does not imply that a Panel
+# snapshot proves the active Core outbound order.
+quick_report = {
+    "target": {"value": "spotify.com", "kind": "domain", "network": "tcp", "port": 443},
+    "context": {
+        "inboundTag": "vless-reality", "user": "alice", "protocol": "tls",
+        "sourceIP": None, "attributes": {},
+    },
+    "runtime": {"coreApi": "RESPONDED"},
+    "decision": {
+        "status": "DEFAULT_OUTBOUND", "reason": "No explicit rule matched",
+        "fallback": {
+            "firstOutboundCandidate": {
+                "tag": "DIRECT", "protocol": "freedom",
+                "source": "Remnawave COMPUTED_CONFIG", "runtimeVerified": False,
+            },
+        },
+    },
+    "dns": {"A": ["203.0.113.10"], "AAAA": []},
+    "panelSelection": {
+        "node": "Steal", "nodeUuid": "node-local", "configProfile": "StealConfig",
+    },
+}
+quick_render_output = io.StringIO()
+with contextlib.redirect_stdout(quick_render_output):
+    mod.render_quick(quick_report)
+quick_rendered = quick_render_output.getvalue()
+assert "QUICK ROUTE CHECK" in quick_rendered
+assert "Result   : DEFAULT OUTBOUND" in quick_rendered
+assert "Candidate: DIRECT (freedom)" in quick_rendered
+assert "not runtime-confirmed" in quick_rendered
+assert "Coverage : source IP omitted; attributes omitted" in quick_rendered
+assert "no explicit routing rule matched" in quick_rendered
+
+# A successful Core route displays the exact selected outbound and balancer chain.
+matched_quick = {
+    **quick_report,
+    "decision": {
+        "status": "CORE_CONFIRMED", "outboundTag": "warp-masque",
+        "outboundGroupTags": ["proxy-auto", "exit-eu"],
+    },
+}
+matched_render_output = io.StringIO()
+with contextlib.redirect_stdout(matched_render_output):
+    mod.render_quick(matched_quick)
+assert "Result   : MATCHED" in matched_render_output.getvalue()
+assert "Outbound : warp-masque" in matched_render_output.getvalue()
+assert "Balancer : proxy-auto → exit-eu" in matched_render_output.getvalue()
 
 # Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
 source_args = argparse.Namespace(source_ip=None)
