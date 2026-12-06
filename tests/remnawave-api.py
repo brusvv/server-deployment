@@ -25,6 +25,20 @@ USER_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
 API_URL = "http://127.0.0.1:3000"
 REMOTE_API_URL = "https://panel.example.com"
 TOKEN_UUID = "550e8400-e29b-41d4-a716-446655440000"
+SCOPE_CATALOG = {
+    "response": {
+        "resources": [{
+            "resource": "config-profiles",
+            "resourceScopes": ["config-profiles:*", "config-profiles:read", "config-profiles:write"],
+            "endpoints": [
+                {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+                {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+                {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"},
+            ],
+        }]
+    }
+}
+EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
 
 
 # URL and proxy-header rules are shared by every Remnawave integration.
@@ -72,12 +86,24 @@ def fake_responses(calls):
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
         if url.endswith("/api/tokens"):
             return {"response": {"uuid": TOKEN_UUID, "token": "new-shared-token"}}
         if url.endswith("/api/config-profiles"):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
     return request
+
+
+# Scope resolution uses the exact endpoint catalog and refuses wildcard fallback.
+assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
+try:
+    api.resolve_token_scopes({"resources": [{"resource": "config-profiles", "endpoints": []}]})
+except api.RemnawaveAPIError as exc:
+    assert "refusing" in str(exc)
+else:
+    raise AssertionError("missing fine-grained scopes accepted")
 
 
 # A new token is created only after administrator login and is not saved until
@@ -101,12 +127,16 @@ with tempfile.TemporaryDirectory() as temp:
     }
     assert calls[0][0].endswith("/api/auth/login")
     assert calls[0][1] == "POST"
+    scope_request = next(call for call in calls if call[0].endswith("/api/tokens/scopes"))
+    assert scope_request[1] == "GET"
+    assert scope_request[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert scope_request[2]["X-Remnawave-Client-Type"] == "browser"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[1] == "POST"
     assert mint[3] == {
         "name": "server-deployment-api",
         "expiresInDays": 3650,
-        "scopes": ["*"],
+        "scopes": EXPECTED_SCOPES,
     }
     assert mint[2]["Authorization"] == "Bearer " + ADMIN_JWT
     assert calls[-1][0].endswith("/api/config-profiles")
@@ -114,8 +144,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert os.stat(state).st_mode & 0o777 == 0o600
     assert os.stat(state.parent).st_mode & 0o777 == 0o700
     assert "new-shared-token" not in output.getvalue()
-    assert "scopes=['*']" in output.getvalue()
-    assert "3650 days" in output.getvalue()
+    assert all(scope in output.getvalue() for scope in EXPECTED_SCOPES)
+    assert "365 days" in output.getvalue()
 
     # A still-valid token is reused: no admin login and no token mint.
     calls.clear()
@@ -136,6 +166,8 @@ with tempfile.TemporaryDirectory() as temp:
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
         if url.endswith("/api/tokens"):
             return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
         if url.endswith("/api/config-profiles"):
@@ -173,6 +205,8 @@ with tempfile.TemporaryDirectory() as temp:
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
         if url.endswith("/api/tokens"):
             return {"response": {"uuid": TOKEN_UUID, "token": "not-persisted"}}
         if url.endswith("/api/config-profiles"):
@@ -204,6 +238,8 @@ with tempfile.TemporaryDirectory() as temp:
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
         if url.endswith("/api/tokens"):
             return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
         if url.endswith("/api/config-profiles"):
@@ -243,6 +279,8 @@ with tempfile.TemporaryDirectory() as temp:
             raise api.RemnawaveAuthError("HTTP 401")
         if url.endswith("/api/auth/login"):
             return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
         if url.endswith("/api/tokens"):
             return {"response": {"uuid": TOKEN_UUID, "token": "replacement-token"}}
         if url.endswith("/api/config-profiles"):
