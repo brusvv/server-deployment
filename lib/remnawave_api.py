@@ -33,6 +33,7 @@ DEFAULT_ROUTE_INSPECTOR_STATE_FILE = (
 )
 TOKEN_NAME = "server-deployment-api"
 CLIENT_WHITELIST_TOKEN_NAME = "server-deployment-client-whitelist"
+ROUTE_INSPECTOR_TOKEN_NAME = "sd-route-inspector"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
     "config-profiles": {
@@ -926,7 +927,7 @@ def main(argv: list[str] | None = None) -> int:
             state_file=state_file,
             consumers=consumers,
             token_name=(
-                "server-deployment-route-inspector"
+                ROUTE_INSPECTOR_TOKEN_NAME
                 if route_inspector_consumer
                 else (CLIENT_WHITELIST_TOKEN_NAME if whitelist_consumer else TOKEN_NAME)
             ),
