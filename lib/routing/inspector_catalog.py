@@ -8,9 +8,9 @@ from typing import Any
 import remnawave_api
 
 DEFAULT_STATE_FILE = remnawave_api.DEFAULT_ROUTE_INSPECTOR_STATE_FILE
-NODES_PATH = "/nodes"
+NODES_PATH = "/api/nodes"
 PROFILES_PATH = "/api/config-profiles"
-USERS_PATH = "/users"
+USERS_PATH = "/api/users"
 
 
 class InspectorCatalogError(RuntimeError):
