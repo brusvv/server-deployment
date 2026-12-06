@@ -522,7 +522,7 @@ def _assert_token_consumers(
     # details or user lookup without broadening access.
     if not required_scopes.issubset(stored_scopes) or not stored_scopes.issubset(allowed_scopes):
         raise RemnawaveAPIError(
-            "Stored managed API token scopes do not match the requested consumers"
+            "Stored managed API token scopes do not exactly match the requested consumers"
         )
 
 
