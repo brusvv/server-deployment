@@ -51,6 +51,7 @@ fi
 
 printf '\nЗапуск профиля: %s\n' "$PROFILE_ID"
 printf 'До подтверждения система не изменялась.\n\n'
+export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
 failed_optional_stages=()
