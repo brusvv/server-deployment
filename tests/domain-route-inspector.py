@@ -292,7 +292,7 @@ class _InteractiveInput(io.StringIO):
     def isatty(self):
         return True
 
-batch_answers = iter(["2ip.ru", "1"])
+batch_answers = iter(["2ip.ru", "1", ""])
 batch_calls = []
 def fake_inspect(args):
     batch_calls.append(args.inbound_tag)
@@ -369,7 +369,7 @@ print("Domain Route Inspector tests passed (Core TestRoute adapter mocked; live 
 auto_dns_args = argparse.Namespace(
     destination="2ip.ru", network="tcp", port=443, config=None,
     inbound_tag="vless-in", target_ip=[], source_ip=None, source_port=0,
-    user="", protocol="tls", attribute=["tls.server_name=2ip.ru"],
+    user="admin", protocol="tls", attribute=["tls.server_name=2ip.ru"],
 )
 seen_context = {}
 def fake_not_enough(_container, context):
@@ -386,9 +386,40 @@ with patch.object(mod, "discover_config", return_value=(None, "remnanode")), \
      patch.object(mod, "core_route_test", side_effect=fake_not_enough), \
      patch.object(mod, "resolve_dns", return_value={"status": "RESOLVED", "A": ["188.40.167.82"], "AAAA": [], "ttl": None}):
     insufficient = mod.inspect(auto_dns_args)
-assert insufficient["decision"]["status"] == "INSUFFICIENT_CONTEXT"
+assert insufficient["decision"]["status"] == "NO_RULE_MATCH"
+assert insufficient["decision"]["confidence"] == "PARTIAL"
+assert "default-outbound fallback" in insufficient["decision"]["limitations"][-1]
 assert insufficient["runtime"]["coreApi"] == "RESPONDED"
 assert insufficient["runtime"]["process"] is True
 assert seen_context["TargetIPs"]
 assert ipaddress.ip_address(base64.b64decode(seen_context["TargetIPs"][0])) == ipaddress.ip_address("188.40.167.82")
+assert seen_context["User"] == "admin"
+assert seen_context["Protocol"] == "tls"
+assert insufficient["context"]["user"] == "admin"
+assert insufficient["context"]["sourceIP"] is None
+assert any("Source IP was not supplied" in item for item in insufficient["decision"]["limitations"])
 assert any(item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "WARNING" for item in insufficient["checks"])
+render_output = io.StringIO()
+with contextlib.redirect_stdout(render_output):
+    mod.render(insufficient)
+assert "User        : admin" in render_output.getvalue()
+assert "Protocol    : tls" in render_output.getvalue()
+assert "Source IP   : not supplied" in render_output.getvalue()
+
+# Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
+source_args = argparse.Namespace(source_ip=None)
+with patch("builtins.input", return_value=" 203.0.113.9 "):
+    mod._interactive_source_ip(source_args)
+assert source_args.source_ip == "203.0.113.9"
+skip_source_args = argparse.Namespace(source_ip=None)
+with patch("builtins.input", return_value=""):
+    mod._interactive_source_ip(skip_source_args)
+assert skip_source_args.source_ip is None
+bad_source_args = argparse.Namespace(source_ip=None)
+with patch("builtins.input", return_value="not-an-ip"):
+    try:
+        mod._interactive_source_ip(bad_source_args)
+    except mod.InspectorError as exc:
+        assert "IPv4 or IPv6" in str(exc)
+    else:
+        raise AssertionError("invalid interactive source IP was accepted")
