@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Offline tests for the first read-only Routing & Protection manager."""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+spec = importlib.util.spec_from_file_location(
+    "protection_manager", ROOT / "lib" / "routing" / "protection_manager.py"
+)
+pm = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pm
+spec.loader.exec_module(pm)
+
+from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
+
+MANIFEST = {
+    "dlc": {
+        "repository": pm.ALLOWED_DLC_REPOSITORY,
+        "release": "20261205032744",
+        "commit": "3b638b55da25c985a89e9e00fe124030dea87eab",
+    }
+}
+EXPANDED = ExpandedClientList(
+    suffix_domains=("example.com", "example.net"),
+    exact_domains=("login.example.org",),
+    networks=("198.18.0.0/24",),
+    source_metadata={"ru_zone": {"overlap_check": "passed"}},
+)
+
+
+# Status reports local readiness and redacts both API-token values.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+    whitelist_state = root / "client-whitelist-api.json"
+    server_state = root / "server-api.json"
+
+    def fake_read_config(path=pm.remnawave_api.DEFAULT_STATE_FILE):
+        if Path(path) == whitelist_state:
+            return {
+                "tokenSource": "server-deployment",
+                "token": "WHITELIST_SECRET_MUST_NOT_LEAK",
+                "consumers": ["subscription-templates"],
+                "scopes": [
+                    "subscription-template:list",
+                    "subscription-template:get",
+                    "subscription-template:update",
+                ],
+            }
+        return {
+            "tokenSource": "server-deployment",
+            "token": "SERVER_SECRET_MUST_NOT_LEAK",
+            "consumers": ["config-profiles"],
+            "scopes": [
+                "config-profiles:list",
+                "config-profiles:get",
+                "config-profiles:update",
+            ],
+        }
+
+    with patch.object(pm, "load_ru_zone", return_value=SimpleNamespace(
+        sha256="a" * 64, raw_record_count=1200, unique_network_count=1100
+    )), \
+         patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
+         patch.object(pm, "load_generated_expansion", return_value=EXPANDED), \
+         patch.object(pm, "load_guard_source"), \
+         patch.object(pm, "inspect_nft_state", return_value=SimpleNamespace(
+             table_exists=False, table_owned=False,
+             rules_file_exists=False, hook_file_exists=False
+         )), \
+         patch.object(pm.shutil, "which", return_value="/usr/sbin/nft"), \
+         patch.object(pm.remnawave_api, "read_config", side_effect=fake_read_config):
+        report = pm.status_report(
+            repo_dir=repo_dir,
+            ru_zone=root / "ru.zone",
+            output=root / "client-whitelist.txt",
+            whitelist_api_state=whitelist_state,
+        )
+
+    assert report["mode"] == "READ_ONLY_STATUS"
+    assert report["ru_zone"]["status"] == "PASS"
+    assert report["client_whitelist"]["manifest"] == "PASS"
+    assert report["client_whitelist"]["dlc_checkout"] == "PASS"
+    assert report["client_whitelist"]["generated_artifact"]["status"] == "PASS"
+    assert report["client_whitelist"]["api_credentials"]["status"] == "PRESENT"
+    assert report["server_xray_guard"]["panel_api_token"]["status"] == "PRESENT"
+    assert report["nftables_guard"]["status"] == "PASS"
+    serialized = json.dumps(report)
+    assert "WHITELIST_SECRET_MUST_NOT_LEAK" not in serialized
+    assert "SERVER_SECRET_MUST_NOT_LEAK" not in serialized
+
+
+# Status rejects the old Config Profiles token as a Client Whitelist credential.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+
+    def config_only(path=pm.remnawave_api.DEFAULT_STATE_FILE):
+        if Path(path).name == "client-whitelist-api.json":
+            return {
+                "tokenSource": "server-deployment",
+                "token": "DO_NOT_LEAK",
+                "consumers": ["config-profiles"],
+                "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"],
+            }
+        return {
+            "tokenSource": "server-deployment",
+            "token": "SERVER_TOKEN",
+            "consumers": ["config-profiles"],
+        }
+
+    with patch.object(pm, "load_ru_zone", side_effect=ValueError("ru.zone missing")), \
+         patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
+         patch.object(pm, "load_generated_expansion", side_effect=FileNotFoundError("artifact missing")), \
+         patch.object(pm, "load_guard_source"), \
+         patch.object(pm, "inspect_nft_state", return_value=SimpleNamespace(
+             table_exists=False, table_owned=False,
+             rules_file_exists=False, hook_file_exists=False
+         )), \
+         patch.object(pm.shutil, "which", return_value="/usr/sbin/nft"), \
+         patch.object(pm.remnawave_api, "read_config", side_effect=config_only):
+        report = pm.status_report(
+            repo_dir=repo_dir,
+            ru_zone=root / "ru.zone",
+            output=root / "client-whitelist.txt",
+            whitelist_api_state=root / "client-whitelist-api.json",
+        )
+    assert report["ru_zone"]["status"] == "BLOCKED"
+    assert report["client_whitelist"]["api_credentials"]["status"] == "BLOCKED"
+    assert "DO_NOT_LEAK" not in json.dumps(report)
+
+
+# Source preview validates an existing pinned checkout and performs no Panel/API writes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+    data_dir = repo_dir / "data"
+    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "verify_dlc_checkout", return_value=data_dir) as verify, \
+         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED):
+        result = pm.source_preview(repo_dir=repo_dir, ru_zone=root / "ru.zone")
+    verify.assert_called_once_with(repo_dir, MANIFEST)
+    assert result["mode"] == "READ_ONLY_SOURCE_PREVIEW"
+    assert result["total_domains"] == 3
+    assert result["ipv4_cidrs"] == 1
+    assert result["panel_changed"] is False
+
+
+# Local artifact build writes the generated list/sidecar but never calls the Panel.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+    output_path = root / "generated" / "client-whitelist.txt"
+    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
+         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED), \
+         patch.object(pm, "write_expansion", return_value="b" * 64) as write:
+        result = pm.build_whitelist_artifact(
+            repo_dir=repo_dir, ru_zone=root / "ru.zone", output=output_path
+        )
+    write.assert_called_once_with(output_path, EXPANDED)
+    assert result["mode"] == "LOCAL_ARTIFACT_BUILT"
+    assert result["sha256"] == "b" * 64
+    assert result["panel_changed"] is False
+
+
+# DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "source" / "dlc"
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if command[1] == "clone":
+            repo_dir.mkdir(parents=True)
+            (repo_dir / ".git").mkdir()
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm.shutil, "which", return_value="/usr/bin/git"), \
+         patch.object(pm.subprocess, "run", side_effect=fake_run), \
+         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"):
+        result = pm.ensure_pinned_dlc_checkout(repo_dir)
+    assert result == repo_dir / "data"
+    assert commands[0][0:3] == ["git", "clone", "--filter=blob:none"]
+    assert commands[1][-3:] == ["checkout", "--detach", MANIFEST["dlc"]["commit"]]
+
+with tempfile.TemporaryDirectory() as temp:
+    repo_dir = Path(temp) / "pre-existing"
+    repo_dir.mkdir()
+    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "verify_dlc_checkout", side_effect=pm.DLCExpansionError("dirty checkout")) as verify, \
+         patch.object(pm.subprocess, "run") as run:
+        try:
+            pm.ensure_pinned_dlc_checkout(repo_dir)
+        except pm.DLCExpansionError:
+            pass
+        else:
+            raise AssertionError("an invalid existing DLC checkout was silently replaced")
+        verify.assert_called_once()
+        run.assert_not_called()
+
+
+# The manager CLI intentionally has no apply/disable action in this first increment.
+with contextlib.redirect_stderr(io.StringIO()):
+    try:
+        pm.main(["apply"])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("Protection manager unexpectedly exposed an apply action")
+
+print("Routing Protection manager read-only and local preparation tests passed.")
