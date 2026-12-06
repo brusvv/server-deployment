@@ -668,6 +668,7 @@ with tempfile.TemporaryDirectory() as temp:
             input_fn=lambda prompt: "admin",
             password_fn=lambda prompt: "admin-password",
         )
+    assert any(url.endswith("/api/nodes") and method == "GET" for url, method, _ in calls)
     token_request = next(item for item in calls if item[0].endswith("/api/tokens"))
     assert token_request[2]["name"] == api.ROUTE_INSPECTOR_TOKEN_NAME
     assert len(token_request[2]["name"]) <= 32
@@ -681,7 +682,7 @@ with tempfile.TemporaryDirectory() as temp:
     reuse_calls = []
     def route_catalog_reads(panel, method, path, body=None):
         reuse_calls.append(path)
-        if path == "/nodes":
+        if path == "/api/nodes":
             return {"nodes": []}
         if path == "/api/config-profiles":
             return {"configProfiles": []}
@@ -690,7 +691,7 @@ with tempfile.TemporaryDirectory() as temp:
         state, consumers=("route-inspector",), api_call_fn=route_catalog_reads
     )
     assert reused == saved
-    assert reuse_calls == ["/nodes", "/api/config-profiles"]
+    assert reuse_calls == ["/api/nodes", "/api/config-profiles"]
 
 # User listing is an optional fine-grained permission. If the Panel
 # advertises precisely GET /users -> users:list, grant it; if absent, keep the
@@ -746,7 +747,7 @@ with tempfile.TemporaryDirectory() as temp:
     calls = []
     def legacy_route_api(panel, method, path, body=None):
         calls.append(path)
-        if path == "/nodes":
+        if path == "/api/nodes":
             return {"nodes": []}
         if path == "/api/config-profiles":
             return {"configProfiles": []}
@@ -755,7 +756,7 @@ with tempfile.TemporaryDirectory() as temp:
         state, consumers=("route-inspector",), api_call_fn=legacy_route_api
     )
     assert reused_legacy == legacy
-    assert calls == ["/nodes", "/api/config-profiles"]
+    assert calls == ["/api/nodes", "/api/config-profiles"]
     api.save_config({**legacy, "scopes": legacy["scopes"] + ["config-profiles:update"]}, state)
     try:
         api.get_managed_config(
