@@ -8,6 +8,7 @@ import getpass
 import ipaddress
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.error
@@ -137,14 +138,21 @@ def http_json(url: str, method: str, headers: dict[str, str], body=None):
         with urllib.request.urlopen(request, timeout=25) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        # Do not echo arbitrary API response bodies: they may contain details
-        # that should not be written to installer logs.
+        # Authentication failures stay deliberately generic. For other HTTP
+        # errors, expose only whitelisted diagnostic fields from Remnawave's
+        # documented error DTO; never dump the response body or request headers.
         if exc.code in (401, 403):
             raise RemnawaveAuthError(
                 f"Remnawave rejected the supplied credentials (HTTP {exc.code})"
             ) from None
+        try:
+            error_body = exc.read(32768)
+        except OSError:
+            error_body = b""
+        detail = _panel_http_error_detail(error_body)
+        suffix = f": {detail}" if detail else ""
         raise RemnawaveAPIError(
-            f"Remnawave API returned HTTP {exc.code}"
+            f"Remnawave API returned HTTP {exc.code}{suffix}"
         ) from None
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         raise RemnawaveAPIError(f"Remnawave API request failed: {exc}") from None
@@ -155,6 +163,78 @@ def http_json(url: str, method: str, headers: dict[str, str], body=None):
         return json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise RemnawaveAPIError("Remnawave API returned invalid JSON") from None
+
+
+def _safe_panel_message(value: str) -> str:
+    """Bound and redact a human-readable message from a Panel error DTO."""
+    message = " ".join(value.split())
+    message = re.sub(r"(?i)\\bbearer\\s+[^\\s,;]+", "Bearer [redacted]", message)
+    message = re.sub(
+        r"\\b[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{12,}\\.[A-Za-z0-9_-]{8,}\\b",
+        "[redacted-jwt]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)\\b(token|secret|password)(\\s*[:=]\\s*)[^\\s,;]+",
+        r"\\1\\2[redacted]",
+        message,
+    )
+    return message[:240]
+
+
+def _panel_http_error_detail(raw: bytes) -> str:
+    """Extract safe diagnostics from Remnawave's typed HTTP error responses."""
+    if not raw:
+        return ""
+    try:
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+
+    details: list[str] = []
+    error_code = payload.get("errorCode")
+    if isinstance(error_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", error_code):
+        details.append(error_code)
+
+    message = payload.get("message")
+    if isinstance(message, str) and message.strip():
+        details.append(_safe_panel_message(message))
+    elif isinstance(message, list):
+        safe_messages = [
+            _safe_panel_message(item)
+            for item in message[:4]
+            if isinstance(item, str) and item.strip()
+        ]
+        if safe_messages:
+            details.append("; ".join(safe_messages))
+
+    # Remnawave validation errors expose path/code/validation separately.
+    # Include only field paths and validator identifiers, never raw values
+    # or per-field message strings that could echo submitted data.
+    errors = payload.get("errors")
+    if isinstance(errors, list):
+        validation_items = []
+        for item in errors[:5]:
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path")
+            if not isinstance(path, list):
+                path = [path] if isinstance(path, str) else []
+            safe_path = [
+                part for part in path
+                if isinstance(part, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", part)
+            ]
+            validator = item.get("validation") or item.get("code")
+            if safe_path and isinstance(validator, str) and re.fullmatch(
+                r"[A-Za-z0-9_.-]{1,80}", validator
+            ):
+                validation_items.append(f"{'.'.join(safe_path)} ({validator})")
+        if validation_items:
+            details.append("validation: " + ", ".join(validation_items))
+
+    return " — ".join(part for part in details if part)[:600]
 
 
 def api_call(
