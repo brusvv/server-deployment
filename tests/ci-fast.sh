@@ -60,6 +60,7 @@ python3 tests/backup-archive-validation.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
+bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
