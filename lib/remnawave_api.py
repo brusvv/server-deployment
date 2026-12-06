@@ -342,11 +342,18 @@ def _assert_token_consumers(
             "Stored managed API token is not authorized for " + ", ".join(selected)
         )
 
-    required_scopes = {
-        scope
-        for consumer in selected
-        for _, _, scope in TOKEN_SCOPE_REQUIREMENTS[consumer]["endpoints"]
-    }
+    required_scopes: set[str] = set()
+    for consumer in selected:
+        requirement = TOKEN_SCOPE_REQUIREMENTS[consumer]
+        resource_map = requirement.get("resources")
+        if isinstance(resource_map, dict):
+            endpoint_groups = resource_map.values()
+        else:
+            endpoint_groups = (requirement.get("endpoints", ()),)
+        for endpoints in endpoint_groups:
+            for endpoint in endpoints:
+                if isinstance(endpoint, (tuple, list)) and len(endpoint) == 3:
+                    required_scopes.add(endpoint[2])
     scopes = panel.get("scopes")
     if scopes is None and selected == ("config-profiles",):
         # Backwards compatibility for older Config Profiles tokens issued
@@ -701,8 +708,16 @@ def configure_api(
     else:
         print("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.")
     if len(consumers) == 1:
-        result_key = "configProfiles" if consumers[0] == "config-profiles" else "templates"
-        print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
+        consumer = consumers[0]
+        if consumer == "route-inspector":
+            print(
+                "Remnawave API connected; "
+                f"{len(result['nodes'])} Nodes and "
+                f"{len(result['configProfiles'])} Config Profiles found."
+            )
+        else:
+            result_key = "configProfiles" if consumer == "config-profiles" else "templates"
+            print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
     else:
         counts = ", ".join(
             f"{consumer}: {len(result[consumer].get('configProfiles' if consumer == 'config-profiles' else 'templates', []))}"
