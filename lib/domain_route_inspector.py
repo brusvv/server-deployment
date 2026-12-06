@@ -734,23 +734,37 @@ def inspect(args: argparse.Namespace) -> dict[str, Any]:
         })
     else:
         error_text = route.get("error", "Core Route Test failed.")
-        insufficient = "not enough information for making a decision" in error_text.casefold()
+        no_rule_match = "not enough information for making a decision" in error_text.casefold()
         rpc_responded = bool(route.get("rpc_responded"))
         if rpc_responded:
             runtime["coreApi"] = "RESPONDED"
             runtime["process"] = True
             runtime["processEvidence"] = "RoutingService.TestRoute RPC returned a gRPC response"
-        report["decision"]["status"] = "INSUFFICIENT_CONTEXT" if insufficient else "BLOCKED"
-        report["decision"]["confidence"] = "INSUFFICIENT_CONTEXT" if insufficient else "BLOCKED"
-        report["decision"]["reason"] = error_text
-        if insufficient:
+        if no_rule_match and rpc_responded:
+            report["decision"]["status"] = "NO_RULE_MATCH"
+            report["decision"]["confidence"] = "PARTIAL"
+            report["decision"]["reason"] = (
+                "Xray Router did not match an explicit routing rule for the supplied context "
+                "(common.ErrNoClue). This is not proof of a blocked route."
+            )
             report["decision"]["limitations"] = report["decision"]["limitations"] + [
-                "Xray Core answered the RPC, but the supplied RoutingContext was insufficient to decide a route. Select the active inbound and, when needed, a user/protocol context."
+                "Normal Xray dispatch falls back to the default outbound when no rule matches (usually the first configured outbound). TestRoute calls Router.PickRoute directly and does not return that default-outbound fallback, so the final outbound is not confirmed."
             ]
+            check_message = (
+                "No explicit routing rule matched. Normal traffic may use the default outbound; "
+                "TestRoute does not expose that fallback. Original Core response: " + error_text
+            )
+            check_status = "WARNING"
+        else:
+            report["decision"]["status"] = "BLOCKED"
+            report["decision"]["confidence"] = "BLOCKED"
+            report["decision"]["reason"] = error_text
+            check_message = error_text
+            check_status = "BLOCKED"
         report["checks"].append({
             "id": "XRAY_ROUTE_TEST",
-            "status": "WARNING" if insufficient else "BLOCKED",
-            "message": error_text,
+            "status": check_status,
+            "message": check_message,
         })
 
     if kind == "domain":
@@ -810,8 +824,21 @@ def render(report: dict[str, Any]) -> None:
         print(f"Balancer    : {', '.join(decision['outboundGroupTags'])}")
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
         print("Rule tag    : not exposed by Xray TestRoute")
-    if report.get("context", {}).get("inboundTag"):
-        print(f"Inbound tag : {report['context']['inboundTag']}")
+    context = report.get("context", {})
+    if context.get("inboundTag"):
+        print(f"Inbound tag : {context['inboundTag']}")
+    if context.get("user"):
+        print(f"User        : {context['user']}")
+    if context.get("protocol"):
+        print(f"Protocol    : {context['protocol']}")
+    if context.get("sourceIP"):
+        print(f"Source IP   : {context['sourceIP']}")
+    else:
+        print("Source IP   : not supplied")
+    if context.get("attributes"):
+        print("Attributes  : " + ", ".join(
+            f"{key}={value}" for key, value in sorted(context["attributes"].items())
+        ))
     if decision.get("limitations"):
         print("\nContext / coverage notes:")
         for note in decision["limitations"]:
@@ -922,6 +949,28 @@ def select_panel_context(*, destination: str = "") -> dict[str, Any]:
     }
 
 
+def _interactive_source_ip(args: argparse.Namespace) -> None:
+    """Optionally add the client IP as seen by this Node's inbound."""
+    if getattr(args, "source_ip", None):
+        try:
+            args.source_ip = str(ipaddress.ip_address(args.source_ip.strip()))
+        except ValueError:
+            raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+        return
+    try:
+        raw = input(
+            "Client source IP as seen by this Node [optional; Enter to skip]: "
+        ).strip()
+    except (EOFError, UnicodeDecodeError):
+        raise InspectorError("Source IP input was interrupted") from None
+    if not raw:
+        return
+    try:
+        args.source_ip = str(ipaddress.ip_address(raw))
+    except ValueError:
+        raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+
+
 def _interactive_protocol(args: argparse.Namespace) -> None:
     print("\nProtocol context:")
     print("  1. TLS (HTTPS/SNI)")
@@ -970,6 +1019,8 @@ def main(argv: list[str] | None = None) -> int:
                 inbound_selection = selected_context["inbound_tags"]
             else:
                 inbound_selection = [args.inbound_tag]
+            if interactive:
+                _interactive_source_ip(args)
             return selected_context, inbound_selection
 
         if args.json:
