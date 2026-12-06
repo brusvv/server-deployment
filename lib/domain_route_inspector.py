@@ -821,8 +821,8 @@ def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
         print(f"Enter a number from {minimum} to {count}.")
 
 
-def select_panel_context() -> dict[str, Any]:
-    """Select the local Node's active Config Profile, Inbound and optional user."""
+def select_panel_context(*, destination: str = "") -> dict[str, Any]:
+    """Select the local Node's active Config Profile, one/all Inbounds and optional user."""
     try:
         catalog = load_panel_catalog()
     except InspectorCatalogError as exc:
@@ -835,13 +835,21 @@ def select_panel_context() -> dict[str, Any]:
     if not nodes:
         raise InspectorError("No Remnawave Nodes were returned by the Panel API.")
 
+    # TestRoute runs on this host. A remote Panel Node is not a remote test target.
+    if not _docker_container():
+        raise InspectorError(
+            "The local remnanode container is not running. Selecting a remote Panel Node "
+            "cannot redirect TestRoute to another server."
+        )
+
     print("\nPANEL CATALOG — select the Node installed on THIS server.")
     print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
     for index, node in enumerate(nodes, start=1):
         profile_name = node["profile"]["name"] if node.get("profile") else "no active Config Profile"
         status = "connected" if node["isConnected"] else "disconnected"
         country = f" / {node['countryCode']}" if node["countryCode"] else ""
-        print(f"  {index}. {node['name']}{country} — {status} — {profile_name}")
+        address = f" — {node['address']}" if node.get("address") else ""
+        print(f"  {index}. {node['name']}{country}{address} — {status} — {profile_name}")
     node_index = _choose_number("Local Node [number]: ", len(nodes))
     node = nodes[node_index - 1]
     if not node.get("profileUuid") or not node.get("profile"):
@@ -857,17 +865,18 @@ def select_panel_context() -> dict[str, Any]:
     if not inbounds:
         raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
     print("Active Inbounds:")
+    print("  0. Test all active Inbounds separately")
     for index, inbound in enumerate(inbounds, start=1):
         details = " / ".join(
             value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
         )
         print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
-    inbound_index = _choose_number("Inbound [number]: ", len(inbounds))
-    inbound = inbounds[inbound_index - 1]
+    inbound_index = _choose_number("Inbound [0 = all / number]: ", len(inbounds), allow_zero=True)
+    selected_inbounds = inbounds if inbound_index == 0 else [inbounds[inbound_index - 1]]
 
     users = catalog.get("users") or []
     selected_user = ""
-    if users:
+    if catalog.get("users_available") and users:
         shown_users = users[:50]
         print("\nOptional user context (0 = no user):")
         for index, user in enumerate(shown_users, start=1):
@@ -879,12 +888,13 @@ def select_panel_context() -> dict[str, Any]:
         if user_index:
             selected_user = shown_users[user_index - 1]["username"]
     else:
-        print("\nNo active users were returned; User context will be omitted.")
+        print("\nUser directory unavailable or empty; User context will be omitted.")
 
     return {
         "node_name": node["name"],
         "profile_name": profile["name"],
-        "inbound_tag": inbound["tag"],
+        "inbound_tags": [entry["tag"] for entry in selected_inbounds],
+        "inbounds_selected": "ALL" if inbound_index == 0 else "SINGLE",
         "user": selected_user,
     }
 
@@ -925,20 +935,41 @@ def main(argv: list[str] | None = None) -> int:
         interactive = not args.destination
         if interactive and not sys.stdin.isatty():
             raise InspectorError("Destination is required in non-interactive mode")
-        if interactive and not args.no_panel_context:
-            selected = select_panel_context()
-            args.inbound_tag = args.inbound_tag or selected["inbound_tag"]
-            args.user = args.user or selected["user"]
-            args.selected_node_name = selected["node_name"]
-            args.selected_profile_name = selected["profile_name"]
         if interactive:
             args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
+            args.destination, _ = normalize_target(args.destination)
             _interactive_protocol(args)
-        report = inspect(args)
-        if args.json:
-            print(json.dumps(report, ensure_ascii=False, indent=2))
+        selected = None
+        if interactive and not args.no_panel_context:
+            selected = select_panel_context(destination=args.destination)
+            args.user = args.user or selected["user"]
+            inbound_tags = selected["inbound_tags"]
         else:
-            render(report)
+            inbound_tags = [args.inbound_tag]
+        reports = []
+        for inbound_tag in inbound_tags:
+            args.inbound_tag = inbound_tag
+            report = inspect(args)
+            if selected:
+                report["panelSelection"] = {
+                    "node": selected["node_name"],
+                    "configProfile": selected["profile_name"],
+                    "inboundTag": inbound_tag or None,
+                    "inboundsMode": selected["inbounds_selected"],
+                }
+            reports.append(report)
+        if args.json:
+            payload = reports[0] if len(reports) == 1 else {
+                "schemaVersion": 1,
+                "tool": "domain-route-inspector-batch",
+                "reports": reports,
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            for index, report in enumerate(reports, start=1):
+                if len(reports) > 1:
+                    print(f"\n========== INBOUND {index}/{len(reports)} ==========")
+                render(report)
         return 0
     except (InspectorError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
