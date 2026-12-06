@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
     def fake_http(url, method, headers, body=None):
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"): return {"response": {"accessToken": admin_jwt}}
-        if url.endswith("/api/tokens"): return {"response": {"token": "new-api-token"}}
+        if url.endswith("/api/tokens"): return {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000", "token": "new-api-token"}}
         if url.endswith("/api/config-profiles"): return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
     with patch("builtins.input", side_effect=["", "admin"]), \
@@ -134,7 +134,8 @@ with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", side_effect=[
          {"response": {"accessToken": admin_jwt}},
-         {"response": {"message": "token creation denied"}},
+         {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000"}},
+         {},
      ]):
     try:
         wm.create_panel_api_token("http://127.0.0.1:3000", True)
