@@ -61,6 +61,12 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ),
         },
         "optional_resources": {
+            # Config Profile details enrich the inspector but are not required
+            # for Node/Profile selection or the local Core TestRoute call.
+            "config-profiles": (
+                ("GET", "/config-profiles/{uuid}", "config-profiles:get"),
+                ("GET", "/config-profiles/{uuid}/computed-config", "config-profiles:get-computed"),
+            ),
             "users": (("GET", "/users", "users:list"),),
         },
     },
@@ -508,24 +514,15 @@ def _assert_token_consumers(
                 for endpoint in endpoints:
                     if isinstance(endpoint, (tuple, list)) and len(endpoint) == 3:
                         optional_scopes.add(endpoint[2])
-    optional_route_inspector_scopes = (
-        required_scopes | optional_scopes
-        if selected == ("route-inspector",) else set()
-    )
-    legacy_route_inspector_scopes = {
-        "nodes:list",
-        "config-profiles:list",
-        "config-profiles:get",
-        "users:list",
-    }
-    allowed_scope_sets = {frozenset(required_scopes)}
-    if optional_route_inspector_scopes:
-        allowed_scope_sets.add(frozenset(optional_route_inspector_scopes))
-    if selected == ("route-inspector",):
-        allowed_scope_sets.add(frozenset(legacy_route_inspector_scopes))
-    if frozenset(stored_scopes) not in allowed_scope_sets:
+    allowed_scopes = required_scopes | optional_scopes
+    # Optional Route Inspector features may be granted independently. Keep the
+    # mandatory Node/Profile list scopes required, but accept any subset of the
+    # exact read-only optional scopes advertised by the Panel. This preserves
+    # existing list-only tokens while allowing a later token to add profile
+    # details or user lookup without broadening access.
+    if not required_scopes.issubset(stored_scopes) or not stored_scopes.issubset(allowed_scopes):
         raise RemnawaveAPIError(
-            "Stored managed API token scopes do not exactly match the requested consumers"
+            "Stored managed API token scopes do not match the requested consumers"
         )
 
 
