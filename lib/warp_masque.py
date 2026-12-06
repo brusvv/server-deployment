@@ -260,7 +260,7 @@ def profiles(panel):
 def select_profile(panel):
     rows = profiles(panel)
     if not rows: raise WarpError("No Config Profiles found")
-    section("Remnawave Config Profiles")
+    section(tr("Remnawave Config Profiles"))
     for i,row in enumerate(rows,1):
         nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or "no attached nodes"
         print(f"  {i}. {row.get('name')} | {row.get('uuid')} | {nodes}")
@@ -397,7 +397,7 @@ def inspect_profile(panel, uuid):
     if not isinstance(inbounds, list) or not isinstance(outbounds, list) or not isinstance(rules, list):
         raise WarpError("Config Profile contains an unexpected inbound/outbound/routing structure")
     nodes = profile.get("nodes") or []
-    heading("Config Profile — read-only inspection")
+    heading(tr("Config Profile — read-only inspection"))
     print(f"Name: {profile.get('name', 'unnamed')}")
     print(f"UUID: {profile['uuid']}")
     print(f"Attached Nodes: {len(nodes)}")
@@ -430,7 +430,7 @@ def inspect_profile(panel, uuid):
                 rendered = rendered[:177] + "..."
             parts.append(f"{key}={rendered}")
         print(f"  {index}. " + ("; ".join(parts) if parts else "[no standard match fields]"))
-    print("Secrets and raw config values were not displayed; no changes were made.")
+    print(tr("Secrets and raw config values were not displayed; no changes were made."))
     return profile
 
 def backup_profile(profile,cfg):
@@ -447,7 +447,7 @@ def confirm_single_node_scope(profile):
     node_uuid=node.get("uuid","unknown UUID")
     print(f"Selected Config Profile: {profile.get('name')} ({profile.get('uuid')})")
     print(f"Attached Node: {node_name} ({node_uuid})")
-    print("The manager cannot independently prove this Node is the VPS where it is running.")
+    print(tr("The manager cannot independently prove this Node is the VPS where it is running."))
     if input("Confirm this is the local VPS Node? Type LOCAL: ").strip()!="LOCAL":
         raise WarpError("Local Node confirmation failed; no profile changes were made.")
 
@@ -514,18 +514,18 @@ def disable_profile(panel,uuid,cfg):
     if any(isinstance(x,dict) and x.get("outboundTag")==tag for x in rules):
         raise WarpError("Other routing rules still reference WARP; remove them manually first")
     patch_profile(panel,profile,config,cfg); managed.pop(uuid,None); save_json(p["managed"],managed)
-    print("WARP outbound removed. Registration credentials retained for later re-enable.")
+    print(tr("WARP outbound removed. Registration credentials retained for later re-enable."))
 
 def register_or_replace(cfg):
     p=paths(cfg); current=read_json(p["creds"],{})
     if current and input("Create a NEW WARP device registration? Type REGISTER: ").strip()!="REGISTER":
-        print("Registration unchanged."); return
+        print(tr("Registration unchanged.")); return
     creds=register(cfg)
     if current:
         stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         save_json(p["backup"]/"credentials"/f"credentials-{stamp}.json",current)
     save_json(p["creds"],creds)
-    print("WARP credentials saved securely (0600); private key was not displayed.")
+    print(tr("WARP credentials saved securely (0600); private key was not displayed."))
 
 def enable_flow(cfg):
     p=paths(cfg); creds=read_json(p["creds"],{})
@@ -550,7 +550,7 @@ def managed_profile(panel,cfg):
     managed=read_json(paths(cfg)["managed"],{})
     rows=[(uuid,item) for uuid,item in managed.items()]
     if not rows: raise WarpError("No managed WARP profiles")
-    section("Managed WARP profiles")
+    section(tr("Managed WARP profiles"))
     for i,(uuid,item) in enumerate(rows,1): print(f"  {i}. {item.get('profileName')} | {uuid} | {item.get('transport')} | {item.get('routeMode')}")
     value=input(f"Select [1-{len(rows)}]: ").strip()
     if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError("Invalid selection")
@@ -568,7 +568,7 @@ def probe(cfg):
                 with socket.socket(family,socktype,proto) as sock:
                     sock.settimeout(3)
                     sock.sendto(b"",sockaddr)
-                print("UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test.")
+                print(tr("UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test."))
                 return
             except OSError as exc:
                 last_error=exc
@@ -592,21 +592,21 @@ def probe(cfg):
     else:
         expected_der=base64.b64decode(expected)
     if peer_der!=expected_der: raise WarpError("MASQUE endpoint public-key pin does not match the registered device")
-    print("TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified.")
+    print(tr("TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified."))
 
 def menu(cfg):
     while True:
-        heading("Cloudflare WARP / MASQUE manager")
-        menu_option(1, "Configure Remnawave API")
-        menu_option(2, "Register / re-register WARP device")
-        menu_option(3, "Enable / update WARP in Config Profile")
-        menu_option(4, "Change routing policy")
-        menu_option(5, "Switch transport (HTTP/2 / HTTP/3)")
-        menu_option(6, "Disable WARP in Config Profile", "1;31")
-        menu_option(7, "Status / endpoint probe", "1;32")
-        menu_option(8, "Inspect Config Profile (read-only)", "1;36")
-        menu_option(0, "Back")
-        choice=menu_prompt("Select: ").strip()
+        heading(tr("Cloudflare WARP / MASQUE manager"))
+        menu_option(1, tr("Configure Remnawave API"))
+        menu_option(2, tr("Register / re-register WARP device"))
+        menu_option(3, tr("Enable / update WARP in Config Profile"))
+        menu_option(4, tr("Change routing policy"))
+        menu_option(5, tr("Switch transport (HTTP/2 / HTTP/3)"))
+        menu_option(6, tr("Disable WARP in Config Profile"), "1;31")
+        menu_option(7, tr("Status / endpoint probe"), "1;32")
+        menu_option(8, tr("Inspect Config Profile (read-only)"), "1;36")
+        menu_option(0, tr("Back"))
+        choice=menu_prompt(tr("Select: ")).strip()
         try:
             if choice=="0": return
             if choice=="1": configure_panel(cfg)
@@ -633,7 +633,7 @@ def menu(cfg):
                 panel=get_panel(cfg); uuid=managed_profile(panel,cfg)
                 if input("Remove WARP outbound and managed route? Type DISABLE: ").strip()=="DISABLE":
                     disable_profile(panel,uuid,cfg)
-                else: print("Cancelled.")
+                else: print(tr("Cancelled."))
             elif choice=="7":
                 creds=read_json(paths(cfg)["creds"],{}); managed=read_json(paths(cfg)["managed"],{})
                 registration = color("1;32", "present") if creds else color("1;33", "not registered")
@@ -644,24 +644,24 @@ def menu(cfg):
             elif choice=="8":
                 panel=get_panel(cfg); profile=select_profile(panel)
                 inspect_profile(panel, profile["uuid"])
-            else: print("Unknown selection.")
+            else: print(tr("Unknown selection."))
         except (WarpError,OSError,ValueError,KeyError) as exc: print(f"ERROR: {exc}",file=sys.stderr)
 
 def initial(cfg):
     if not sys.stdin.isatty():
-        print("Non-interactive run: WARP MASQUE remains disabled by default."); return 10
+        print(tr("Non-interactive run: WARP MASQUE remains disabled by default.")); return 10
     while True:
         try:
             answer = input("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ").strip().casefold()
         except (UnicodeDecodeError, EOFError):
-            print("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh.")
+            print(tr("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh."))
             return 10
         if answer in ("", "n", "no", "т", "нет"):
-            print("Skipped; configure later with ./manage.sh."); return 10
+            print(tr("Skipped; configure later with ./manage.sh.")); return 10
         if answer in ("y", "yes", "д", "да"):
             enable_flow(cfg)
             return 0
-        print("Please answer y/yes or n/no (also accepts Russian layout: д/т).")
+        print(tr("Please answer y/yes or n/no (also accepts Russian layout: д/т)."))
 
 def main():
     cfg=load_settings(); command=sys.argv[1] if len(sys.argv)>1 else "menu"
@@ -676,7 +676,7 @@ def cli() -> int:
     try:
         main()
     except KeyboardInterrupt:
-        print("\n" + color("1;33", "Cancelled by Ctrl+C. Returning to the shell."))
+        print("\n" + color("1;33", tr("Cancelled by Ctrl+C. Returning to the shell.")))
         return 130
     except (WarpError,OSError,ValueError,KeyError) as exc:
         print(f"ERROR: {exc}",file=sys.stderr)
