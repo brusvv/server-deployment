@@ -34,6 +34,7 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
             shutil.copy(ROOT / rel, fixture / rel)
 
         log = fixture / "stages.log"
+        profile_log = fixture / "profiles.log"
         runner = fixture / "install.sh"
         runner.write_text(
             """#!/usr/bin/env bash
@@ -46,6 +47,7 @@ while (($#)); do
   shift
 done
 printf '%s\\n' "$stage" >> "$TEST_STAGE_LOG"
+printf '%s\\n' "${SD_INSTALL_PROFILE:-}" >> "$TEST_PROFILE_LOG"
 if [[ "$stage" == "$TEST_FAIL_STAGE" && -n "$TEST_FAIL_STAGE" ]]; then exit 42; fi
 case " $TEST_OPTIONAL_FAIL_STAGES " in
   *" $stage "*) exit 11 ;;
@@ -62,6 +64,7 @@ exit 0
         env = os.environ.copy()
         env.update(
             TEST_STAGE_LOG=str(log),
+            TEST_PROFILE_LOG=str(profile_log),
             TEST_FAIL_STAGE=fail_stage,
             TEST_OPTIONAL_STAGES=optional_stages,
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
@@ -113,7 +116,8 @@ exit 0
             raise AssertionError("installer child exit status was not collected")
 
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        return bytes(output).decode(errors="replace"), stages, os.waitstatus_to_exitcode(status)
+        profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
+        return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
 def assert_case(name, inputs, expected, *, fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
     output, stages, code = run_profile(inputs, fail, optional, optional_fail)
@@ -127,6 +131,7 @@ def run():
         "standard",
         "1\n1\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        profile="remnawave-standard",
         optional="api",
         output_contains=("Результат этапа api: пропущен", "SERVER DEPLOYMENT", "ГЛАВНОЕ МЕНЮ", "Установка", "СОСТОЯНИЕ СЕРВЕРА", "Одиночный сервер", "ПОДТВЕРЖДЕНИЕ УСТАНОВКИ", "До подтверждения изменения системы не выполняются"),
     )
@@ -134,6 +139,7 @@ def run():
         "extended with optional skips",
         "1\n2\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
+        profile="remnawave-extended",
         optional="api mtproxyl haproxy warp-masque",
         output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
     )
@@ -141,6 +147,7 @@ def run():
         "optional API setup failure does not abort profile",
         "1\n1\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        profile="remnawave-standard",
         optional="api",
         optional_fail="api",
         output_contains=("необязательный этап api не выполнен", "Не удалось выполнить необязательные этапы: api", "Профиль не следует считать полностью развёрнутым"),
@@ -149,12 +156,14 @@ def run():
         "cascade Entry",
         "1\n3\n1\n1\n",
         ["preflight", "backup", "system", "validate"],
+        profile="remnawave-cascade-entry",
         output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — Entry", "VPS B — Panel + Exit"),
     )
     assert_case(
         "cascade Panel + Exit",
         "1\n3\n2\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
+        profile="remnawave-cascade-exit-panel",
         optional="api mtproxyl haproxy warp-masque",
         output_contains=("Результат этапа api: пропущен", "Профиль не следует считать полностью развёрнутым",),
     )
@@ -162,6 +171,7 @@ def run():
         "mandatory stage failure stops profile",
         "1\n1\n1\n",
         ["preflight", "backup", "system", "remnawave"],
+        profile="remnawave-standard",
         fail="remnawave",
         expected_code=42,
         output_contains=("профиль остановлен",),
