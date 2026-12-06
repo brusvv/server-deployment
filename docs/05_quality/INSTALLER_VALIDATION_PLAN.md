@@ -110,3 +110,14 @@ The API-auth regressions now also cover the cleanup contract after token minting
 The code now obtains the live scope catalog with the administrator JWT and resolves only the fine-grained Config Profile list/get/update permissions. It fails closed rather than falling back to wildcard scopes, and requests a 365-day token lifetime. Automated fixtures cover scope selection, missing-catalog refusal, token rollback and secret-safe warnings.
 
 This is mock/CI evidence only. A disposable Panel test of the actual scope catalog, successful Config Profile list/get/PATCH, denial of unrelated/destructive operations, returned expiry, token create/list/delete behavior and interrupted-process recovery remains NOT_RUN. The source change is on the current feature branch; the exact CI SHA will be recorded after the run completes.
+
+
+## CI result — least-privilege Remnawave API token — 06.12.2026
+
+GitHub Actions run [#1033](https://github.com/brusvv/server-deployment/actions/runs/47627165436) passed both jobs on exact SHA `cd429dd05b5dfb7ba55f0623b1bcf0ad37c6f84f`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Automated tests cover scope-catalog parsing, the exact Config Profile list/get/update scopes, refusal to mint a wildcard token when scope discovery is incomplete, 365-day expiry, WARP token setup and existing rollback behavior.
+
+The run does not exercise a live Panel. Exact scope catalog compatibility across supported Panel 3.x releases, successful list/get/PATCH with the created token, denial of unrelated/destructive operations, and actual expiry behavior remain NOT_RUN.
