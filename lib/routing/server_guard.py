@@ -292,10 +292,11 @@ def validate_allow_domains(
     The migrated source only contains IPv4 ru.zone. Any AAAA answer therefore
     blocks this preflight rather than being silently assumed to be non-RU.
     """
+    domain_list = tuple(domains)
     digest_rows: list[str] = []
     address_count = 0
     ipv4_count = 0
-    for domain in domains:
+    for domain in domain_list:
         answers = sorted(set(resolver(domain)))
         if not answers:
             raise ServerGuardError(f"ALLOW domain {domain} has no A/AAAA answers")
@@ -322,7 +323,7 @@ def validate_allow_domains(
     digest_rows.sort()
     canonical = ("\n".join(digest_rows) + "\n").encode("utf-8")
     return AllowResolution(
-        domain_count=len(tuple(domains)) if not isinstance(domains, (list, tuple)) else len(domains),
+        domain_count=len(domain_list),
         address_count=address_count,
         ipv4_address_count=ipv4_count,
         dns_sha256=hashlib.sha256(canonical).hexdigest(),
@@ -631,6 +632,11 @@ def _rollback_profile(
         read_error = exc
     if current is not None and current["config"] == plan.before_config:
         return errors
+    if current is not None and current["config"] != plan.after_config:
+        errors.append(
+            "Config Profile changed again after Guard PATCH; refusing to overwrite newer operator state"
+        )
+        return errors
     try:
         _api_call(
             panel,
@@ -665,6 +671,7 @@ def _apply_plan(
     if not plan.changed:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
     backup = _write_private_backup(backup_dir, plan)
+    attempted = False
     try:
         latest = _get_profile(
             panel,
@@ -676,6 +683,9 @@ def _apply_plan(
             raise ServerGuardAPIError(
                 "Config Profile changed after preview; no stale overwrite was attempted"
             )
+        # Mark before the request because the Panel can commit and the client
+        # can still see a timeout/reset before receiving the response.
+        attempted = True
         _api_call(
             panel,
             "PATCH",
@@ -692,6 +702,11 @@ def _apply_plan(
         if read_back["config"] != plan.after_config:
             raise ServerGuardAPIError("Config Profile read-back did not match generated Guard")
     except Exception as original:  # noqa: BLE001 - compensate any ambiguous update outcome
+        if not attempted:
+            raise ServerGuardAPIError(
+                f"Server RU Guard apply stopped before PATCH; concurrent profile state was preserved. "
+                f"Recovery backup: {backup}. Cause: {original}"
+            ) from original
         rollback_errors = _rollback_profile(panel, plan, api_call_fn=api_call_fn)
         if rollback_errors:
             raise ServerGuardAPIError(

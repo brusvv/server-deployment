@@ -295,6 +295,10 @@ with tempfile.TemporaryDirectory() as temp:
         "ru_ip_rules": 1,
     }
     assert preview["allow_dns_preflight"]["result"] == "passed"
+    assert preview["allow_dns_preflight"]["scope"] == (
+        "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
+    )
+    assert preview["allow_match"]["mode"] == "domain suffix"
     assert preview["restart_required"] is True
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
