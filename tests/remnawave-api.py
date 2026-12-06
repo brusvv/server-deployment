@@ -617,6 +617,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert reused == saved
     assert reuse_calls == ["/nodes", "/api/config-profiles"]
 
+# User listing is an optional fine-grained permission. If the Panel
+# advertises precisely GET /users -> users:list, grant it; if absent, keep the
+# required Node/Profile-only scope set.
+scope_catalog_with_optional_users = {
+    "response": {
+        "wildcard": "*",
+        "resources": [
+            {"resource": "nodes", "endpoints": [
+                {"method": "GET", "path": "/nodes", "key": "nodes:list"}
+            ]},
+            {"resource": "config-profiles", "endpoints": [
+                {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"}
+            ]},
+            {"resource": "users", "endpoints": [
+                {"method": "GET", "path": "/users", "key": "users:list"}
+            ]},
+        ],
+    }
+}
+assert api.resolve_token_scopes(
+    scope_catalog_with_optional_users, consumers=("route-inspector",)
+) == ["nodes:list", "config-profiles:list", "users:list"]
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("route-inspector",)
+) == ["nodes:list", "config-profiles:list"]
+
 # Exact compatibility for the token schema issued before least-privilege
 # tightening: users:list and config-profiles:get are recognized only together
 # with the exact previous Route Inspector scope set; arbitrary additions fail.
