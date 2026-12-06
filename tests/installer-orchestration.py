@@ -167,12 +167,12 @@ def run_language_selector():
             assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
             return rendered
 
-        first = launch(b"1\\n0\\n")
+        first = launch(b"1\n0\n")
         preference = config_home / "server-deployment" / "selected_language"
         assert preference.read_text(encoding="utf-8").strip() == "en"
         assert preference.stat().st_mode & 0o777 == 0o600
         assert "LANGUAGE SELECTION" in first and "MAIN MENU" in first
-        second = launch(b"0\\n")
+        second = launch(b"0\n")
         assert "LANGUAGE SELECTION" not in second
         assert "MAIN MENU" in second
 
