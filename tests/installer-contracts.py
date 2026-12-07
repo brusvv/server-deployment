@@ -37,6 +37,10 @@ def require_order(path: str, fragments: list[str], reason: str) -> None:
 def main() -> None:
     # Mandatory stages must fail closed when the operator declines.
     require("modules/01-system.sh", "gettext-base python3", "required system packages must remain explicit")
+    require("modules/01-system.sh", "apt-get -o Dpkg::Use-Pty=0 update -qq", "system package output must remain compact")
+    require("installer/main.sh", "_installer_stage_header", "profile stages must have a consistent numbered heading")
+    require("modules/02-remnawave.sh", "Ваш выбор:    ", "eGamesAPI menu navigation must be explicit")
+    require("modules/02-remnawave.sh", "1 → 1", "eGamesAPI single-host menu path must be unambiguous")
     require("modules/02-remnawave.sh", 'die "eGamesAPI installation was not confirmed', "eGamesAPI install must be confirmed")
     require("modules/02-remnawave.sh", 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"', "eGamesAPI revision must stay pinned")
 
