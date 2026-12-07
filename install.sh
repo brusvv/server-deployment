@@ -87,7 +87,7 @@ if [[ "${1:-}" == "backup" ]]; then
   exec bash "$ROOT_DIR/modules/07-backup.sh" "$@"
 fi
 MODE=check STAGE=all DRY_RUN=0 CONFIGURE_BRIDGE=0
-usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|mtproxyl|haproxy|validate|backup|warp-masque]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
+usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|mtproxyl|haproxy|validate|backup|warp-masque|routing-protection]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
 persist_bridge_settings(){
  local file="$SD_ROOT/config/ports.env" tmp backup
  [[ -f "$file" && ! -L "$file" ]] || die "Expected a regular config file: $file"
@@ -232,5 +232,6 @@ else
   remnawave) run_stage "$STAGE" 02-remnawave.sh;; api) run_stage "$STAGE" 11-remnawave-api.sh;; adapter) run_stage "$STAGE" 03-network-adapter.sh;;
   mtproxyl) run_stage "$STAGE" 04-mtproxyl.sh;; haproxy) run_stage "$STAGE" 05-haproxy.sh;;
   validate) run_stage "$STAGE" 06-validation.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
+  routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
   *) die "Unknown stage: $STAGE";; esac
 fi
