@@ -327,16 +327,48 @@ def inspect_xray_template(
             1 for group in inject_hosts
             if isinstance(group, dict) and group.get("tagPrefix") == "proxy"
         )
+    configured_proxy_tag = load_xray_proxy_tag(selectors_file)
+    effective_proxy_tag = configured_proxy_tag or "proxy"
+    static_proxy = next((item for item in entries if item["tag"] == effective_proxy_tag), None)
+    dynamic_proxy = add_virtual_host or proxy_injection_groups > 0
+    if static_proxy is not None:
+        proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
+    elif effective_proxy_tag == "proxy" and dynamic_proxy:
+        proxy_resolution = {"status": "REMNAWAVE_DYNAMIC_OUTBOUND", "tag": "proxy"}
+    elif effective_proxy_tag == "proxy" and len(candidates) == 1:
+        proxy_resolution = {
+            "status": "SINGLE_STATIC_CANDIDATE",
+            "tag": candidates[0]["tag"],
+        }
+    elif effective_proxy_tag == "proxy" and len(candidates) > 1:
+        proxy_resolution = {"status": "AMBIGUOUS_STATIC_CANDIDATES", "tag": None}
+    else:
+        proxy_resolution = {"status": "MISSING_CONFIGURED_OUTBOUND", "tag": effective_proxy_tag}
+
+    by_tag = {item["tag"]: item for item in entries}
     return {
+        "mode": "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE",
+        "role": "CLIENT_SUBSCRIPTION_TEMPLATE",
         "template": {"name": target.name, "uuid": target.uuid},
-        "configured_xray_proxy_tag": load_xray_proxy_tag(selectors_file),
+        "required_outbounds": {
+            "direct": {
+                "present": "direct" in by_tag,
+                "valid": "direct" in by_tag and by_tag["direct"]["protocol"] == "freedom",
+            },
+            "block": {
+                "present": "block" in by_tag,
+                "valid": "block" in by_tag and by_tag["block"]["protocol"] == "blackhole",
+            },
+        },
+        "configured_xray_proxy_tag": configured_proxy_tag,
+        "proxy_resolution": proxy_resolution,
         "outbounds": entries,
         "proxy_candidates": candidates,
         "remnawave_directives": {
             "addVirtualHostAsOutbound": add_virtual_host,
             "proxy_injection_groups": proxy_injection_groups,
         },
-        "dynamic_proxy_available": add_virtual_host or proxy_injection_groups > 0,
+        "dynamic_proxy_available": dynamic_proxy,
         "panel_changed": False,
     }
 
@@ -899,7 +931,7 @@ def apply_client_whitelist(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply", "inspect-xray"))
+    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray"))
     parser.add_argument(
         "--expanded-list",
         required=False,
@@ -911,7 +943,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     args = parser.parse_args(argv)
     try:
-        if args.action == "inspect-xray":
+        if args.action in {"inspect-xray", "inspect-client-xray"}:
             result = inspect_xray_template(
                 state_file=args.state_file,
                 selectors_file=args.selectors_file,
