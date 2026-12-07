@@ -550,6 +550,21 @@
         "symlink_support"
       ],
       "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
+    },
+    {
+      "id": "remnawave-user-migration-api",
+      "path": "tests/remnawave-user-migration-api.py",
+      "area": "migration",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal_and_mock_http_api",
+      "requires": [
+        "python3",
+        "bash",
+        "jq",
+        "pty"
+      ],
+      "notes": "Tests real API-based user migration flow with mocked Docker and curl: dry-run without POST/journal, partial Apply, exact reconciliation/retry, conflict abort before POST, missing Internal Squad, token redaction and private temporary credential/journal permissions. Does not transfer traffic counters, HWID devices, metadata or history and does not prove live Panel API compatibility."
     }
   ],
   "required_coverage": [
