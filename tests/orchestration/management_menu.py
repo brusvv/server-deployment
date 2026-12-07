@@ -85,13 +85,13 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             server_protection = "Server Protection" if language == "en" else "Защита сервера"
             source_updates = "Source Auto-Update" if language == "en" else "Автообновление источников"
             assert all(label in plain for label in (domain_sources, client_subscriptions, server_protection, source_updates)), plain
-        if inputs.startswith(b"4\\n3"):
+        if inputs.startswith(b"4\n3"):
             domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
             assert domain_sources in plain, plain
             show_sources = "Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist"
             edit_sources = "Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)"
             assert show_sources in plain and edit_sources in plain, plain
-        if inputs.startswith(b"4\\n4"):
+        if inputs.startswith(b"4\n4"):
             client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
             assert client_subscriptions in plain, plain
             assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
@@ -102,8 +102,12 @@ def run():
     run_management_menu("en", b"8\n0\n0\n")
     run_management_menu("en", b"8\n2\n0\n0\n0\n")
     run_management_menu("ru", b"8\n2\n0\n0\n0\n")
-    run_management_menu("en", b"10\n0\n0\n")
-    run_management_menu("ru", b"10\n0\n0\n")
+    run_management_menu("en", b"4\n0\n0\n")
+    run_management_menu("ru", b"4\n0\n0\n")
+    run_management_menu("en", b"4\n3\n0\n0\n")
+    run_management_menu("ru", b"4\n3\n0\n0\n")
+    run_management_menu("en", b"4\n4\n0\n0\n")
+    run_management_menu("ru", b"4\n4\n0\n0\n")
     print("Installer management menu tests passed.")
 
 
