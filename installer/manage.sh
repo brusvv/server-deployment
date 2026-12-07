@@ -325,7 +325,7 @@ manage_server_protection_menu() {
   while true; do
     _menu_title "$(_menu_t manage_server_protection)" "$(_menu_t manage_server_protection_notice)"
     _menu_option '1.' "$(_menu_t manage_xray_server_guard)"
-    _menu_option '2.' "$(_menu_t manage_nftables_guard)'
+    _menu_option '2.' "$(_menu_t manage_nftables_guard)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
