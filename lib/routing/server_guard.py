@@ -572,12 +572,42 @@ def _routing_references_for_outbound(
 
     balancer_references = sum(
         1 for rule in rules
-        if isinstance(rule, dict) and rule.get("balancerTag") in matching_balancer_tags
+        if isinstance(rule, dict)
+        and not rule.get("outboundTag")
+        and rule.get("balancerTag") in matching_balancer_tags
+    )
+
+    # Xray sends unmatched traffic through the first outbound by default.
+    # Do not infer this when a routing script or a universal catch-all rule
+    # takes control of the routing decision.
+    catch_all_fields = {
+        "type", "network", "outboundTag", "balancerTag", "ruleTag",
+        "domain", "ip", "port", "sourcePort", "localPort", "user",
+        "inboundTag", "protocol", "attrs", "process", "localIP",
+        "sourceIP", "vlessRoute", "sourceGeoIP", "geoip",
+        "networkInterface",
+    }
+    has_universal_catch_all = any(
+        isinstance(rule, dict)
+        and rule.get("type", "field") == "field"
+        and all(rule.get(key) in (None, [], "", {}) for key in catch_all_fields if key not in {"type", "network"})
+        and rule.get("network") in (None, "", [], "tcp,udp", "udp,tcp", ["tcp", "udp"], ["udp", "tcp"])
+        for rule in rules
+    )
+    first_outbound_tag = None
+    outbounds = config.get("outbounds", [])
+    if isinstance(outbounds, list) and outbounds and isinstance(outbounds[0], dict):
+        first_outbound_tag = outbounds[0].get("tag")
+    default_references = int(
+        routing.get("script") in (None, "")
+        and not has_universal_catch_all
+        and first_outbound_tag == outbound_tag
     )
     return {
         "outbound_tag": direct_references,
         "balancer_tag": balancer_references,
-        "total": direct_references + balancer_references,
+        "default_outbound": default_references,
+        "total": direct_references + balancer_references + default_references,
     }
 
 
@@ -867,7 +897,12 @@ def select_vps_a_outbound(
     print(f"\nServer Config Profile: {name}")
     print("Select the outbound that connects this server to VPS-A:")
     for index, item in enumerate(candidates, start=1):
-        print(f"  {index}. {item['tag']} ({item['protocol']})")
+        refs = item["routing_references"]
+        print(
+            f"  {index}. {item['tag']} ({item['protocol']}) "
+            f"[direct rules: {refs['outbound_tag']}, balancer rules: {refs['balancer_tag']}, "
+            f"default outbound: {refs['default_outbound']}]"
+        )
     while True:
         raw = input_fn(f"VPS-A outbound number [1-{len(candidates)}]: ").strip()
         if raw.isdigit() and 1 <= int(raw) <= len(candidates):
