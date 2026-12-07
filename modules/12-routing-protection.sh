@@ -145,9 +145,8 @@ while true; do
   warn "Profile selection was not confirmed; choose again."
 done
 
-info "Inspecting server-node outbounds. Select the real upstream outbound connected to VPS-A."
-run_tty "VPS-A outbound selection" \
-  python3 "$SERVER_GUARD" select-vps-a --profile-name "$PROFILE_NAME"
+info "Single-server topology selected; VPS-A outbound selection is not required."
+info "The optional VPS-A selector remains available for a separate cascade deployment."
 
 info "Previewing all three components before any live apply."
 python3 "$WHITELIST_API" preview --expanded-list "$GENERATED_LIST"
