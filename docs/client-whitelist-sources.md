@@ -101,7 +101,7 @@ sudo python3 lib/routing/whitelist/api.py inspect-client-xray
 
 Это проверка конфигурации Host на стороне Panel, **не** проверка конкретного пользователя. API token намеренно не получает доступ к Users/Squads или персональным подпискам. Поэтому `user_squad_access` и `generated_subscription_proxy` будут явно отмечены как `NOT_VERIFIED`: после Preview проверь клиентскую подписку отдельно — outbound `proxy` должен реально присутствовать, а inbound Host должен быть доступен пользователю через Squad.
 
-Если вместо dynamic Host используется собственный статический proxy outbound, Remnawave Host binding check не требуется. Если proxy-tag отсутствует, не создавай фиктивный VLESS outbound и не копируй в шаблон server credentials: их формирует Panel при генерации подписки. `injectHosts` с `tagPrefix: "proxy"` — альтернативный механизм для выборки набора Hosts; для одного обычного Host он не нужен.
+Если вместо dynamic Host используется собственный статический proxy outbound, Remnawave Host binding check не требуется. Если proxy-tag отсутствует, не создавай фиктивный VLESS outbound и не копируй в шаблон server credentials: их формирует Panel при генерации подписки. `injectHosts` с `tagPrefix: "proxy"` — отдельный механизм для выборки набора Hosts; текущая проверка не вычисляет его selector и намеренно не пропускает Preview только на основании существования виртуального Host. Для одиночного Host используй проверяемый `addVirtualHostAsOutbound` без `injectHosts`.
 
 Официальные материалы: [Xray JSON Advanced — Remnawave directives](https://github.com/remnawave/panel/blob/main/docs/learn/xray-json-advanced.md) и [официальный Default Xray JSON template](https://github.com/remnawave/templates/blob/main/remnawave-default/subscription-templates/xray-json.json).
 
