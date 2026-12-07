@@ -69,7 +69,7 @@ cd /opt/server-deployment
 sudo bash checks/remnawave-container-audit.sh
 
 sudo docker ps -a \
-  --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}'
+  --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 ```
 
 Ожидаемые имена перечислены в разделе 1. Для `remnawave-db`, `remnawave-redis` и `remnawave` container audit отдельно ожидает Docker health `healthy`.
@@ -118,7 +118,7 @@ sudo docker exec remnawave-nginx nginx -T 2>/dev/null | grep -F 'listen unix:'
 С внешнего клиента:
 
 ```bash
-curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' \
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
   --connect-timeout 5 --max-time 15 \
   https://YOUR_PANEL_DOMAIN/
 ```
@@ -157,7 +157,7 @@ set +x
 PANEL_API='http://127.0.0.1:3000'
 NODE_UUID='PUT_NODE_UUID_HERE'
 read -rsp 'Temporary Panel access token: ' PANEL_TOKEN
-printf '\\n'
+printf '\n'
 
 curl --fail-with-body --silent --show-error \
   -X POST "${PANEL_API}/api/nodes/${NODE_UUID}/actions/enable" \
@@ -184,7 +184,7 @@ sudo ss -lntp | grep -E ':443([[:space:]]|$)' || true
 sudo test -S /dev/shm/nginx.sock && echo 'PASS' || echo 'FAIL'
 
 # 4. Panel domain отвечает снаружи.
-curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' \
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
   --connect-timeout 5 --max-time 15 https://YOUR_PANEL_DOMAIN/
 ```
 
