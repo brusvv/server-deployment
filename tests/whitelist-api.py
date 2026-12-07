@@ -25,7 +25,9 @@ from routing.whitelist.api import (  # noqa: E402
     WhitelistAPIError,
     apply_client_whitelist,
     discover_templates,
+    inspect_xray_template,
     load_template_selectors,
+    load_xray_proxy_tag,
     preview_client_whitelist,
 )
 from routing.whitelist.dlc import (  # noqa: E402
@@ -92,6 +94,10 @@ def build_artifact(root: Path) -> Path:
             "dlc_commit": manifest["dlc"]["commit"],
             "target_counts": manifest["guide"]["target_counts"],
             "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+"renderer_tags": {
+    "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
+    "xray_direct": manifest["client_whitelist"]["direct_tag"],
+},
             "dlc_expansion": {
                 "suffix_domains": expected["dlc_suffix_domains"],
                 "exact_domains": expected["exact_domains"],
@@ -134,7 +140,7 @@ def make_templates():
             "templateJson": {
                 "routing": {"rules": []},
                 "outbounds": [
-                    {"tag": "proxy", "protocol": "vless", "settings": {"vnext": []}}
+                    {"tag": "custom-vless-out", "protocol": "vless", "settings": {"vnext": []}}
                 ],
             }
         }),
@@ -307,6 +313,11 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert result["total_templates"] == 5
     assert result["changed_templates"] == 5
+    inspected = inspect_xray_template(state_file=state, api_call_fn=fake)
+    assert inspected["template"]["name"] == "Test Xray Template"
+    assert inspected["proxy_candidates"] == [{"tag": "custom-vless-out", "protocol": "vless"}]
+    assert inspected["panel_changed"] is False
+    assert load_xray_proxy_tag() is None
     assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
     assert not sidecar.exists()
     assert not backup_dir.exists()
@@ -331,6 +342,10 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert result["applied"] is True
     assert result["changed_templates"] == 5
+    xray_item = next(item for item in fake.templates.values() if item["templateType"] == "XRAY_JSON")
+    generated_xray_rules = [rule for rule in xray_item["templateJson"]["routing"]["rules"] if str(rule.get("ruleTag", "")).startswith("server-deployment:client-whitelist:")]
+    assert generated_xray_rules
+    assert all(rule["outboundTag"] == "custom-vless-out" for rule in generated_xray_rules)
     backup = Path(result["backup"])
     assert backup.is_file()
     assert stat.S_IMODE(backup.stat().st_mode) == 0o600
