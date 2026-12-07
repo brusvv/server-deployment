@@ -135,7 +135,8 @@ def render_xray_template(
             (tag, outbound.get("protocol"))
             for tag, outbound in existing.items()
             if tag not in {direct_tag, block_tag}
-            and outbound.get("protocol") not in {"freedom", "blackhole", "dns"}
+            and isinstance(outbound.get("protocol"), str)
+            and outbound.get("protocol") not in {"freedom", "blackhole", "dns", "dokodemo-door"}
         ]
         if auto_detect_proxy and len(candidates) == 1:
             proxy_tag = candidates[0][0]
