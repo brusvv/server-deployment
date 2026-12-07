@@ -667,7 +667,7 @@ def _apply_fields(
             raise SubscriptionSettingsError(
                 "Panel read-back did not match the requested fields: " + ", ".join(mismatches)
             )
-    except Exception as original:
+    except BaseException as original:
         rollback_errors = _rollback_fields(
             panel, before, fields, api_call_fn=api_call_fn
         ) if attempted else []
@@ -1158,6 +1158,9 @@ def main(argv: list[str] | None = None) -> int:
             panel = load_panel(args.state_file)
             return _run_apply_preset(panel, args.preset, backup_dir=args.backup_dir)
         return 1
+    except KeyboardInterrupt:
+        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        return 130
     except (SubscriptionSettingsError, remnawave_api.RemnawaveAPIError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
