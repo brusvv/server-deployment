@@ -7,6 +7,7 @@ changed. This tool never calls Remnawave and never applies Xray or nftables.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -17,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 
 import yaml
 
@@ -112,17 +114,24 @@ def configure(enabled: bool, schedule: str) -> dict:
         raise UpdateError("run as root")
     if schedule not in {"daily", "weekly"}:
         raise UpdateError("schedule must be daily or weekly")
-    settings = {
-        "schema_version": 1, "enabled": enabled, "schedule": schedule,
+
+    disabled_settings = {
+        "schema_version": 1, "enabled": False, "schedule": schedule,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    atomic(CONFIG, yaml.safe_dump(settings, sort_keys=False).encode())
-    SYSTEMD.mkdir(parents=True, exist_ok=True)
+    enabled_settings = {**disabled_settings, "enabled": True}
     service_path, timer_path = SYSTEMD / SERVICE, SYSTEMD / TIMER
-    if service_path.is_symlink() or timer_path.is_symlink():
-        raise UpdateError("refusing symlinked systemd unit")
-    py = shutil.which("python3") or "/usr/bin/python3"
-    service = f"""[Unit]
+
+    # Fail closed: scheduled-run must see disabled=true/false before touching
+    # systemd. The enabled state is persisted only after enable --now succeeds.
+    try:
+        atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+        SYSTEMD.mkdir(parents=True, exist_ok=True)
+        if service_path.is_symlink() or timer_path.is_symlink():
+            raise UpdateError("refusing symlinked systemd unit")
+
+        py = shutil.which("python3") or "/usr/bin/python3"
+        service = f"""[Unit]
 Description=Refresh Server Deployment routing source snapshots
 Wants=network-online.target
 After=network-online.target
@@ -144,8 +153,8 @@ ProtectControlGroups=yes
 ReadOnlyPaths={ROOT}
 ReadWritePaths={STATE} {ZONE.parent}
 """
-    calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
-    timer = f"""[Unit]
+        calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
+        timer = f"""[Unit]
 Description=Scheduled routing source refresh
 
 [Timer]
@@ -157,16 +166,56 @@ Unit={SERVICE}
 [Install]
 WantedBy=timers.target
 """
-    atomic(service_path, service.encode(), 0o644)
-    atomic(timer_path, timer.encode(), 0o644)
-    systemctl("daemon-reload")
-    if enabled:
-        systemctl("enable", "--now", TIMER)
-    else:
-        systemctl("disable", "--now", TIMER, check=False)
+        atomic(service_path, service.encode(), 0o644)
+        atomic(timer_path, timer.encode(), 0o644)
+        systemctl("daemon-reload")
+        if enabled:
+            systemctl("enable", "--now", TIMER)
+            atomic(CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode())
+        else:
+            disabled = systemctl("disable", "--now", TIMER, check=False)
+            if disabled.returncode:
+                raise UpdateError((disabled.stderr or disabled.stdout or "could not disable timer").strip())
+    except Exception as exc:
+        # A failed enable/reconfigure must never leave the YAML claiming that
+        # scheduling is enabled. Even if systemd cannot stop the timer, the
+        # scheduled-run guard observes enabled=false and exits without updates.
+        try:
+            systemctl("disable", "--now", TIMER, check=False)
+        except Exception:
+            pass
+        try:
+            atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+        except Exception as config_exc:
+            raise UpdateError(
+                f"configuration failed ({exc}); failed to persist disabled state ({config_exc})"
+            ) from exc
+        raise UpdateError(f"configuration failed; auto-update remains disabled: {exc}") from exc
+
     return {"mode": "AUTO_UPDATE_ENABLED" if enabled else "AUTO_UPDATE_DISABLED",
             "enabled": enabled, "schedule": schedule,
             "panel_changed": False, "firewall_changed": False}
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@contextmanager
+def state_lock():
+    LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if LOCK.is_symlink():
+        raise UpdateError("lock file must not be a symlink")
+    with LOCK.open("a+") as lock:
+        os.chmod(LOCK, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def git(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:
@@ -319,18 +368,21 @@ def promote(candidate: Path) -> dict:
             raise UpdateError(f"candidate is incomplete: {path.name}")
     if checkout.is_symlink() or not (checkout / ".git").is_dir():
         raise UpdateError("candidate Git checkout is missing or unsafe")
+
     proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
     active_manifest = load_source_manifest()
     active_provider, _ = load_provider_config()
     old_id = active_provider["provider_id"] if active_provider else "v2fly"
+    new_manifest = load_source_manifest(provider_config_path=provider_file)
     old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
-    new_checkout = checkout_path(proposed["provider_id"], proposed["commit"], state_dir=STATE)
+    new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    verify_dlc_checkout(checkout, new_manifest)
 
     BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
     if BACKUPS.is_symlink():
         raise UpdateError("backup directory must not be a symlink")
     os.chmod(BACKUPS, 0o700)
-    backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     backup.mkdir(mode=0o700)
     targets = {
         "provider.yaml": DEFAULT_PROVIDER_FILE,
@@ -348,9 +400,9 @@ def promote(candidate: Path) -> dict:
 
     old_moved = False
     new_installed = False
+    index_path = backup / "backup-index.json"
     try:
         if new_checkout.exists() and new_checkout != old_checkout:
-            new_manifest = load_source_manifest(provider_config_path=provider_file)
             verify_dlc_checkout(new_checkout, new_manifest)
         if old_checkout.exists():
             if old_checkout.is_symlink() or not old_checkout.is_dir():
@@ -368,12 +420,36 @@ def promote(candidate: Path) -> dict:
             (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
         ):
             atomic(target, source.read_bytes(), mode)
+
         active = load_source_manifest()
         verify_dlc_checkout(new_checkout, active)
         load_ru_zone(ZONE)
         load_generated_expansion(GENERATED)
+        promoted_hashes = {
+            name: file_sha256(target) if target.is_file() else None
+            for name, target in targets.items()
+        }
+        index = {
+            "schema_version": 2,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "files_existed": existed,
+            "previous_checkout": str(old_checkout),
+            "new_checkout": str(new_checkout),
+            "previous_checkout_moved": old_moved,
+            "new_checkout_installed": new_installed,
+            "previous_provider_id": old_id,
+            "previous_commit": active_manifest["dlc"]["commit"],
+            "new_provider_id": proposed["provider_id"],
+            "new_commit": new_manifest["dlc"]["commit"],
+            "promoted_sha256": promoted_hashes,
+        }
+        # The index is part of the promotion transaction. Without it this
+        # backup is not advertised as a completed rollback point.
+        atomic(index_path, (json.dumps(index, indent=2) + "\n").encode())
     except Exception as exc:
         try:
+            if index_path.exists():
+                index_path.unlink()
             if new_installed and new_checkout.exists():
                 if new_checkout.is_symlink():
                     raise UpdateError("unsafe new checkout during rollback")
@@ -389,20 +465,12 @@ def promote(candidate: Path) -> dict:
                 elif target.exists():
                     target.unlink()
         except Exception as rollback_exc:
-            raise UpdateError(f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}") from exc
+            raise UpdateError(
+                f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}"
+            ) from exc
         raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
 
-    index = {
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "files_existed": existed,
-        "previous_checkout": str(old_checkout),
-        "new_checkout": str(new_checkout),
-        "previous_checkout_moved": old_moved,
-        "new_checkout_installed": new_installed,
-    }
-    atomic(backup / "backup-index.json", (json.dumps(index, indent=2) + "\n").encode())
     return {"backup": str(backup), "checkout": str(new_checkout)}
-
 
 def run_update(scheduled: bool = False) -> dict:
     settings = read_config()
@@ -501,30 +569,331 @@ def run_update(scheduled: bool = False) -> dict:
         return result
 
 
+def _rollback_targets() -> dict[str, Path]:
+    return {
+        "provider.yaml": DEFAULT_PROVIDER_FILE,
+        "ru.zone": ZONE,
+        "client-whitelist.txt": GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
+    }
+
+
+def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9-]{1,48}", provider_id):
+        raise UpdateError("backup contains an invalid checkout identity")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise UpdateError("backup contains an invalid checkout commit")
+    expected = checkout_path(provider_id, commit, state_dir=STATE)
+    if value != str(expected) or expected.is_symlink():
+        raise UpdateError("backup checkout path does not match its provider/commit")
+    return expected
+
+
+def rollback_backup(backup: Path, failure_hook=None) -> dict:
+    """Restore one verified promotion backup as a local, transactional rollback."""
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("rollback backup directory is missing or unsafe")
+    index_path = backup / "backup-index.json"
+    if index_path.is_symlink() or not index_path.is_file():
+        raise UpdateError("backup has no safe backup-index.json")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"cannot read backup index: {exc}") from exc
+
+    required = {
+        "schema_version", "created_at", "files_existed", "previous_checkout",
+        "new_checkout", "previous_checkout_moved", "new_checkout_installed",
+        "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
+        "promoted_sha256",
+    }
+    if not isinstance(index, dict) or set(index) != required or index["schema_version"] != 2:
+        raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
+    targets = _rollback_targets()
+    existed = index["files_existed"]
+    promoted_hashes = index["promoted_sha256"]
+    if not isinstance(existed, dict) or set(existed) != set(targets):
+        raise UpdateError("backup file-existence map is invalid")
+    if any(type(value) is not bool for value in existed.values()):
+        raise UpdateError("backup file-existence map contains invalid values")
+    if not isinstance(promoted_hashes, dict) or set(promoted_hashes) != set(targets):
+        raise UpdateError("backup promoted-hash map is invalid")
+    if type(index["previous_checkout_moved"]) is not bool or type(index["new_checkout_installed"]) is not bool:
+        raise UpdateError("backup checkout flags are invalid")
+
+    # A rollback that would restore an incomplete Extended+ state is refused.
+    required_previous = {"provider.yaml", "ru.zone", "client-whitelist.txt",
+                         "client-whitelist.txt.manifest.json"}
+    if not all(existed.get(name) for name in required_previous):
+        raise UpdateError("backup predates a complete Client Whitelist state; refusing partial rollback")
+    for name in required_previous:
+        saved = backup / name
+        if saved.is_symlink() or not saved.is_file():
+            raise UpdateError(f"backup is incomplete: {name}")
+
+    previous_provider, _ = load_provider_config(backup / "provider.yaml")
+    parsed_previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+    if parsed_previous_id != index["previous_provider_id"]:
+        raise UpdateError("backup previous provider does not match its index")
+    previous_manifest = load_source_manifest(provider_config_path=backup / "provider.yaml")
+    if previous_manifest["dlc"]["commit"] != index["previous_commit"]:
+        raise UpdateError("backup previous commit does not match its provider manifest")
+    previous_checkout = _checked_backup_path(
+        index["previous_checkout"], parsed_previous_id, previous_manifest["dlc"]["commit"]
+    )
+
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    active_id = active_provider["provider_id"] if active_provider else "v2fly"
+    if active_id != index["new_provider_id"] or active_manifest["dlc"]["commit"] != index["new_commit"]:
+        raise UpdateError("active provider/commit changed since this backup; refusing to overwrite newer state")
+    new_checkout = _checked_backup_path(
+        index["new_checkout"], active_id, active_manifest["dlc"]["commit"]
+    )
+
+    # Do not revert over hand edits or a later source refresh.
+    for name, target in targets.items():
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise UpdateError(f"active target is unsafe: {target}")
+        current_hash = file_sha256(target) if target.is_file() else None
+        if current_hash != promoted_hashes[name]:
+            raise UpdateError(f"active {name} has changed since promotion; refusing rollback")
+    verify_dlc_checkout(new_checkout, active_manifest)
+    if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout) != index["new_commit"]:
+        raise UpdateError("active source checkout does not match the recorded promoted commit")
+    if index["previous_checkout_moved"]:
+        old_snapshot = backup / "previous-checkout"
+        if old_snapshot.is_symlink() or not old_snapshot.is_dir():
+            raise UpdateError("backup previous checkout is missing or unsafe")
+        verify_dlc_checkout(old_snapshot, previous_manifest)
+
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if BACKUPS.is_symlink():
+        raise UpdateError("backup directory must not be a symlink")
+    transaction = Path(tempfile.mkdtemp(prefix=".rollback-", dir=BACKUPS))
+    file_snapshots: dict[str, tuple[Path | None, int]] = {}
+    checkout_moves: list[tuple[Path, Path | None]] = []
+    mutated_checkouts = []
+    if index["new_checkout_installed"]:
+        mutated_checkouts.append(new_checkout)
+    if index["previous_checkout_moved"] and previous_checkout not in mutated_checkouts:
+        mutated_checkouts.append(previous_checkout)
+
+    try:
+        # Snapshot active files and move affected checkouts out of the way.
+        for name, target in targets.items():
+            snapshot = None
+            mode = 0o600
+            if target.is_file():
+                mode = stat.S_IMODE(target.stat().st_mode)
+                snapshot = transaction / ("file-" + name)
+                snapshot.write_bytes(target.read_bytes())
+                os.chmod(snapshot, mode)
+            file_snapshots[name] = (snapshot, mode)
+
+        for number, path in enumerate(mutated_checkouts):
+            if path.is_symlink():
+                raise UpdateError(f"active checkout is symlinked: {path}")
+            saved_path = None
+            if path.exists():
+                if not path.is_dir():
+                    raise UpdateError(f"active checkout is not a directory: {path}")
+                saved_path = transaction / f"checkout-{number}"
+                os.replace(path, saved_path)
+            checkout_moves.append((path, saved_path))
+
+        if index["previous_checkout_moved"]:
+            previous_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if previous_checkout.exists():
+                raise UpdateError("previous checkout destination unexpectedly exists")
+            shutil.copytree(backup / "previous-checkout", previous_checkout, symlinks=True)
+
+        for number, (name, target) in enumerate(targets.items()):
+            if existed[name]:
+                atomic(target, (backup / name).read_bytes(),
+                       0o644 if name == "ru.zone" else 0o600)
+            elif target.exists():
+                target.unlink()
+            if failure_hook is not None:
+                failure_hook(name, number)
+
+        restored_manifest = load_source_manifest()
+        restored_provider, _ = load_provider_config()
+        restored_id = restored_provider["provider_id"] if restored_provider else "v2fly"
+        if restored_id != parsed_previous_id or restored_manifest["dlc"]["commit"] != previous_manifest["dlc"]["commit"]:
+            raise UpdateError("restored provider manifest failed verification")
+        restored_checkout = checkout_path(restored_id, restored_manifest["dlc"]["commit"], state_dir=STATE)
+        if restored_checkout != previous_checkout:
+            raise UpdateError("restored checkout path does not match restored provider manifest")
+        if previous_checkout.exists():
+            verify_dlc_checkout(previous_checkout, restored_manifest)
+        load_ru_zone(ZONE)
+        load_generated_expansion(GENERATED)
+    except Exception as exc:
+        try:
+            for path, saved_path in reversed(checkout_moves):
+                if path.exists():
+                    if path.is_symlink():
+                        raise UpdateError(f"unsafe checkout appeared during rollback recovery: {path}")
+                    shutil.rmtree(path)
+                if saved_path is not None and saved_path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    os.replace(saved_path, path)
+            for name, target in targets.items():
+                snapshot, mode = file_snapshots.get(name, (None, 0o600))
+                if snapshot is not None and snapshot.exists():
+                    atomic(target, snapshot.read_bytes(), mode)
+                elif target.exists():
+                    if target.is_symlink() or not target.is_file():
+                        raise UpdateError(f"unsafe target during rollback recovery: {target}")
+                    target.unlink()
+        except Exception as recovery_exc:
+            raise UpdateError(
+                f"manual rollback failed ({exc}); current active state recovery failed ({recovery_exc}); "
+                f"recovery snapshot: {transaction}"
+            ) from exc
+        raise UpdateError(f"manual rollback failed; current active state was restored: {exc}") from exc
+
+    shutil.rmtree(transaction)
+    return {
+        "mode": "ROLLED_BACK",
+        "backup": str(backup),
+        "previous_provider_id": parsed_previous_id,
+        "previous_commit": previous_manifest["dlc"]["commit"],
+        "new_provider_id": active_id,
+        "new_commit": active_manifest["dlc"]["commit"],
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def rollback_latest() -> dict:
+    if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UpdateError("manual rollback requires root and an interactive terminal")
+    with state_lock():
+        if PENDING.exists() or PENDING.is_symlink():
+            raise UpdateError("a pending source candidate exists; review or discard it before rollback")
+        if BACKUPS.is_symlink() or not BACKUPS.is_dir():
+            raise UpdateError("no safe source-update backup directory exists")
+        candidates = sorted(
+            (path for path in BACKUPS.iterdir()
+             if path.is_dir() and not path.is_symlink() and (path / "backup-index.json").is_file()),
+            key=lambda path: path.name,
+            reverse=True,
+        )
+        if not candidates:
+            raise UpdateError("no completed source-update rollback point is available")
+        backup = candidates[0]
+        index_file = backup / "backup-index.json"
+        if index_file.is_symlink():
+            raise UpdateError("latest backup index is symlinked")
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        print(f"Latest local source promotion: {backup.name}")
+        print(f"Previous commit: {index.get('previous_commit')}")
+        print(f"Promoted commit: {index.get('new_commit')}")
+        print("Only local provider files, ru.zone, generated Client Whitelist and DLC checkout will be reverted.")
+        print("Remnawave Subscription Templates/Config Profiles and the live firewall are not changed.")
+        if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
+            return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        result = rollback_backup(backup)
+        result["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        persist(result)
+        return result
+
+
 def approve_pending() -> dict:
     if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UpdateError("pending promotion requires root and an interactive terminal")
-    if PENDING.is_symlink() or not PENDING.is_dir():
-        raise UpdateError("no safe pending source candidate exists")
-    report_file = PENDING / "report.json"
-    if report_file.is_symlink() or not report_file.is_file():
-        raise UpdateError("pending report is missing or unsafe")
-    result = json.loads(report_file.read_text(encoding="utf-8"))
-    diff = result.get("diff", {})
-    print(f"Candidate commit: {result.get('candidate_commit')}")
-    print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
-    print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
-    print("Only local sources and generated files will be promoted; Panel and firewall are unchanged.")
-    if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
-        return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
-    promoted = promote(PENDING)
-    result["mode"] = "PREPARED"
-    result["manual_approval"] = True
-    result["promoted_at"] = datetime.now(timezone.utc).isoformat()
-    result["backup"] = promoted["backup"]
-    shutil.rmtree(PENDING)
-    persist(result)
-    return result
+    with state_lock():
+        if PENDING.is_symlink() or not PENDING.is_dir():
+            raise UpdateError("no safe pending source candidate exists")
+        report_file = PENDING / "report.json"
+        if report_file.is_symlink() or not report_file.is_file():
+            raise UpdateError("pending report is missing or unsafe")
+        result = json.loads(report_file.read_text(encoding="utf-8"))
+        diff = result.get("diff", {})
+        print(f"Candidate commit: {result.get('candidate_commit')}")
+        print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
+        print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
+        print("Only local sources and generated files will be promoted; Panel and firewall are unchanged.")
+        if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
+            return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        promoted = promote(PENDING)
+        result["mode"] = "PREPARED"
+        result["manual_approval"] = True
+        result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+        result["backup"] = promoted["backup"]
+        shutil.rmtree(PENDING)
+        persist(result)
+        return result
+
+
+def status() -> dict:
+    settings = read_config()
+    timer_state = "unknown"
+    if shutil.which("systemctl"):
+        timer_state = "active" if systemctl("is-active", TIMER, check=False).returncode == 0 else "inactive"
+    try:
+        last = json.loads(RESULT.read_text(encoding="utf-8")) if RESULT.is_file() else None
+    except (OSError, json.JSONDecodeError):
+        last = {"mode": "FAILED_TO_READ_RESULT"}
+    return {
+        "mode": "READ_ONLY_AUTO_UPDATE_STATUS", "enabled": settings["enabled"],
+        "schedule": settings["schedule"], "timer": timer_state,
+        "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
+        "last_result": last, "panel_changed": False, "firewall_changed": False,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("status")
+    configure_parser = sub.add_parser("configure")
+    toggle = configure_parser.add_mutually_exclusive_group(required=True)
+    toggle.add_argument("--enable", action="store_true")
+    toggle.add_argument("--disable", action="store_true")
+    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
+    sub.add_parser("run-now")
+    sub.add_parser("scheduled-run")
+    sub.add_parser("report")
+    sub.add_parser("approve-pending")
+    sub.add_parser("rollback-latest")
+    args = parser.parse_args()
+    try:
+        if args.action == "status":
+            result = status()
+        elif args.action == "configure":
+            result = configure(args.enable, args.schedule)
+        elif args.action == "run-now":
+            result = run_update()
+        elif args.action == "scheduled-run":
+            result = run_update(scheduled=True)
+        elif args.action == "report":
+            if REPORT.is_file():
+                print(REPORT.read_text(encoding="utf-8"))
+                return 0
+            result = {"mode": "NO_REPORT"}
+        elif args.action == "approve-pending":
+            result = approve_pending()
+        else:
+            result = rollback_latest()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        failed = {"mode": "FAILED", "error": str(exc),
+                  "checked_at": datetime.now(timezone.utc).isoformat(),
+                  "panel_changed": False, "firewall_changed": False}
+        try:
+            persist(failed)
+        except Exception:
+            pass
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 
 
 def status() -> dict:
