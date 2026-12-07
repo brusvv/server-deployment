@@ -9,32 +9,64 @@ readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
 readonly EGAMES_VERSION="3.8.4"
 
-_ui_heading "Установка Remnawave"
-_ui_status info "Источник: eGamesAPI $EGAMES_VERSION."
-_ui_status info "Коммит установщика закреплён: $EGAMES_COMMIT."
-
-_ui_step "1" "Путь выбора в меню eGamesAPI"
-printf '  Главное меню: [1] Install Remnawave Components\n'
-printf '  Подменю:      [1] Install panel and node on one server\n'
-printf '  Ваш выбор:    '
-_ui_color '1;36' '1 → 1'
-printf '\n'
-
-_ui_note warning "Комбинированный режим Panel + Node upstream не рекомендует для production."
-printf '  Для production upstream рекомендует раздельные режимы Panel-only / Node-only.\n'
-
-_ui_note danger "Фиксация коммита не фиксирует всё окружение установки."
-printf '  • В Compose используются изменяемые теги Docker-образов (включая backend:3 и latest).\n'
-printf '  • При отсутствии bundled-модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main.\n'
-printf '  • Установщик может динамически загружать установщик Docker.\n'
-printf '  Commit скрипта не гарантирует неизменность всех зависимостей.\n'
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-  confirm "Понимаю ограничение комбинированной установки Panel + Node; продолжить?" ||
-    die "Установка eGamesAPI не подтверждена."
+  ui_title="Установка Remnawave"
+  ui_source="Источник: eGamesAPI $EGAMES_VERSION."
+  ui_pinned="Коммит установщика закреплён: $EGAMES_COMMIT."
+  ui_path_title="Путь выбора в меню eGamesAPI"
+  ui_main_menu="Главное меню: [1] Install Remnawave Components"
+  ui_submenu="Подменю: [1] Install panel and node on one server"
+  ui_path_value="Ваш выбор: 1 → 1"
+  ui_combined_warning="Комбинированный режим Panel + Node upstream не рекомендует для production."
+  ui_combined_detail="Для production upstream рекомендует раздельные режимы Panel-only / Node-only."
+  ui_dependency_warning="Фиксация коммита не фиксирует всё окружение установки."
+  ui_image_limit="В Compose используются изменяемые теги Docker-образов (включая backend:3 и latest)."
+  ui_source_limit="При отсутствии bundled-модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main."
+  ui_docker_limit="Установщик может динамически загружать установщик Docker."
+  ui_pin_summary="Commit скрипта не гарантирует неизменность всех зависимостей."
+  ui_confirm="Понимаю ограничение комбинированной установки Panel + Node; продолжить?"
+  ui_declined="Установка eGamesAPI не подтверждена."
+  ui_choice_hint="Путь выбора eGamesAPI: 1 → 1 (Panel + Node на одном сервере)."
 else
-  confirm "I understand the single-server Panel + Node limitation; continue with eGamesAPI?" ||
-    die "eGamesAPI installation was not confirmed."
+  ui_title="Remnawave installation"
+  ui_source="Source: eGamesAPI $EGAMES_VERSION."
+  ui_pinned="Installer commit pinned: $EGAMES_COMMIT."
+  ui_path_title="Selection path in the eGamesAPI menu"
+  ui_main_menu="Main menu: [1] Install Remnawave Components"
+  ui_submenu="Submenu: [1] Install panel and node on one server"
+  ui_path_value="Selection: 1 → 1"
+  ui_combined_warning="Upstream does not recommend combined Panel + Node mode for production."
+  ui_combined_detail="For production, upstream recommends separate Panel-only / Node-only deployments."
+  ui_dependency_warning="Pinning the installer commit does not pin the entire installation environment."
+  ui_image_limit="The generated Compose file uses mutable Docker image tags (including backend:3 and latest)."
+  ui_source_limit="Missing bundled modules or language files may be fetched from SOURCE_BRANCH=main."
+  ui_docker_limit="The installer may download Docker\047s installer dynamically."
+  ui_pin_summary="Pinning the script commit does not make all dependencies immutable."
+  ui_confirm="I understand the single-server Panel + Node limitation; continue with eGamesAPI?"
+  ui_declined="eGamesAPI installation was not confirmed."
+  ui_choice_hint="eGamesAPI menu path: 1 → 1 (Panel + Node on one server)."
 fi
+
+_ui_heading "$ui_title"
+_ui_status info "$ui_source"
+_ui_status info "$ui_pinned"
+
+_ui_step "1" "$ui_path_title"
+printf "  %s\n" "$ui_main_menu"
+printf "  %s\n" "$ui_submenu"
+printf "  "
+_ui_color "1;36" "$ui_path_value"
+printf "\n"
+
+_ui_note warning "$ui_combined_warning"
+printf "  %s\n" "$ui_combined_detail"
+
+_ui_note danger "$ui_dependency_warning"
+printf "  • %s\n" "$ui_image_limit"
+printf "  • %s\n" "$ui_source_limit"
+printf "  • %s\n" "$ui_docker_limit"
+printf "  %s\n" "$ui_pin_summary"
+confirm "$ui_confirm" || die "$ui_declined"
 
 [[ -r /dev/tty && -w /dev/tty ]] ||
   die "eGamesAPI setup requires an interactive terminal."
@@ -103,7 +135,7 @@ python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
 bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
 
 info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
-info "Choose menu item 1, then item 1 (Panel + Node on one server)."
+info "$ui_choice_hint"
 if ! ( : > /dev/tty ) 2>/dev/null; then die "The eGamesAPI installer requires a controlling TTY; refusing to run where its generated admin credentials could be captured in logs."; fi
 info "eGamesAPI interactive output is sent directly to the terminal and is not written to the run log because its completion banner contains admin credentials."
 if bash "$installer" > /dev/tty 2>&1; then
