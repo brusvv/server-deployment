@@ -834,6 +834,7 @@ def preview_client_whitelist(
         data,
         discovered,
         sidecar_file=sidecar_file,
+        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
     return plan.summary()
@@ -865,6 +866,7 @@ def apply_client_whitelist(
         data,
         discovered,
         sidecar_file=sidecar_path,
+        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
     return _apply_plan(
@@ -879,11 +881,11 @@ def apply_client_whitelist(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("preview", "apply", "inspect-xray"))
     parser.add_argument(
         "--expanded-list",
-        required=True,
-        help="verified generated list and adjacent provenance sidecar",
+        required=False,
+        help="verified generated list and adjacent provenance sidecar (preview/apply only)",
     )
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE))
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
@@ -891,7 +893,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     args = parser.parse_args(argv)
     try:
-        if args.action == "preview":
+        if args.action == "inspect-xray":
+            result = inspect_xray_template(
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action == "preview":
+            if not args.expanded_list:
+                raise WhitelistAPIError("--expanded-list is required for preview")
             result = preview_client_whitelist(
                 args.expanded_list,
                 state_file=args.state_file,
@@ -899,6 +908,8 @@ def main(argv: list[str] | None = None) -> int:
                 sidecar_file=args.sidecar_file,
             )
         else:
+            if not args.expanded_list:
+                raise WhitelistAPIError("--expanded-list is required for apply")
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise WhitelistApplyCancelled("apply requires an interactive TTY")
             print("This will PATCH the five discovered Remnawave Subscription Templates.")
