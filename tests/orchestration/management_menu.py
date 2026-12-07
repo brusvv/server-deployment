@@ -112,7 +112,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in route_labels), plain
             assert "Configure read-only Route Inspector API token" not in plain
             assert "Настроить read-only API-токен валидатора" not in plain
-        if inputs.startswith(b"3\\n2"):
+        if inputs.startswith(b"3\n2"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
                  "Configure read-only Route Inspector API token"]
@@ -121,11 +121,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Настроить read-only API-токен валидатора"]
             )
             assert all(label in plain for label in diagnostics_labels), plain
-        if inputs.startswith(b"3\\n3"):
+        if inputs.startswith(b"3\n3"):
             domain_labels = (
                 ["Configure dedicated Client Whitelist API token", "Prepare pinned domain-list source",
-                 "Preview Whitelist source data", "Build local Whitelist", "Show active Whitelist domain sources",
-                 "Edit Whitelist domain sources (editor)", "Select domain-list provider"]
+                 "Preview Whitelist source data", "Build local Whitelist artifact", "Show active Whitelist domain sources",
+                 "Edit Whitelist domain sources (editor)", "Choose domain-list provider (v2fly / RoscomVPN / Custom)"]
                 if language == "en"
                 else ["Настроить отдельный API-токен Client Whitelist", "Подготовить закреплённый источник доменов",
                       "Предпросмотр источников Whitelist", "Собрать локальный список Whitelist",
@@ -134,7 +134,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"]
             )
             assert all(label in plain for label in domain_labels), plain
-        if inputs.startswith(b"3\\n4"):
+        if inputs.startswith(b"3\n4"):
             subscription_labels = (
                 ["Manage Response Rules, HWID and subscription delivery settings",
                  "Inspect Xray JSON Template and outbound tags (read-only)", "Client Whitelist protection"]
@@ -143,7 +143,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Проверить Xray JSON Template и outbound-теги (read-only)", "Защита Client Whitelist"]
             )
             assert all(label in plain for label in subscription_labels), plain
-        if inputs.startswith(b"3\\n4\\n3"):
+        if inputs.startswith(b"3\n4\n3"):
             lifecycle_labels = (
                 ["Preview protection compatibility for active client formats",
                  "Enable / update Client Whitelist",
@@ -158,17 +158,17 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Отключить Whitelist и восстановить исходные шаблоны"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
-        if inputs.startswith(b"3\\n5"):
+        if inputs.startswith(b"3\n5"):
             server_labels = ["Xray Server Guard", "nftables Guard"]
             assert all(label in plain for label in server_labels), plain
-        if inputs.startswith(b"3\\n5\\n1"):
+        if inputs.startswith(b"3\n5\n1"):
             xray_labels = (
                 ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)"]
                 if language == "en"
                 else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)"]
             )
             assert all(label in plain for label in xray_labels), plain
-        if inputs.startswith(b"3\\n5\\n2"):
+        if inputs.startswith(b"3\n5\n2"):
             nft_labels = (
                 ["Preview nftables Guard", "Enable nftables Guard (apply host-wide IPv4 policy)"]
                 if language == "en"
