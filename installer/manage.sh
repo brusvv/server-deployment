@@ -41,7 +41,11 @@ manage_run() {
     printf '\n  %s\n' "$(_menu_t manage_done)"
   else
     local status=$?
-    printf '\n  %s (exit %s)\n' "$(_menu_t manage_failed)" "$status" >&2
+    if [[ "$status" -eq 130 ]]; then
+      printf '\n  %s\n' "$(_menu_t manage_cancelled)"
+    else
+      printf '\n  %s (exit %s)\n' "$(_menu_t manage_failed)" "$status" >&2
+    fi
   fi
   manage_pause
 }
