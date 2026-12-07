@@ -942,7 +942,7 @@ def configure_extended_plus_tokens(
         current = read_config(target)
         if current and current.get("tokenSource") != "server-deployment":
             raise RemnawaveAPIError(f"Refusing to overwrite unmanaged credentials in {target}")
-        if current.get('tokenSource') == 'server-deployment':
+        if current.get("tokenSource") == "server-deployment":
             existing_configs[consumer] = current
 
     default_url = next(
@@ -958,7 +958,7 @@ def configure_extended_plus_tokens(
     missing: list[str] = []
     for consumer, (target, _token_name) in targets.items():
         current = existing_configs.get(consumer)
-        if not current or current.get('url') != normalized_url or not current.get('token'):
+        if not current or current.get("url") != normalized_url or not current.get("token"):
             missing.append(consumer)
             continue
         try:
@@ -978,7 +978,7 @@ def configure_extended_plus_tokens(
         print("Both Extended+ API tokens are already configured and validated.")
         return results
 
-    print("\\nOne administrator sign-in will provision the missing least-privilege tokens.")
+    print("\nOne administrator sign-in will provision the missing least-privilege tokens.")
     username = input_fn("Panel administrator login: ").strip()
     password = password_fn("Panel administrator password (hidden): ")
     if not username or not password:
@@ -996,6 +996,7 @@ def configure_extended_plus_tokens(
     )
 
     created: list[tuple[str, Path, dict]] = []
+    persisted: list[tuple[Path, dict | None]] = []
     try:
         for consumer in missing:
             target, token_name = targets[consumer]
@@ -1026,23 +1027,30 @@ def configure_extended_plus_tokens(
             }
             created.append((consumer, target, panel))
             validate_panel_token(panel, consumers=(consumer,), http_json_fn=http_json_fn)
-        # All new tokens are validated before either new file is persisted.
+
+        # Both new tokens are validated before either credential file changes.
         for consumer, target, panel in created:
+            previous = existing_configs.get(consumer)
+            persisted.append((target, previous))
             save_config(panel, target)
             results[consumer] = panel
             print(f"{consumer} token validated and stored in {target} (permissions 0700/0600).")
     except BaseException as setup_error:
-        for consumer, target, panel in reversed(created):
+        # Restore any old local state that had already been replaced.
+        for target, previous in reversed(persisted):
+            try:
+                if previous is None:
+                    if target.is_file() and not target.is_symlink():
+                        target.unlink()
+                else:
+                    save_config(previous, target)
+            except Exception as restore_error:
+                print(f"WARNING: could not restore previous token file {target}: {restore_error}", file=sys.stderr)
+        for consumer, _target, panel in reversed(created):
             try:
                 revoke_api_token(normalized_url, panel['tokenUuid'], admin_access_token, http_json_fn=http_json_fn)
             except Exception as cleanup_error:
                 print(f"WARNING: {consumer} token may still be active; revocation failed: {cleanup_error}", file=sys.stderr)
-            else:
-                try:
-                    if target.is_file() and not target.is_symlink() and read_config(target) == panel:
-                        target.unlink()
-                except (OSError, RemnawaveAPIError):
-                    pass
         if isinstance(setup_error, RemnawaveAPIError):
             raise
         if isinstance(setup_error, Exception):
@@ -1050,7 +1058,6 @@ def configure_extended_plus_tokens(
         raise
     print("Extended+ API setup completed; administrator credentials were not stored.")
     return results
-
 
 def list_config_profiles(
     state_file: Path | str = DEFAULT_STATE_FILE,
