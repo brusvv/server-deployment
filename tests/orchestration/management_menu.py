@@ -207,9 +207,9 @@ def run():
         run_management_menu(language, b"3\n4\n3\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n1\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n3\nStealConfig\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n4\nStealConfig\n\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n5\nStealConfig\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n3\nStealConfig\n0\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n4\nStealConfig\n\n0\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n5\nStealConfig\n\n0\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n2\n0\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
