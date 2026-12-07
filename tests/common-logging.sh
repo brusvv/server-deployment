@@ -55,75 +55,7 @@ mapfile -t colored_lines <<< "$colored_output"
   echo "Expected three colored log lines" >&2
   exit 1
 }
-escape="${escape}[0m"
-expected_colors=("36" "33" "31")
-expected_messages=("plain info message" "plain warning message" "plain error message")
-for index in 0 1 2; do
-  line="${colored_lines[$index]}"
-  color_start="${escape}[${expected_colors[$index]}m["
-  [[ "$line" == "$color_start"* ]] || {
-    echo "Log prefix color missing or incorrect on line $((index + 1))" >&2
-    exit 1
-  }
-  [[ "$line" == *"$reset_marker"* ]] || {
-    echo "Log prefix color was not reset on line $((index + 1))" >&2
-    exit 1
-  }
-  after_reset="${line#*"$reset_marker"}"
-  [[ "$after_reset" == " ${expected_messages[$index]}" ]] || {
-    echo "Log message must remain uncolored on line $((index + 1)): $line" >&2
-    exit 1
-  }
-done
-
-echo "Common logging mode, collision and prefix-color tests passed."
-\\033'
-reset_marker="${escape}[0m"
-expected_colors=("36" "33" "31")
-expected_messages=("plain info message" "plain warning message" "plain error message")
-for index in 0 1 2; do
-  line="${colored_lines[$index]}"
-  color_start="${escape}[${expected_colors[$index]}m["
-  [[ "$line" == "$color_start"* ]] || {
-    echo "Log prefix color missing or incorrect on line $((index + 1))" >&2
-    exit 1
-  }
-  [[ "$line" == *"$reset_marker"* ]] || {
-    echo "Log prefix color was not reset on line $((index + 1))" >&2
-    exit 1
-  }
-  after_reset="${line#*"$reset_marker"}"
-  [[ "$after_reset" == " ${expected_messages[$index]}" ]] || {
-    echo "Log message must remain uncolored on line $((index + 1)): $line" >&2
-    exit 1
-  }
-done
-
-echo "Common logging mode, collision and prefix-color tests passed."
-\033'
-reset_marker="${escape}[0m"
-expected_colors=("36" "33" "31")
-expected_messages=("plain info message" "plain warning message" "plain error message")
-for index in 0 1 2; do
-  line="${colored_lines[$index]}"
-  color_start="${escape}[${expected_colors[$index]}m["
-  [[ "$line" == "$color_start"* ]] || {
-    echo "Log prefix color missing or incorrect on line $((index + 1))" >&2
-    exit 1
-  }
-  [[ "$line" == *"$reset_marker"* ]] || {
-    echo "Log prefix color was not reset on line $((index + 1))" >&2
-    exit 1
-  }
-  after_reset="${line#*"$reset_marker"}"
-  [[ "$after_reset" == " ${expected_messages[$index]}" ]] || {
-    echo "Log message must remain uncolored on line $((index + 1)): $line" >&2
-    exit 1
-  }
-done
-
-echo "Common logging mode, collision and prefix-color tests passed."
-\\033'
+escape="$(printf '\033')"
 reset_marker="${escape}[0m"
 expected_colors=("36" "33" "31")
 expected_messages=("plain info message" "plain warning message" "plain error message")
