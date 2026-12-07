@@ -314,9 +314,12 @@ def inspect_xray_template_host_binding(
             reasons.append("host_disabled_or_status_unknown")
         if host.get("isHidden") is not False:
             reasons.append("host_hidden_or_status_unknown")
+        # Remnawave's Host.nodes field is an administrator-facing visual link,
+        # not the runtime Host -> Node route. Runtime reachability is determined
+        # by the Host address, its selected inbound, and that inbound being
+        # active on a Node. Keep this field informational only.
         nodes = host.get("nodes")
-        if not isinstance(nodes, list) or not nodes:
-            reasons.append("no_node_assignment")
+        linked_node_count = len(nodes) if isinstance(nodes, list) else 0
         inbound = host.get("inbound")
         if (
             not isinstance(inbound, dict)
@@ -341,7 +344,8 @@ def inspect_xray_template_host_binding(
             "remark": host.get("remark") if isinstance(host.get("remark"), str) else None,
             "eligible": eligible,
             "reasons": reasons,
-            "assigned_node_count": len(nodes) if isinstance(nodes, list) else 0,
+            "linked_node_count": linked_node_count,
+            "nodes_linkage": "VISUAL_ONLY",
         })
 
     status = "PANEL_READY" if eligible_count else "FAIL"
