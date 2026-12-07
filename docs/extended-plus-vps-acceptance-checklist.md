@@ -28,10 +28,12 @@ sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
 sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 sudo git -C /opt/server-deployment checkout --quiet
+cd /opt/server-deployment
+```
 
-The sparse checkout keeps source code and configuration, but omits all `*.md` files and the `docs/` directory. `--filter=blob:none` avoids downloading excluded Markdown file contents.
+На сервере остаются исполняемые исходники и конфигурация, но не Markdown-файлы и не каталог `docs/`. Параметр `--filter=blob:none` не загружает содержимое исключённых Markdown-файлов.
 
-For an existing full clone, run the following once to remove Markdown from the working tree and enable filtered future fetches:
+Для уже существующего полного clone выполните один раз. Markdown-файлы исчезнут из рабочей копии, а будущие fetch смогут пропускать их blob-содержимое:
 
 ```bash
 sudo git -C /opt/server-deployment config extensions.partialClone origin
@@ -41,10 +43,7 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 ```
 
-A clone created without partial-clone filtering already has its old Markdown Git objects in `.git`; sparse checkout removes those files from the working tree but does not retroactively shrink the old object pack. A fresh filtered clone avoids that initial transfer.
-
-cd /opt/server-deployment
-```
+Уже скачанный полный clone сохраняет старые Markdown Git-объекты внутри `.git`: sparse checkout удалит их копии из рабочей директории, но не отменит первоначальную загрузку и не уменьшит старый pack-файл. Чтобы не скачивать их изначально, нужен новый filtered clone.
 
 Проверьте, что загружена именно нужная ветка и рабочее дерево чистое:
 
