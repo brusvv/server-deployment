@@ -236,8 +236,13 @@ def load_template_selectors(
         _reject_symlink_components(target)
         return {fmt: None for fmt in FORMATS}
     document = _read_private_json(target, "Subscription Template selector file")
-    if set(document) != {"schema_version", "templates"}:
-        raise WhitelistAPIError("selector file must contain only schema_version and templates")
+    if not {"schema_version", "templates"} <= set(document) or set(document) - {"schema_version", "templates", "xray_proxy_tag"}:
+        raise WhitelistAPIError("selector file may contain only schema_version, templates and optional xray_proxy_tag")
+    proxy_tag = document.get("xray_proxy_tag")
+    if proxy_tag is not None and (
+        not isinstance(proxy_tag, str) or not proxy_tag.strip() or proxy_tag != proxy_tag.strip()
+    ):
+        raise WhitelistAPIError("xray_proxy_tag must be null or an exact non-empty outbound tag")
     if type(document["schema_version"]) is not int or document["schema_version"] != 1:
         raise WhitelistAPIError("unsupported selector schema_version; expected integer 1")
     selections = document["templates"]
@@ -257,6 +262,65 @@ def load_template_selectors(
         result[fmt] = value
     return result
 
+
+
+
+def load_xray_proxy_tag(path: str | Path = DEFAULT_SELECTORS_FILE) -> str | None:
+    """Read an optional exact proxy outbound tag from the private selector file."""
+    target = Path(path)
+    if not target.exists():
+        _reject_symlink_components(target)
+        return None
+    document = _read_private_json(target, "Subscription Template selector file")
+    allowed = {"schema_version", "templates", "xray_proxy_tag"}
+    if not {"schema_version", "templates"} <= set(document) or set(document) - allowed:
+        raise WhitelistAPIError("selector file may contain only schema_version, templates and optional xray_proxy_tag")
+    value = document.get("xray_proxy_tag")
+    if value is not None and (
+        not isinstance(value, str) or not value.strip() or value != value.strip()
+    ):
+        raise WhitelistAPIError("xray_proxy_tag must be null or an exact non-empty outbound tag")
+    return value
+
+
+def inspect_xray_template(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read only the selected Xray Subscription Template and list outbound tags."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    target = discovered["xray"]
+    template = _get_template(panel, target, api_call_fn=api_call_fn)
+    template_json = template.get("templateJson")
+    if not isinstance(template_json, dict):
+        raise WhitelistAPIError(f"Xray template {target.uuid} has no object templateJson")
+    outbounds = template_json.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise WhitelistAPIError("Xray templateJson has no outbounds array")
+    entries: list[dict[str, Any]] = []
+    for index, outbound in enumerate(outbounds):
+        if not isinstance(outbound, dict):
+            raise WhitelistAPIError(f"Xray outbounds[{index}] is not an object")
+        tag, protocol = outbound.get("tag"), outbound.get("protocol")
+        if not isinstance(tag, str) or not tag:
+            raise WhitelistAPIError(f"Xray outbounds[{index}] has no non-empty tag")
+        entries.append({"tag": tag, "protocol": protocol if isinstance(protocol, str) else None})
+    candidates = [
+        item for item in entries
+        if item["tag"] not in {"direct", "DIRECT", "block", "BLOCK"}
+        and item["protocol"] not in {"freedom", "blackhole", "dns"}
+    ]
+    return {
+        "template": {"name": target.name, "uuid": target.uuid},
+        "configured_xray_proxy_tag": load_xray_proxy_tag(selectors_file),
+        "outbounds": entries,
+        "proxy_candidates": candidates,
+        "panel_changed": False,
+    }
 
 def load_singbox_sidecar(
     path: str | Path = DEFAULT_SIDECAR_FILE,
