@@ -279,7 +279,7 @@ manage_client_subscriptions_menu() {
 }
 
 manage_xray_server_guard_menu() {
-  local choice profile_name
+  local choice profile_name backup_path
   while true; do
     _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
     _menu_option '1.' "$(_menu_t manage_routing_server_guard_preview)"
@@ -310,12 +310,22 @@ manage_xray_server_guard_menu() {
       4)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
         profile_name="${profile_name:-StealConfig}"
-        manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile_name"
+        backup_path="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        if [[ -n "$backup_path" ]]; then
+          manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile_name" --backup "$backup_path"
+        else
+          manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile_name"
+        fi
         ;;
       5)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
         profile_name="${profile_name:-StealConfig}"
-        manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile_name"
+        backup_path="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        if [[ -n "$backup_path" ]]; then
+          manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile_name" --backup "$backup_path"
+        else
+          manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile_name"
+        fi
         ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
