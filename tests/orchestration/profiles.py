@@ -13,7 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = ""):
+def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", language: str = "ru"):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
         (fixture / "installer").mkdir()
@@ -70,7 +70,7 @@ exit 0
             TEST_FAIL_STAGE=fail_stage,
             TEST_OPTIONAL_STAGES=optional_stages,
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
-            SD_LANGUAGE="ru",
+            SD_LANGUAGE=language,
         )
         pid, fd = pty.fork()
         if pid == 0:
@@ -266,7 +266,6 @@ exit 2
 
         answer("Config Profile number [1-2]:", "2")
         answer("Confirm 'StealConfig' is active", "YES")
-        answer("Type YES:", "YES")
         answer("Enable automatic routing source refresh?", auto_answer)
         if auto_answer.lower() in {"y", "yes"}:
             answer("Schedule [1/2]:", schedule)
@@ -412,6 +411,12 @@ def run():
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
     assert "Could not enable the source auto-update timer" in failed_output
 
+    english_output, _stages, _profiles, english_code = run_profile(
+        "1\\n1\\n1\\n", optional_stages="api", language="en"
+    )
+    assert english_code == 0, english_output
+    for phrase in ("Starting profile:", "System preparation", "Stage api: skipped (optional).", "completed its required stages"):
+        assert phrase in english_output, (phrase, english_output)
     print("Installer profile and Extended+ Routing & Protection tests passed.")
 
 
