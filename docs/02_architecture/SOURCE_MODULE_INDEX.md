@@ -31,6 +31,7 @@
 | `modules/06-validation.sh` | Итоговые проверки |
 | `modules/07-backup.sh` | Project archive create/list/validate/restore |
 | `modules/08-warp-masque.sh` | WARP/MASQUE integration |
+| `modules/09-remnawave-user-migration.sh` | Interactive Remnawave user migration entry point |
 
 ## Libraries
 
@@ -41,6 +42,7 @@
 | `lib/backup_archive.py` | Проверка безопасности tar archive перед privileged restore |
 | `lib/haproxy_config.py` | Обработка HAProxy конфигурации |
 | `lib/warp_masque.py` | WARP/MASQUE logic |
+| `lib/remnawave-users.sh` | Source PostgreSQL account export, target Panel API preflight, add-only Apply, reconciliation and private JSONL journal |
 | `lib/routing/common/models.py` | Типизированная модель domain suffix/exact и IPv4/IPv6 CIDR, нормализация и парсер списков |
 | `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
 | `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
@@ -52,7 +54,7 @@
 
 ## Management menu
 
-`installer/manage.sh` groups operations by operator intent: Route Inspector, Domain Sources & Whitelist, Client Subscriptions & Templates, Server Protection, and Source Auto-Update. The Client Subscriptions menu currently exposes the existing read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions are visible as planned entries but deliberately report that they are not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
+`installer/manage.sh` groups operations by operator intent: Route Inspector, Domain Sources & Whitelist, Client Subscriptions & Templates, Server Protection, and Source Auto-Update. Data Transfer & Migration exposes the API-based Remnawave users migration. The Client Subscriptions menu currently exposes the existing read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions are visible as planned entries but deliberately report that they are not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
 
 ## Routing configuration
 
