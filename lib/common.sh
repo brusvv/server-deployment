@@ -121,34 +121,10 @@ confirm() {
   [[ "${SD_ASSUME_YES:-0}" == 1 ]] && return 0
   [[ -r /dev/tty && -w /dev/tty ]] || die "Interactive confirmation requires a terminal."
 
-  local answer prompt="$1 [y/N] "
-  # Keep the prompt visually distinct while preserving Readline editing.
-  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
-    prompt=
-
-backup_file() {
-  [[ -e "$1" ]] || return 0
-  local backup
-  backup="$1.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.${RANDOM}"
-  cp -a "$1" "$backup"
-  chmod go-rwx "$backup" 2>/dev/null || true
-  info "Backup created: $backup"
-}
-\033[1;33m'"$prompt"
-
-backup_file() {
-  [[ -e "$1" ]] || return 0
-  local backup
-  backup="$1.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.${RANDOM}"
-  cp -a "$1" "$backup"
-  chmod go-rwx "$backup" 2>/dev/null || true
-  info "Backup created: $backup"
-}
-\033[0m'
-  fi
+  local answer
   # Readline provides consistent Backspace/Ctrl+U editing. Accept physical
   # Y/N keys typed under the Russian layout as well (Н/Т).
-  read -e -r -p "$prompt" answer </dev/tty || return 1
+  read -e -r -p "$1 [y/N] " answer </dev/tty || return 1
   case "$answer" in
     [Yy]|[Нн]) return 0 ;;
     [Nn]|[Тт]|"") return 1 ;;
