@@ -1055,7 +1055,7 @@ def _apply_plan(
         # Commit sing-box ownership state only after all Panel writes/read-backs.
         if plan.next_sidecar != plan.previous_sidecar:
             _atomic_private_json(sidecar_path, plan.next_sidecar)
-    except Exception as original:  # noqa: BLE001 - every partial update is compensated
+    except BaseException as original:  # noqa: BLE001 - every partial update is compensated
         rollback_errors = _rollback(
             panel,
             attempted,
