@@ -34,10 +34,14 @@ DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE = (
 DEFAULT_ROUTE_INSPECTOR_STATE_FILE = (
     DEFAULT_STATE_DIR / "remnawave" / "route-inspector-api.json"
 )
+DEFAULT_SUBSCRIPTION_SETTINGS_STATE_FILE = (
+    DEFAULT_STATE_DIR / "remnawave" / "subscription-settings-api.json"
+)
 TOKEN_NAME = "server-deployment-api"
 CLIENT_WHITELIST_TOKEN_NAME = "sd-client-whitelist"
 CLIENT_HOST_INSPECTOR_TOKEN_NAME = "sd-client-host-inspector"
 ROUTE_INSPECTOR_TOKEN_NAME = "sd-route-inspector"
+SUBSCRIPTION_SETTINGS_TOKEN_NAME = "sd-subscription-settings"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
     "config-profiles": {
@@ -60,6 +64,14 @@ TOKEN_SCOPE_REQUIREMENTS = {
         "resource": "hosts",
         "endpoints": (
             ("GET", "/hosts", "hosts:list"),
+        ),
+    },
+    # Separate global Subscription Settings access for Response Rules/HWID.
+    "subscription-settings": {
+        "resource": "subscription-settings",
+        "endpoints": (
+            ("GET", "/subscription-settings", "subscription-settings:get"),
+            ("PATCH", "/subscription-settings", "subscription-settings:update"),
         ),
     },
     # Separate least-privilege token used only to populate Route Inspector menus.
@@ -557,6 +569,20 @@ def validate_panel_token(
                 raise RemnawaveAPIError("Panel API response is incompatible; expected Host list")
             results[consumer] = {"hosts": hosts}
             continue
+        if consumer == "subscription-settings":
+            settings = _call(
+                panel,
+                "GET",
+                "/api/subscription-settings",
+                api_call_fn=api_call_fn,
+                http_json_fn=http_json_fn,
+            )
+            if not isinstance(settings, dict) or not isinstance(settings.get("uuid"), str):
+                raise RemnawaveAPIError(
+                    "Panel API response is incompatible; expected Subscription Settings UUID"
+                )
+            results[consumer] = settings
+            continue
         if consumer == "route-inspector":
             nodes = _call(panel, "GET", "/api/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
@@ -927,6 +953,8 @@ def configure_api(
                 f"{len(result['nodes'])} Nodes and "
                 f"{len(result['configProfiles'])} Config Profiles found."
             )
+        elif consumer == "subscription-settings":
+            print("Remnawave API connected; Subscription Settings read/update permissions validated.")
         else:
             result_key = "configProfiles" if consumer == "config-profiles" else "templates"
             print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
@@ -1148,7 +1176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector", "configure-extended-plus", "list-config-profiles"),
+        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector", "configure-subscription-settings", "status-subscription-settings", "configure-extended-plus", "list-config-profiles"),
         help="configure/status shared Config Profile, Client Whitelist and Host Inspector tokens",
     )
     parser.add_argument("--state-file", default=None)
@@ -1157,16 +1185,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         whitelist_consumer = args.action.endswith("client-whitelist")
         route_inspector_consumer = args.action.endswith("route-inspector")
+        subscription_settings_consumer = args.action.endswith("subscription-settings")
         consumers = (
             ("route-inspector",) if route_inspector_consumer
-            else (("subscription-templates",) if whitelist_consumer else ("config-profiles",))
+            else (("subscription-settings",) if subscription_settings_consumer
+                  else (("subscription-templates",) if whitelist_consumer else ("config-profiles",)))
         )
         default_state = (
             DEFAULT_ROUTE_INSPECTOR_STATE_FILE if route_inspector_consumer
-            else (DEFAULT_CLIENT_WHITELIST_STATE_FILE if whitelist_consumer else DEFAULT_STATE_FILE)
+            else (DEFAULT_SUBSCRIPTION_SETTINGS_STATE_FILE if subscription_settings_consumer
+                  else (DEFAULT_CLIENT_WHITELIST_STATE_FILE if whitelist_consumer else DEFAULT_STATE_FILE))
         )
         state_file = args.state_file or str(default_state)
-        if args.action in ("status", "status-client-whitelist", "status-route-inspector"):
+        if args.action in ("status", "status-client-whitelist", "status-route-inspector", "status-subscription-settings"):
             return report_status(state_file)
         if args.action == "initial":
             return initial_setup(state_file)
@@ -1186,7 +1217,8 @@ def main(argv: list[str] | None = None) -> int:
             token_name=(
                 ROUTE_INSPECTOR_TOKEN_NAME
                 if route_inspector_consumer
-                else (CLIENT_WHITELIST_TOKEN_NAME if whitelist_consumer else TOKEN_NAME)
+                else (SUBSCRIPTION_SETTINGS_TOKEN_NAME if subscription_settings_consumer
+                      else (CLIENT_WHITELIST_TOKEN_NAME if whitelist_consumer else TOKEN_NAME))
             ),
         )
         return 0
