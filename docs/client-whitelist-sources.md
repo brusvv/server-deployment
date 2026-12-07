@@ -134,7 +134,7 @@ sudo python3 lib/routing/server_guard.py select-vps-a --profile-name "StealConfi
 
 Нужно выбрать номер и подтвердить его словом `YES`. Выбор сохраняется только локально в `/var/lib/server-deployment/routing/server-profile-selectors.json` с правами `0600`; Panel и сам Config Profile эта операция не изменяет. Во время Extended+ Routing & Protection этот выбор выполняется автоматически после выбора Config Profile.
 
-Server RU Guard preview затем проверяет, что выбранный outbound всё ещё существует в том же профиле и что в `routing.rules` есть ссылка на этот outbound. Если профиль сменился, тег исчез или маршрут больше на него не ссылается, preview блокируется. Сам Server RU Guard не создаёт и не переписывает outbound до VPS-A: он добавляет только свои ALLOW/BLOCK правила и сохраняет остальные правила/outbounds.
+Server RU Guard preview затем проверяет, что выбранный outbound всё ещё существует в том же профиле и реально участвует в маршрутизации одним из поддерживаемых способов: через прямой `routing.rules[].outboundTag`, через `routing.rules[].balancerTag` и подходящий префикс `routing.balancers[].selector`, либо как первый outbound по умолчанию, когда нет универсального catch-all rule и routing script. Если профиль сменился, тег исчез или маршрут больше на него не ссылается, preview блокируется. Сам Server RU Guard не создаёт и не переписывает outbound до VPS-A: он добавляет только свои ALLOW/BLOCK правила и сохраняет остальные правила/outbounds.
 
 Важно: проверка подтверждает наличие outbound и ссылки на него в routing rules, но не устанавливает сетевое соединение с VPS-A и не проверяет доступность удалённого узла, корректность учётных данных или фактический runtime-трафик. Это проверяется отдельно после redeploy/restart RemnaNode.
 
