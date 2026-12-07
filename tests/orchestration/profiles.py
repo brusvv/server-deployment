@@ -223,10 +223,6 @@ exit 2
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
-        user_input = "StealConfig\nYES\n" + auto_answer + "\n"
-        if auto_answer.lower() in {"y", "yes"}:
-            user_input += schedule + "\n"
-
         pid, fd = pty.fork()
         if pid == 0:
             os.execvpe(
@@ -235,26 +231,60 @@ exit 2
                 env,
             )
 
-        os.write(fd, user_input.encode())
         output = bytearray()
         status = None
         deadline = time.time() + 15
-        while time.time() < deadline:
+
+        def read_until(marker: str) -> None:
+            nonlocal status
+            while marker not in output.decode(errors="replace"):
+                if time.time() >= deadline:
+                    raise AssertionError(
+                        f"Timed out waiting for {marker!r}: " + output.decode(errors="replace")
+                    )
+                readable, _, _ = select.select([fd], [], [], 0.1)
+                if readable:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError:
+                        chunk = b""
+                    if chunk:
+                        output.extend(chunk)
+                waited, child_status = os.waitpid(pid, os.WNOHANG)
+                if waited == pid:
+                    status = child_status
+                    raise AssertionError(
+                        f"Module exited before prompt {marker!r}: " + output.decode(errors="replace")
+                    )
+
+        def answer(marker: str, value: str) -> None:
+            read_until(marker)
+            os.write(fd, (value + "\\n").encode())
+
+        answer("Config Profile name:", "StealConfig")
+        answer("Type YES:", "YES")
+        answer("Enable automatic routing source refresh?", auto_answer)
+        if auto_answer.lower() in {"y", "yes"}:
+            answer("Schedule [1/2]:", schedule)
+
+        while status is None and time.time() < deadline:
             try:
                 readable, _, _ = select.select([fd], [], [], 0.1)
                 if readable:
                     chunk = os.read(fd, 4096)
-                    if not chunk:
-                        break
-                    output.extend(chunk)
-                waited, status = os.waitpid(pid, os.WNOHANG)
-                if waited == pid:
-                    break
+                    if chunk:
+                        output.extend(chunk)
             except OSError:
+                pass
+            waited, child_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = child_status
                 break
-        else:
+        if status is None:
             os.kill(pid, 9)
-            raise AssertionError("Extended+ Routing & Protection module timed out: " + bytes(output).decode(errors="replace"))
+            raise AssertionError(
+                "Extended+ Routing & Protection module timed out: " + output.decode(errors="replace")
+            )
         try:
             waited, final_status = os.waitpid(pid, os.WNOHANG)
             if waited == pid:
