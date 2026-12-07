@@ -68,7 +68,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
-        if inputs.startswith(b"8"):
+        if inputs.startswith(b"9"):
             if language == "en":
                 assert "Full route diagnostics (read-only)" in plain, plain
                 assert "Quick route checks" in plain, plain
@@ -99,8 +99,8 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
 def run():
     run_management_menu("en")
     run_management_menu("ru")
-    run_management_menu("en", b"8\n0\n0\n")
-    run_management_menu("en", b"8\n2\n0\n0\n0\n")
+    run_management_menu("en", b"9\n0\n0\n")
+    run_management_menu("en", b"9\n2\n0\n0\n0\n")
     run_management_menu("ru", b"8\n2\n0\n0\n0\n")
     run_management_menu("en", b"4\n0\n0\n")
     run_management_menu("ru", b"4\n0\n0\n")
