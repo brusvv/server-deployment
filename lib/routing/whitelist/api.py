@@ -973,6 +973,7 @@ def _apply_plan(
     sidecar_existed: bool,
     backup_dir: str | Path,
     api_call_fn: Callable | None,
+    before_apply_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     if not plan.changed:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
@@ -982,8 +983,10 @@ def _apply_plan(
     attempted: list[TemplateOperation] = []
     sidecar_conflict = False
     try:
+        # Preflight every selected template before the cross-resource rules check.
+        # This gives the Response Rules fingerprint check the latest practical
+        # position before the first template PATCH.
         for operation in plan.changed:
-            # Optimistic concurrency guard immediately before write.
             current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
             if any(
                 current.get(key) != value
@@ -991,6 +994,20 @@ def _apply_plan(
             ):
                 raise WhitelistAPIError(
                     f"{operation.target.format} template changed after preview; no stale overwrite was attempted"
+                )
+
+        if before_apply_check is not None:
+            before_apply_check()
+
+        for operation in plan.changed:
+            # Keep a second per-template check immediately before each write.
+            current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+            if any(
+                current.get(key) != value
+                for key, value in operation.before_payload.items()
+            ):
+                raise WhitelistAPIError(
+                    f"{operation.target.format} template changed after preflight; no stale overwrite was attempted"
                 )
 
             # Add before PATCH: a timeout may happen after the Panel commits it.
@@ -1130,8 +1147,6 @@ def apply_client_whitelist(
         xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
-    if before_apply_check is not None:
-        before_apply_check()
     return _apply_plan(
         panel,
         plan,
@@ -1139,6 +1154,7 @@ def apply_client_whitelist(
         sidecar_existed=sidecar_existed,
         backup_dir=backup_dir,
         api_call_fn=api_call_fn,
+        before_apply_check=before_apply_check,
     )
 
 
