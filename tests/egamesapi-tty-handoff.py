@@ -29,6 +29,11 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
+_ui_color() { printf '%s' "$2"; }
+_ui_heading() { printf 'HEADING: %s\\n' "$*"; }
+_ui_step() { shift; printf 'STEP: %s\\n' "$*"; }
+_ui_status() { shift; printf 'STATUS: %s\\n' "$*"; }
+_ui_note() { shift; printf 'NOTE: %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 confirm() { [[ "${TEST_CONFIRM:-yes}" == yes ]]; }
 """, encoding="utf-8")
