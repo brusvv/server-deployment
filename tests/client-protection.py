@@ -75,6 +75,17 @@ assert override_scope["formats_to_protect"] == list(module.FORMATS)
 assert override_scope["apply_allowed"] is False
 assert override_scope["manual_review_reasons"]
 
+# Per-rule modifiers can override the ordinary Xray template/base-JSON path.
+modified = settings(["XRAY_JSON"])
+modified["responseRules"]["rules"][0]["responseModifications"] = {
+    "ignoreHostXrayJsonTemplate": True,
+    "ignoreServeJsonAtBaseSubscription": True,
+}
+modified_scope = module.resolve_protection_scope(modified)
+assert modified_scope["formats_to_protect"] == list(module.FORMATS)
+assert modified_scope["apply_allowed"] is False
+assert len(modified_scope["delivery_map"]["template_resolution_modifiers"]) == 2
+
 # Base JSON at the root URL is a separate way to reach Xray JSON.
 base_json = settings(["MIHOMO"], json_at_base=True)
 scope = module.resolve_protection_scope(base_json)
@@ -134,6 +145,17 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
         assert "manual template mapping" in str(exc)
     else:
         raise AssertionError("unresolved subscriptionTemplate override was auto-applied")
+    apply.assert_not_called()
+
+# Apply requires the fingerprint returned by the displayed read-only preview.
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, initial)), \
+     patch.object(module.whitelist_api, "apply_client_whitelist") as apply:
+    try:
+        module.apply_active_client_protection("generated-list.txt", confirmed=True)
+    except module.ClientProtectionError as exc:
+        assert "requires the fingerprint from a displayed" in str(exc)
+    else:
+        raise AssertionError("active-template apply without a preview fingerprint was accepted")
     apply.assert_not_called()
 
 # Apply is forbidden without explicit confirmation.
