@@ -538,9 +538,9 @@ def _routing_references_for_outbound(
     outbound_tag: str,
 ) -> dict[str, int]:
     """Count direct routing references and balancer references resolving to an outbound."""
-    routing = config.get("routing")
+    routing = config.get("routing", {})
     if not isinstance(routing, dict):
-        return {"outbound_tag": 0, "balancer_tag": 0, "total": 0}
+        raise ServerGuardError("Config Profile routing must be an object")
 
     rules = routing.get("rules", [])
     if not isinstance(rules, list):
@@ -816,18 +816,12 @@ def _server_profile_report(
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
 ) -> dict[str, Any]:
     report = inspect_server_xray_config(config)
-    routing = config.get("routing")
-    rules = routing.get("rules", []) if isinstance(routing, dict) else []
-    report["_routing_rules"] = rules
-    report = _attach_vps_a_selection(
+    return _attach_vps_a_selection(
         report,
         profile_uuid=profile_uuid,
         profile_name=profile_name,
         selector_file=selector_file,
     )
-    report["vps_a_egress"].pop("_routing_rules", None)
-    report.pop("_routing_rules", None)
-    return report
 
 
 def inspect_server_xray_profile(
