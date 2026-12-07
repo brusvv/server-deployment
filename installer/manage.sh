@@ -181,57 +181,139 @@ manage_validate_menu() {
   done
 }
 
-manage_routing_menu() {
-  local choice profile_name
+manage_domain_sources_menu() {
+  local choice
   while true; do
-    _menu_title "$(_menu_t manage_routing)" "$(_menu_t manage_routing_notice)"
+    _menu_title "$(_menu_t manage_domain_sources)" "$(_menu_t manage_domain_sources_notice)"
     _menu_option '1.' "$(_menu_t manage_routing_status)"
     _menu_option '2.' "$(_menu_t manage_routing_setup_whitelist_api)"
     _menu_option '3.' "$(_menu_t manage_routing_prepare_dlc)"
     _menu_option '4.' "$(_menu_t manage_routing_source_preview)"
     _menu_option '5.' "$(_menu_t manage_routing_build_whitelist)"
-    _menu_option '6.' "$(_menu_t manage_routing_templates_preview)"
-    _menu_option '7.' "$(_menu_t manage_routing_server_guard_preview)"
-    _menu_option '8.' "$(_menu_t manage_routing_nft_guard_preview)"
-    _menu_option '9.' "$(_menu_t manage_routing_sources_show)"
-    _menu_option '10.' "$(_menu_t manage_routing_sources_edit)"
-    _menu_option '11.' "$(_menu_t manage_routing_source_provider)"
-    _menu_option '12.' "$(_menu_t manage_routing_auto_status)"
-    _menu_option '13.' "$(_menu_t manage_routing_auto_enable_weekly)"
-    _menu_option '14.' "$(_menu_t manage_routing_auto_enable_daily)"
-    _menu_option '15.' "$(_menu_t manage_routing_auto_disable)"
-    _menu_option '16.' "$(_menu_t manage_routing_auto_run)"
-    _menu_option '17.' "$(_menu_t manage_routing_auto_report)"
-    _menu_option '18.' "$(_menu_t manage_routing_auto_approve)"
-    _menu_option '19.' "$(_menu_t manage_routing_auto_rollback)"
+    _menu_option '6.' "$(_menu_t manage_routing_sources_show)"
+    _menu_option '7.' "$(_menu_t manage_routing_sources_edit)"
+    _menu_option '8.' "$(_menu_t manage_routing_source_provider)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–19/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
       2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
       3) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
       4) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
       5) manage_run "$(_menu_t manage_routing_build_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-build ;;
-      6) manage_run "$(_menu_t manage_routing_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
-      7)
+      6) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
+      7) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
+      8) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
+manage_client_subscriptions_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_client_subscriptions)" "$(_menu_t manage_client_subscriptions_notice)"
+    _menu_option '1.' "$(_menu_t manage_client_templates_inspect)"
+    _menu_option '2.' "$(_menu_t manage_client_templates_preview)"
+    _menu_option '3.' "$(_menu_t manage_client_rules_status)"
+    _menu_option '4.' "$(_menu_t manage_client_rules_configure)"
+    _menu_option '5.' "$(_menu_t manage_client_hwid)"
+    _menu_option '6.' "$(_menu_t manage_client_paths)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_client_templates_inspect)" python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray ;;
+      2) manage_run "$(_menu_t manage_client_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
+      3) _menu_warn "$(_menu_t manage_client_rules_not_implemented)"; manage_pause ;;
+      4) _menu_warn "$(_menu_t manage_client_rules_not_implemented)"; manage_pause ;;
+      5) _menu_warn "$(_menu_t manage_client_settings_not_implemented)"; manage_pause ;;
+      6) _menu_warn "$(_menu_t manage_client_settings_not_implemented)"; manage_pause ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
+manage_server_protection_menu() {
+  local choice profile_name
+  while true; do
+    _menu_title "$(_menu_t manage_server_protection)" "$(_menu_t manage_server_protection_notice)"
+    _menu_option '1.' "$(_menu_t manage_routing_server_guard_preview)"
+    _menu_option '2.' "$(_menu_t manage_routing_nft_guard_preview)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
         profile_name="${profile_name:-StealConfig}"
         manage_run "$(_menu_t manage_routing_server_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" server-guard-preview --profile-name "$profile_name"
         ;;
-      8) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
-      9) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
-      10) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
-      11) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
-      12) manage_run "$(_menu_t manage_routing_auto_status)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status ;;
-      13) manage_run "$(_menu_t manage_routing_auto_enable_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly ;;
-      14) manage_run "$(_menu_t manage_routing_auto_enable_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily ;;
-      15) manage_run "$(_menu_t manage_routing_auto_disable)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --disable ;;
-      16) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
-      17) manage_run "$(_menu_t manage_routing_auto_report)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report ;;
-      18) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
-      19) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
+      2) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
+manage_source_updates_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_source_updates)" "$(_menu_t manage_source_updates_notice)"
+    _menu_option '1.' "$(_menu_t manage_routing_auto_status)"
+    _menu_option '2.' "$(_menu_t manage_routing_auto_enable_weekly)"
+    _menu_option '3.' "$(_menu_t manage_routing_auto_enable_daily)"
+    _menu_option '4.' "$(_menu_t manage_routing_auto_disable)"
+    _menu_option '5.' "$(_menu_t manage_routing_auto_run)"
+    _menu_option '6.' "$(_menu_t manage_routing_auto_report)"
+    _menu_option '7.' "$(_menu_t manage_routing_auto_approve)"
+    _menu_option '8.' "$(_menu_t manage_routing_auto_rollback)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_routing_auto_status)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status ;;
+      2) manage_run "$(_menu_t manage_routing_auto_enable_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly ;;
+      3) manage_run "$(_menu_t manage_routing_auto_enable_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily ;;
+      4) manage_run "$(_menu_t manage_routing_auto_disable)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --disable ;;
+      5) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
+      6) manage_run "$(_menu_t manage_routing_auto_report)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report ;;
+      7) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
+      8) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
+manage_routing_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_routing)" "$(_menu_t manage_routing_notice)"
+    _menu_option '1.' "$(_menu_t manage_domain_route)"
+    _menu_option '2.' "$(_menu_t manage_quick_checks)"
+    _menu_option '3.' "$(_menu_t manage_domain_sources)"
+    _menu_option '4.' "$(_menu_t manage_client_subscriptions)"
+    _menu_option '5.' "$(_menu_t manage_server_protection)"
+    _menu_option '6.' "$(_menu_t manage_source_updates)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
+      2) manage_quick_checks_menu ;;
+      3) manage_domain_sources_menu ;;
+      4) manage_client_subscriptions_menu ;;
+      5) manage_server_protection_menu ;;
+      6) manage_source_updates_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
@@ -247,13 +329,13 @@ manage_menu() {
     _menu_option '1.' "$(_menu_t manage_backup_create)"
     _menu_option '2.' "$(_menu_t manage_backup_list)"
     _menu_option '3.' "$(_menu_t manage_backup_restore)"
-    _menu_option '4.' "$(_menu_t manage_api)"
-    _menu_option '5.' "$(_menu_t manage_warp)"
-    _menu_option '6.' "$(_menu_t manage_audit)"
-    _menu_option '7.' "$(_menu_t manage_bridge)"
-    _menu_option '8.' "$(_menu_t manage_validate)"
-    _menu_option '9.' "$(_menu_t manage_uninstall)"
-    _menu_option '10.' "$(_menu_t manage_routing)"
+    _menu_option '4.' "$(_menu_t manage_routing)"
+    _menu_option '5.' "$(_menu_t manage_api)"
+    _menu_option '6.' "$(_menu_t manage_warp)"
+    _menu_option '7.' "$(_menu_t manage_audit)"
+    _menu_option '8.' "$(_menu_t manage_bridge)"
+    _menu_option '9.' "$(_menu_t manage_validate)"
+    _menu_option '10.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
@@ -262,13 +344,13 @@ manage_menu() {
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
       3) manage_backup_restore ;;
-      4) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
-      5) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
-      6) manage_audit ;;
-      7) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      8) manage_validate_menu ;;
-      9) manage_uninstall_menu ;;
-      10) manage_routing_menu ;;
+      4) manage_routing_menu ;;
+      5) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
+      6) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
+      7) manage_audit ;;
+      8) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      9) manage_validate_menu ;;
+      10) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
