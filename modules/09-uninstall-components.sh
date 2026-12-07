@@ -17,7 +17,10 @@ add_path() {
   local path="$1"
   [[ -n "$path" && "$path" == /* && "$path" != "/" ]] || return 0
   case "/$path/" in */../*) die "Unsafe configured removal path: $path";; esac
-  [[ -e "$path" || -L "$path" ]] && paths+=("$path")
+  if [[ -e "$path" || -L "$path" ]]; then
+    paths+=("$path")
+  fi
+  return 0
 }
 add_service() {
   local unit="$1"
