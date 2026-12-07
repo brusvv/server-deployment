@@ -74,6 +74,7 @@ def resolve_protection_scope(settings: dict[str, Any]) -> dict[str, Any]:
     json_at_base = settings.get("serveJsonAtBaseSubscription") is True
 
     widen_reasons: list[str] = []
+    manual_review_reasons: list[str] = []
     if paths_accessible:
         widen_reasons.append(
             "additional subscription paths are not explicitly blocked; non-rule format paths may remain reachable"
@@ -82,9 +83,15 @@ def resolve_protection_scope(settings: dict[str, Any]) -> dict[str, Any]:
         widen_reasons.append(
             "Response Rule subscriptionTemplate overrides are present and their final target cannot be resolved safely"
         )
+        manual_review_reasons.append(
+            "resolve each Response Rule subscriptionTemplate override to an actual Panel template before applying protection"
+        )
     if delivery.get("unsupported_response_types"):
         widen_reasons.append(
             "one or more enabled Response Rules use an unrecognized response type"
+        )
+        manual_review_reasons.append(
+            "identify the target format for every unrecognized Response Rule responseType before applying protection"
         )
 
     if json_at_base:
@@ -129,6 +136,8 @@ def resolve_protection_scope(settings: dict[str, Any]) -> dict[str, Any]:
         "extra_paths_accessible_or_unknown": paths_accessible,
         "json_at_base_subscription": json_at_base,
         "widen_reasons": widen_reasons,
+        "manual_review_reasons": manual_review_reasons,
+        "apply_allowed": not manual_review_reasons,
         "formats": rows,
     }
 
@@ -279,6 +288,11 @@ def apply_active_client_protection(
     )
     scope = resolve_protection_scope(before)
     formats = scope["formats_to_protect"]
+    if not scope["apply_allowed"]:
+        raise ClientProtectionError(
+            "client protection apply is blocked pending manual template mapping: "
+            + "; ".join(scope["manual_review_reasons"])
+        )
     if not formats:
         raise ClientProtectionError(
             "no format-specific client templates are selected by Response Rules; "
@@ -369,6 +383,11 @@ def main(argv: list[str] | None = None) -> int:
         formats = preview["protection_scope"]["formats_to_protect"]
         if not formats:
             print("No client template formats need protection; no Panel write was attempted.")
+            return 10
+        if not preview["protection_scope"]["apply_allowed"]:
+            print("Apply is blocked pending manual mapping:")
+            for reason in preview["protection_scope"]["manual_review_reasons"]:
+                print("  - " + reason)
             return 10
         print("Only the formats listed above will be patched. The template transaction has backup/read-back/rollback.")
         if input("Type APPLY to continue: ").strip() != "APPLY":
