@@ -116,11 +116,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert ("Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)") in plain, plain
         if inputs.startswith(b"3\n5"):
             server_guard_labels = (
-                ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)", "Preview nftables Guard"]
+                ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)", "Preview nftables Guard",
+                 "Enable nftables Guard (apply host-wide IPv4 policy)"]
                 if language == "en"
-                else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)", "Предпросмотр nftables Guard"]
+                else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)", "Предпросмотр nftables Guard",
+                      "Включить nftables Guard (применить host-wide IPv4-политику)"]
             )
             assert all(label in plain for label in server_guard_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert '4) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;' in manage_source
         if inputs.startswith(b"3\n4"):
             assert ("Manage Response Rules, HWID and subscription delivery settings" if language == "en" else "Управление Response Rules, HWID и параметрами выдачи подписки") in plain, plain
         if inputs.startswith(b"3\n4\n"):
