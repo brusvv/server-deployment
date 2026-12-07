@@ -564,6 +564,18 @@
       "notes": "Tests eGamesAPI-aligned Clients and Browsers, strict and allow-all Response Rules, delivery mapping, HWID/JSON/path updates, private backups, restore, optimistic concurrency and compensating rollback against a fake Panel API. Does not prove live Panel acceptance or real-client User-Agent compatibility."
     },
     {
+      "id": "response-rules-aware-client-protection",
+      "path": "tests/client-protection.py",
+      "area": "subscriptions",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply and delivery-fingerprint concurrency checks. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
+    },
+    {
       "id": "remnawave-user-migration-api",
       "path": "tests/remnawave-user-migration-api.py",
       "area": "migration",
