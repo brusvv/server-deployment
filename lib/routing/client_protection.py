@@ -366,7 +366,7 @@ def _print_json(value: Any) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply", "status", "disable-preview", "disable", "install-preview", "install-enable"))
+    parser.add_argument("action", choices=("preview", "apply", "status", "disable-preview", "disable", "install-preview", "install-enable", "list-templates", "select-templates"))
     parser.add_argument("--expanded-list", default=str(DEFAULT_EXPANDED_LIST))
     parser.add_argument("--subscription-settings-state", default=str(DEFAULT_SUBSCRIPTION_SETTINGS_STATE))
     parser.add_argument("--client-whitelist-state", default=str(DEFAULT_CLIENT_WHITELIST_STATE))
@@ -386,6 +386,22 @@ def main(argv: list[str] | None = None) -> int:
         }
         lifecycle = client_whitelist_lifecycle
         lifecycle_state = args.lifecycle_state or str(lifecycle.DEFAULT_STATE_FILE)
+        if args.action == "list-templates":
+            result = whitelist_api.list_template_candidates(
+                state_file=args.client_whitelist_state,
+                selectors_file=args.selectors_file,
+            )
+            _print_json(result)
+            return 0
+        if args.action == "select-templates":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ClientProtectionError("select-templates requires an interactive TTY")
+            result = whitelist_api.configure_template_selectors_interactive(
+                state_file=args.client_whitelist_state,
+                selectors_file=args.selectors_file,
+            )
+            _print_json(result)
+            return 0
         if args.action in {"install-preview", "install-enable"}:
             install_preview = whitelist_api.preview_client_whitelist(
                 args.expanded_list,
@@ -450,6 +466,9 @@ def main(argv: list[str] | None = None) -> int:
                 state_file=lifecycle_state,
             )
             _print_json(preview)
+            if preview.get("status") == "ALREADY_OFF":
+                print("Client Whitelist is already OFF; no Panel changes were needed.")
+                return 0
             if not preview.get("can_disable"):
                 print("Disable is blocked; resolve the conflicts shown above first.")
                 return 10
@@ -495,6 +514,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_json(result)
         return 0
+    except KeyboardInterrupt:
+        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        return 130
     except (
         ClientProtectionError,
         subscription_settings.SubscriptionSettingsError,
