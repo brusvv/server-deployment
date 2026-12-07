@@ -1244,7 +1244,7 @@ def _load_private_server_guard_backup(
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ServerGuardAPIError(f"cannot read Config Profile backup {target}: {exc}") from exc
 
-    expected_keys = {
+    required_keys = {
         "schema_version",
         "kind",
         "created_at",
@@ -1256,7 +1256,12 @@ def _load_private_server_guard_backup(
         "ru_zone_sha256",
         "allow_dns_sha256",
     }
-    if not isinstance(document, dict) or set(document) != expected_keys:
+    optional_keys = {"ru_ipv6_zone_sha256"}
+    if (
+        not isinstance(document, dict)
+        or not required_keys.issubset(document)
+        or set(document) - required_keys - optional_keys
+    ):
         raise ServerGuardAPIError("Config Profile backup has unknown or missing fields")
     if type(document["schema_version"]) is not int or document["schema_version"] != 1:
         raise ServerGuardAPIError("unsupported Config Profile backup schema_version")
@@ -1284,6 +1289,12 @@ def _load_private_server_guard_backup(
         value = document[field]
         if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
             raise ServerGuardAPIError(f"Config Profile backup has invalid {field}")
+    if "ru_ipv6_zone_sha256" in document:
+        value = document["ru_ipv6_zone_sha256"]
+        if value is not None and (
+            not isinstance(value, str) or not _SHA256_RE.fullmatch(value)
+        ):
+            raise ServerGuardAPIError("Config Profile backup has invalid ru_ipv6_zone_sha256")
     if _sha256(config) != document["before_config_sha256"]:
         raise ServerGuardAPIError("Config Profile backup config checksum does not match its contents")
     created_at = document["created_at"]
