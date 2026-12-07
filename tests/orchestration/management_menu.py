@@ -111,10 +111,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Защита сервера", "Автообновление источников", "Настроить read-only API-токен валидатора"]
             )
             assert all(label in plain for label in route_labels), plain
-        if inputs.startswith(b"3\\n3"):
+        if inputs.startswith(b"3\n3"):
             assert ("Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist") in plain, plain
             assert ("Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)") in plain, plain
-        if inputs.startswith(b"3\\n4"):
+        if inputs.startswith(b"3\n4"):
             assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
         if inputs.startswith(b"6"):
             network_labels = (
@@ -127,14 +127,14 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
 
 def run():
     for language in ("en", "ru"):
-        run_management_menu(language, b"0\\n")
-        run_management_menu(language, b"1\\n0\\n0\\n")
-        run_management_menu(language, b"2\\n0\\n0\\n")
-        run_management_menu(language, b"3\\n0\\n0\\n")
-        run_management_menu(language, b"4\\n0\\n0\\n")
-        run_management_menu(language, b"6\\n0\\n0\\n")
-        run_management_menu(language, b"3\\n3\\n0\\n0\\n0\\n")
-        run_management_menu(language, b"3\\n4\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"0\n")
+        run_management_menu(language, b"1\n0\n0\n")
+        run_management_menu(language, b"2\n0\n0\n")
+        run_management_menu(language, b"3\n0\n0\n")
+        run_management_menu(language, b"4\n0\n0\n")
+        run_management_menu(language, b"6\n0\n0\n")
+        run_management_menu(language, b"3\n3\n0\n0\n0\n")
+        run_management_menu(language, b"3\n4\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
 
