@@ -250,7 +250,7 @@ cancel_output = _TTYOutput()
 with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
      patch.object(wm.sys, "stdout", cancel_output):
     assert wm.cli() == 130
-assert "Cancelled by Ctrl+C" in cancel_output.getvalue()
+assert wm.tr("Cancelled by Ctrl+C. Returning to the shell.") in cancel_output.getvalue()
 
 # The selected language is shared with the installer and can be found from a direct sudo launch.
 with tempfile.TemporaryDirectory() as temp:
