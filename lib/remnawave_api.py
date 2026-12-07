@@ -998,7 +998,7 @@ def configure_extended_plus_tokens(
         else:
             results[consumer] = current
     if not missing:
-        print("Both Extended+ API tokens are already configured and validated.")
+        print("All three Extended+ API tokens are already configured and validated.")
         return results
 
     print("\nOne administrator sign-in will provision the missing least-privilege tokens.")
@@ -1051,7 +1051,7 @@ def configure_extended_plus_tokens(
             created.append((consumer, target, panel))
             validate_panel_token(panel, consumers=(consumer,), http_json_fn=http_json_fn)
 
-        # Both new tokens are validated before either credential file changes.
+        # All new tokens are validated before any credential file changes.
         for consumer, target, panel in created:
             previous = existing_configs.get(consumer)
             persisted.append((target, previous))
