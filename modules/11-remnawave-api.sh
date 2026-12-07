@@ -10,6 +10,10 @@ if [[ "${SD_INSTALL_PROFILE:-}" == "remnawave-extended-plus" ]]; then
   info "Extended+ requires the Config Profile API token for Server RU Guard. Declining setup or failing validation stops Extended+ before Routing & Protection."
 fi
 
+if (( extended_plus_required )); then
+  info "Extended+ API setup provisions separate least-privilege Config Profile and Subscription Template tokens in one administrator session."
+fi
+
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   if python3 "$SD_ROOT/lib/remnawave_api.py" status --state-file "$state_file"; then
     info "Shared Remnawave API credentials are configured."
@@ -35,7 +39,15 @@ fi
 
 # The stage runner tees ordinary output to the protected run log. Send the
 # credential prompt and API setup UI directly to the controlling TTY instead.
-if python3 "$SD_ROOT/lib/remnawave_api.py" initial --state-file "$state_file" </dev/tty >/dev/tty 2>/dev/tty; then
+if (( extended_plus_required )); then
+  if python3 "$SD_ROOT/lib/remnawave_api.py" configure-extended-plus </dev/tty >/dev/tty 2>/dev/tty; then
+    info "Extended+ API credentials setup completed."
+  else
+    result=$?
+    warn "Extended+ API token setup failed. The profile stops before Routing & Protection; resolve the API issue and rerun Extended+."
+    exit 11
+  fi
+elif python3 "$SD_ROOT/lib/remnawave_api.py" initial --state-file "$state_file" </dev/tty >/dev/tty 2>/dev/tty; then
   info "Shared Remnawave API setup completed."
 else
   result=$?
