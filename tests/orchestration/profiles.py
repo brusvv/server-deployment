@@ -131,6 +131,124 @@ def assert_case(name, inputs, expected, *, profile="", fail="", optional="", opt
     for phrase in output_contains:
         assert phrase in output, f"{name}: missing output {phrase!r}\n{output}"
 
+
+def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_auto_update: bool = False):
+    """Run the real Extended+ Routing & Protection module with fake external commands."""
+    with tempfile.TemporaryDirectory(prefix="extended-plus-routing-test-") as tmp:
+        fixture = pathlib.Path(tmp)
+        (fixture / "lib").mkdir()
+        (fixture / "modules").mkdir()
+        (fixture / "fakebin").mkdir()
+        shutil.copy(ROOT / "modules" / "12-routing-protection.sh", fixture / "modules" / "12-routing-protection.sh")
+        common = fixture / "lib" / "common.sh"
+        common.write_text(
+            """#!/usr/bin/env bash
+require_root() { return 0; }
+die() { printf 'DIE: %s\\n' "$*" >&2; exit 1; }
+confirm() { return 0; }
+info() { printf 'INFO: %s\\n' "$*"; }
+warn() { printf 'WARN: %s\\n' "$*"; }
+""",
+            encoding="utf-8",
+        )
+        fake_python = fixture / "fakebin" / "python3"
+        fake_python.write_text(
+            """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_PY_LOG"
+case "$*" in
+  *"source_auto_update.py configure --enable"*)
+    if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
+    ;;
+esac
+exit 0
+""",
+            encoding="utf-8",
+        )
+        fake_curl = fixture / "fakebin" / "curl"
+        fake_curl.write_text(
+            """#!/usr/bin/env bash
+while (($#)); do
+  if [[ "$1" == "-o" ]]; then
+    shift
+    printf '# fake validated ru.zone fixture\\n' > "$1"
+    exit 0
+  fi
+  shift
+done
+exit 2
+""",
+            encoding="utf-8",
+        )
+        fake_python.chmod(0o755)
+        fake_curl.chmod(0o755)
+        zone = fixture / "etc" / "nftables.d" / "ru.zone"
+        state = fixture / "state"
+        log = fixture / "python-commands.log"
+        env = os.environ.copy()
+        env.update({
+            "SD_ROOT": str(fixture),
+            "STATE_DIR": str(state),
+            "SD_RU_ZONE_FILE": str(zone),
+            "FAKE_PY_LOG": str(log),
+            "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
+            "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
+        })
+        user_input = "StealConfig\\nYES\\n" + auto_answer + "\\n"
+        if auto_answer.lower() in {"y", "yes"}:
+            user_input += schedule + "\\n"
+
+        pid, fd = pty.fork()
+        if pid == 0:
+            if os.geteuid() != 0:
+                command = [
+                    "sudo", "-n", "env",
+                    f"SD_ROOT={fixture}", f"STATE_DIR={state}",
+                    f"SD_RU_ZONE_FILE={zone}", f"FAKE_PY_LOG={log}",
+                    f"FAIL_AUTO_UPDATE={env['FAIL_AUTO_UPDATE']}",
+                    f"PATH={env['PATH']}", "bash",
+                    str(fixture / "modules" / "12-routing-protection.sh"),
+                ]
+                os.execvpe("sudo", command, env)
+            os.execvpe(
+                "bash",
+                ["bash", str(fixture / "modules" / "12-routing-protection.sh")],
+                env,
+            )
+
+        os.write(fd, user_input.encode())
+        output = bytearray()
+        status = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                readable, _, _ = select.select([fd], [], [], 0.1)
+                if readable:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                if waited == pid:
+                    break
+            except OSError:
+                break
+        else:
+            os.kill(pid, 9)
+            raise AssertionError("Extended+ Routing & Protection module timed out")
+        try:
+            waited, final_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = final_status
+            elif waited == 0:
+                _, status = os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+        rendered = bytes(output).decode(errors="replace")
+        assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
+        commands = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return rendered, commands
+
+
 def run():
     assert_case(
         "standard",
@@ -224,7 +342,23 @@ def run():
         [],
         output_contains=("Установщик закрыт",),
     )
-    print("Installer profile orchestration tests passed.")
+    disabled_output, disabled_commands = run_routing_protection_module("n")
+    assert not any("source_auto_update.py configure --enable" in item for item in disabled_commands)
+    assert "auto-update remains disabled" in disabled_output
+
+    weekly_output, weekly_commands = run_routing_protection_module("y", "1")
+    assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in weekly_commands)
+    assert "auto-update enabled (weekly)" in weekly_output
+
+    daily_output, daily_commands = run_routing_protection_module("y", "2")
+    assert any("source_auto_update.py configure --enable --schedule daily" in item for item in daily_commands)
+    assert "auto-update enabled (daily)" in daily_output
+
+    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True)
+    assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
+    assert "Could not enable the source auto-update timer" in failed_output
+
+    print("Installer profile and Extended+ Routing & Protection tests passed.")
 
 
 if __name__ == "__main__":
