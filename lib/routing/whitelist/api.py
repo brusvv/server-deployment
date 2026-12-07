@@ -63,6 +63,8 @@ TEMPLATE_FIELDS = {
     "clash": "encodedTemplateYaml",
 }
 TEMPLATE_LIST_PATH = "/api/subscription-templates"
+HOST_LIST_PATH = "/api/hosts"
+DEFAULT_HOST_INSPECTOR_STATE_FILE = remnawave_api.DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE
 DEFAULT_STATE_DIR = remnawave_api.DEFAULT_STATE_DIR
 DEFAULT_SELECTORS_FILE = DEFAULT_STATE_DIR / "routing" / "template-selectors.json"
 DEFAULT_SIDECAR_FILE = DEFAULT_STATE_DIR / "routing" / "client-whitelist-sidecar.json"
@@ -283,9 +285,75 @@ def load_xray_proxy_tag(path: str | Path = DEFAULT_SELECTORS_FILE) -> str | None
     return value
 
 
+def inspect_xray_template_host_binding(
+    template_uuid: str,
+    *,
+    state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only check that an enabled, visible Host is bound to this Xray template."""
+    panel = _load_panel_credentials(
+        state_file,
+        consumer="client-host-inspector",
+        api_call_fn=api_call_fn,
+    )
+    hosts = _api_call(panel, "GET", HOST_LIST_PATH, api_call_fn=api_call_fn)
+    if not isinstance(hosts, list):
+        raise WhitelistAPIError("Panel API response is incompatible; expected GET /api/hosts list")
+
+    matching: list[dict[str, Any]] = []
+    eligible_count = 0
+    for index, host in enumerate(hosts):
+        if not isinstance(host, dict):
+            raise WhitelistAPIError(f"Panel hosts[{index}] is not an object")
+        if host.get("xrayJsonTemplateUuid") != template_uuid:
+            continue
+
+        reasons: list[str] = []
+        if host.get("isDisabled") is not False:
+            reasons.append("host_disabled_or_status_unknown")
+        if host.get("isHidden") is not False:
+            reasons.append("host_hidden_or_status_unknown")
+        nodes = host.get("nodes")
+        if not isinstance(nodes, list) or not nodes:
+            reasons.append("no_node_assignment")
+        inbound = host.get("inbound")
+        if (
+            not isinstance(inbound, dict)
+            or not inbound.get("configProfileUuid")
+            or not inbound.get("configProfileInboundUuid")
+        ):
+            reasons.append("inbound_binding_missing")
+        excluded = host.get("excludeFromSubscriptionTypes")
+        if isinstance(excluded, list) and "XRAY_JSON" in excluded:
+            reasons.append("excluded_from_xray_json")
+
+        eligible = not reasons
+        if eligible:
+            eligible_count += 1
+        matching.append({
+            "remark": host.get("remark") if isinstance(host.get("remark"), str) else None,
+            "eligible": eligible,
+            "reasons": reasons,
+            "assigned_node_count": len(nodes) if isinstance(nodes, list) else 0,
+        })
+
+    status = "PASS" if eligible_count else "FAIL"
+    return {
+        "status": status,
+        "template_uuid": template_uuid,
+        "matching_host_count": len(matching),
+        "eligible_host_count": eligible_count,
+        "hosts": matching,
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_proxy": "NOT_VERIFIED",
+    }
+
+
 def inspect_xray_template(
     *,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
@@ -331,10 +399,33 @@ def inspect_xray_template(
     effective_proxy_tag = configured_proxy_tag or "proxy"
     static_proxy = next((item for item in entries if item["tag"] == effective_proxy_tag), None)
     dynamic_proxy = add_virtual_host or proxy_injection_groups > 0
+    host_binding_check: dict[str, Any] = {
+        "status": "NOT_REQUIRED",
+        "reason": "A static outbound already provides the configured proxy tag.",
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_proxy": "NOT_VERIFIED",
+    }
+    if static_proxy is None and effective_proxy_tag == "proxy" and dynamic_proxy:
+        try:
+            host_binding_check = inspect_xray_template_host_binding(
+                target.uuid,
+                state_file=host_state_file,
+                api_call_fn=api_call_fn,
+            )
+        except (WhitelistAPIError, remnawave_api.RemnawaveAPIError) as exc:
+            host_binding_check = {
+                "status": "NOT_CHECKED",
+                "reason": str(exc),
+                "user_squad_access": "NOT_VERIFIED",
+                "generated_subscription_proxy": "NOT_VERIFIED",
+            }
+    dynamic_proxy_ready = dynamic_proxy and host_binding_check.get("status") == "PASS"
     if static_proxy is not None:
         proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
-    elif effective_proxy_tag == "proxy" and dynamic_proxy:
+    elif effective_proxy_tag == "proxy" and dynamic_proxy_ready:
         proxy_resolution = {"status": "REMNAWAVE_DYNAMIC_OUTBOUND", "tag": "proxy"}
+    elif effective_proxy_tag == "proxy" and dynamic_proxy:
+        proxy_resolution = {"status": "DYNAMIC_HOST_NOT_VERIFIED", "tag": "proxy"}
     elif effective_proxy_tag == "proxy" and len(candidates) == 1:
         proxy_resolution = {
             "status": "SINGLE_STATIC_CANDIDATE",
@@ -368,7 +459,8 @@ def inspect_xray_template(
             "addVirtualHostAsOutbound": add_virtual_host,
             "proxy_injection_groups": proxy_injection_groups,
         },
-        "dynamic_proxy_available": dynamic_proxy,
+        "host_binding_check": host_binding_check,
+        "dynamic_proxy_available": dynamic_proxy_ready,
         "panel_changed": False,
     }
 
@@ -422,11 +514,12 @@ def _api_call(
 def _load_panel_credentials(
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     *,
+    consumer: str = "subscription-templates",
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     panel = remnawave_api.get_managed_config(
         state_file,
-        consumers=("subscription-templates",),
+        consumers=(consumer,),
         api_call_fn=api_call_fn,
     )
     if not isinstance(panel, dict) or not panel.get("token"):
@@ -626,6 +719,7 @@ def build_plan(
     discovered: dict[str, DiscoveredTemplate],
     *,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     xray_proxy_tag: str | None = None,
     api_call_fn: Callable | None = None,
 ) -> WhitelistPlan:
@@ -642,6 +736,40 @@ def build_plan(
         if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
             raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
         full_template = _get_template(panel, target, api_call_fn=api_call_fn)
+        if fmt == "xray" and xray_proxy_tag is None:
+            xray_json = full_template.get("templateJson")
+            if isinstance(xray_json, dict):
+                xray_outbounds = xray_json.get("outbounds", [])
+                has_static_proxy = (
+                    isinstance(xray_outbounds, list)
+                    and any(
+                        isinstance(item, dict) and item.get("tag") == "proxy"
+                        for item in xray_outbounds
+                    )
+                )
+                directives = xray_json.get("remnawave")
+                dynamic_injection = False
+                if isinstance(directives, dict):
+                    dynamic_injection = directives.get("addVirtualHostAsOutbound") is True
+                    inject_hosts = directives.get("injectHosts")
+                    if isinstance(inject_hosts, list):
+                        dynamic_injection = dynamic_injection or any(
+                            isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+                            for group in inject_hosts
+                        )
+                if dynamic_injection and not has_static_proxy:
+                    host_check = inspect_xray_template_host_binding(
+                        target.uuid,
+                        state_file=host_state_file,
+                        api_call_fn=api_call_fn,
+                    )
+                    if host_check.get("status") != "PASS":
+                        raise WhitelistAPIError(
+                            "Xray Client Whitelist needs the Remnawave dynamic proxy, "
+                            "but no enabled, visible Host assigned to this Xray template "
+                            "passed the Panel binding check. Inspect Hosts and the template "
+                            "assignment before preview/apply."
+                        )
         field = TEMPLATE_FIELDS[fmt]
         if field not in full_template:
             raise WhitelistAPIError(f"{fmt} template {target.uuid} is missing {field}")
@@ -870,6 +998,7 @@ def preview_client_whitelist(
     expanded_list_path: str | Path,
     *,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
@@ -884,6 +1013,7 @@ def preview_client_whitelist(
         data,
         discovered,
         sidecar_file=sidecar_file,
+        host_state_file=host_state_file,
         xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
@@ -895,6 +1025,7 @@ def apply_client_whitelist(
     *,
     confirmed: bool = False,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
@@ -916,6 +1047,7 @@ def apply_client_whitelist(
         data,
         discovered,
         sidecar_file=sidecar_path,
+        host_state_file=host_state_file,
         xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
@@ -938,6 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
         help="verified generated list and adjacent provenance sidecar (preview/apply only)",
     )
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE))
+    parser.add_argument("--host-state-file", default=str(DEFAULT_HOST_INSPECTOR_STATE_FILE))
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
     parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
@@ -946,6 +1079,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action in {"inspect-xray", "inspect-client-xray"}:
             result = inspect_xray_template(
                 state_file=args.state_file,
+                host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
             )
         elif args.action == "preview":
@@ -954,6 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
             result = preview_client_whitelist(
                 args.expanded_list,
                 state_file=args.state_file,
+                host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
             )
@@ -969,6 +1104,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.expanded_list,
                 confirmed=(answer == "APPLY"),
                 state_file=args.state_file,
+                host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
                 backup_dir=args.backup_dir,
