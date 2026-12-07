@@ -82,6 +82,7 @@ python3 tests/haproxy-optional-sni.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
+python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
