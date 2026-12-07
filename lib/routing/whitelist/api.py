@@ -312,7 +312,8 @@ def inspect_xray_template(
     candidates = [
         item for item in entries
         if item["tag"] not in {"direct", "DIRECT", "block", "BLOCK"}
-        and item["protocol"] not in {"freedom", "blackhole", "dns"}
+        and isinstance(item["protocol"], str)
+        and item["protocol"] not in {"freedom", "blackhole", "dns", "dokodemo-door"}
     ]
     return {
         "template": {"name": target.name, "uuid": target.uuid},
