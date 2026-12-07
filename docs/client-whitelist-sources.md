@@ -92,6 +92,62 @@ sudo python3 lib/routing/whitelist/api.py inspect-xray
 Если `proxy` уже задан статически, используется он. Если вместо него задан другой статический outbound, renderer может выбрать единственного подходящего кандидата; при неоднозначности нужно явно задать `xray_proxy_tag` в приватном selector-файле `/var/lib/server-deployment/routing/template-selectors.json`. Не создавай VLESS outbound вручную и не копируй в шаблон server credentials: их формирует Panel.
 
 Официальные материалы: [Xray JSON Advanced — Remnawave directives](https://github.com/remnawave/panel/blob/main/docs/learn/xray-json-advanced.md) и [официальный Default Xray JSON template](https://github.com/remnawave/templates/blob/main/remnawave-default/subscription-templates/xray-json.json).
+## Два независимых режима Xray: клиент и сервер
+
+Не смешивай Xray Subscription Template и Xray Config Profile: это разные объекты Remnawave, с разными ролями и проверками.
+
+### Клиентская подписка — \`Default\` / \`XRAY_JSON\`
+
+Проверяется через Client Whitelist API:
+
+\`\`\`bash
+sudo python3 lib/routing/whitelist/api.py inspect-client-xray
+\`\`\`
+
+Ожидаемая роль и маршруты:
+
+- \`direct\` (\`freedom\`) — прямой выход клиента;
+- \`block\` (\`blackhole\`) — блокировка;
+- \`proxy\` — outbound в итоговой подписке клиента. Он может быть добавлен динамически через корневую директиву \`remnawave.addVirtualHostAsOutbound\`, поэтому его отсутствие в сохранённом \`outbounds\` шаблона не является ошибкой при включённой директиве.
+
+Это тот самый шаблон, в котором находятся SOCKS/HTTP inbounds и клиентские настройки. В нём не нужно размещать серверный outbound до VPS-A.
+
+### Серверный узел — Config Profile
+
+Отдельная проверка работает с Config Profile, который назначен RemnaNode на этом VPS:
+
+\`\`\`bash
+sudo python3 lib/routing/server_guard.py inspect --profile-name "StealConfig"
+\`\`\`
+
+Для серверного профиля используются собственные теги Server RU Guard:
+
+- \`DIRECT\` (\`freedom\`);
+- \`BLOCK\` (\`blackhole\`);
+- реальный transport outbound до VPS-A — например, \`VLESS\`, \`VMess\`, \`Trojan\` или \`Shadowsocks\`.
+
+Серверный профиль **не обязан** содержать outbound с тегом \`proxy\`. Вместо этого Extended+ показывает кандидатов egress и просит выбрать номер того, который действительно подключается к VPS-A:
+
+\`\`\`bash
+sudo python3 lib/routing/server_guard.py select-vps-a --profile-name "StealConfig"
+\`\`\`
+
+Нужно выбрать номер и подтвердить его словом \`YES\`. Выбор сохраняется только локально в \`/var/lib/server-deployment/routing/server-profile-selectors.json\` с правами \`0600\`; Panel и сам Config Profile эта операция не изменяет. Во время Extended+ Routing & Protection этот выбор выполняется автоматически после выбора Config Profile.
+
+Server RU Guard preview затем проверяет, что выбранный outbound всё ещё существует в том же профиле и что в \`routing.rules\` есть ссылка на этот outbound. Если профиль сменился, тег исчез или маршрут больше на него не ссылается, preview блокируется. Сам Server RU Guard не создаёт и не переписывает outbound до VPS-A: он добавляет только свои ALLOW/BLOCK правила и сохраняет остальные правила/outbounds.
+
+Важно: проверка подтверждает наличие outbound и ссылки на него в routing rules, но не устанавливает сетевое соединение с VPS-A и не проверяет доступность удалённого узла, корректность учётных данных или фактический runtime-трафик. Это проверяется отдельно после redeploy/restart RemnaNode.
+
+### Как читать результаты
+
+| Проверка | Клиентский Subscription Template | Серверный Config Profile |
+|---|---|---|
+| \`direct\` / \`DIRECT\` | \`direct\` (\`freedom\`) | \`DIRECT\` (\`freedom\`) |
+| \`block\` / \`BLOCK\` | \`block\` (\`blackhole\`) | \`BLOCK\` (\`blackhole\`) |
+| \`proxy\` | Статический либо динамически добавляемый Remnawave outbound | Не требуется |
+| VPS-A egress | Не проверяется здесь | Выбирается из реальных серверных outbound |
+| Изменение Panel при inspect/select | Нет | Нет |
+
 ## Обновление DLC
 
 Для upstream DLC включён автоматический **предложитель обновлений**, но не автоматическое применение:
