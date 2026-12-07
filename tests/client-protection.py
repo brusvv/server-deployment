@@ -128,7 +128,17 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
     assert report["templates"][0]["template_state"] == "WILL_CHANGE"
     assert report["templates"][3]["template_state"] == "NOT_SELECTED"
     assert report["panel_changed"] is False
+    assert report["protection_scope"]["apply_allowed"] is True
+    assert report["protection_scope"]["manual_review_reasons"] == []
     assert preview.call_args.kwargs["formats"] == ["xray", "singbox", "mihomo"]
+
+# An unresolved override remains visible in preview and is explicitly non-applicable.
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, override)), patch.object(module.whitelist_api, "preview_client_whitelist", return_value=template_plan):
+    report = module.preview_active_client_protection("generated-list.txt")
+    assert report["status"] == "MANUAL_REVIEW_REQUIRED"
+    assert report["protection_scope"]["apply_allowed"] is False
+    assert report["protection_scope"]["manual_review_reasons"]
+    assert report["panel_changed"] is False
 
 # A browser/Base64-only setup with all extra paths blocked does not query or PATCH a template.
 with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, no_templates)), \
