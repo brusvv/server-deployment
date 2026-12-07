@@ -13,6 +13,8 @@ WHITELIST_API="$SD_ROOT/lib/routing/whitelist/api.py"
 SERVER_GUARD="$SD_ROOT/lib/routing/server_guard.py"
 NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
 REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
+API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
+WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$STATE_ROOT/remnawave/client-whitelist-api.json}"
 applied_components=()
 
 run_tty() {
@@ -118,12 +120,12 @@ python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
 python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
 
 info "Validating the dedicated Client Whitelist API token created during the initial Panel authorization."
-python3 "$REMWAVE_API" status-client-whitelist >/dev/null ||
+python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STATE_FILE" >/dev/null ||
   die "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server."
 
 printf "\n"
 printf "Config Profiles returned by the local Remnawave Panel:\n"
-if ! profile_output="$(python3 "$REMWAVE_API" list-config-profiles)"; then
+if ! profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE"); then
   die "Could not retrieve Config Profiles from the local Remnawave Panel."
 fi
 printf "%s\n" "$profile_output"
