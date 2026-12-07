@@ -230,7 +230,8 @@ warp-masque     # optional
 - MTProxyL, HAProxy и WARP/MASQUE на первом acceptance пропустите, если их установка отдельно не запланирована.
 - На Routing & Protection подтвердите понимание host-wide области действия nftables.
 - Дождитесь списка Config Profiles, полученного из локального Remnawave Panel API. Выберите номер профиля, активного на RemnaNode этого VPS, и подтвердите выбор вводом `YES`. Не выбирайте профиль, принадлежащий только другому VPS.
-- После выбора Config Profile установщик покажет серверные outbound-кандидаты. Выберите номер реального outbound, который соединяет текущий сервер с VPS-A, и подтвердите вводом `YES`. Это отдельный серверный outbound; наличие тега `proxy` в Config Profile не требуется.
+- В профиле **Foreign Single** установщик не требует outbound до VPS-A: это не каскадная схема. Server RU Guard проверяет `DIRECT`/`BLOCK` и добавляет свои RU-правила, сохраняя остальную маршрутизацию профиля.
+- Опциональная команда `select-vps-a` и флаг `--require-vps-a` предназначены только для отдельной cascade-топологии; не используйте их для обычного single-server acceptance.
 - Изучите preview всех трёх компонентов до применения.
 - Для каждого из трёх компонентов отдельно введите `APPLY` только после проверки preview.
 - Для первого теста автообновление источников в конце лучше оставить выключенным (`N`). Его проверим отдельно после базовой приёмки.
@@ -337,7 +338,8 @@ sudo python3 lib/routing/whitelist/api.py inspect-client-xray
 # Server Node Config Profile: DIRECT/BLOCK и реальные серверные outbound-кандидаты
 sudo python3 lib/routing/server_guard.py inspect --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 
-# Однократно выбрать реальный outbound до VPS-A; локальный selector, без Panel PATCH
+# Только для cascade-схемы: выбрать upstream outbound до VPS-A
+# Для Foreign Single эта команда не нужна
 sudo python3 lib/routing/server_guard.py select-vps-a --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 
 # Preview всех трёх компонентов
@@ -350,7 +352,7 @@ sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
 
 В `host_binding_check.status: PASS` ожидается хотя бы один Host, связанный с выбранным Xray Template, включённый, видимый, назначенный Node и имеющий inbound binding; Host не должен исключать `XRAY_JSON`. При dynamic proxy и провале этого теста Client Whitelist preview должен завершиться ошибкой. Проверка не подтверждает, что inbound разрешён конкретному пользователю через Squad, и не читает итоговый JSON его подписки: отдельно проверь, что выданная подписка содержит outbound `proxy` и пользователь имеет доступ к Host через Squad.
 
-Команда `select-vps-a` относится к отдельному сценарию серверного egress через upstream outbound и не должна трактоваться как проверка клиентского `proxy` или Host binding. Она записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и используется прямым `outboundTag`, через `balancerTag`/префиксный selector либо как первый outbound по умолчанию. Ссылка должна быть достижима до универсального catch-all; при заданном `routing.script` статические правила не считаются подтверждением egress. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
+Команда `select-vps-a` и флаг `--require-vps-a` — необязательные инструменты только для каскадной схемы: selector записывает локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; он не изменяет Config Profile или Panel. При включённом `--require-vps-a` Preview проверяет, что выбранный outbound существует и используется прямым `outboundTag`, через `balancerTag`/префиксный selector либо как первый outbound по умолчанию. Ссылка должна быть достижима до универсального catch-all; при заданном `routing.script` статические правила не считаются подтверждением egress. Для **Foreign Single** это условие отключено. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
 
 Проверка nftables после APPLY:
 
