@@ -437,10 +437,17 @@ def inspect_xray_template(
                     "generated_subscription_proxy": "NOT_VERIFIED",
                 }
     dynamic_proxy_panel_ready = add_virtual_host and host_binding_check.get("status") == "PANEL_READY"
-    if static_proxy is not None:
+    has_static_proxy_tag = any(item["tag"] == "proxy" for item in entries)
+    proxy_tag_collision = dynamic_proxy and has_static_proxy_tag
+    if proxy_tag_collision and effective_proxy_tag == "proxy":
+        proxy_resolution = {"status": "DUPLICATE_PROXY_TAG_RISK", "tag": "proxy"}
+    elif static_proxy is not None:
         proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
-    elif effective_proxy_tag == "proxy" and dynamic_proxy_ready:
-        proxy_resolution = {"status": "REMNAWAVE_DYNAMIC_OUTBOUND", "tag": "proxy"}
+    elif effective_proxy_tag == "proxy" and dynamic_proxy_panel_ready:
+        proxy_resolution = {
+            "status": "REMNAWAVE_DYNAMIC_OUTBOUND_PANEL_READY",
+            "tag": "proxy",
+        }
     elif effective_proxy_tag == "proxy" and dynamic_proxy:
         proxy_resolution = {"status": "DYNAMIC_HOST_NOT_VERIFIED", "tag": "proxy"}
     elif effective_proxy_tag == "proxy" and len(candidates) == 1:
@@ -478,10 +485,11 @@ def inspect_xray_template(
         },
         "host_binding_check": host_binding_check,
         "dynamic_proxy_panel_ready": dynamic_proxy_panel_ready,
+        "proxy_tag_collision": proxy_tag_collision,
         "dynamic_proxy_verification": {
             "panel_host_binding": host_binding_check.get("status", "NOT_CHECKED"),
-            "user_squad_access": "NOT_VERIFIED",
-            "generated_subscription_proxy": "NOT_VERIFIED",
+            "user_squad_access": "NOT_VERIFIED" if dynamic_proxy else "NOT_APPLICABLE",
+            "generated_subscription_proxy": "NOT_VERIFIED" if dynamic_proxy else "NOT_APPLICABLE",
         },
         "panel_changed": False,
     }
@@ -758,7 +766,7 @@ def build_plan(
         if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
             raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
         full_template = _get_template(panel, target, api_call_fn=api_call_fn)
-        if fmt == "xray" and xray_proxy_tag in (None, "proxy"):
+        if fmt == "xray":
             xray_json = full_template.get("templateJson")
             if isinstance(xray_json, dict):
                 xray_outbounds = xray_json.get("outbounds", [])
@@ -770,20 +778,29 @@ def build_plan(
                     )
                 )
                 directives = xray_json.get("remnawave")
-                dynamic_injection = False
+                add_virtual_host = (
+                    isinstance(directives, dict)
+                    and directives.get("addVirtualHostAsOutbound") is True
+                )
+                proxy_injection = False
                 if isinstance(directives, dict):
-                    dynamic_injection = directives.get("addVirtualHostAsOutbound") is True
                     inject_hosts = directives.get("injectHosts")
                     if isinstance(inject_hosts, list):
-                        dynamic_injection = dynamic_injection or any(
+                        proxy_injection = any(
                             isinstance(group, dict) and group.get("tagPrefix") == "proxy"
                             for group in inject_hosts
                         )
-                if dynamic_injection and not has_static_proxy:
-                    if not (
-                        isinstance(directives, dict)
-                        and directives.get("addVirtualHostAsOutbound") is True
-                    ):
+                dynamic_proxy = add_virtual_host or proxy_injection
+
+                if dynamic_proxy and has_static_proxy:
+                    raise WhitelistAPIError(
+                        "Xray template has both a Remnawave-generated proxy outbound "
+                        "and a static outbound tagged proxy. Remove one source to avoid "
+                        "duplicate proxy tags in the generated client configuration."
+                    )
+
+                if xray_proxy_tag in (None, "proxy") and dynamic_proxy:
+                    if not add_virtual_host:
                         raise WhitelistAPIError(
                             "Xray Client Whitelist cannot validate a proxy-tag injectHosts selector by itself. "
                             "For the primary single Host, enable root-level remnawave.addVirtualHostAsOutbound "
@@ -798,7 +815,7 @@ def build_plan(
                         raise WhitelistAPIError(
                             "Xray Client Whitelist needs the Remnawave dynamic proxy, "
                             "but no enabled, visible Host assigned to this Xray template "
-                            "passed the Panel binding check. Inspect Hosts and the template "
+                            "passed the Panel-level Host binding check. Inspect Hosts and the template "
                             "assignment before preview/apply."
                         )
         field = TEMPLATE_FIELDS[fmt]
