@@ -93,6 +93,13 @@ def resolve_protection_scope(settings: dict[str, Any]) -> dict[str, Any]:
         manual_review_reasons.append(
             "identify the target format for every unrecognized Response Rule responseType before applying protection"
         )
+    if delivery.get("template_resolution_modifiers"):
+        widen_reasons.append(
+            "Response Rule modifiers can change which Host or base-URL template is used"
+        )
+        manual_review_reasons.append(
+            "resolve ignoreHostXrayJsonTemplate and ignoreServeJsonAtBaseSubscription effects before applying protection"
+        )
 
     if json_at_base:
         active_formats.add("xray")
@@ -185,6 +192,7 @@ def preview_active_client_protection(
             "generic_xray_base64_rule_count": scope["delivery_map"]["generic_xray_base64_rule_count"],
             "browser_rule_count": scope["delivery_map"]["browser_rule_count"],
             "subscription_template_overrides": scope["delivery_map"]["subscription_template_overrides"],
+            "template_resolution_modifiers": scope["delivery_map"]["template_resolution_modifiers"],
             "unsupported_response_types": scope["delivery_map"]["unsupported_response_types"],
             "extra_paths_blocked": scope["extra_paths_blocked"],
             "json_at_base_subscription": scope["json_at_base_subscription"],
@@ -280,6 +288,10 @@ def apply_active_client_protection(
     if confirmed is not True:
         raise ClientProtectionError(
             "active client protection apply requires explicit operator confirmation"
+        )
+    if not isinstance(expected_delivery_fingerprint, str) or len(expected_delivery_fingerprint) != 64:
+        raise ClientProtectionError(
+            "active client protection apply requires the fingerprint from a displayed read-only preview"
         )
 
     _settings_panel, before = _load_settings_snapshot(
