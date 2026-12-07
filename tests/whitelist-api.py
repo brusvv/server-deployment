@@ -463,7 +463,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert dynamic_info["required_outbounds"]["direct"]["valid"] is True
     assert dynamic_info["required_outbounds"]["block"]["valid"] is True
     assert dynamic_info["proxy_resolution"] == {
-        "status": "REMNAWAVE_DYNAMIC_OUTBOUND",
+        "status": "REMNAWAVE_DYNAMIC_OUTBOUND_PANEL_READY",
         "tag": "proxy",
     }
     # A dynamic proxy and a static outbound with the same tag would create
