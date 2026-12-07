@@ -264,18 +264,24 @@ manage_server_protection_menu() {
   while true; do
     _menu_title "$(_menu_t manage_server_protection)" "$(_menu_t manage_server_protection_notice)"
     _menu_option '1.' "$(_menu_t manage_routing_server_guard_preview)"
-    _menu_option '2.' "$(_menu_t manage_routing_nft_guard_preview)"
+    _menu_option '2.' "$(_menu_t manage_routing_server_guard_apply)"
+    _menu_option '3.' "$(_menu_t manage_routing_nft_guard_preview)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
     case "$choice" in
       1)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
         profile_name="${profile_name:-StealConfig}"
         manage_run "$(_menu_t manage_routing_server_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" server-guard-preview --profile-name "$profile_name"
         ;;
-      2) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
+      2)
+        profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+        profile_name="${profile_name:-StealConfig}"
+        manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile_name"
+        ;;
+      3) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
