@@ -1010,7 +1010,9 @@ def _run_restore(
         return 10
     print("SUBSCRIPTION SETTINGS BACKUPS")
     for index, item in enumerate(backups, start=1):
-        print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {item['name']}")
+        hwid_state = "unknown" if item["hwid_enabled"] is None else ("on" if item["hwid_enabled"] else "off")
+        flags = f"HWID={hwid_state}, JSON-base={'on' if item['json_at_base'] else 'off'}"
+        print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
     print("  0. Back")
     answer = input("Choose a backup number: ").strip()
     if answer == "0":
@@ -1047,7 +1049,7 @@ def interactive_menu(
         print("  7. " + _localized(language, "JSON на базовом URL подписки", "JSON at base subscription URL"))
         print("  8. " + _localized(language, "Доступ к дополнительным путям", "Additional subscription paths"))
         print("  9. " + _localized(language, "Список резервных копий", "List backups"))
-        print("  10. " + _localized(language, "Восстановить Response Rules из копии", "Restore Subscription Settings backup"))
+        print("  10. " + _localized(language, "Восстановить настройки подписки из копии", "Restore Subscription Settings backup"))
         print("  0. " + _localized(language, "Назад", "Back"))
         choice = input(_localized(language, "Выберите действие: ", "Choose an action: ")).strip()
         if choice == "0":
@@ -1064,7 +1066,7 @@ def interactive_menu(
             if not backups:
                 print(_localized(language, "Резервных копий пока нет.", "No backups were found."))
             else:
-                print(_localized(language, "РЕЗЕРВНЫЕ КОПИИ RESPONSE RULES", "SUBSCRIPTION SETTINGS BACKUPS"))
+                print(_localized(language, "РЕЗЕРВНЫЕ КОПИИ НАСТРОЕК ПОДПИСКИ", "SUBSCRIPTION SETTINGS BACKUPS"))
                 for index, item in enumerate(backups, start=1):
                     flags = (
                         f"HWID={'on' if item['hwid_enabled'] else 'off' if item['hwid_enabled'] is not None else 'unknown'}, "
