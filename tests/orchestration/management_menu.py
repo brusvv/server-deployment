@@ -121,13 +121,12 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in diagnostics_labels), plain
         if inputs.startswith(b"3\n3"):
             domain_labels = (
-                ["Configure dedicated Client Whitelist API token", "Prepare pinned domain-list source",
-                 "Preview Whitelist source data", "Build local Whitelist artifact", "Show active Whitelist domain sources",
+                ["Prepare pinned domain-list source", "Preview Whitelist source data",
+                 "Build local Whitelist artifact", "Show active Whitelist domain sources",
                  "Edit Whitelist domain sources (editor)", "Choose domain-list provider (v2fly / RoscomVPN / Custom)"]
                 if language == "en"
-                else ["Настроить отдельный API-токен Client Whitelist", "Подготовить закреплённый источник доменов",
-                      "Предпросмотр источников Whitelist", "Собрать локальный список Whitelist",
-                      "Просмотреть активные источники доменов Whitelist",
+                else ["Подготовить закреплённый источник доменов", "Предпросмотр источников Whitelist",
+                      "Собрать локальный список Whitelist", "Просмотреть активные источники доменов Whitelist",
                       "Изменить источники доменов Whitelist (редактор)",
                       "Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"]
             )
@@ -143,13 +142,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in subscription_labels), plain
         if inputs.startswith(b"3\n4\n3"):
             lifecycle_labels = (
-                ["Preview protection compatibility for active client formats",
+                ["Configure dedicated Client Whitelist API token",
+                 "Preview protection compatibility for active client formats",
                  "Enable / update Client Whitelist",
                  "Client Whitelist status",
                  "Preview disable and template restore",
                  "Disable Whitelist and restore original templates"]
                 if language == "en"
-                else ["Проверить совместимость защиты с активными форматами (только чтение)",
+                else ["Настроить отдельный API-токен Client Whitelist",
+                      "Проверить совместимость защиты с активными форматами (только чтение)",
                       "Включить / обновить Client Whitelist",
                       "Состояние Client Whitelist",
                       "Предпросмотр отключения и восстановления шаблонов",
