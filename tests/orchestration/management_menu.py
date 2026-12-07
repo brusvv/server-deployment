@@ -101,7 +101,7 @@ def run():
     run_management_menu("ru")
     run_management_menu("en", b"9\n0\n0\n")
     run_management_menu("en", b"9\n2\n0\n0\n0\n")
-    run_management_menu("ru", b"8\n2\n0\n0\n0\n")
+    run_management_menu("ru", b"9\n2\n0\n0\n0\n")
     run_management_menu("en", b"4\n0\n0\n")
     run_management_menu("ru", b"4\n0\n0\n")
     run_management_menu("en", b"4\n3\n0\n0\n")
