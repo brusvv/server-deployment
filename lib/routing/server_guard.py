@@ -1941,7 +1941,10 @@ def main(argv: list[str] | None = None) -> int:
                 "AAAA answers require a separate IPv6 RU-zone source: "
                 f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU."
             )
-            print("Explicit ALLOW domains that resolve into RU-zone are reported as warnings; ALLOW takes precedence over geoip:ru BLOCK.")
+            print(
+                "Explicit ALLOW domains that resolve into RU-zone are reported as warnings; "
+                "ALLOW takes precedence over geoip:ru BLOCK."
+            )
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
