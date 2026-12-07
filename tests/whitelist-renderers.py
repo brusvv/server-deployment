@@ -80,6 +80,24 @@ assert xray_rules[2]["ruleTag"] == "operator-ru-guard"
 assert xray_rules[-1]["outboundTag"] == "direct"
 xray_two = render_xray_template(xray_one, DATA)
 assert xray_two == xray_one
+# A non-standard single proxy outbound is selected without rewriting its tag.
+custom_xray = copy.deepcopy(xray_template)
+custom_xray["outbounds"][0]["tag"] = "node-egress"
+custom_xray_one = render_xray_template(custom_xray, DATA)
+custom_rules = [rule for rule in custom_xray_one["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert custom_rules and all(rule["outboundTag"] == "node-egress" for rule in custom_rules)
+
+# Ambiguous proxy candidates fail closed and report available tags.
+ambiguous_xray = copy.deepcopy(custom_xray)
+ambiguous_xray["outbounds"].append({"tag": "backup-egress", "protocol": "trojan", "settings": {}})
+try:
+    render_xray_template(ambiguous_xray, DATA)
+except RendererError as exc:
+    assert "node-egress (vless)" in str(exc)
+    assert "backup-egress (trojan)" in str(exc)
+else:
+    raise AssertionError("ambiguous proxy outbounds must not be guessed")
+
 # A non-direct unowned catch-all must not be silently overwritten.
 xray_bad = copy.deepcopy(xray_template)
 xray_bad["routing"]["rules"].append({
