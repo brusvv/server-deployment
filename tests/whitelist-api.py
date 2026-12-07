@@ -384,7 +384,7 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=state, host_state_file=host_state,
         selectors_file=selector_file, api_call_fn=fake,
     )
-    assert inject_only_info["dynamic_proxy_available"] is False
+    assert inject_only_info["dynamic_proxy_panel_ready"] is False
     assert inject_only_info["host_binding_check"]["status"] == "NOT_CHECKED"
     raises(
         WhitelistAPIError,
@@ -434,10 +434,15 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=state, host_state_file=host_state,
         selectors_file=selector_file, api_call_fn=fake,
     )
-    assert dynamic_info["host_binding_check"]["status"] == "PASS"
+    assert dynamic_info["host_binding_check"]["status"] == "PANEL_READY"
     assert dynamic_info["host_binding_check"]["eligible_host_count"] == 1
     assert dynamic_info["host_binding_check"]["user_squad_access"] == "NOT_VERIFIED"
-    assert dynamic_info["dynamic_proxy_available"] is True
+    assert dynamic_info["dynamic_proxy_verification"] == {
+        "panel_host_binding": "PANEL_READY",
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_proxy": "NOT_VERIFIED",
+    }
+    assert dynamic_info["dynamic_proxy_panel_ready"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
     assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
     assert dynamic_info["required_outbounds"]["direct"]["valid"] is True
