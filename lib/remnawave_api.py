@@ -921,6 +921,170 @@ def configure_api(
     return panel
 
 
+
+
+def configure_extended_plus_tokens(
+    *,
+    config_state_file: Path | str = DEFAULT_STATE_FILE,
+    whitelist_state_file: Path | str = DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    url: str | None = None,
+    http_json_fn: Callable = http_json,
+    input_fn: Callable = input,
+    password_fn: Callable = getpass.getpass,
+) -> dict[str, dict]:
+    """Provision two least-privilege Extended+ tokens after one admin login."""
+    targets = {
+        "config-profiles": (Path(config_state_file), TOKEN_NAME),
+        "subscription-templates": (Path(whitelist_state_file), CLIENT_WHITELIST_TOKEN_NAME),
+    }
+    existing_configs: dict[str, dict] = {}
+    for consumer, (target, _token_name) in targets.items():
+        current = read_config(target)
+        if current and current.get("tokenSource") != "server-deployment":
+            raise RemnawaveAPIError(f"Refusing to overwrite unmanaged credentials in {target}")
+        if current.get('tokenSource') == 'server-deployment':
+            existing_configs[consumer] = current
+
+    default_url = next(
+        (item.get("url") for item in existing_configs.values() if item.get("url")),
+        DEFAULT_API_URL,
+    )
+    if url is None:
+        entered = input_fn(f"Remnawave API URL [{default_url}]: ").strip()
+        url = entered or default_url
+    normalized_url, local = normalize_api_url(url)
+
+    results: dict[str, dict] = {}
+    missing: list[str] = []
+    for consumer, (target, _token_name) in targets.items():
+        current = existing_configs.get(consumer)
+        if not current or current.get('url') != normalized_url or not current.get('token'):
+            missing.append(consumer)
+            continue
+        try:
+            _assert_token_consumers(current, (consumer,))
+            validate_panel_token(current, consumers=(consumer,), http_json_fn=http_json_fn)
+        except RemnawaveAuthError:
+            print(f"Saved {consumer} token was rejected; requesting a replacement.")
+            missing.append(consumer)
+        except RemnawaveAPIError as exc:
+            if "not authorized" in str(exc) or "scopes" in str(exc):
+                missing.append(consumer)
+            else:
+                raise
+        else:
+            results[consumer] = current
+    if not missing:
+        print("Both Extended+ API tokens are already configured and validated.")
+        return results
+
+    print("\\nOne administrator sign-in will provision the missing least-privilege tokens.")
+    username = input_fn("Panel administrator login: ").strip()
+    password = password_fn("Panel administrator password (hidden): ")
+    if not username or not password:
+        raise RemnawaveAPIError("Administrator login and password are required")
+    auth = unwrap_response(http_json_fn(
+        normalized_url + "/api/auth/login", "POST", api_headers(normalized_url),
+        {"username": username, "password": password},
+    ))
+    admin_access_token = auth.get("accessToken") if isinstance(auth, dict) else None
+    if not admin_access_token or jwt_role(admin_access_token) != "ADMIN":
+        raise RemnawaveAPIError("Remnawave login did not return an administrator access token")
+    scope_catalog = http_json_fn(
+        normalized_url + "/api/tokens/scopes", "GET",
+        admin_api_headers(normalized_url, admin_access_token),
+    )
+
+    created: list[tuple[str, Path, dict]] = []
+    try:
+        for consumer in missing:
+            target, token_name = targets[consumer]
+            scopes = resolve_token_scopes(scope_catalog, consumers=(consumer,))
+            print(f"Creating {consumer} token with scopes: " + ", ".join(scopes))
+            minted = unwrap_response(http_json_fn(
+                normalized_url + "/api/tokens", "POST",
+                admin_api_headers(normalized_url, admin_access_token),
+                {
+                    "name": token_name, "expiresInDays": TOKEN_EXPIRES_DAYS,
+                    "scopes": scopes,
+                },
+            ))
+            token_uuid = minted.get("uuid") if isinstance(minted, dict) else None
+            token = minted.get("token") if isinstance(minted, dict) else None
+            if not isinstance(token_uuid, str) or not token_uuid:
+                raise RemnawaveAPIError(f"Panel did not return a token UUID for {consumer}")
+            if not isinstance(token, str) or not token:
+                try:
+                    revoke_api_token(normalized_url, token_uuid, admin_access_token, http_json_fn=http_json_fn)
+                except Exception as cleanup_error:
+                    print(f"WARNING: incomplete {consumer} token may still be active: {cleanup_error}", file=sys.stderr)
+                raise RemnawaveAPIError(f"Panel did not return a token secret for {consumer}")
+            panel = {
+                "url": normalized_url, "token": token,
+                "tokenSource": "server-deployment", "tokenUuid": token_uuid,
+                "scopes": scopes, "consumers": [consumer],
+            }
+            created.append((consumer, target, panel))
+            validate_panel_token(panel, consumers=(consumer,), http_json_fn=http_json_fn)
+        # All new tokens are validated before either new file is persisted.
+        for consumer, target, panel in created:
+            save_config(panel, target)
+            results[consumer] = panel
+            print(f"{consumer} token validated and stored in {target} (permissions 0700/0600).")
+    except BaseException as setup_error:
+        for consumer, target, panel in reversed(created):
+            try:
+                revoke_api_token(normalized_url, panel['tokenUuid'], admin_access_token, http_json_fn=http_json_fn)
+            except Exception as cleanup_error:
+                print(f"WARNING: {consumer} token may still be active; revocation failed: {cleanup_error}", file=sys.stderr)
+            else:
+                try:
+                    if target.is_file() and not target.is_symlink() and read_config(target) == panel:
+                        target.unlink()
+                except (OSError, RemnawaveAPIError):
+                    pass
+        if isinstance(setup_error, RemnawaveAPIError):
+            raise
+        if isinstance(setup_error, Exception):
+            raise RemnawaveAPIError(f"Could not complete Extended+ API setup: {setup_error}") from None
+        raise
+    print("Extended+ API setup completed; administrator credentials were not stored.")
+    return results
+
+
+def list_config_profiles(
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    http_json_fn: Callable = http_json,
+) -> list[dict]:
+    """Return a validated Config Profile list for numbered operator selection."""
+    panel = get_managed_config(state_file, consumers=('config-profiles',), http_json_fn=http_json_fn)
+    if not panel:
+        raise RemnawaveAPIError("Config Profile API token is not configured; run Extended+ API setup first")
+    result = api_call(panel, "GET", PROFILE_LIST_PATH, http_json_fn=http_json_fn)
+    profiles = result.get('configProfiles') if isinstance(result, dict) else None
+    if not isinstance(profiles, list):
+        raise RemnawaveAPIError("Panel API response is incompatible; expected Config Profile list")
+    normalized = []
+    for item in profiles:
+        if not isinstance(item, dict):
+            continue
+        name, uuid = item.get('name'), item.get('uuid')
+        if isinstance(name, str) and name.strip() and isinstance(uuid, str) and uuid.strip():
+            normalized.append({'name': name.strip(), 'uuid': uuid.strip()})
+    return normalized
+
+
+def print_config_profiles(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
+    profiles = list_config_profiles(state_file)
+    if not profiles:
+        print("No Config Profiles were returned by Remnawave.")
+        return 10
+    print("CONFIG PROFILES")
+    for index, profile in enumerate(profiles, start=1):
+        print(f"  {index}. {profile["name"]}")
+    return 0
+
 def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     config = read_config(state_file)
     if config.get("tokenSource") != "server-deployment" or not config.get("token"):
@@ -954,7 +1118,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector"),
+        choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector", "configure-extended-plus", "list-config-profiles"),
         help="configure/status the shared Config Profile token or the separate least-privilege Client Whitelist token",
     )
     parser.add_argument("--state-file", default=None)
@@ -975,8 +1139,13 @@ def main(argv: list[str] | None = None) -> int:
             return report_status(state_file)
         if args.action == "initial":
             return initial_setup(state_file)
+        if args.action == "list-config-profiles":
+            return print_config_profiles(state_file)
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise RemnawaveAPIError("Interactive Remnawave API configuration requires a TTY")
+        if args.action == "configure-extended-plus":
+            configure_extended_plus_tokens()
+            return 0
         configure_api(
             state_file=state_file,
             consumers=consumers,
