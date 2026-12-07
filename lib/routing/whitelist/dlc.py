@@ -931,7 +931,7 @@ def load_generated_expansion(
         raise DLCExpansionError("generated whitelist has no verified proxy-CIDR overlap checks")
     try:
         content = raw.decode("utf-8")
-        entries = parse_rule_lines(content.splitlines(), expected="any")
+        entries = parse_rule_lines(content.splitlines(), expected="any", drop_shadowed_exact=False)
     except (UnicodeDecodeError, RoutingDataError) as exc:
         raise DLCExpansionError(f"generated whitelist contains invalid data: {exc}") from exc
     suffix = tuple(sorted({
@@ -946,12 +946,16 @@ def load_generated_expansion(
         rule.token() for rule in entries if isinstance(rule, NetworkRule)
     }))
     counts = manifest.get("counts")
-    if not isinstance(counts, dict) or counts != {
+    parsed_counts = {
         "suffix_domains": len(suffix),
         "exact_domains": len(exact),
         "cidrs": len(networks),
-    }:
-        raise DLCExpansionError("generated whitelist counts do not match provenance")
+    }
+    if not isinstance(counts, dict) or counts != parsed_counts:
+        raise DLCExpansionError(
+            "generated whitelist counts do not match provenance: "
+            f"sidecar={counts!r}, parsed={parsed_counts!r}"
+        )
     _validate_expansion_provenance(
         source,
         suffix_count=len(suffix),
