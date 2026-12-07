@@ -9,40 +9,25 @@ readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
 readonly EGAMES_VERSION="3.8.4"
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-  cat <<'EOF'
-Установка Remnawave через eGamesAPI из зафиксированного коммита.
-Для профиля «один сервер» выберите:
-  1. Install Remnawave Components
-  1. Install panel and node on one server
+_ui_heading "Установка Remnawave"
+_ui_status info "Источник: eGamesAPI $EGAMES_VERSION."
+_ui_status info "Коммит установщика закреплён: $EGAMES_COMMIT."
 
-ВНИМАНИЕ: upstream eGamesAPI не рекомендует комбинированный режим Panel + Node
-для production. Для production рекомендуются отдельные режимы Panel-only / Node-only.
+_ui_step "1" "Путь выбора в меню eGamesAPI"
+printf '  Главное меню: [1] Install Remnawave Components\n'
+printf '  Подменю:      [1] Install panel and node on one server\n'
+printf '  Ваш выбор:    '
+_ui_color '1;36' '1 → 1'
+printf '\n'
 
-Коммит скрипта eGamesAPI зафиксирован, но в генерируемом Compose используются
-изменяемые теги образов (включая backend:3 и latest). При отсутствии встроенных
-модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main; также установщик
-может динамически загрузить установщик Docker. Фиксация коммита не фиксирует эти
-зависимости и теги образов.
-EOF
-else
-  cat <<'EOF'
-eGamesAPI Remnawave Reverse-Proxy will be launched from a pinned source commit.
-For this single-host profile, select:
-  1. Install Remnawave Components
-  1. Install panel and node on one server
+_ui_note warning "Комбинированный режим Panel + Node upstream не рекомендует для production."
+printf '  Для production upstream рекомендует раздельные режимы Panel-only / Node-only.\n'
 
-IMPORTANT: eGamesAPI documents the combined Panel + Node mode as not recommended
-for production. It recommends separate Panel-only / Node-only deployment modes.
-
-The eGamesAPI script commit is pinned, but its generated Compose file uses mutable
-image tags (including backend:3 and latest tags). It also uses SOURCE_BRANCH=main
-for fallback module/language downloads when bundled files are missing, and may fetch
-Docker's installer dynamically. Pinning the script commit does not pin those
-dependencies or image tags.
-EOF
-fi
-
+_ui_note danger "Фиксация коммита не фиксирует всё окружение установки."
+printf '  • В Compose используются изменяемые теги Docker-образов (включая backend:3 и latest).\n'
+printf '  • При отсутствии bundled-модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main.\n'
+printf '  • Установщик может динамически загружать установщик Docker.\n'
+printf '  Commit скрипта не гарантирует неизменность всех зависимостей.\n'
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
   confirm "Понимаю ограничение комбинированной установки Panel + Node; продолжить?" ||
     die "Установка eGamesAPI не подтверждена."
