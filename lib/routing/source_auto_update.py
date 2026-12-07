@@ -499,7 +499,8 @@ def promote(candidate: Path) -> dict:
                 os.replace(backup / "previous-checkout", old_checkout)
             for name, target in targets.items():
                 if existed.get(name):
-                    atomic(target, (backup / name).read_bytes(), 0o644 if name == "ru.zone" else 0o600)
+                    atomic(target, (backup / name).read_bytes(),
+                           0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
                 elif target.exists():
                     target.unlink()
         except Exception as rollback_exc:
@@ -907,9 +908,19 @@ def status() -> dict:
         last = json.loads(RESULT.read_text(encoding="utf-8")) if RESULT.is_file() else None
     except (OSError, json.JSONDecodeError):
         last = {"mode": "FAILED_TO_READ_RESULT"}
+    try:
+        ipv6 = load_ru_ipv6_zone(IPV6_ZONE)
+        ipv6_status = {
+            "available": True, "path": str(IPV6_ZONE), "sha256": ipv6.sha256,
+            "records": ipv6.raw_record_count,
+            "unique_networks": ipv6.unique_network_count,
+        }
+    except Exception as exc:
+        ipv6_status = {"available": False, "path": str(IPV6_ZONE), "error": str(exc)}
     return {
         "mode": "READ_ONLY_AUTO_UPDATE_STATUS", "enabled": settings["enabled"],
         "schedule": settings["schedule"], "timer": timer_state,
+        "ipv6_ru_zone": ipv6_status,
         "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
         "last_result": last, "panel_changed": False, "firewall_changed": False,
     }
