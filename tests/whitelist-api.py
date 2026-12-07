@@ -369,6 +369,21 @@ with tempfile.TemporaryDirectory() as temp:
         "remnawave": {"addVirtualHostAsOutbound": True},
     }
     host_state = setup_host_inspector_state(root)
+    unbound_info = inspect_xray_template(
+        state_file=state, host_state_file=host_state,
+        selectors_file=selector_file, api_call_fn=fake,
+    )
+    assert unbound_info["proxy_resolution"]["status"] == "DYNAMIC_HOST_NOT_VERIFIED"
+    assert unbound_info["dynamic_proxy_available"] is False
+    raises(
+        WhitelistAPIError,
+        preview_client_whitelist,
+        expanded,
+        state_file=state,
+        host_state_file=host_state,
+        selectors_file=selector_file,
+        api_call_fn=fake,
+    )
     fake.hosts = [{
         "remark": "Primary Host",
         "xrayJsonTemplateUuid": xray_uuid,
