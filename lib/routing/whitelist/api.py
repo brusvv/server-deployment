@@ -601,6 +601,18 @@ def _template_inventory(
         raise WhitelistAPIError(
             "Panel template list response is incompatible; expected response.templates"
         )
+    reported_total = response.get("total")
+    if (
+        isinstance(reported_total, bool)
+        or not isinstance(reported_total, int)
+        or reported_total != len(response["templates"])
+    ):
+        raise WhitelistAPIError(
+            "Panel template inventory is incomplete or malformed: "
+            f"response.total={reported_total!r}, "
+            f"received templates={len(response['templates'])}; "
+            "refusing to assume this is the full template inventory"
+        )
 
     by_type: dict[str, list[dict[str, str]]] = defaultdict(list)
     seen_uuids: set[str] = set()
