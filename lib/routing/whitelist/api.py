@@ -315,11 +315,28 @@ def inspect_xray_template(
         and isinstance(item["protocol"], str)
         and item["protocol"] not in {"freedom", "blackhole", "dns", "dokodemo-door"}
     ]
+    remnawave = template_json.get("remnawave")
+    add_virtual_host = (
+        isinstance(remnawave, dict)
+        and remnawave.get("addVirtualHostAsOutbound") is True
+    )
+    inject_hosts = remnawave.get("injectHosts") if isinstance(remnawave, dict) else None
+    proxy_injection_groups = 0
+    if isinstance(inject_hosts, list):
+        proxy_injection_groups = sum(
+            1 for group in inject_hosts
+            if isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+        )
     return {
         "template": {"name": target.name, "uuid": target.uuid},
         "configured_xray_proxy_tag": load_xray_proxy_tag(selectors_file),
         "outbounds": entries,
         "proxy_candidates": candidates,
+        "remnawave_directives": {
+            "addVirtualHostAsOutbound": add_virtual_host,
+            "proxy_injection_groups": proxy_injection_groups,
+        },
+        "dynamic_proxy_available": add_virtual_host or proxy_injection_groups > 0,
         "panel_changed": False,
     }
 
