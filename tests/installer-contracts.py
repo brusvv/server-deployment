@@ -41,7 +41,9 @@ def main() -> None:
     require("installer/main.sh", "_installer_stage_header", "profile stages must have a consistent numbered heading")
     require("modules/02-remnawave.sh", "Ваш выбор:    ", "eGamesAPI menu navigation must be explicit")
     require("modules/02-remnawave.sh", "1 → 1", "eGamesAPI single-host menu path must be unambiguous")
-    require("modules/02-remnawave.sh", 'die "eGamesAPI installation was not confirmed', "eGamesAPI install must be confirmed")
+    require("modules/02-remnawave.sh", 'confirm "$ui_confirm" || die "$ui_declined"', "eGamesAPI install must be confirmed")
+    require("modules/02-remnawave.sh", 'ui_declined="eGamesAPI installation was not confirmed."', "English eGamesAPI decline message must remain available")
+    require("modules/02-remnawave.sh", 'ui_declined="Установка eGamesAPI не подтверждена."', "Russian eGamesAPI decline message must remain available")
     require("modules/02-remnawave.sh", 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"', "eGamesAPI revision must stay pinned")
 
     # Post-install checks and TTY hand-off contracts.
