@@ -152,7 +152,7 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
     apply.assert_not_called()
 
 # Apply requires the fingerprint returned by the displayed read-only preview.
-with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, initial)), \
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, strict_settings)), \
      patch.object(module.whitelist_api, "apply_client_whitelist") as apply:
     try:
         module.apply_active_client_protection("generated-list.txt", confirmed=True)
