@@ -40,6 +40,9 @@ from routing.common.models import normalize_domain  # noqa: E402
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
 DEFAULT_ZONE_FILE = Path("/etc/nftables.d/ru.zone")
 DEFAULT_BACKUP_DIR = remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups"
+DEFAULT_PROFILE_SELECTOR_FILE = (
+    remnawave_api.DEFAULT_STATE_DIR / "routing" / "server-profile-selectors.json"
+)
 PROFILE_LIST_PATH = "/api/config-profiles"
 PROFILE_BY_UUID_PATH = "/api/config-profiles/"
 PROFILE_PATCH_PATH = "/api/config-profiles"
@@ -99,6 +102,7 @@ class GuardPlan:
     source: GuardSource
     zone: ZoneSnapshot
     allow_resolution: AllowResolution
+    server_egress: dict[str, Any]
 
     @property
     def changed(self) -> bool:
@@ -123,6 +127,7 @@ class GuardPlan:
                 "raw_records": self.zone.raw_record_count,
                 "unique_ipv4_networks": self.zone.unique_network_count,
             },
+            "server_egress": self.server_egress,
             "allow_match": {
                 "mode": "domain suffix",
                 "scope": "each of the 16 apex names and all of their subdomains",
@@ -526,6 +531,335 @@ def _get_profile(
     return result
 
 
+
+
+def inspect_server_xray_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Describe server-node outbounds without expecting a client-side proxy tag."""
+    if not isinstance(config, dict):
+        raise ServerGuardError("Config Profile config must be an object")
+    outbounds = config.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise ServerGuardError("Config Profile has no outbounds array")
+
+    entries: list[dict[str, Any]] = []
+    tags: dict[str, dict[str, Any]] = {}
+    non_egress_protocols = {"freedom", "blackhole", "dns", "dokodemo-door"}
+    for index, outbound in enumerate(outbounds):
+        if not isinstance(outbound, dict):
+            raise ServerGuardError(f"Config Profile outbounds[{index}] is not an object")
+        tag = outbound.get("tag")
+        if not isinstance(tag, str) or not tag:
+            raise ServerGuardError(f"Config Profile outbounds[{index}] has no non-empty tag")
+        if tag in tags:
+            raise ServerGuardError(f"Config Profile has duplicate outbound tag {tag!r}")
+        tags[tag] = outbound
+        protocol = outbound.get("protocol")
+        entries.append({
+            "tag": tag,
+            "protocol": protocol if isinstance(protocol, str) else None,
+        })
+
+    def required_outbound(tag: str, protocol: str) -> dict[str, Any]:
+        outbound = tags.get(tag)
+        actual = outbound.get("protocol") if outbound else None
+        return {
+            "tag": tag,
+            "expected_protocol": protocol,
+            "present": outbound is not None,
+            "protocol": actual,
+            "valid": outbound is not None and actual == protocol,
+        }
+
+    candidates = [
+        item for item in entries
+        if isinstance(item["protocol"], str)
+        and item["protocol"] not in non_egress_protocols
+        and item["tag"] not in {"DIRECT", "BLOCK", "direct", "block", "direct-out", "block-out"}
+    ]
+    routing = config.get("routing")
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    if not isinstance(rules, list):
+        raise ServerGuardError("Config Profile routing.rules must be an array")
+    return {
+        "role": "SERVER_NODE_CONFIG_PROFILE",
+        "proxy_tag_required": False,
+        "required_outbounds": {
+            "DIRECT": required_outbound("DIRECT", "freedom"),
+            "BLOCK": required_outbound("BLOCK", "blackhole"),
+        },
+        "outbounds": entries,
+        "vps_a_egress": {
+            "status": "NOT_SELECTED" if candidates else "NOT_FOUND",
+            "selected_tag": None,
+            "candidates": candidates,
+            "suggested_tags": [
+                item["tag"] for item in candidates
+                if re.search(r"vps[-_ ]?a(?:$|[-_ ])", item["tag"], re.IGNORECASE)
+            ],
+            "routing_rule_references": None,
+        },
+    }
+
+
+def _attach_vps_a_selection(
+    report: dict[str, Any],
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, Any]:
+    selection = load_server_profile_selector(selector_file)
+    if selection is None:
+        return report
+    result = copy.deepcopy(report)
+    egress = result["vps_a_egress"]
+    if (
+        selection["profile_uuid"] != profile_uuid
+        or selection["profile_name"] != profile_name
+    ):
+        egress["status"] = "PROFILE_MISMATCH"
+        egress["selection_profile"] = {
+            "name": selection["profile_name"],
+            "uuid": selection["profile_uuid"],
+        }
+        return result
+
+    selected_tag = selection["vps_a_outbound_tag"]
+    candidates = {item["tag"]: item for item in egress["candidates"]}
+    selected = candidates.get(selected_tag)
+    if selected is None:
+        egress["status"] = "SELECTED_OUTBOUND_UNAVAILABLE"
+        egress["selected_tag"] = selected_tag
+        return result
+
+    rules = result.get("_routing_rules", [])
+    egress["status"] = "PASS"
+    egress["selected_tag"] = selected_tag
+    egress["selected_protocol"] = selected["protocol"]
+    egress["routing_rule_references"] = sum(
+        1 for rule in rules
+        if isinstance(rule, dict) and rule.get("outboundTag") == selected_tag
+    )
+    return result
+
+
+def load_server_profile_selector(
+    path: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, str] | None:
+    """Load the operator-confirmed VPS-A outbound selector from private local state."""
+    target = Path(path)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
+    if not target.exists():
+        return None
+    try:
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ServerGuardAPIError("Config Profile selector must be a regular file")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise ServerGuardAPIError("Config Profile selector must have mode 0600")
+        if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
+            raise ServerGuardAPIError("Config Profile selector directory must be private (0700)")
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except ServerGuardAPIError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ServerGuardAPIError(f"cannot read Config Profile selector {target}: {exc}") from exc
+    if not isinstance(document, dict) or set(document) != {
+        "schema_version", "profile_uuid", "profile_name", "vps_a_outbound_tag"
+    }:
+        raise ServerGuardAPIError("Config Profile selector has unknown or missing keys")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise ServerGuardAPIError("unsupported Config Profile selector schema_version")
+    profile_uuid = document["profile_uuid"]
+    if not isinstance(profile_uuid, str) or not _UUID_RE.fullmatch(profile_uuid):
+        raise ServerGuardAPIError("Config Profile selector has an invalid profile UUID")
+    if str(uuidlib.UUID(profile_uuid)) != profile_uuid.lower():
+        raise ServerGuardAPIError("Config Profile selector UUID is not canonical")
+    profile_name = document["profile_name"]
+    tag = document["vps_a_outbound_tag"]
+    if not isinstance(profile_name, str) or not profile_name.strip() or profile_name != profile_name.strip():
+        raise ServerGuardAPIError("Config Profile selector has an invalid profile name")
+    if not isinstance(tag, str) or not tag.strip() or tag != tag.strip():
+        raise ServerGuardAPIError("Config Profile selector has an invalid VPS-A outbound tag")
+    return {
+        "profile_uuid": profile_uuid.lower(),
+        "profile_name": profile_name,
+        "vps_a_outbound_tag": tag,
+    }
+
+
+def _write_server_profile_selector(
+    path: str | Path,
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    vps_a_outbound_tag: str,
+) -> None:
+    target = Path(path)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
+    parent = target.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(parent, 0o700)
+        if target.exists() and not target.is_file():
+            raise ServerGuardAPIError("Config Profile selector destination is not a regular file")
+        descriptor, temporary = tempfile.mkstemp(
+            prefix="." + target.name + ".", dir=str(parent)
+        )
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump({
+                "schema_version": 1,
+                "profile_uuid": profile_uuid,
+                "profile_name": profile_name,
+                "vps_a_outbound_tag": vps_a_outbound_tag,
+            }, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except ServerGuardAPIError:
+        raise
+    except OSError as exc:
+        raise ServerGuardAPIError(f"cannot save Config Profile selector {target}: {exc}") from exc
+
+
+def _server_profile_report(
+    config: dict[str, Any],
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, Any]:
+    report = inspect_server_xray_config(config)
+    routing = config.get("routing")
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    report["_routing_rules"] = rules
+    report = _attach_vps_a_selection(
+        report,
+        profile_uuid=profile_uuid,
+        profile_name=profile_name,
+        selector_file=selector_file,
+    )
+    report["vps_a_egress"].pop("_routing_rules", None)
+    report.pop("_routing_rules", None)
+    return report
+
+
+def inspect_server_xray_profile(
+    profile_name: str,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only inspection of a Node Config Profile and its VPS-A egress."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    report = _server_profile_report(
+        profile["config"],
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        selector_file=selector_file,
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_CONFIG_PROFILE",
+        "profile": {"name": name, "uuid": profile_uuid},
+        **report,
+        "panel_changed": False,
+    }
+
+
+def select_vps_a_outbound(
+    profile_name: str,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    input_fn=input,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Let the operator identify which real server outbound connects to VPS-A."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    report = inspect_server_xray_config(profile["config"])
+    candidates = report["vps_a_egress"]["candidates"]
+    if not candidates:
+        raise ServerGuardAPIError(
+            "Config Profile has no VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP-style egress candidate. "
+            "The server-side VPS-A outbound must exist before Extended+ can validate it."
+        )
+
+    print(f"\nServer Config Profile: {name}")
+    print("Select the outbound that connects this server to VPS-A:")
+    for index, item in enumerate(candidates, start=1):
+        print(f"  {index}. {item['tag']} ({item['protocol']})")
+    while True:
+        raw = input_fn(f"VPS-A outbound number [1-{len(candidates)}]: ").strip()
+        if raw.isdigit() and 1 <= int(raw) <= len(candidates):
+            selected = candidates[int(raw) - 1]
+            break
+        print(f"Enter a number from 1 to {len(candidates)}.")
+    answer = input_fn(
+        f"Confirm '{selected['tag']}' ({selected['protocol']}) connects to VPS-A. Type YES: "
+    ).strip()
+    if answer != "YES":
+        raise ServerGuardApplyCancelled("VPS-A outbound selection was not confirmed")
+
+    _write_server_profile_selector(
+        selector_file,
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        vps_a_outbound_tag=selected["tag"],
+    )
+    return {
+        "mode": "SERVER_VPS_A_OUTBOUND_SELECTED",
+        "profile": {"name": name, "uuid": profile_uuid},
+        "vps_a_egress": {
+            "status": "PASS",
+            "selected_tag": selected["tag"],
+            "selected_protocol": selected["protocol"],
+            "routing_rule_references": sum(
+                1 for rule in profile["config"].get("routing", {}).get("rules", [])
+                if isinstance(rule, dict) and rule.get("outboundTag") == selected["tag"]
+            ),
+            "candidates": candidates,
+        },
+        "selector_file": str(Path(selector_file)),
+        "selector_mode": "0600",
+        "panel_changed": False,
+    }
+
+
 def build_guard_plan(
     panel: dict[str, Any],
     profile_name: str,
@@ -533,6 +867,8 @@ def build_guard_plan(
     *,
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
 ) -> GuardPlan:
     source = load_guard_source(source_path)
@@ -550,6 +886,18 @@ def build_guard_plan(
         api_call_fn=api_call_fn,
     )
     before = copy.deepcopy(profile["config"])
+    server_egress = _server_profile_report(
+        before,
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        selector_file=selector_file,
+    )
+    if require_vps_a and server_egress["vps_a_egress"]["status"] != "PASS":
+        status = server_egress["vps_a_egress"]["status"]
+        raise ServerGuardAPIError(
+            f"VPS-A outbound validation is {status}. Select the real upstream outbound first: "
+            f"python3 lib/routing/server_guard.py select-vps-a --profile-name {name!r}"
+        )
     after = build_xray_guard_config(before, source)
     return GuardPlan(
         profile_uuid=profile_uuid,
@@ -561,6 +909,7 @@ def build_guard_plan(
         source=source,
         zone=zone,
         allow_resolution=dns,
+        server_egress=server_egress,
     )
 
 
@@ -738,6 +1087,8 @@ def preview_server_ru_guard(
     state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
@@ -747,6 +1098,8 @@ def preview_server_ru_guard(
         zone_path,
         source_path=source_path,
         resolver=resolver,
+        selector_file=selector_file,
+        require_vps_a=require_vps_a,
         api_call_fn=api_call_fn,
     )
     return plan.summary()
@@ -761,6 +1114,8 @@ def apply_server_ru_guard(
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     if confirmed is not True:
@@ -774,6 +1129,8 @@ def apply_server_ru_guard(
         zone_path,
         source_path=source_path,
         resolver=resolver,
+        selector_file=selector_file,
+        require_vps_a=require_vps_a,
         api_call_fn=api_call_fn,
     )
     return _apply_plan(
@@ -786,27 +1143,45 @@ def apply_server_ru_guard(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("inspect", "select-vps-a", "preview", "apply"))
     parser.add_argument("--profile-name", required=True, help="exact Remnawave Config Profile name")
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_STATE_DIR / "routing" / "backups"))
+    parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
     args = parser.parse_args(argv)
     try:
-        if args.action == "preview":
+        if args.action == "inspect":
+            result = inspect_server_xray_profile(
+                args.profile_name,
+                state_file=args.state_file,
+                selector_file=args.selector_file,
+            )
+        elif args.action == "select-vps-a":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ServerGuardApplyCancelled("VPS-A outbound selection requires an interactive TTY")
+            result = select_vps_a_outbound(
+                args.profile_name,
+                state_file=args.state_file,
+                selector_file=args.selector_file,
+            )
+        elif args.action == "preview":
             result = preview_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
                 state_file=args.state_file,
                 source_path=args.source,
+                selector_file=args.selector_file,
+                require_vps_a=True,
             )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ServerGuardApplyCancelled("apply requires an interactive TTY")
             print("This will PATCH the selected Remnawave Config Profile.")
+            print("The VPS-A outbound is only validated; this operation does not rewrite it.")
             print("A private full-config backup, optimistic concurrency check and read-back will run.")
-            print("ALLOW uses domain: suffix matching: apex names and all subdomains are allowed.")
+            print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
             print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
             answer = input("Type APPLY to continue: ").strip()
@@ -817,6 +1192,8 @@ def main(argv: list[str] | None = None) -> int:
                 state_file=args.state_file,
                 source_path=args.source,
                 backup_dir=args.backup_dir,
+                selector_file=args.selector_file,
+                require_vps_a=True,
             )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
