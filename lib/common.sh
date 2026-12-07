@@ -42,6 +42,61 @@ warn() { _log WARN "$@"; }
 err()  { _log ERROR "$@"; }
 die()  { err "$*"; exit 1; }
 
+# Shared terminal UI primitives for installer stages.
+_ui_color() {
+  local style="$1" text="$2"
+  if [[ ( -t 1 || "\${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "\${NO_COLOR:-}" ]]; then
+    printf '\033[%sm%s\033[0m' "$style" "$text"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+_ui_heading() {
+  printf '\n'
+  _ui_color '1;36' "◆ $*"
+  printf '\n'
+  _ui_color '2' '────────────────────────────────────────────────────────'
+  printf '\n'
+}
+
+_ui_step() {
+  local number="$1"
+  shift
+  printf '  '
+  _ui_color '1;36' "[$number]"
+  printf '  %s\n' "$*"
+}
+
+_ui_status() {
+  local kind="$1" symbol style
+  shift
+  case "$kind" in
+    success) symbol='✓'; style='1;32' ;;
+    info)    symbol='·'; style='1;36' ;;
+    warning) symbol='!'; style='1;33' ;;
+    error)   symbol='✗'; style='1;31' ;;
+    *)       symbol='•'; style='1;37' ;;
+  esac
+  printf '  '
+  _ui_color "$style" "$symbol"
+  printf '  %s\n' "$*"
+}
+
+_ui_note() {
+  local kind="$1" label style
+  shift
+  case "$kind" in
+    warning) label='ВНИМАНИЕ'; style='1;33' ;;
+    info)    label='ИНФО'; style='1;36' ;;
+    danger)  label='ОГРАНИЧЕНИЕ'; style='1;31' ;;
+    *)       label='ПРИМЕЧАНИЕ'; style='1;37' ;;
+  esac
+  printf '  '
+  _ui_color "$style" "[$label]"
+  printf ' %s\n' "$*"
+}
+
 have() {
   command -v "$1" >/dev/null 2>&1
 }
