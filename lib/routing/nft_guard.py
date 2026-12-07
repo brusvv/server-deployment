@@ -750,7 +750,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise NftGuardError("nftables Guard apply must run as root")
             print("This will replace only the owned inet rw-guard table.")
             print("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.")
-            answer = input("Type APPLY to continue: ").strip()
+            try:
+                answer = input("Type APPLY to continue: ").strip()
+            except KeyboardInterrupt:
+                print("\\nCancelled before confirmation; no changes were applied.", file=sys.stderr)
+                return 130
             result = apply_nft_guard(
                 args.ru_zone,
                 confirmed=(answer == "APPLY"),
