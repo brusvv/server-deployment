@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory() as temp:
         selectors_file=selector_file, api_call_fn=fake,
     )
     assert unbound_info["proxy_resolution"]["status"] == "DYNAMIC_HOST_NOT_VERIFIED"
-    assert unbound_info["dynamic_proxy_available"] is False
+    assert unbound_info["dynamic_proxy_panel_ready"] is False
     raises(
         WhitelistAPIError,
         preview_client_whitelist,
@@ -413,7 +413,7 @@ with tempfile.TemporaryDirectory() as temp:
         selectors_file=selector_file,
         api_call_fn=fake,
     )
-    fake.hosts = [{
+    host_record = {
         "remark": "Primary Host",
         "xrayJsonTemplateUuid": xray_uuid,
         "isDisabled": False,
@@ -424,7 +424,22 @@ with tempfile.TemporaryDirectory() as temp:
             "configProfileInboundUuid": "inbound-1",
         },
         "excludeFromSubscriptionTypes": [],
-    }]
+    }
+    fake.hosts = [{key: value for key, value in host_record.items() if key != "excludeFromSubscriptionTypes"}]
+    unknown_exclusions = inspect_xray_template_host_binding(
+        xray_uuid, state_file=host_state, api_call_fn=fake,
+    )
+    assert unknown_exclusions["status"] == "FAIL"
+    assert "subscription_exclusions_unknown" in unknown_exclusions["hosts"][0]["reasons"]
+
+    fake.hosts = [{**host_record, "excludeFromSubscriptionTypes": ["XRAY_JSON"]}]
+    excluded_host = inspect_xray_template_host_binding(
+        xray_uuid, state_file=host_state, api_call_fn=fake,
+    )
+    assert excluded_host["status"] == "FAIL"
+    assert "excluded_from_xray_json" in excluded_host["hosts"][0]["reasons"]
+
+    fake.hosts = [host_record]
     private_file(selector_file, {
         "schema_version": 1,
         "templates": {fmt: None for fmt in FORMATS},
@@ -451,6 +466,28 @@ with tempfile.TemporaryDirectory() as temp:
         "status": "REMNAWAVE_DYNAMIC_OUTBOUND",
         "tag": "proxy",
     }
+    # A dynamic proxy and a static outbound with the same tag would create
+    # duplicate proxy tags in the generated client configuration.
+    fake.templates[xray_uuid]["templateJson"]["outbounds"].append({
+        "tag": "proxy", "protocol": "vless",
+    })
+    collision_info = inspect_xray_template(
+        state_file=state, host_state_file=host_state,
+        selectors_file=selector_file, api_call_fn=fake,
+    )
+    assert collision_info["proxy_tag_collision"] is True
+    assert collision_info["proxy_resolution"]["status"] == "DUPLICATE_PROXY_TAG_RISK"
+    raises(
+        WhitelistAPIError,
+        preview_client_whitelist,
+        expanded,
+        state_file=state,
+        host_state_file=host_state,
+        selectors_file=selector_file,
+        api_call_fn=fake,
+    )
+    fake.templates[xray_uuid]["templateJson"]["outbounds"].pop()
+
     dynamic_preview = preview_client_whitelist(
         expanded,
         state_file=state,
