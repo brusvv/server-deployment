@@ -79,24 +79,51 @@ def resolve_remote_commit(
     *,
     run_fn: Callable = subprocess.run,
 ) -> str:
+    """Resolve a branch or tag to an immutable commit SHA; branches win on name collision."""
     repo = normalize_github_repository(repository)
     branch_or_tag = normalize_ref(ref)
-    refspec = branch_or_tag if branch_or_tag.startswith("refs/") else f"refs/heads/{branch_or_tag}"
-    try:
-        proc = run_fn(
-            ["git", "ls-remote", "--exit-code", "--refs", repo, refspec],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=30,
+
+    def query(command: list[str], expected_ref: str, *, peel_tags: bool = False) -> str | None:
+        try:
+            proc = run_fn(
+                command, check=True, capture_output=True, text=True, timeout=30
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        rows = [line.split() for line in (proc.stdout or "").splitlines() if line.strip()]
+        refs = {
+            row[1]: row[0] for row in rows
+            if len(row) >= 2 and _SHA_RE.fullmatch(row[0])
+        }
+        if peel_tags and expected_ref + "^{}" in refs:
+            return refs[expected_ref + "^{}"]
+        return refs.get(expected_ref)
+
+    if branch_or_tag.startswith("refs/tags/"):
+        resolved = query(
+            ["git", "ls-remote", "--exit-code", repo, branch_or_tag],
+            branch_or_tag, peel_tags=True,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise SourceProviderError(f"Could not resolve Git ref {branch_or_tag!r}: {exc}") from exc
-    rows = [line.split() for line in (proc.stdout or "").splitlines() if line.strip()]
-    matches = [row[0] for row in rows if len(row) >= 2 and row[1] == refspec]
-    if len(matches) != 1 or not _SHA_RE.fullmatch(matches[0]):
+    elif branch_or_tag.startswith("refs/"):
+        resolved = query(
+            ["git", "ls-remote", "--exit-code", "--refs", repo, branch_or_tag],
+            branch_or_tag,
+        )
+    else:
+        branch_ref = f"refs/heads/{branch_or_tag}"
+        resolved = query(
+            ["git", "ls-remote", "--exit-code", "--refs", repo, branch_ref],
+            branch_ref,
+        )
+        if resolved is None:
+            tag_ref = f"refs/tags/{branch_or_tag}"
+            resolved = query(
+                ["git", "ls-remote", "--exit-code", repo, tag_ref],
+                tag_ref, peel_tags=True,
+            )
+    if resolved is None or not _SHA_RE.fullmatch(resolved):
         raise SourceProviderError(f"Git ref {branch_or_tag!r} did not resolve to one commit")
-    return matches[0]
+    return resolved
 
 
 def validate_provider_document(value: Any) -> dict[str, Any]:
@@ -107,10 +134,10 @@ def validate_provider_document(value: Any) -> dict[str, Any]:
     if type(value["schema_version"]) is not int or value["schema_version"] != 1:
         raise SourceProviderError("Unsupported domain provider schema_version")
     provider_id = value["provider_id"]
-    if not isinstance(provider_id, str) or provider_id not in {"roscomvpn-geosite", "custom"}:
+    if not isinstance(provider_id, str) or provider_id not in {"v2fly", "roscomvpn-geosite", "custom"}:
         raise SourceProviderError("Only roscomvpn-geosite and custom runtime providers may be stored")
     repository = normalize_github_repository(value["repository"])
-    expected = ROSCOMVPN_REPOSITORY if provider_id == "roscomvpn-geosite" else repository
+    expected = ROSCOMVPN_REPOSITORY if provider_id == "roscomvpn-geosite" else V2FLY_REPOSITORY if provider_id == "v2fly" else repository
     if repository != expected:
         raise SourceProviderError("Provider repository does not match the selected provider")
     ref = normalize_ref(value["ref"])
