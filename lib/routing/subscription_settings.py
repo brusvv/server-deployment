@@ -403,8 +403,12 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
     formats: set[str] = set()
     browser_rules = 0
     base64_rules = 0
+    non_template_rules: list[dict[str, str]] = []
     unsupported: list[dict[str, str]] = []
     overrides: list[dict[str, str]] = []
+    known_non_template_responses = {
+        "BLOCK", "STATUS_CODE_404", "STATUS_CODE_451", "SOCKET_DROP",
+    }
     for item in enabled:
         response_type = item.get("responseType")
         if response_type == "BROWSER":
@@ -413,6 +417,11 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
             base64_rules += 1
         elif isinstance(response_type, str) and response_type in RESPONSE_FORMATS:
             formats.add(RESPONSE_FORMATS[response_type])
+        elif isinstance(response_type, str) and response_type in known_non_template_responses:
+            non_template_rules.append({
+                "rule": str(item.get("name") or "unnamed"),
+                "response_type": response_type,
+            })
         elif isinstance(response_type, str):
             unsupported.append({
                 "rule": str(item.get("name") or "unnamed"),
@@ -436,6 +445,8 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
         "enabled_rule_count": len(enabled),
         "browser_rule_count": browser_rules,
         "generic_xray_base64_rule_count": base64_rules,
+        "non_template_response_count": len(non_template_rules),
+        "non_template_responses": non_template_rules,
         "template_formats_reachable": sorted(formats),
         "template_formats_not_selected": sorted(set(RESPONSE_FORMATS.values()) - formats),
         "unsupported_response_types": unsupported,
