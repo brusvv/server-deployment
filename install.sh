@@ -14,14 +14,14 @@ INSTALL_DIR="${SD_INSTALL_DIR:-/opt/server-deployment}"
 
 configure_server_checkout() {
   local checkout="$1"
-  [[ "\${SD_KEEP_MARKDOWN:-0}" == "1" ]] && return 0
+  [[ "${SD_KEEP_MARKDOWN:-0}" == "1" ]] && return 0
   # Deployment hosts need executable sources/configuration, not repository docs.
   git -C "$checkout" sparse-checkout init --no-cone
   git -C "$checkout" sparse-checkout set --no-cone "/*" "!*.md" "!/docs/"
   # Mark origin as a promisor remote so later fetches can omit Markdown blobs too.
   local origin_url
   origin_url="$(git -C "$checkout" remote get-url origin 2>/dev/null || true)"
-  if [[ -n "$origin_url" && "\${origin_url%.git}" == "\${REPO_URL%.git}" ]]; then
+  if [[ -n "$origin_url" && "${origin_url%.git}" == "${REPO_URL%.git}" ]]; then
     git -C "$checkout" config extensions.partialClone origin
     git -C "$checkout" config remote.origin.promisor true
     git -C "$checkout" config remote.origin.partialclonefilter blob:none
@@ -50,13 +50,18 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
       fi
 
       configure_server_checkout "$INSTALL_DIR"
+      fetch_filter_args=()
+      origin_url="$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)"
+      if [[ "${SD_KEEP_MARKDOWN:-0}" != "1" && -n "$origin_url" && "${origin_url%.git}" == "${REPO_URL%.git}" ]]; then
+        fetch_filter_args=(--filter=blob:none)
+      fi
       if [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == "true" ]]; then
-        git -C "$INSTALL_DIR" fetch --filter=blob:none --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." >&2
           exit 1
         }
       else
-        git -C "$INSTALL_DIR" fetch --filter=blob:none --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not fetch $REPO_REF from $REPO_URL." >&2
           exit 1
         }
