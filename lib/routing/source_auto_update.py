@@ -753,6 +753,7 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
                 f"manual rollback failed ({exc}); current active state recovery failed ({recovery_exc}); "
                 f"recovery snapshot: {transaction}"
             ) from exc
+        shutil.rmtree(transaction)
         raise UpdateError(f"manual rollback failed; current active state was restored: {exc}") from exc
 
     shutil.rmtree(transaction)
