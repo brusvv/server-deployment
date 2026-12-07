@@ -129,7 +129,7 @@ installer_menu_select_profile() {
     case "$choice" in
       1) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-standard/profile.sh"; return 0 ;;
       2) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended/profile.sh"; return 0 ;;
-      3) _menu_warn "$(_menu_t extended_plus_not_ready)";;
+      3) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended-plus/profile.sh"; return 0 ;;
       4)
         while true; do
           _menu_title "$(_menu_t cascade_title)"
@@ -159,6 +159,7 @@ installer_menu_confirm_profile() {
   case "$PROFILE_ID" in
     remnawave-standard) title_key=profile_standard_title; desc_key=profile_standard_desc ;;
     remnawave-extended) title_key=profile_extended_title; desc_key=profile_extended_desc ;;
+    remnawave-extended-plus) title_key=profile_extended_plus_title; desc_key=profile_extended_plus_desc ;;
     remnawave-cascade-entry) title_key=profile_entry_title; desc_key=profile_entry_desc ;;
     remnawave-cascade-exit-panel) title_key=profile_exit_title; desc_key=profile_exit_desc ;;
     *) title_key=; desc_key= ;;
