@@ -136,6 +136,8 @@ else:
 
 
 def fake_annotated_tag(command, **kwargs):
+    if command[-1] == "refs/heads/v1":
+        return subprocess.CompletedProcess(command, 0, "", "")
     assert command == [
         "git", "ls-remote", "--exit-code",
         "https://github.com/example/repo.git", "refs/tags/v1",
