@@ -33,6 +33,9 @@ from routing.server_guard import (  # noqa: E402
     load_guard_source,
     load_ru_zone,
     load_server_profile_selector,
+    list_server_guard_backups,
+    preview_server_ru_guard_rollback,
+    rollback_server_ru_guard,
     preview_server_ru_guard,
     select_vps_a_outbound,
     validate_allow_domains,
@@ -67,6 +70,9 @@ assert cli_help.returncode == 0, cli_help.stderr
 assert "--backup-dir" in cli_help.stdout
 assert "select-vps-a" in cli_help.stdout
 assert "--require-vps-a" in cli_help.stdout
+assert "rollback-preview" in cli_help.stdout
+assert "list-backups" in cli_help.stdout
+assert "--backup" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -709,5 +715,131 @@ with tempfile.TemporaryDirectory() as temp:
         assert "Recovery backup:" in str(exc)
     else:
         raise AssertionError("incomplete Config Profile rollback was swallowed")
+
+
+# Manual rollback restores the full exact Config Profile snapshot from the
+# private pre-apply backup, writes a recovery snapshot of the guarded config,
+# and refuses to overwrite later operator changes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    backup_path = applied["backup"]
+
+    listed = list_server_guard_backups(
+        fake.profile_name,
+        backup_dir=backup_dir,
+    )
+    assert listed["mode"] == "READ_ONLY_SERVER_GUARD_BACKUPS"
+    assert len(listed["backups"]) == 1
+    assert listed["backups"][0]["path"] == backup_path
+    assert listed["panel_changed"] is False
+
+    rollback_preview = preview_server_ru_guard_rollback(
+        fake.profile_name,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert rollback_preview["state"] == "READY_TO_ROLLBACK"
+    assert rollback_preview["can_rollback"] is True
+    assert rollback_preview["backup"]["path"] == backup_path
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+
+    raises(
+        ServerGuardApplyCancelled,
+        rollback_server_ru_guard,
+        fake.profile_name,
+        confirmed=False,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+
+    restored = rollback_server_ru_guard(
+        fake.profile_name,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert restored["mode"] == "SERVER_XRAY_GUARD_ROLLED_BACK"
+    assert restored["rolled_back"] is True
+    assert restored["restart_required"] is True
+    assert restored["api_response_lost_but_restore_verified"] is False
+    assert fake.config == original_config
+    assert Path(restored["recovery_backup"]).is_file()
+    assert stat.S_IMODE(Path(restored["recovery_backup"]).stat().st_mode) == 0o600
+    recovery_doc = json.loads(Path(restored["recovery_backup"]).read_text(encoding="utf-8"))
+    assert recovery_doc["kind"] == "server-deployment-xray-ru-guard-recovery"
+    assert recovery_doc["config"] != original_config
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 2
+
+    already_restored = preview_server_ru_guard_rollback(
+        fake.profile_name,
+        backup_path=backup_path,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert already_restored["state"] == "ALREADY_RESTORED"
+    assert already_restored["can_rollback"] is False
+    listing_after = list_server_guard_backups(
+        fake.profile_name,
+        backup_dir=backup_dir,
+    )
+    assert len(listing_after["backups"]) == 1  # Recovery backups are not auto-selected as Guard backups.
+
+# Manual rollback is fail-closed when the live profile diverges from the
+# post-apply checksum, preserving operator edits rather than replacing them.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    fake.config["routing"]["rules"].append({
+        "type": "field",
+        "domain": ["domain:operator-added-after-guard.example"],
+        "outboundTag": "custom-out",
+    })
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard_rollback,
+        fake.profile_name,
+        backup_path=applied["backup"],
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert any(
+        rule.get("domain") == ["domain:operator-added-after-guard.example"]
+        for rule in fake.config["routing"]["rules"]
+    )
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
 
 print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")
