@@ -20,6 +20,7 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         (fixture / "installer" / "lang").mkdir()
         (fixture / "profiles" / "remnawave-standard").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-extended").mkdir(parents=True)
+        (fixture / "profiles" / "remnawave-extended-plus").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-cascade").mkdir(parents=True)
         shutil.copy(ROOT / "installer" / "main.sh", fixture / "installer" / "main.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
@@ -28,6 +29,7 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         for rel in (
             "profiles/remnawave-standard/profile.sh",
             "profiles/remnawave-extended/profile.sh",
+            "profiles/remnawave-extended-plus/profile.sh",
             "profiles/remnawave-cascade/entry.sh",
             "profiles/remnawave-cascade/exit-panel.sh",
         ):
@@ -146,10 +148,14 @@ def run():
         optional="api mtproxyl haproxy warp-masque",
         output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
     )
-    output, stages, profile_ids, code = run_profile("1\n3\n0\n0\n")
-    assert stages == [] and profile_ids == [] and code == 0
-    assert "Extended+ пока недоступен" in output
-
+    assert_case(
+        "Extended+ includes mandatory Routing & Protection",
+        "1\n3\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "routing-protection", "warp-masque"],
+        profile="remnawave-extended-plus",
+        optional="mtproxyl haproxy warp-masque",
+        output_contains=("Extended+ — защита и whitelist", "Routing & Protection", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
+    )
     assert_case(
         "optional API setup failure does not abort profile",
         "1\n1\n1\n",
