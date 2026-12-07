@@ -77,6 +77,8 @@ Client Whitelist направляет Xray domain/IP rules в proxy outbound. В
 - соответствующий inbound должен быть включён в Squad пользователя, чтобы Host попадал в его подписку;
 - механизм Remnawave directives требует Remnawave 2.6.3 или новее.
 
+Альтернативный вариант — `remnawave.injectHosts` с группой, у которой `tagPrefix` равен `proxy`. В этом случае Panel создаёт outbound'ы из выбранных Hosts; нужно убедиться, что selector действительно находит хотя бы один включённый Host. Если `selectFrom` не задан, Remnawave по умолчанию выбирает скрытые Hosts. Для обычной одиночной ноды проще и надёжнее `addVirtualHostAsOutbound: true`.
+
 После сохранения шаблона проверь результат без изменения Panel:
 
 ```bash
