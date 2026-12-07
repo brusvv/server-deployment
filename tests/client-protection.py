@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Tests for Response Rules-aware selective Client Whitelist protection."""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "client_protection", ROOT / "lib" / "routing" / "client_protection.py"
+)
+module = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = module
+SPEC.loader.exec_module(module)
+
+UUID = "550e8400-e29b-41d4-a716-446655440000"
+
+
+def settings(response_types=(), *, paths_blocked=True, json_at_base=False, override=False):
+    rules = []
+    for index, response_type in enumerate(response_types):
+        item = {
+            "name": f"rule-{index}",
+            "enabled": True,
+            "operator": "AND",
+            "conditions": [],
+            "responseType": response_type,
+        }
+        if override and index == 0:
+            item["responseModifications"] = {"subscriptionTemplate": "operator-override"}
+        rules.append(item)
+    return {
+        "uuid": UUID,
+        "serveJsonAtBaseSubscription": json_at_base,
+        "responseRules": {
+            "version": "1",
+            "settings": {"disableSubscriptionAccessByPath": paths_blocked},
+            "rules": rules,
+        },
+        "hwidSettings": {"enabled": False, "fallbackDeviceLimit": 3},
+    }
+
+
+# A closed-path strict preset selects only formats actually reachable by rules.
+strict = settings(
+    ["XRAY_JSON", "MIHOMO", "SINGBOX", "BROWSER", "STATUS_CODE_404"]
+)
+scope = module.resolve_protection_scope(strict)
+assert scope["scope_mode"] == "ACTIVE_RESPONSE_RULE_FORMATS"
+assert scope["formats_to_protect"] == ["xray", "singbox", "mihomo"]
+assert scope["formats_not_in_scope"] == ["stash", "clash"]
+assert scope["extra_paths_blocked"] is True
+
+# If additional paths are open or cannot be proven blocked, all five templates are protected.
+open_paths = settings(["XRAY_JSON"], paths_blocked=False)
+scope = module.resolve_protection_scope(open_paths)
+assert scope["scope_mode"] == "ALL_FIVE_FORMATS_CONSERVATIVE"
+assert scope["formats_to_protect"] == list(module.FORMATS)
+assert scope["widen_reasons"]
+
+unknown = settings(["XRAY_JSON", "FUTURE_RESPONSE_TYPE"])
+assert module.resolve_protection_scope(unknown)["formats_to_protect"] == list(module.FORMATS)
+
+override = settings(["XRAY_JSON"], override=True)
+assert module.resolve_protection_scope(override)["formats_to_protect"] == list(module.FORMATS)
+
+# Base JSON at the root URL is a separate way to reach Xray JSON.
+base_json = settings(["MIHOMO"], json_at_base=True)
+scope = module.resolve_protection_scope(base_json)
+assert scope["formats_to_protect"] == ["xray", "mihomo"]
+assert scope["formats"][0]["required_by_base_json_setting"] is True
+
+# With all paths blocked and only browser/base64/404 responses, no format template is reached.
+no_templates = settings(["BROWSER", "XRAY_BASE64", "STATUS_CODE_404"])
+assert module.resolve_protection_scope(no_templates)["formats_to_protect"] == []
+
+# Preview joins the Panel rule snapshot to the existing five-template renderer plan.
+strict_settings = settings(["XRAY_JSON", "MIHOMO", "SINGBOX"])
+template_plan = {
+    "templates": [
+        {
+            "format": fmt,
+            "template_type": fmt.upper(),
+            "name": f"test-{fmt}",
+            "uuid": f"uuid-{fmt}",
+            "changed": True,
+            "before_sha256": "a" * 64,
+            "after_sha256": "b" * 64,
+        }
+        for fmt in ("xray", "singbox", "mihomo")
+    ],
+    "changed_templates": 3,
+    "total_templates": 3,
+}
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, strict_settings)), \
+     patch.object(module.whitelist_api, "preview_client_whitelist", return_value=template_plan) as preview:
+    report = module.preview_active_client_protection("generated-list.txt")
+    assert report["status"] == "READY"
+    assert report["protection_scope"]["formats_to_protect"] == ["xray", "singbox", "mihomo"]
+    assert report["delivery"]["template_formats_reachable"] == ["mihomo", "singbox", "xray"]
+    assert [item["format"] for item in report["templates"] if item.get("template")] == [
+        "xray", "singbox", "mihomo"
+    ]
+    assert report["templates"][0]["template_state"] == "WILL_CHANGE"
+    assert report["templates"][3]["template_state"] == "NOT_SELECTED"
+    assert report["panel_changed"] is False
+    assert preview.call_args.kwargs["formats"] == ["xray", "singbox", "mihomo"]
+
+# A browser/Base64-only setup with all extra paths blocked does not query or PATCH a template.
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, no_templates)), \
+     patch.object(module.whitelist_api, "preview_client_whitelist") as preview:
+    report = module.preview_active_client_protection("generated-list.txt")
+    assert report["status"] == "NO_CLIENT_TEMPLATE_FORMATS_SELECTED"
+    assert report["templates"][0]["whitelist_preview"] == "NOT_REQUIRED"
+    preview.assert_not_called()
+
+# Apply is forbidden without explicit confirmation.
+try:
+    module.apply_active_client_protection("generated-list.txt", confirmed=False)
+except module.ClientProtectionError as exc:
+    assert "explicit operator confirmation" in str(exc)
+else:
+    raise AssertionError("unconfirmed active-template protection apply was accepted")
+
+# Apply is scoped to the displayed preview and runs a final rules fingerprint check before PATCH.
+initial = copy.deepcopy(strict_settings)
+captured = {}
+
+
+def fake_apply(*args, **kwargs):
+    captured.update(kwargs)
+    kwargs["before_apply_check"]()
+    return {"applied": True, "changed_templates": 3, "total_templates": 3}
+
+
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, initial)), \
+     patch.object(module.whitelist_api, "apply_client_whitelist", side_effect=fake_apply):
+    result = module.apply_active_client_protection(
+        "generated-list.txt",
+        confirmed=True,
+        expected_delivery_fingerprint=module._fingerprint(initial),
+    )
+assert captured["formats"] == ["xray", "singbox", "mihomo"]
+assert captured["confirmed"] is True
+assert result["mode"] == "ACTIVE_CLIENT_PROTECTION_APPLIED"
+assert result["panel_changed"] is True
+
+# A rule change between the displayed preview and the apply step aborts before the template API is called.
+changed = copy.deepcopy(strict_settings)
+changed["responseRules"]["rules"][0]["enabled"] = False
+calls = []
+
+
+def changed_snapshot(*args, **kwargs):
+    calls.append(1)
+    return {"token": "hidden"}, changed
+
+
+with patch.object(module, "_load_settings_snapshot", side_effect=changed_snapshot), \
+     patch.object(module.whitelist_api, "apply_client_whitelist") as apply:
+    try:
+        module.apply_active_client_protection(
+            "generated-list.txt",
+            confirmed=True,
+            expected_delivery_fingerprint=module._fingerprint(strict_settings),
+        )
+    except module.ClientProtectionError as exc:
+        assert "changed after the displayed preview" in str(exc)
+    else:
+        raise AssertionError("stale Response Rules preview was accepted")
+    apply.assert_not_called()
+
+# A change after the initial apply snapshot but before template PATCH is also rejected.
+snapshots = [copy.deepcopy(strict_settings), copy.deepcopy(changed)]
+
+
+def racing_snapshot(*args, **kwargs):
+    return {"token": "hidden"}, snapshots.pop(0)
+
+
+with patch.object(module, "_load_settings_snapshot", side_effect=racing_snapshot), \
+     patch.object(module.whitelist_api, "apply_client_whitelist", side_effect=fake_apply) as apply:
+    try:
+        module.apply_active_client_protection(
+            "generated-list.txt",
+            confirmed=True,
+            expected_delivery_fingerprint=module._fingerprint(strict_settings),
+        )
+    except module.ClientProtectionError as exc:
+        assert "changed while the template protection plan" in str(exc)
+    else:
+        raise AssertionError("Response Rules race before PATCH was not detected")
+    assert apply.call_count == 1
+
+print("Response Rules-aware Client Whitelist scope, preview and concurrency tests passed.")
