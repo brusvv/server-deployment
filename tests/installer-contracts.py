@@ -83,6 +83,9 @@ def main() -> None:
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
     require("install.sh", 'SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file"', "piped child stages must preserve colored live output")
     require("lib/common.sh", 'SD_FORCE_COLOR_LOGS:-0', "logger must support color when stage output is piped")
+    require("install.sh", "git clone --filter=blob:none --no-checkout", "server bootstrap must use a partial clone")
+    require("install.sh", 'sparse-checkout set --no-cone "/*" "!*.md" "!/docs/"', "server checkout must omit Markdown files and documentation")
+    require("install.sh", "remote.origin.partialclonefilter blob:none", "existing server checkouts must filter future Markdown blobs")
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
 
