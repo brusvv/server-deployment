@@ -4,6 +4,7 @@ source "$SD_ROOT/lib/common.sh"
 require_root
 
 state_file="${SD_REMNAWAVE_API_STATE_FILE:-${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
+whitelist_state_file="${SD_CLIENT_WHITELIST_API_STATE_FILE:-${STATE_DIR:-/var/lib/server-deployment}/remnawave/client-whitelist-api.json}"
 extended_plus_required=0
 if [[ "${SD_INSTALL_PROFILE:-}" == "remnawave-extended-plus" ]]; then
   extended_plus_required=1
@@ -40,7 +41,7 @@ fi
 # The stage runner tees ordinary output to the protected run log. Send the
 # credential prompt and API setup UI directly to the controlling TTY instead.
 if (( extended_plus_required )); then
-  if python3 "$SD_ROOT/lib/remnawave_api.py" configure-extended-plus </dev/tty >/dev/tty 2>/dev/tty; then
+  if python3 "$SD_ROOT/lib/remnawave_api.py" configure-extended-plus --state-file "$state_file" --whitelist-state-file "$whitelist_state_file" </dev/tty >/dev/tty 2>/dev/tty; then
     info "Extended+ API credentials setup completed."
   else
     result=$?
