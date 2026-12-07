@@ -125,9 +125,8 @@ python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STAT
 
 printf "\n"
 printf "Config Profiles returned by the local Remnawave Panel:\n"
-if ! profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE"); then
+profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE")" ||
   die "Could not retrieve Config Profiles from the local Remnawave Panel."
-fi
 printf "%s\n" "$profile_output"
 
 profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
