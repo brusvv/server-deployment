@@ -154,7 +154,7 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
         optional="mtproxyl haproxy warp-masque",
-        output_contains=("Extended+ — защита и whitelist", "Routing & Protection", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Extended+ — защита и whitelist", "routing-protection", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
         "optional API setup failure does not abort profile",
