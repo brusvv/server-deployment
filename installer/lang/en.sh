@@ -92,6 +92,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_auto_run]="Check and prepare source updates now"
   [manage_routing_auto_report]="Show latest source update report"
   [manage_routing_auto_approve]="Approve large pending source update"
+  [manage_routing_auto_rollback]="Roll back the latest local source update"
   [manage_routing_sources_edit]="Edit Whitelist domain sources (editor)"
   [manage_uninstall]="Uninstall"
   [manage_uninstall_components]="Remove installed components (including Docker volumes and data)"
