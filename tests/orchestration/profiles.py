@@ -259,7 +259,7 @@ exit 2
 
         def answer(marker: str, value: str) -> None:
             read_until(marker)
-            os.write(fd, (value + "\\n").encode())
+            os.write(fd, (value + "\n").encode())
 
         answer("Config Profile name:", "StealConfig")
         answer("Type YES:", "YES")
