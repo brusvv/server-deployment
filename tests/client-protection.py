@@ -140,7 +140,11 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
 with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, override)), \
      patch.object(module.whitelist_api, "apply_client_whitelist") as apply:
     try:
-        module.apply_active_client_protection("generated-list.txt", confirmed=True)
+        module.apply_active_client_protection(
+            "generated-list.txt",
+            confirmed=True,
+            expected_delivery_fingerprint=module._fingerprint(override),
+        )
     except module.ClientProtectionError as exc:
         assert "manual template mapping" in str(exc)
     else:
