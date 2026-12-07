@@ -157,4 +157,25 @@ Next actions:
   - Verify the actual client egress and RU blocking behavior.
   - Confirm nftables persistence after a reboot and test both IPv4 and IPv6 policy.
 EOF
-info "Applied components: ${applied_components[*]}"
+info "Applied components successfully."
+
+printf '\n'
+read -r -p "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: " auto_update_answer </dev/tty
+case "$auto_update_answer" in
+  y|Y|yes|YES)
+    printf '  1. Weekly (recommended)\n  2. Daily\n'
+    read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
+    case "$auto_update_schedule" in
+      2) auto_update_schedule=daily ;;
+      *) auto_update_schedule=weekly ;;
+    esac
+    if STATE_DIR="$STATE_ROOT" SD_RU_ZONE_FILE="$ZONE_FILE" python3 "$SD_ROOT/lib/routing/source_auto_update.py" configure --enable --schedule "$auto_update_schedule"; then
+      info "Routing source auto-update enabled ($auto_update_schedule)."
+    else
+      warn "Could not enable the source auto-update timer. Extended+ remains installed; enable it later from Manage → Routing."
+    fi
+    ;;
+  *)
+    info "Routing source auto-update remains disabled. Enable it later from Manage → Routing."
+    ;;
+esac
