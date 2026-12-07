@@ -369,6 +369,19 @@ assert default_candidate["routing_references"] == {
     "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
 }
 
+# A profile without a routing section also uses its first outbound by default.
+no_routing_config = {
+    "outbounds": [
+        {"tag": "VPS-A", "protocol": "vless"},
+        {"tag": "DIRECT", "protocol": "freedom"},
+        {"tag": "BLOCK", "protocol": "blackhole"},
+    ]
+}
+no_routing_candidate = inspect_server_xray_config(no_routing_config)["vps_a_egress"]["candidates"][0]
+assert no_routing_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
+}
+
 # A candidate that is neither routed directly, selected by a balancer, nor
 # the implicit default outbound cannot be recorded as the VPS-A path.
 with tempfile.TemporaryDirectory() as temp:
