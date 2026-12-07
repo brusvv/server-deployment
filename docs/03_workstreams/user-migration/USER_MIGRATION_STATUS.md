@@ -1,31 +1,46 @@
-# User migration — branch status
+# Remnawave user migration — integrated status
 
-## Source branch
-- Ref: `feature/remnawave-user-migration`
-- Audited HEAD: `ef586b1afbb64c78a2085c9c330c125f65849e51`
-- Files: `modules/09-remnawave-user-migration.sh`, `lib/remnawave-users.sh`, `docs/remnawave-user-migration.md`.
+## Integrated API path
 
-## Implemented in that branch
-- API-based user account import from an existing source Panel to an existing target Panel.
-- HTTPS target API; token hidden from interactive input and passed via temporary curl config.
-- Export and validation before first POST.
-- Exact-name mapping for Internal Squads.
-- Conservative reconciliation: existing records skip only when all sent CreateUser fields match; mismatches abort rather than overwrite.
-- Dry-run does not POST or create journal.
-- Apply requires typed confirmation and writes restrictive JSONL journal.
-- Related-data audit is read-only; it checks users, nodes, traffic, HWID and history table references and does not output raw IP/HWID values.
+The API-based users migration from `feature/remnawave-user-migration` is now
+available in this branch.
 
-## Not implemented in source branch
-- Copy/merge of `user_traffic` counters.
-- HWID device history transfer.
-- `nodes_user_usage_history` transfer.
-- Subscription request history transfer.
-- Automatic remapping of source user IDs and node IDs in related tables.
-- Target-side conflict detection for all related rows prior to migration.
-- PostgreSQL backup management specifically for history migration.
-- Full target/restore workflow tied to a migration transaction.
+- Exports user account fields from the source Panel's PostgreSQL database.
+- Imports through the target Panel HTTPS API; never writes directly to the
+  target database.
+- Maps existing target Internal Squads by exact name.
+- Performs source validation, duplicate checks, target conflict detection and
+  exact reconciliation before Apply.
+- Dry-run performs no POST and creates no journal.
+- Apply requires a typed `yes` confirmation.
+- The private temporary curl config is mode 0600 and deleted on exit.
+- A per-target JSONL journal is stored under
+  `/var/lib/server-deployment/migrations` (0700 directory / 0600 file).
+- Partial Apply is recoverable: created records remain, failures are journaled,
+  and a subsequent run reconciles exact matches while refusing mismatches.
 
-## Safety constraints
-The read-only audit is not authorization to write. Direct table copy without remapping IDs is unsafe. A future related-data migration must define ID mapping, merge policy for counters, conflict strategy, transaction boundaries, backup/restore plan and row-count/aggregate validation. HWID and request history include device/network metadata and require explicit operator awareness before transfer.
+## Not transferred
 
-This document records another branch's source behavior; it is not evidence that those features are available in this branch.
+The integrated API path does **not** copy:
+
+- `user_traffic` counters;
+- `user_meta` rows;
+- `hwid_user_devices` fingerprints/device history;
+- node usage or subscription request history;
+- External Squad definitions or source node IDs.
+
+These are deliberately excluded from the API import. A future SQL Users-only
+archive backend may cover counters, metadata and HWID devices, inspired by
+`brusvv/server-manager-1` branch `feat/users-only-backup-restore`, but only
+after capturing a versioned source/target schema fingerprint, validating
+foreign keys, defining additive/merge policy and testing ID remapping in a
+disposable PostgreSQL fixture. It must remain distinct from the project
+`.tar.gz` filesystem archive and from a full Panel/stack restore.
+
+## Safety boundary
+
+The read-only related-data audit from the source branch has not been imported
+into this branch yet. Do not copy DB rows or numeric IDs directly. HWID,
+request history and network metadata require explicit operator awareness.
+The current CLI tests use deterministic API/Docker fixtures. They do not prove
+live compatibility with the deployed Remnawave Panel version.
