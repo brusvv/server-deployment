@@ -100,6 +100,7 @@ class AllowResolution:
     ipv6_address_count: int
     ipv6_zone_sha256: str | None
     dns_sha256: str
+    ru_zone_overlaps: tuple[tuple[str, str, str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,9 +174,15 @@ class GuardPlan:
                 "ipv6_addresses": self.allow_resolution.ipv6_address_count,
                 "ipv6_zone_sha256": self.allow_resolution.ipv6_zone_sha256,
                 "sha256": self.allow_resolution.dns_sha256,
-                "result": "passed",
+                "result": "passed_with_warnings" if self.allow_resolution.ru_zone_overlaps else "passed",
                 "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
                 "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
+                "manual_allow_ru_overlaps": [
+                    {"domain": domain, "address": address, "network": network, "family": family}
+                    for domain, address, network, family in self.allow_resolution.ru_zone_overlaps
+                ],
+                "manual_allow_ru_overlap_count": len(self.allow_resolution.ru_zone_overlaps),
+                "manual_allow_policy": "RU-zone overlaps are reported as warnings, not rejected: explicit ALLOW rules intentionally take precedence over geoip:ru BLOCK",
             },
             "restart_required": True,
         }
@@ -403,6 +410,7 @@ def validate_allow_domains(
     address_count = 0
     ipv4_count = 0
     ipv6_count = 0
+    ru_zone_overlaps: list[tuple[str, str, str, str]] = []
     for domain in domain_list:
         answers = sorted(set(resolver(domain)))
         if not answers:
@@ -423,16 +431,12 @@ def validate_allow_domains(
                     )
                 overlaps = [network for network in ipv6_zone.networks if address in network]
                 if overlaps:
-                    raise ServerGuardError(
-                        f"ALLOW domain {domain} resolves into IPv6 RU-zone network {overlaps[0]}"
-                    )
+                    ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv6"))
                 ipv6_count += 1
             else:
                 overlaps = [network for network in zone.networks if address in network]
                 if overlaps:
-                    raise ServerGuardError(
-                        f"ALLOW domain {domain} resolves into RU-zone network {overlaps[0]}"
-                    )
+                    ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv4"))
                 ipv4_count += 1
             address_count += 1
             digest_rows.append(f"{domain} {address}")
@@ -445,6 +449,7 @@ def validate_allow_domains(
         ipv6_address_count=ipv6_count,
         ipv6_zone_sha256=ipv6_zone.sha256 if ipv6_zone is not None and ipv6_count else None,
         dns_sha256=hashlib.sha256(canonical).hexdigest(),
+        ru_zone_overlaps=tuple(ru_zone_overlaps),
     )
 
 
