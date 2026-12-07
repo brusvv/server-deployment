@@ -12,6 +12,23 @@ REPO_URL="${SD_REPO_URL:-https://github.com/brusvv/server-deployment.git}"
 REPO_REF="${SD_GIT_REF:-main}"
 INSTALL_DIR="${SD_INSTALL_DIR:-/opt/server-deployment}"
 
+configure_server_checkout() {
+  local checkout="$1"
+  [[ "\${SD_KEEP_MARKDOWN:-0}" == "1" ]] && return 0
+  # Deployment hosts need executable sources/configuration, not repository docs.
+  git -C "$checkout" sparse-checkout init --no-cone
+  git -C "$checkout" sparse-checkout set --no-cone "/*" "!*.md" "!/docs/"
+  # Mark origin as a promisor remote so later fetches can omit Markdown blobs too.
+  local origin_url
+  origin_url="$(git -C "$checkout" remote get-url origin 2>/dev/null || true)"
+  if [[ -n "$origin_url" && "\${origin_url%.git}" == "\${REPO_URL%.git}" ]]; then
+    git -C "$checkout" config extensions.partialClone origin
+    git -C "$checkout" config remote.origin.promisor true
+    git -C "$checkout" config remote.origin.partialclonefilter blob:none
+  fi
+}
+
+
 if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
   command -v git >/dev/null 2>&1 || {
     echo "ERROR: git is required for remote bootstrap." >&2
@@ -32,13 +49,14 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
         exit 1
       fi
 
+      configure_server_checkout "$INSTALL_DIR"
       if [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == "true" ]]; then
-        git -C "$INSTALL_DIR" fetch --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch --filter=blob:none --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." >&2
           exit 1
         }
       else
-        git -C "$INSTALL_DIR" fetch --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch --filter=blob:none --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not fetch $REPO_REF from $REPO_URL." >&2
           exit 1
         }
@@ -65,7 +83,9 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
   else
     mkdir -p "$(dirname -- "$INSTALL_DIR")"
     echo "Cloning server-deployment into $INSTALL_DIR ..."
-    git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+    git clone --filter=blob:none --no-checkout --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+    configure_server_checkout "$INSTALL_DIR"
+    git -C "$INSTALL_DIR" checkout --quiet
   fi
 
   exec bash "$INSTALL_DIR/install.sh" "$@"
