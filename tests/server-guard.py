@@ -369,6 +369,30 @@ assert default_candidate["routing_references"] == {
     "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
 }
 
+# A catch-all rule shadows later entries; a routing script overrides the
+# static rule list entirely. Neither may be accepted as evidence for VPS-A.
+shadowed_config = profile_config()
+shadowed_config["routing"]["rules"] = [
+    {"type": "field", "network": "tcp,udp", "outboundTag": "DIRECT"},
+    {"type": "field", "domain": ["domain:late.example"], "outboundTag": "VPS-A"},
+]
+shadowed_candidate = next(
+    item for item in inspect_server_xray_config(shadowed_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert shadowed_candidate["routing_references"]["total"] == 0
+
+script_config = copy.deepcopy(default_config)
+script_config["routing"]["script"] = "routing.lua"
+script_config["routing"]["rules"] = [
+    {"type": "field", "domain": ["domain:scripted.example"], "outboundTag": "VPS-A"}
+]
+script_candidate = next(
+    item for item in inspect_server_xray_config(script_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert script_candidate["routing_references"]["total"] == 0
+
 # A profile without a routing section also uses its first outbound by default.
 no_routing_config = {
     "outbounds": [
