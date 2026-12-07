@@ -1368,7 +1368,7 @@ def _write_rollback_recovery_backup(
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
             json.dump(document, output, ensure_ascii=False, indent=2)
-            output.write("\\n")
+            output.write("\n")
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
