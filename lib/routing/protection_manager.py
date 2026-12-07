@@ -274,6 +274,11 @@ def ensure_pinned_dlc_checkout(
     if target.exists():
         if not target.is_dir():
             raise ProtectionManagerError(f"DLC checkout path is not a directory: {target}")
+        try:
+            return verify_dlc_checkout(target, manifest)
+        except DLCExpansionError as verify_error:
+            if "DLC checkout commit mismatch:" not in str(verify_error):
+                raise
         status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
         if status:
             raise ProtectionManagerError(
