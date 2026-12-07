@@ -117,10 +117,28 @@ Install this development branch on each VPS explicitly. Bootstrap needs Git befo
 sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
-sudo git clone --depth 1 --single-branch \
+sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
   --branch feature/domain-route-inspector-mvp \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
+
+sudo git -C /opt/server-deployment sparse-checkout init --no-cone
+sudo git -C /opt/server-deployment sparse-checkout set --no-cone \"/*\" \"!*.md\" \"!/docs/\"
+sudo git -C /opt/server-deployment checkout --quiet
+
+The sparse checkout keeps source code and configuration, but omits all `*.md` files and the `docs/` directory. `--filter=blob:none` avoids downloading excluded Markdown file contents.
+
+For an existing full clone, run the following once to remove Markdown from the working tree and enable filtered future fetches:
+
+```bash
+sudo git -C /opt/server-deployment config extensions.partialClone origin
+sudo git -C /opt/server-deployment config remote.origin.promisor true
+sudo git -C /opt/server-deployment config remote.origin.partialclonefilter blob:none
+sudo git -C /opt/server-deployment sparse-checkout init --no-cone
+sudo git -C /opt/server-deployment sparse-checkout set --no-cone \"/*\" \"!*.md\" \"!/docs/\"
+```
+
+A clone that was created without partial-clone filtering already has its old Markdown Git objects in `.git`; sparse checkout removes those files from the working tree but does not retroactively shrink the old object pack. A fresh filtered clone is needed to avoid that initial transfer entirely.
 
 cd /opt/server-deployment
 sudo cp config/domains.env.example config/domains.env
