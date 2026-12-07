@@ -413,7 +413,7 @@ Run the repository test suite from the checkout:
 bash tests/shellcheck.sh
 ```
 
-CI runs shell checks, Python compilation, local regression tests and a pseudo-terminal simulation of all four installer profiles (including optional-stage skips and mandatory-stage failure handling). The full disposable-VM integration matrix is documented in [the installer validation plan](docs/installer-validation-plan.md); CI does not install eGamesAPI or modify a live VPS.
+CI runs shell checks, Python compilation, local regression tests and a pseudo-terminal simulation of all five installer profile variants, including Extended+ Routing & Protection stage order, optional-stage skips and mandatory-stage failure handling. Live Panel/firewall acceptance is still required for Extended+. The full disposable-VM integration matrix is documented in [the installer validation plan](docs/installer-validation-plan.md); CI does not install eGamesAPI or modify a live VPS.
 
 ## Project layout
 
@@ -424,6 +424,7 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `tests/` — regression tests.
 - `docs/` — [structured documentation index](docs/README.md), architecture (including [shared Remnawave API auth](docs/02_architecture/REMNAWAVE_API_AUTH.md)), workstreams, validation plans and historical baselines.
 - [Client Whitelist manual sources and DLC update process](docs/client-whitelist-sources.md).
+- [Extended+ Foreign Single install profile and protection scope](docs/extended-plus.md).
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
