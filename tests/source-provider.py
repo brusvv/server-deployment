@@ -230,9 +230,9 @@ def prepare_rollback_fixture(root: Path):
     auto.LOCK = routing / "auto-update.lock"
     auto.BACKUPS = routing / "backups" / "source-auto-update"
     auto.BACKUPS.mkdir(parents=True)
-    auto.DEFAULT_PROVIDER_FILE.parent.mkdir(parents=True)
-    auto.ZONE.parent.mkdir(parents=True)
-    auto.GENERATED.parent.mkdir(parents=True)
+    auto.DEFAULT_PROVIDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    auto.ZONE.parent.mkdir(parents=True, exist_ok=True)
+    auto.GENERATED.parent.mkdir(parents=True, exist_ok=True)
 
     old_commit = "1" * 40
     new_commit = "2" * 40
