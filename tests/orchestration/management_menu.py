@@ -86,12 +86,13 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             auto_labels = (
                 ("Source auto-update status", "Enable weekly source auto-update", "Enable daily source auto-update",
                  "Disable source auto-update", "Check and prepare source updates now",
-                 "Show latest source update report", "Approve large pending source update")
+                 "Show latest source update report", "Approve large pending source update",
+                 "Roll back the latest local source update")
                 if language == "en" else
                 ("Состояние автообновления источников", "Включить еженедельное автообновление",
                  "Включить ежедневное автообновление", "Выключить автообновление источников",
                  "Проверить и подготовить обновления сейчас", "Показать последний отчёт обновления",
-                 "Подтвердить крупное ожидающее обновление")
+                 "Подтвердить крупное ожидающее обновление", "Откатить последнее локальное обновление источников")
             )
             assert all(label in plain for label in auto_labels), plain
             one_title = "Create a backup" if language == "en" else "Создать резервную копию"
