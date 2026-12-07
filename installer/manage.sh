@@ -207,25 +207,23 @@ manage_domain_sources_menu() {
   local choice
   while true; do
     _menu_title "$(_menu_t manage_domain_sources)" "$(_menu_t manage_domain_sources_notice)"
-    _menu_option '1.' "$(_menu_t manage_routing_setup_whitelist_api)"
-    _menu_option '2.' "$(_menu_t manage_routing_prepare_dlc)"
-    _menu_option '3.' "$(_menu_t manage_routing_source_preview)"
-    _menu_option '4.' "$(_menu_t manage_routing_build_whitelist)"
-    _menu_option '5.' "$(_menu_t manage_routing_sources_show)"
-    _menu_option '6.' "$(_menu_t manage_routing_sources_edit)"
-    _menu_option '7.' "$(_menu_t manage_routing_source_provider)"
+    _menu_option '1.' "$(_menu_t manage_routing_prepare_dlc)"
+    _menu_option '2.' "$(_menu_t manage_routing_source_preview)"
+    _menu_option '3.' "$(_menu_t manage_routing_build_whitelist)"
+    _menu_option '4.' "$(_menu_t manage_routing_sources_show)"
+    _menu_option '5.' "$(_menu_t manage_routing_sources_edit)"
+    _menu_option '6.' "$(_menu_t manage_routing_source_provider)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
-      2) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
-      3) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
-      4) manage_run "$(_menu_t manage_routing_build_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-build ;;
-      5) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
-      6) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
-      7) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
+      1) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
+      2) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
+      3) manage_run "$(_menu_t manage_routing_build_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-build ;;
+      4) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
+      5) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
+      6) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
@@ -236,21 +234,23 @@ manage_client_whitelist_menu() {
   local choice
   while true; do
     _menu_title "$(_menu_t manage_client_whitelist)" "$(_menu_t manage_client_whitelist_notice)"
-    _menu_option '1.' "$(_menu_t manage_client_protection_preview)"
-    _menu_option '2.' "$(_menu_t manage_client_protection_apply)"
-    _menu_option '3.' "$(_menu_t manage_client_whitelist_status)"
-    _menu_option '4.' "$(_menu_t manage_client_whitelist_disable_preview)"
-    _menu_option '5.' "$(_menu_t manage_client_whitelist_disable)"
+    _menu_option '1.' "$(_menu_t manage_routing_setup_whitelist_api)"
+    _menu_option '2.' "$(_menu_t manage_client_protection_preview)"
+    _menu_option '3.' "$(_menu_t manage_client_protection_apply)"
+    _menu_option '4.' "$(_menu_t manage_client_whitelist_status)"
+    _menu_option '5.' "$(_menu_t manage_client_whitelist_disable_preview)"
+    _menu_option '6.' "$(_menu_t manage_client_whitelist_disable)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
-      2) manage_run "$(_menu_t manage_client_protection_apply)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
-      3) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
-      4) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
-      5) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
+      1) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
+      2) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
+      3) manage_run "$(_menu_t manage_client_protection_apply)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
+      4) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
+      5) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
+      6) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
