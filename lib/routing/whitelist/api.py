@@ -320,12 +320,18 @@ def inspect_xray_template_host_binding(
         inbound = host.get("inbound")
         if (
             not isinstance(inbound, dict)
+            or not isinstance(inbound.get("configProfileUuid"), str)
             or not inbound.get("configProfileUuid")
+            or not isinstance(inbound.get("configProfileInboundUuid"), str)
             or not inbound.get("configProfileInboundUuid")
         ):
             reasons.append("inbound_binding_missing")
         excluded = host.get("excludeFromSubscriptionTypes")
-        if isinstance(excluded, list) and "XRAY_JSON" in excluded:
+        if not isinstance(excluded, list) or any(
+            not isinstance(item, str) or not item for item in excluded
+        ):
+            reasons.append("subscription_exclusions_unknown")
+        elif "XRAY_JSON" in excluded:
             reasons.append("excluded_from_xray_json")
 
         eligible = not reasons
@@ -338,7 +344,7 @@ def inspect_xray_template_host_binding(
             "assigned_node_count": len(nodes) if isinstance(nodes, list) else 0,
         })
 
-    status = "PASS" if eligible_count else "FAIL"
+    status = "PANEL_READY" if eligible_count else "FAIL"
     return {
         "status": status,
         "template_uuid": template_uuid,
@@ -430,7 +436,7 @@ def inspect_xray_template(
                     "user_squad_access": "NOT_VERIFIED",
                     "generated_subscription_proxy": "NOT_VERIFIED",
                 }
-    dynamic_proxy_ready = add_virtual_host and host_binding_check.get("status") == "PASS"
+    dynamic_proxy_panel_ready = add_virtual_host and host_binding_check.get("status") == "PANEL_READY"
     if static_proxy is not None:
         proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
     elif effective_proxy_tag == "proxy" and dynamic_proxy_ready:
@@ -471,7 +477,12 @@ def inspect_xray_template(
             "proxy_injection_groups": proxy_injection_groups,
         },
         "host_binding_check": host_binding_check,
-        "dynamic_proxy_available": dynamic_proxy_ready,
+        "dynamic_proxy_panel_ready": dynamic_proxy_panel_ready,
+        "dynamic_proxy_verification": {
+            "panel_host_binding": host_binding_check.get("status", "NOT_CHECKED"),
+            "user_squad_access": "NOT_VERIFIED",
+            "generated_subscription_proxy": "NOT_VERIFIED",
+        },
         "panel_changed": False,
     }
 
@@ -783,7 +794,7 @@ def build_plan(
                         state_file=host_state_file,
                         api_call_fn=api_call_fn,
                     )
-                    if host_check.get("status") != "PASS":
+                    if host_check.get("status") != "PANEL_READY":
                         raise WhitelistAPIError(
                             "Xray Client Whitelist needs the Remnawave dynamic proxy, "
                             "but no enabled, visible Host assigned to this Xray template "
