@@ -1292,7 +1292,11 @@ def main(argv: list[str] | None = None) -> int:
             print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
             print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
-            answer = input("Type APPLY to continue: ").strip()
+            try:
+                answer = input("Type APPLY to continue: ").strip()
+            except KeyboardInterrupt:
+                print("\\nCancelled before confirmation; no changes were applied.", file=sys.stderr)
+                return 130
             result = apply_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
