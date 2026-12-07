@@ -31,6 +31,7 @@ from routing.server_guard import (  # noqa: E402
     inspect_server_xray_config,
     inspect_server_xray_profile,
     load_guard_source,
+    load_ru_ipv6_zone,
     load_ru_zone,
     load_server_profile_selector,
     list_server_guard_backups,
@@ -73,6 +74,7 @@ assert "--require-vps-a" in cli_help.stdout
 assert "rollback-preview" in cli_help.stdout
 assert "list-backups" in cli_help.stdout
 assert "--backup" in cli_help.stdout
+assert "--ru-zone-ipv6" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -90,6 +92,11 @@ def write_zone(path: Path, count: int = 1100) -> None:
         for index in range(1, count + 1)
     ]
     path.write_text("# test RU zone\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def write_ipv6_zone(path: Path, count: int = 1100) -> None:
+    rows = [f"2001:db8:{index:x}::/48" for index in range(1, count + 1)]
+    path.write_text("# test IPv6 RU zone\\n" + "\\n".join(rows) + "\\n", encoding="utf-8")
 
 
 def fake_resolver(domain: str):
@@ -276,8 +283,8 @@ missing_block = copy.deepcopy(original)
 missing_block["outbounds"] = [item for item in missing_block["outbounds"] if item["tag"] != "BLOCK"]
 raises(ServerGuardError, build_xray_guard_config, missing_block, source)
 
-# RU-zone and live DNS preflight: all 16 allow names must resolve, every IPv4
-# must be outside ru.zone, and any AAAA fails because no IPv6 zone was supplied.
+# Dual-stack RU-zone and live DNS preflight: all 16 allow names must resolve;
+# A answers are checked against ru.zone and AAAA answers against ru6.zone.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     zone_path = root / "ru.zone"
@@ -289,7 +296,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert resolved.domain_count == 16
     assert resolved.address_count == 32
     assert resolved.ipv4_address_count == 32
+    assert resolved.ipv6_address_count == 0
+    assert resolved.ipv6_zone_sha256 is None
     assert len(resolved.dns_sha256) == 64
+
+    # A complete IPv6 source allows non-RU AAAA records but rejects any address
+    # inside one of the source's Russian prefixes.
+    ipv6_path = root / "ru6.zone"
+    write_ipv6_zone(ipv6_path)
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path)
+    assert ipv6_zone.raw_record_count == 1100
+    assert ipv6_zone.unique_network_count == 1100
+    dual_stack = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["198.18.0.7", "2606:4700:4700::1111"],
+        ipv6_zone=ipv6_zone,
+    )
+    assert dual_stack.domain_count == 16
+    assert dual_stack.address_count == 32
+    assert dual_stack.ipv4_address_count == 16
+    assert dual_stack.ipv6_address_count == 16
+    assert dual_stack.ipv6_zone_sha256 == ipv6_zone.sha256
+
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["2001:db8:1::1"],
+        ipv6_zone=ipv6_zone,
+    )
 
     raises(
         ServerGuardError,
@@ -345,12 +382,31 @@ with tempfile.TemporaryDirectory() as temp:
         "ru_ip_rules": 1,
     }
     assert preview["allow_dns_preflight"]["result"] == "passed"
+    assert preview["allow_dns_preflight"]["ipv6_addresses"] == 0
+    assert preview["preserved_ipv6_zone"]["available"] is False
     assert preview["allow_dns_preflight"]["scope"] == (
         "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
     )
     assert preview["allow_match"]["mode"] == "domain suffix"
     assert preview["restart_required"] is True
     assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    # The full preview path also loads and records the explicit IPv6 snapshot.
+    ipv6_path = root / "ru6-preview.zone"
+    write_ipv6_zone(ipv6_path)
+    dual_fake = FakePanel()
+    dual_preview = preview_server_ru_guard(
+        dual_fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: ["198.18.0.5", "2606:4700:4700::1111"],
+        ipv6_zone_path=ipv6_path,
+        api_call_fn=dual_fake,
+    )
+    assert dual_preview["allow_dns_preflight"]["ipv4_addresses"] == 16
+    assert dual_preview["allow_dns_preflight"]["ipv6_addresses"] == 16
+    assert dual_preview["preserved_ipv6_zone"]["sha256"] == load_ru_ipv6_zone(ipv6_path).sha256
+    assert not any(call[0] == "PATCH" for call in dual_fake.calls)
 
 
 
