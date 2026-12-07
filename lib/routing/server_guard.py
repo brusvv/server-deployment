@@ -1946,6 +1946,26 @@ def main(argv: list[str] | None = None) -> int:
                 "ALLOW takes precedence over geoip:ru BLOCK."
             )
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
+            preflight = preview_server_ru_guard(
+                args.profile_name,
+                args.ru_zone,
+                state_file=args.state_file,
+                source_path=args.source,
+                ipv6_zone_path=args.ru_zone_ipv6,
+                selector_file=args.selector_file,
+                require_vps_a=args.require_vps_a,
+            )
+            dns_preflight = preflight["allow_dns_preflight"]
+            print("Read-only DNS preflight (no Panel changes):")
+            print(json.dumps({
+                "domains": dns_preflight["domains"],
+                "ipv4_addresses": dns_preflight["ipv4_addresses"],
+                "ipv6_addresses": dns_preflight["ipv6_addresses"],
+                "result": dns_preflight["result"],
+                "manual_allow_ru_overlaps": dns_preflight["manual_allow_ru_overlaps"],
+            }, ensure_ascii=False, indent=2))
+            if dns_preflight["manual_allow_ru_overlap_count"]:
+                print("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
             except KeyboardInterrupt:
