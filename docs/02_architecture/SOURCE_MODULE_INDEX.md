@@ -45,11 +45,16 @@
 | `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
 | `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
 | `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
-| `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |\n| `lib/routing/subscription_rules.py` | Planned: Response Rules inspection/preset compiler for Happ/INCY and browser/fallback tiers; separate subscription-settings token; live PATCH only after preview + explicit APPLY |
+| `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |
+| `lib/routing/subscription_rules.py` | Planned: Response Rules inspection/preset compiler for Happ/INCY and browser/fallback tiers; separate subscription-settings token; live PATCH only after preview + explicit APPLY |
 | `lib/routing/server_guard.py` | Server Xray RU Guard: точные source-managed allow/block rules, DNS/RU-zone preflight, Config Profile preview/PATCH/read-back/rollback |
 | `lib/routing/nft_guard.py` | Transactional IPv4 nftables Guard: owned inet rw-guard table, checked batch replacement, backup, persistence hook, mode enforcement and rollback |
 
-## Management menu\n\n`installer/manage.sh` groups operations by operator intent: Route Inspector, Domain Sources & Whitelist, Client Subscriptions & Templates, Server Protection, and Source Auto-Update. The Client Subscriptions menu currently exposes the existing read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions are visible as planned entries but deliberately report that they are not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.\n\n## Routing configuration
+## Management menu
+
+`installer/manage.sh` groups operations by operator intent: Route Inspector, Domain Sources & Whitelist, Client Subscriptions & Templates, Server Protection, and Source Auto-Update. The Client Subscriptions menu currently exposes the existing read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions are visible as planned entries but deliberately report that they are not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
+
+## Routing configuration
 
 | Путь | Назначение |
 |---|---|
