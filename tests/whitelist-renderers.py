@@ -275,7 +275,14 @@ assert yaml.safe_load(yaml_generated_match)["rules"][-1] == "MATCH,DIRECT"
 assert "# rw-whitelist-end" in yaml_generated_match
 # Existing non-direct or non-final catch-all is an explicit conflict.
 yaml_bad = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,→ Remnawave")
-raises(RendererError, render_clash_template, yaml_bad, DATA)
+try:
+    render_clash_template(yaml_bad, DATA)
+except RendererError as exc:
+    assert "MATCH,→ Remnawave" in str(exc)
+    assert "MATCH,DIRECT" in str(exc)
+    assert "default-routing policy" in str(exc)
+else:
+    raise AssertionError("non-direct catch-all must be rejected with an actionable message")
 yaml_bad_order = yaml_templates["clash"].replace(
     "  - MATCH,DIRECT\n", "  - MATCH,DIRECT\n  - DOMAIN,unreachable.example,DIRECT\n"
 )
