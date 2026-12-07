@@ -44,6 +44,8 @@ Normal-sized changes are backed up and promoted to local runtime source state. A
 
 Weekly runs are scheduled for Monday 04:23 UTC with a 30-minute randomized delay; daily runs use 04:23 UTC. Auto-update remains disabled unless explicitly enabled.
 
+Every successful promotion also stores a versioned rollback point. Use Manage → Routing → **Roll back the latest local source update** (option 19), then type `ROLLBACK` to confirm. Rollback restores the previous provider pin, ru.zone, generated Client Whitelist/provenance and the prior DLC checkout. It refuses to run while a candidate awaits review, when active files no longer match the recorded promotion, or when the backup is incomplete. Rollback never changes Panel templates, Config Profiles, Xray runtime or nftables. A failed rollback attempt restores the state that was active when the attempt began.
+
 ## Cascade roles are deliberately separate
 
 Do not use Extended+ on VPS A or VPS B in the A → B cascade:
