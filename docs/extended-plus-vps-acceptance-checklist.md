@@ -201,11 +201,11 @@ warp-masque     # optional
 - На System подтвердите установку базовых пакетов.
 - В eGamesAPI для этого однохостового профиля выберите **1 → 1**: Install Remnawave Components → Install panel and node on one server. Подтвердите установку после изучения предупреждения о combined Panel + Node.
 - Дождитесь post-install audit контейнеров и Nginx hardening.
-- На API-стадии настройте обязательный общий API token для Config Profiles. Нужен Panel administrator. Не отказывайтесь от настройки: Extended+ не продолжит Routing & Protection без рабочего токена.
+- На API-стадии Extended+ создайте/проверьте оба API token через один Panel administrator sign-in: Config Profiles и Subscription Templates. Это два отдельных least-privilege token с разными scopes; один не заменяет другой.
+- Если один или оба token уже настроены и проходят проверку, установщик переиспользует их и не просит повторную авторизацию для них. При отсутствии обоих потребуется один ввод логина и пароля администратора; пароль не сохраняется.
 - MTProxyL, HAProxy и WARP/MASQUE на первом acceptance пропустите, если их установка отдельно не запланирована.
 - На Routing & Protection подтвердите понимание host-wide области действия nftables.
-- Создайте отдельный least-privilege Client Whitelist API token. Он не заменяет общий Config Profile API token.
-- Введите **точное имя Config Profile**, который прикреплён к локальной RemnaNode этого VPS. Подтвердите его вводом `YES`.
+- Дождитесь списка Config Profiles, полученного из локального Remnawave Panel API. Выберите номер профиля, активного на RemnaNode этого VPS, и подтвердите выбор вводом `YES`. Не выбирайте профиль, принадлежащий только другому VPS.
 - Изучите preview всех трёх компонентов до применения.
 - Для каждого из трёх компонентов отдельно введите `APPLY` только после проверки preview.
 - Для первого теста автообновление источников в конце лучше оставить выключенным (`N`). Его проверим отдельно после базовой приёмки.
@@ -244,7 +244,16 @@ sudo docker exec remnawave-nginx nginx -t
 ```bash
 sudo python3 lib/remnawave_api.py status
 sudo python3 lib/remnawave_api.py status-client-whitelist
+sudo python3 lib/remnawave_api.py list-config-profiles
 ```
+
+Повторная пакетная настройка Extended+ из интерактивного терминала (если API-стадия ранее не завершилась):
+
+```bash
+sudo python3 lib/remnawave_api.py configure-extended-plus
+```
+
+Команда переиспользует валидные token, при необходимости запрашивает один admin sign-in и создаёт недостающие token отдельно. Административный пароль и короткоживущий JWT не сохраняются.
 
 Ожидается, что оба token store настроены. Пути хранения по умолчанию:
 
@@ -471,8 +480,8 @@ sudo python3 lib/routing/source_auto_update.py status
 - [ ] `install.sh --check` завершился без ошибок.
 - [ ] eGamesAPI Panel + Node установлены; все шесть ожидаемых контейнеров запущены; health БД/Redis/Panel — healthy.
 - [ ] Nginx `server_tokens off;` присутствует, `nginx -t` проходит.
-- [ ] Общий Config Profile API token и отдельный Client Whitelist API token настроены; права файлов 0600.
-- [ ] Использован Config Profile, активный на локальной Node; подтверждение `YES` дано осознанно.
+- [ ] Config Profile и Client Whitelist API tokens настроены/проверены через один admin sign-in при необходимости; scopes разделены, права файлов 0600.
+- [ ] Config Profile выбран по номеру из локального Panel API; подтверждено, что он активен на этой Node.
 - [ ] Все три preview прошли; каждый APPLY применён отдельно и успешно.
 - [ ] Node перезапущена; в Panel она connected; проверены клиентские подписки и реальные egress.
 - [ ] Таблица `inet rw-guard` присутствует; прочие nftables таблицы не изменились неожиданно.
