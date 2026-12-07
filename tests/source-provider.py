@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory() as temp:
         auto.systemctl = real_systemctl
 
 
-def prepare_rollback_fixture(root: Path):
+def prepare_rollback_fixture(root: Path, *, previous_provider_present=True):
     state = root / "state"
     routing = state / "routing"
     auto.STATE = state
@@ -243,7 +243,8 @@ def prepare_rollback_fixture(root: Path):
 
     backup = auto.BACKUPS / "20261207T090000.000001Z"
     backup.mkdir()
-    (backup / "provider.yaml").write_text("old-provider", encoding="utf-8")
+    if previous_provider_present:
+        (backup / "provider.yaml").write_text("old-provider", encoding="utf-8")
     (backup / "ru.zone").write_text("old-zone", encoding="utf-8")
     (backup / "client-whitelist.txt").write_text("old-generated", encoding="utf-8")
     (backup / "client-whitelist.txt.manifest.json").write_text("old-sidecar", encoding="utf-8")
@@ -252,7 +253,8 @@ def prepare_rollback_fixture(root: Path):
         return Path(state_dir) / "routing" / "sources" / "providers" / f"{provider_id}-{commit[:12]}"
 
     auto.checkout_path = checkout_path
-    old_checkout = checkout_path("custom", old_commit, state_dir=state)
+    previous_provider_id = "custom" if previous_provider_present else "v2fly"
+    old_checkout = checkout_path(previous_provider_id, old_commit, state_dir=state)
     new_checkout = checkout_path("custom", new_commit, state_dir=state)
     old_checkout.parent.mkdir(parents=True)
     new_checkout.mkdir(parents=True)
@@ -266,13 +268,18 @@ def prepare_rollback_fixture(root: Path):
 
     def fake_load_provider_config(path=None):
         target = Path(path) if path is not None else active_provider
-        assert target.is_file()
+        if not target.is_file():
+            return None, None
         return {"provider_id": "custom"}, "test-digest"
 
     def fake_load_source_manifest(path=None, *, overrides_path=None, provider_config_path=None):
         target = Path(provider_config_path) if provider_config_path is not None else active_provider
-        commit = old_commit if target == backup_provider or target.read_text(encoding="utf-8") == "old-provider" else new_commit
-        return {"dlc": {"commit": commit}}
+        is_previous = (
+            target == backup_provider
+            or (target == active_provider and
+                (not target.is_file() or target.read_text(encoding="utf-8") == "old-provider"))
+        )
+        return {"dlc": {"commit": old_commit if is_previous else new_commit}}
 
     def fake_verify_dlc_checkout(path, manifest):
         assert Path(path).is_dir() and (Path(path) / ".git").is_file()
@@ -303,12 +310,13 @@ def prepare_rollback_fixture(root: Path):
     index = {
         "schema_version": 2,
         "created_at": "2026-12-07T09:00:00+00:00",
-        "files_existed": {name: True for name in targets},
+        "files_existed": {name: (previous_provider_present if name == "provider.yaml" else True)
+                          for name in targets},
         "previous_checkout": str(old_checkout),
         "new_checkout": str(new_checkout),
         "previous_checkout_moved": True,
         "new_checkout_installed": True,
-        "previous_provider_id": "custom",
+        "previous_provider_id": previous_provider_id,
         "previous_commit": old_commit,
         "new_provider_id": "custom",
         "new_commit": new_commit,
@@ -330,6 +338,20 @@ with tempfile.TemporaryDirectory() as temp:
     assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
     assert not new_checkout.exists()
     assert previous_checkout.is_dir()  # the backup remains reusable
+
+
+# A default v2fly deployment may legitimately have no provider override file.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(
+        Path(temp), previous_provider_present=False
+    )
+    result = auto.rollback_backup(backup)
+    assert result["mode"] == "ROLLED_BACK"
+    assert result["previous_provider_id"] == "v2fly"
+    assert not targets["provider.yaml"].exists()
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "old-zone"
+    assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
+    assert not new_checkout.exists()
 
 
 # Fault injection after the first restored file must put the promoted state back.
