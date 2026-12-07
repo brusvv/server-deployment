@@ -145,6 +145,7 @@ declare -gA MENU_TEXT=(
   [manage_audit_warning]="Аудит read-only, но его вывод может содержать IP-адреса и сведения о сети."
   [manage_done]="Операция завершена."
   [manage_failed]="Операция завершилась с ошибкой."
+  [manage_cancelled]="Отменено; изменения не применялись."
   [manage_root_required]="Для управления сервером запустите установщик через sudo."
   [manage_invalid]="Некорректный выбор."
   [press_enter]="Нажмите Enter, чтобы продолжить..."
