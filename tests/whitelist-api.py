@@ -314,7 +314,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         discover_templates(panel, api_call_fn=fake)
     except WhitelistAPIError as exc:
-        assert "First Xray Template" in str(exc)
+        assert "Test Xray Template" in str(exc)
         assert "Second Xray Template" in str(exc)
         assert "list-templates" in str(exc)
     else:
