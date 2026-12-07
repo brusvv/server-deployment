@@ -921,7 +921,7 @@ with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "missing-route-inspector.json"
     assert api.main(["status-route-inspector", "--state-file", str(state)]) == 10
 
-# Extended+ creates both long-lived tokens after one administrator sign-in,
+# Extended+ creates three long-lived tokens after one administrator sign-in,
 # while keeping each token confined to its own exact endpoint scopes.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp) / 'remnawave'
@@ -983,6 +983,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert 'admin-password' not in whitelist_state.read_text(encoding='utf-8')
     assert os.stat(config_state).st_mode & 0o777 == 0o600
     assert os.stat(whitelist_state).st_mode & 0o777 == 0o600
+    assert os.stat(host_state).st_mode & 0o777 == 0o600
     assert os.stat(root).st_mode & 0o777 == 0o700
     assert 'config-profile-token' not in output.getvalue()
     assert 'template-token' not in output.getvalue()
