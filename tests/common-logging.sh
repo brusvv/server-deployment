@@ -43,6 +43,7 @@ done
 
 # ANSI colors must stop after the timestamp/level prefix, before message text.
 colored_output="$(
+  # shellcheck disable=SC2016 # Keep the child-shell test program literal.
   env -u NO_COLOR SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
     source "$SD_ROOT/lib/common.sh"
     info "plain info message"
