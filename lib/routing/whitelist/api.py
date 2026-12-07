@@ -590,31 +590,19 @@ def _load_panel_credentials(
     return panel
 
 
-def discover_templates(
+def _template_inventory(
     panel: dict[str, Any],
     *,
-    selectors: dict[str, str | None] | None = None,
-    formats: Iterable[str] | None = None,
     api_call_fn: Callable | None = None,
-) -> dict[str, DiscoveredTemplate]:
-    """Discover exactly one unambiguous Panel template for each requested format."""
-    requested_formats = _normalize_formats(formats)
-    selected = selectors or {fmt: None for fmt in FORMATS}
-    if set(selected) != set(FORMATS):
-        raise WhitelistAPIError("all five format selectors must be supplied")
-
-    response = _api_call(
-        panel,
-        "GET",
-        TEMPLATE_LIST_PATH,
-        api_call_fn=api_call_fn,
-    )
+) -> dict[str, list[dict[str, str]]]:
+    """Return all supported Panel templates grouped by core type."""
+    response = _api_call(panel, "GET", TEMPLATE_LIST_PATH, api_call_fn=api_call_fn)
     if not isinstance(response, dict) or not isinstance(response.get("templates"), list):
         raise WhitelistAPIError(
             "Panel template list response is incompatible; expected response.templates"
         )
 
-    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_type: dict[str, list[dict[str, str]]] = defaultdict(list)
     seen_uuids: set[str] = set()
     for index, item in enumerate(response["templates"]):
         if not isinstance(item, dict):
@@ -641,7 +629,9 @@ def discover_templates(
                 f"Panel returned a non-canonical UUID for a {raw_type} template"
             )
         if canonical_uuid in seen_uuids:
-            raise WhitelistAPIError(f"Panel template list contains duplicate UUID {canonical_uuid}")
+            raise WhitelistAPIError(
+                f"Panel template list contains duplicate UUID {canonical_uuid}"
+            )
         seen_uuids.add(canonical_uuid)
         if not isinstance(raw_name, str) or not raw_name.strip():
             raise WhitelistAPIError(f"Panel template {canonical_uuid} has an empty name")
@@ -650,6 +640,135 @@ def discover_templates(
             "name": raw_name,
             "template_type": raw_type,
         })
+    return by_type
+
+
+def list_template_candidates(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only inventory of every supported template and current selector."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    inventory = _template_inventory(panel, api_call_fn=api_call_fn)
+    rows = []
+    for fmt in FORMATS:
+        template_type = TEMPLATE_TYPES[fmt]
+        selected_name = selectors[fmt]
+        candidates = inventory.get(template_type, [])
+        for item in candidates:
+            rows.append({
+                "format": fmt,
+                "template_type": template_type,
+                "name": item["name"],
+                "uuid": item["uuid"],
+                "selected": item["name"] == selected_name if selected_name is not None else len(candidates) == 1,
+                "ambiguous": len(candidates) > 1 and selected_name is None,
+            })
+    return {
+        "mode": "READ_ONLY_SUBSCRIPTION_TEMPLATE_INVENTORY",
+        "selectors_file": str(selectors_file),
+        "formats": [
+            {
+                "format": fmt,
+                "template_type": TEMPLATE_TYPES[fmt],
+                "candidate_count": len(inventory.get(TEMPLATE_TYPES[fmt], [])),
+                "selected_name": selectors[fmt],
+            }
+            for fmt in FORMATS
+        ],
+        "templates": rows,
+        "panel_changed": False,
+    }
+
+
+def configure_template_selectors_interactive(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+    input_fn: Callable[[str], str] = input,
+    print_fn: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """Let the operator choose exact template names when a format is ambiguous."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    inventory = _template_inventory(panel, api_call_fn=api_call_fn)
+    existing = load_template_selectors(selectors_file)
+    selected: dict[str, str | None] = {}
+
+    for fmt in FORMATS:
+        template_type = TEMPLATE_TYPES[fmt]
+        candidates = inventory.get(template_type, [])
+        if not candidates:
+            selected[fmt] = None
+            print_fn(f"{fmt}: no {template_type} templates found")
+            continue
+
+        current = existing[fmt]
+        matches = [item for item in candidates if item["name"] == current] if current else []
+        if len(matches) == 1:
+            selected[fmt] = current
+            continue
+        if len(candidates) == 1:
+            selected[fmt] = candidates[0]["name"]
+            continue
+
+        print_fn(f"\n{fmt} ({template_type}): choose the exact template to manage")
+        for index, item in enumerate(candidates, start=1):
+            print_fn(f"  {index}. {item['name']}  [{item['uuid']}]")
+        answer = input_fn(f"Select {fmt} template [1-{len(candidates)}] (0 cancels): ").strip()
+        if answer == "0":
+            raise WhitelistApplyCancelled(
+                "template selection cancelled; selector file was not changed"
+            )
+        if not answer.isdigit() or not 1 <= int(answer) <= len(candidates):
+            raise WhitelistAPIError(f"invalid selection for {fmt}; enter a number from 1 to {len(candidates)}")
+        selected[fmt] = candidates[int(answer) - 1]["name"]
+
+    for fmt in FORMATS:
+        name = selected[fmt]
+        if name is not None:
+            matches = [
+                item for item in inventory.get(TEMPLATE_TYPES[fmt], [])
+                if item["name"] == name
+            ]
+            if len(matches) != 1:
+                raise WhitelistAPIError(
+                    f"{fmt} template name {name!r} is not unique; rename duplicate templates in Panel first"
+                )
+
+    document: dict[str, Any] = {
+        "schema_version": 1,
+        "templates": selected,
+    }
+    proxy_tag = load_xray_proxy_tag(selectors_file)
+    if proxy_tag is not None:
+        document["xray_proxy_tag"] = proxy_tag
+    _atomic_private_json(Path(selectors_file), document)
+    return {
+        "mode": "SUBSCRIPTION_TEMPLATE_SELECTORS_SAVED",
+        "selectors_file": str(selectors_file),
+        "selected_templates": selected,
+        "panel_changed": False,
+    }
+
+
+def discover_templates(
+    panel: dict[str, Any],
+    *,
+    selectors: dict[str, str | None] | None = None,
+    formats: Iterable[str] | None = None,
+    api_call_fn: Callable | None = None,
+) -> dict[str, DiscoveredTemplate]:
+    """Discover exactly one unambiguous Panel template for each requested format."""
+    requested_formats = _normalize_formats(formats)
+    selected = selectors or {fmt: None for fmt in FORMATS}
+    if set(selected) != set(FORMATS):
+        raise WhitelistAPIError("all five format selectors must be supplied")
+
+    by_type = _template_inventory(panel, api_call_fn=api_call_fn)
 
     discovered: dict[str, DiscoveredTemplate] = {}
     chosen_uuids: set[str] = set()
@@ -666,9 +785,14 @@ def discover_templates(
             match = matches[0]
         else:
             if len(candidates) != 1:
+                candidate_labels = ", ".join(
+                    f"{item['name']!r} [{item['uuid']}]"
+                    for item in candidates
+                ) or "none"
                 raise WhitelistAPIError(
                     f"Panel has {len(candidates)} {template_type} templates; "
-                    f"set an exact name in the selector file to disambiguate"
+                    f"candidates: {candidate_labels}. "
+                    "Run client_protection.py list-templates, then select-templates."
                 )
             match = candidates[0]
         if match["uuid"] in chosen_uuids:
@@ -1055,7 +1179,7 @@ def _apply_plan(
         # Commit sing-box ownership state only after all Panel writes/read-backs.
         if plan.next_sidecar != plan.previous_sidecar:
             _atomic_private_json(sidecar_path, plan.next_sidecar)
-    except BaseException as original:  # noqa: BLE001 - every partial update is compensated
+    except Exception as original:  # noqa: BLE001 - every partial update is compensated
         rollback_errors = _rollback(
             panel,
             attempted,
@@ -1175,7 +1299,7 @@ def apply_client_whitelist(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray"))
+    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray", "list-templates", "select-templates"))
     parser.add_argument(
         "--expanded-list",
         required=False,
@@ -1188,7 +1312,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     args = parser.parse_args(argv)
     try:
-        if args.action in {"inspect-xray", "inspect-client-xray"}:
+        if args.action == "list-templates":
+            result = list_template_candidates(
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action == "select-templates":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("select-templates requires an interactive TTY")
+            result = configure_template_selectors_interactive(
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action in {"inspect-xray", "inspect-client-xray"}:
             result = inspect_xray_template(
                 state_file=args.state_file,
                 host_state_file=args.host_state_file,
@@ -1232,6 +1368,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
