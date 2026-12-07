@@ -113,6 +113,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_server_guard_preview]="Preview Xray Server Guard"
   [manage_routing_server_guard_apply]="Enable Xray Server Guard (apply to Config Profile)"
   [manage_routing_nft_guard_preview]="Preview nftables Guard"
+  [manage_routing_nft_guard_apply]="Enable nftables Guard (apply host-wide IPv4 policy)"
   [manage_routing_profile_name]="Config Profile name"
   [manage_routing_sources_show]="Show active Whitelist domain sources"
   [manage_routing_source_provider]="Choose domain-list provider (v2fly / RoscomVPN / Custom)"
