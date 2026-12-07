@@ -164,7 +164,7 @@ printf '\n'
 read -r -p "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: " auto_update_answer </dev/tty
 case "$auto_update_answer" in
   y|Y|yes|YES)
-    printf '  1. Weekly (recommended)\n  2. Daily\n'
+    printf '%s\n' '  1. Weekly - recommended' '  2. Daily'
     read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
     case "$auto_update_schedule" in
       2) auto_update_schedule=daily ;;
