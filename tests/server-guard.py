@@ -314,6 +314,61 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+
+
+# Xray balancers reference outbound tags through prefix selectors. A rule's
+# balancerTag counts as a reference only when outboundTag is not also set,
+# because Xray gives outboundTag precedence in that case.
+balancer_config = profile_config()
+vps_rule = next(
+    rule for rule in balancer_config["routing"]["rules"]
+    if rule.get("outboundTag") == "VPS-A"
+)
+vps_rule.pop("outboundTag")
+vps_rule["balancerTag"] = "vps-a-pool"
+balancer_config["routing"]["balancers"] = [
+    {"tag": "vps-a-pool", "selector": ["VPS-"]}
+]
+balancer_candidate = next(
+    item for item in inspect_server_xray_config(balancer_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert balancer_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 1, "default_outbound": 0, "total": 1
+}
+
+precedence_config = copy.deepcopy(balancer_config)
+vps_rule = next(
+    rule for rule in precedence_config["routing"]["rules"]
+    if rule.get("balancerTag") == "vps-a-pool"
+)
+vps_rule["outboundTag"] = "DIRECT"
+precedence_candidate = next(
+    item for item in inspect_server_xray_config(precedence_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert precedence_candidate["routing_references"]["balancer_tag"] == 0
+assert precedence_candidate["routing_references"]["total"] == 0
+
+# Xray implicitly uses the first outbound if no routing rule matches. It is
+# a valid default egress only when there is no universal catch-all or script.
+default_config = profile_config()
+default_config["outbounds"] = [
+    item for item in default_config["outbounds"] if item["tag"] == "VPS-A"
+] + [
+    item for item in default_config["outbounds"] if item["tag"] != "VPS-A"
+]
+default_config["routing"]["rules"] = [
+    {"type": "field", "domain": ["domain:specific.example"], "outboundTag": "DIRECT"}
+]
+default_candidate = next(
+    item for item in inspect_server_xray_config(default_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert default_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
+}
+
 # Server-side inspection is independent from Client Subscription Template proxy
 # resolution. VPS-A is selected from real transport outbounds, not from a tag
 # named "proxy"; selection is persisted locally and does not PATCH the Panel.
@@ -337,7 +392,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert selected["vps_a_egress"]["status"] == "PASS"
     assert selected["vps_a_egress"]["selected_tag"] == "VPS-A"
     assert selected["vps_a_egress"]["routing_rule_references"] == {
-        "outbound_tag": 1, "balancer_tag": 0, "total": 1
+        "outbound_tag": 1, "balancer_tag": 0, "default_outbound": 0, "total": 1
     }
     assert selected["panel_changed"] is False
     assert stat.S_IMODE(selector.stat().st_mode) == 0o600
@@ -383,7 +438,7 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert strict_preview["server_egress"]["vps_a_egress"]["status"] == "PASS"
     assert strict_preview["server_egress"]["vps_a_egress"]["routing_rule_references"] == {
-        "outbound_tag": 1, "balancer_tag": 0, "total": 1
+        "outbound_tag": 1, "balancer_tag": 0, "default_outbound": 0, "total": 1
     }
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
