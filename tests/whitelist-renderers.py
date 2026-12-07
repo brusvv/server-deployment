@@ -104,6 +104,28 @@ explicit_rules = [rule for rule in explicit_xray["routing"]["rules"] if rule.get
 assert explicit_rules and all(rule["outboundTag"] == "node-egress" for rule in explicit_rules)
 raises(RendererError, render_xray_template, custom_xray, DATA, proxy_tag="missing-egress", auto_detect_proxy=False)
 
+# Remnawave can inject the virtual Host as the proxy outbound at subscription time.
+# The stored template has only static direct/block outbounds; the dynamic proxy is not
+# supposed to be inserted into the saved outbounds array by this renderer.
+dynamic_xray = {
+    "routing": {"rules": []},
+    "outbounds": [
+        {"tag": "direct", "protocol": "freedom"},
+        {"tag": "block", "protocol": "blackhole"},
+    ],
+    "remnawave": {"addVirtualHostAsOutbound": True},
+}
+dynamic_xray_rendered = render_xray_template(dynamic_xray, DATA)
+dynamic_rules = [rule for rule in dynamic_xray_rendered["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert dynamic_rules and all(rule["outboundTag"] == "proxy" for rule in dynamic_rules)
+assert [item["tag"] for item in dynamic_xray_rendered["outbounds"]] == ["direct", "block"]
+assert dynamic_xray_rendered["remnawave"]["addVirtualHostAsOutbound"] is True
+
+# Without a static proxy, an explicit Remnawave injection directive is required.
+no_dynamic_proxy = copy.deepcopy(dynamic_xray)
+no_dynamic_proxy.pop("remnawave")
+raises(RendererError, render_xray_template, no_dynamic_proxy, DATA)
+
 # A non-direct unowned catch-all must not be silently overwritten.
 xray_bad = copy.deepcopy(xray_template)
 xray_bad["routing"]["rules"].append({
