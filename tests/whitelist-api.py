@@ -320,6 +320,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert inspected["template"]["name"] == "Test Xray Template"
     assert inspected["proxy_candidates"] == [{"tag": "custom-vless-out", "protocol": "vless"}]
     assert inspected["panel_changed"] is False
+    assert inspected["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
+    assert inspected["role"] == "CLIENT_SUBSCRIPTION_TEMPLATE"
+    assert inspected["required_outbounds"]["direct"]["valid"] is True
+    assert inspected["required_outbounds"]["block"]["valid"] is True
+    assert inspected["proxy_resolution"] == {
+        "status": "SINGLE_STATIC_CANDIDATE",
+        "tag": "custom-vless-out",
+    }
     assert load_xray_proxy_tag(selector_file) is None
     private_file(selector_file, {
         "schema_version": 1,
