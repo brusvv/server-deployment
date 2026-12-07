@@ -552,6 +552,18 @@
       "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
     },
     {
+      "id": "subscription-settings-response-rules",
+      "path": "tests/subscription-settings.py",
+      "area": "subscriptions",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests eGamesAPI-aligned Clients and Browsers, strict and allow-all Response Rules, delivery mapping, HWID/JSON/path updates, private backups, restore, optimistic concurrency and compensating rollback against a fake Panel API. Does not prove live Panel acceptance or real-client User-Agent compatibility."
+    },
+    {
       "id": "remnawave-user-migration-api",
       "path": "tests/remnawave-user-migration-api.py",
       "area": "migration",
