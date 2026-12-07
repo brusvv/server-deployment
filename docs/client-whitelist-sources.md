@@ -59,6 +59,100 @@ sudo python3 lib/routing/whitelist/api.py preview \
 
 ## Обновление DLC
 
+Для upstream DLC включён автоматический **предложитель обновлений**, но не автоматическое применение:
+
+- Workflow `.github/workflows/dlc-update.yml` запускается каждый понедельник в 04:23 UTC; его также можно запустить вручную через GitHub Actions.
+- Скрипт сравнивает закреплённый commit с текущим upstream HEAD, разворачивает старую и новую версии по тем же 34 выбранным тегам и считает diff suffix/exact.
+- Если upstream изменился, workflow обновляет pin и все derived count baselines, добавляет отчёт с добавленными/удалёнными доменами и создаёт либо обновляет PR `automation/dlc-update`.
+- PR не изменяет Remnawave, подписки или nftables. Он нужен для проверки состава и CI перед слиянием.
+
+### После слияния PR на VPS
+
+Обнови checkout самого Server Deployment до commit с новым pin, затем:
+
+```bash
+cd /opt/server-deployment
+git pull --ff-only
+
+# Безопасно подготовить ровно commit из manifest
+sudo python3 lib/routing/protection_manager.py prepare-dlc
+
+# Проверить источники и пересечения CIDR с актуальным ru.zone
+sudo python3 lib/routing/protection_manager.py client-source-preview \
+  --ru-zone /etc/nftables.d/ru.zone
+
+# Пересобрать generated artifact и provenance sidecar
+sudo python3 lib/routing/protection_manager.py client-build \
+  --ru-zone /etc/nftables.d/ru.zone
+
+# Посмотреть будущие изменения пяти шаблонов
+sudo python3 lib/routing/whitelist/api.py preview \
+  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+```
+
+`prepare-dlc` теперь может продвинуть существующий DLC checkout только при одновременном выполнении всех условий: origin совпадает с выбранным provider, рабочее дерево чистое, новый commit из manifest является fast-forward от текущего. При локальных изменениях, чужом origin или переписанной истории команда остановится и не будет делать reset/pull поверх неизвестного состояния.
+
+Generated artifact на VPS пересобирается явно. Даже после обновления pin и успешной CI проверки production-подписки не меняются сами: для live apply по-прежнему нужны отдельный preview, RU-zone overlap check и typed confirmation `APPLY`.
+
+## Где хранить ручные правила
+
+Ручные правила хранятся отдельно от автоматически разворачиваемого Domain List Community (DLC):
+
+| Файл | Содержимое | Формат |
+|---|---|---|
+| `config/routing/lists/custom/client-extra-domains.txt` | Ручные домены-суффиксы (текущие 41 записи из гайда) | `domain:example.com` |
+| `config/routing/lists/custom/client-extra-exact-domains.txt` | Ручные точечные хосты | `full:host.example.com` |
+| `config/routing/lists/custom/client-extra-cidrs.txt` | Ручные IPv4-подсети Telegram и Google/YouTube | `198.51.100.0/24` |
+
+Пути объявлены в `config/routing/sources/client-whitelist.yaml`. Не дублируй содержимое этих файлов в YAML: YAML задаёт пути и политику проверки, а сами файлы — единственный tracked source of truth для ручных записей.
+
+## Как правила объединяются с DLC
+
+Генератор формирует три независимых набора:
+
+1. Суффиксы: DLC `domain:` + ручной `client-extra-domains.txt`. Совпадающие записи дедуплицируются.
+2. Точные хосты: DLC `full:` + ручной `client-extra-exact-domains.txt`. Совпадающие точные записи дедуплицируются. Exact-запись не удаляется только потому, что её покрывает более широкий suffix.
+3. IPv4: CIDR из `client-extra-cidrs.txt`; перед генерацией обязательно проверяется отсутствие пересечения с актуальным `ru.zone`.
+
+Таким образом, например, DLC `full:analytics.google.com` сохраняется как точное правило, даже если ручной список содержит `domain:google.com`. Не превращай `full:` в `domain:` и не удаляй его вручную из DLC-данных.
+
+Каждый ручной файл включается в provenance sidecar с путём, количеством записей и SHA-256. После изменения любого из них ранее сгенерированный артефакт считается устаревшим; preview/apply не должны принимать его до повторной сборки.
+
+## Как добавить запись и пересобрать
+
+Внеси запись в соответствующий tracked-файл:
+
+- для всего домена и его поддоменов — `domain:example.com`;
+- только для одного хоста — `full:host.example.com`;
+- для IP-диапазона — IPv4 CIDR без префикса.
+
+Далее на сервере из checkout `/opt/server-deployment`:
+
+```bash
+cd /opt/server-deployment
+
+# Убедиться, что checkout DLC соответствует commit из manifest
+sudo python3 lib/routing/protection_manager.py prepare-dlc
+
+# Проверить источники и RU-zone пересечения (без записи в Panel)
+sudo python3 lib/routing/protection_manager.py client-source-preview \
+  --ru-zone /etc/nftables.d/ru.zone
+
+# Собрать локальный generated artifact + provenance sidecar
+sudo python3 lib/routing/protection_manager.py client-build \
+  --ru-zone /etc/nftables.d/ru.zone
+
+# Только чтение: проверить, как пять шаблонов будут изменены
+sudo python3 lib/routing/whitelist/api.py preview \
+  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+```
+
+Сборка не меняет Remnawave. После проверки можно отдельно запустить защищённую операцию `api.py apply`; она требует интерактивного подтверждения `APPLY`, делает backup, проверяет конкурентные изменения и читает результат обратно.
+
+Меню `Manage → Routing & Protection → Edit domain sources` — это отдельный механизм runtime overrides: он сохраняет приватный override под `/var/lib/server-deployment`, а не редактирует файлы Git. Если override активен, его значения замещают базовый список источников. Для изменения tracked defaults редактируй файлы в репозитории и обновляй серверный checkout обычным Git-процессом.
+
+## Обновление DLC
+
 Автоматического обновления DLC или generated whitelist сейчас нет.
 
 - Manifest фиксирует конкретный release и полный commit SHA.
