@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import io
 import ipaddress
 import json
 from pathlib import Path
 import stat
 import sys
 import tempfile
+from unittest.mock import patch
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +29,23 @@ from routing.nft_guard import (  # noqa: E402
     render_ifup_hook,
     render_nft_table,
 )
+import routing.nft_guard as nft_guard_cli  # noqa: E402
+
+
+
+# Ctrl+C at the typed APPLY prompt exits cleanly and does not touch nftables.
+class _InteractiveBuffer(io.StringIO):
+    def isatty(self):
+        return True
+
+
+_cancel_stdout = _InteractiveBuffer()
+_cancel_stderr = io.StringIO()
+with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch("os.geteuid", return_value=0):
+    cancel_code = nft_guard_cli.main(["apply"])
+assert cancel_code == 130
+assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
+assert "Traceback" not in _cancel_stderr.getvalue()
 
 
 def raises(error_type, function, *args, **kwargs):
