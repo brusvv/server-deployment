@@ -133,7 +133,23 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
     assert preview.call_args.kwargs["formats"] == ["xray", "singbox", "mihomo"]
 
 # An unresolved override remains visible in preview and is explicitly non-applicable.
-with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, override)), patch.object(module.whitelist_api, "preview_client_whitelist", return_value=template_plan):
+all_format_template_plan = {
+    "templates": [
+        {
+            "format": fmt,
+            "template_type": fmt.upper(),
+            "name": f"test-{fmt}",
+            "uuid": f"uuid-{fmt}",
+            "changed": True,
+            "before_sha256": "a" * 64,
+            "after_sha256": "b" * 64,
+        }
+        for fmt in module.FORMATS
+    ],
+    "changed_templates": len(module.FORMATS),
+    "total_templates": len(module.FORMATS),
+}
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, override)), patch.object(module.whitelist_api, "preview_client_whitelist", return_value=all_format_template_plan):
     report = module.preview_active_client_protection("generated-list.txt")
     assert report["status"] == "MANUAL_REVIEW_REQUIRED"
     assert report["protection_scope"]["apply_allowed"] is False
