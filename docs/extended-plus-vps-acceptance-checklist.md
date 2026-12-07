@@ -230,6 +230,7 @@ warp-masque     # optional
 - MTProxyL, HAProxy и WARP/MASQUE на первом acceptance пропустите, если их установка отдельно не запланирована.
 - На Routing & Protection подтвердите понимание host-wide области действия nftables.
 - Дождитесь списка Config Profiles, полученного из локального Remnawave Panel API. Выберите номер профиля, активного на RemnaNode этого VPS, и подтвердите выбор вводом `YES`. Не выбирайте профиль, принадлежащий только другому VPS.
+- После выбора Config Profile установщик покажет серверные outbound-кандидаты. Выберите номер реального outbound, который соединяет текущий сервер с VPS-A, и подтвердите вводом `YES`. Это отдельный серверный outbound; наличие тега `proxy` в Config Profile не требуется.
 - Изучите preview всех трёх компонентов до применения.
 - Для каждого из трёх компонентов отдельно введите `APPLY` только после проверки preview.
 - Для первого теста автообновление источников в конце лучше оставить выключенным (`N`). Его проверим отдельно после базовой приёмки.
@@ -327,15 +328,27 @@ sudo sha256sum \\
   /var/lib/server-deployment/routing/generated/client-whitelist.txt.manifest.json
 ```
 
-Read-only preview каждого компонента:
+Read-only диагностика двух разных Xray-конфигураций и preview компонентов:
 
 ```bash
+# Client Subscription Template: direct/block и статический/динамический proxy
+sudo python3 lib/routing/whitelist/api.py inspect-client-xray
+
+# Server Node Config Profile: DIRECT/BLOCK и реальные серверные outbound-кандидаты
+sudo python3 lib/routing/server_guard.py inspect --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
+
+# Однократно выбрать реальный outbound до VPS-A; локальный selector, без Panel PATCH
+sudo python3 lib/routing/server_guard.py select-vps-a --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
+
+# Preview всех трёх компонентов
 sudo python3 lib/routing/protection_manager.py client-templates-preview
 sudo python3 lib/routing/server_guard.py preview --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
 ```
 
-Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
+Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Клиентский Subscription Template и серверный Config Profile не взаимозаменяемы: у клиента используются `direct`/`block` и `proxy` в подписке; на сервере нужны `DIRECT`/`BLOCK` и выбранный outbound до VPS-A. В сохранённом клиентском шаблоне `proxy` может отсутствовать, если Remnawave добавляет его динамически через `remnawave.addVirtualHostAsOutbound`.
+
+Команда `select-vps-a` записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и действительно используется прямым routing rule, balancer или как default outbound. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
 
 Проверка nftables после APPLY:
 
