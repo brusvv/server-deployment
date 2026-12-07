@@ -41,7 +41,7 @@ from routing.common.models import (  # noqa: E402
 )
 
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, apply_source_override  # noqa: E402
-from routing.source_provider import load_provider_config  # noqa: E402
+from routing.source_provider import DEFAULT_PROVIDER_FILE, load_provider_config  # noqa: E402
 
 DEFAULT_MANIFEST = _ROOT / "config/routing/sources/client-whitelist.yaml"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -185,6 +185,7 @@ def load_source_manifest(
     path: str | Path = DEFAULT_MANIFEST,
     *,
     overrides_path: str | Path | None = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
 ) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
@@ -200,7 +201,7 @@ def load_source_manifest(
         raise DLCExpansionError(f"cannot read source manifest {manifest_path}: {exc}") from exc
 
     try:
-        provider_config, provider_digest = load_provider_config()
+        provider_config, provider_digest = load_provider_config(provider_config_path)
     except Exception as exc:
         raise DLCExpansionError(f"active domain provider config is invalid: {exc}") from exc
     if provider_config is not None:
@@ -738,10 +739,11 @@ def _validate_expansion_provenance(
     exact_count: int,
     cidr_count: int,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    expected_manifest: dict | None = None,
 ) -> None:
     if not isinstance(source, dict):
         raise DLCExpansionError("generated whitelist source provenance is not an object")
-    current = load_source_manifest(overrides_path=overrides_path)
+    current = expected_manifest or load_source_manifest(overrides_path=overrides_path)
     has_overrides = isinstance(current.get("_source_overrides_sha256"), str)
     required_equal = {
         "archive_sha256": current["source"]["archive_sha256"],
@@ -805,6 +807,7 @@ def write_expansion(
     expanded: ExpandedClientList,
     *,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    expected_manifest: dict | None = None,
 ) -> str:
     """Atomically write a private list and checksum/provenance sidecar."""
     output = Path(path).expanduser().absolute()
@@ -830,6 +833,7 @@ def write_expansion(
         exact_count=counts["exact_domains"],
         cidr_count=counts["cidrs"],
         overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
     )
 
     parent = output.parent
