@@ -190,6 +190,26 @@ def run():
         output_contains=("профиль остановлен",),
     )
     assert_case(
+        "Extended+ Config Profile API is mandatory",
+        "1\n3\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api"],
+        profile="remnawave-extended-plus",
+        optional="mtproxyl haproxy warp-masque",
+        fail="api",
+        expected_code=42,
+        output_contains=("профиль остановлен",),
+    )
+    assert_case(
+        "Extended+ Routing & Protection is mandatory",
+        "1\n3\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "routing-protection"],
+        profile="remnawave-extended-plus",
+        optional="mtproxyl haproxy warp-masque",
+        fail="routing-protection",
+        expected_code=42,
+        output_contains=("профиль остановлен",),
+    )
+    assert_case(
         "decline profile confirmation",
         "1\n1\n2\n0\n0\n",
         [],
