@@ -320,6 +320,25 @@ manage_routing_menu() {
   done
 }
 
+manage_data_transfer_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_data_transfer)" "$(_menu_t manage_data_transfer_notice)"
+    _menu_option '1.' "$(_menu_t manage_users_migration)"
+    _menu_option '2.' "$(_menu_t manage_users_audit)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_users_migration)" bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" ;;
+      2) _menu_warn "$(_menu_t manage_users_audit_not_ready)"; manage_pause ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -329,28 +348,30 @@ manage_menu() {
     _menu_option '1.' "$(_menu_t manage_backup_create)"
     _menu_option '2.' "$(_menu_t manage_backup_list)"
     _menu_option '3.' "$(_menu_t manage_backup_restore)"
-    _menu_option '4.' "$(_menu_t manage_routing)"
-    _menu_option '5.' "$(_menu_t manage_api)"
-    _menu_option '6.' "$(_menu_t manage_warp)"
-    _menu_option '7.' "$(_menu_t manage_audit)"
-    _menu_option '8.' "$(_menu_t manage_bridge)"
-    _menu_option '9.' "$(_menu_t manage_validate)"
-    _menu_option '10.' "$(_menu_t manage_uninstall)"
+    _menu_option '4.' "$(_menu_t manage_data_transfer)"
+    _menu_option '5.' "$(_menu_t manage_routing)"
+    _menu_option '6.' "$(_menu_t manage_api)"
+    _menu_option '7.' "$(_menu_t manage_warp)"
+    _menu_option '8.' "$(_menu_t manage_audit)"
+    _menu_option '9.' "$(_menu_t manage_bridge)"
+    _menu_option '10.' "$(_menu_t manage_validate)"
+    _menu_option '11.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–10/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–11/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
       3) manage_backup_restore ;;
-      4) manage_routing_menu ;;
-      5) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
-      6) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
-      7) manage_audit ;;
-      8) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      9) manage_validate_menu ;;
-      10) manage_uninstall_menu ;;
+      4) manage_data_transfer_menu ;;
+      5) manage_routing_menu ;;
+      6) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
+      7) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
+      8) manage_audit ;;
+      9) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      10) manage_validate_menu ;;
+      11) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
