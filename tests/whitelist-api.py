@@ -322,8 +322,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert inspected["panel_changed"] is False
     assert inspected["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
     assert inspected["role"] == "CLIENT_SUBSCRIPTION_TEMPLATE"
-    assert inspected["required_outbounds"]["direct"]["valid"] is True
-    assert inspected["required_outbounds"]["block"]["valid"] is True
+    assert inspected["required_outbounds"]["direct"]["present"] is False
+    assert inspected["required_outbounds"]["direct"]["valid"] is False
+    assert inspected["required_outbounds"]["block"]["present"] is False
+    assert inspected["required_outbounds"]["block"]["valid"] is False
     assert inspected["proxy_resolution"] == {
         "status": "SINGLE_STATIC_CANDIDATE",
         "tag": "custom-vless-out",
@@ -356,6 +358,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert dynamic_info["dynamic_proxy_available"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
     assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
+    assert dynamic_info["required_outbounds"]["direct"]["valid"] is True
+    assert dynamic_info["required_outbounds"]["block"]["valid"] is True
     assert dynamic_info["proxy_resolution"] == {
         "status": "REMNAWAVE_DYNAMIC_OUTBOUND",
         "tag": "proxy",
