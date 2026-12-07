@@ -336,7 +336,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert selected["mode"] == "SERVER_VPS_A_OUTBOUND_SELECTED"
     assert selected["vps_a_egress"]["status"] == "PASS"
     assert selected["vps_a_egress"]["selected_tag"] == "VPS-A"
-    assert selected["vps_a_egress"]["routing_rule_references"] == 1
+    assert selected["vps_a_egress"]["routing_rule_references"] == {
+        "outbound_tag": 1, "balancer_tag": 0, "total": 1
+    }
     assert selected["panel_changed"] is False
     assert stat.S_IMODE(selector.stat().st_mode) == 0o600
     assert stat.S_IMODE(selector.parent.stat().st_mode) == 0o700
