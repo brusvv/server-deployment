@@ -1295,7 +1295,8 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 answer = input("Type APPLY to continue: ").strip()
             except KeyboardInterrupt:
-                print("\\nCancelled before confirmation; no changes were applied.", file=sys.stderr)
+                print(file=sys.stderr)
+                print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
                 return 130
             result = apply_server_ru_guard(
                 args.profile_name,
