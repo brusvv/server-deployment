@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Opt-in runtime refresh for Extended+ Routing & Protection sources.
 
-Only local source pins, ru.zone and the generated Client Whitelist artifact are
-changed. This tool never calls Remnawave and never applies Xray or nftables.
+Only local source pins, ru.zone, ru6.zone and the generated Client Whitelist
+artifact are changed. This tool never calls Remnawave and never applies Xray
+or nftables.
 """
 from __future__ import annotations
 
