@@ -77,6 +77,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 assert "Быстрые проверки маршрута" in plain, plain
                 assert "Подробный отчёт по маршруту (только чтение)" in plain, plain
             assert "[1/2/3/4/0]" in plain, plain
+        if inputs.startswith(b"4"):
+            migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
+            audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
+            assert migration in plain and audit in plain, plain
         if inputs.startswith(b"5"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
