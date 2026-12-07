@@ -52,15 +52,28 @@ _installer_stage_title() {
 
 _installer_stage_header() {
   local index="$1" total="$2" stage="$3" title="$4" optional_label
-  printf '\n'
+  local bar_width=10 completed i
+  completed=$(( (index - 1) * bar_width / total ))
+  printf '\n  '
+  for ((i = 0; i < bar_width; i++)); do
+    if (( i < completed )); then
+      _menu_style '1;36'
+      printf '▰'
+    else
+      _menu_style '2'
+      printf '▱'
+    fi
+  done
+  _menu_reset
+  printf "  %02d/%02d\\n" "$index" "$total"
   _menu_style '1;36'
-  printf '╭─ %02d/%02d  ' "$index" "$total"
+  printf '  ╭─ %02d/%02d  ' "$index" "$total"
   _menu_reset
   _menu_style '1;37'
   printf "%s" "$title"
   _menu_reset
   if [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
+    if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
     printf '  '
     _menu_style '1;33'
     printf "[%s]" "$optional_label"
@@ -71,7 +84,6 @@ _installer_stage_header() {
   printf '  ─────────────────────────────────────────────────────────\n'
   _menu_reset
 }
-
 _installer_stage_result() {
   local kind="$1" stage="$2" result="${3:-}" symbol style message
   case "$kind" in
