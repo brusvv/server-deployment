@@ -26,7 +26,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.server_guard import DEFAULT_ZONE_FILE, load_ru_zone  # noqa: E402
+from routing.server_guard import (  # noqa: E402
+    DEFAULT_IPV6_ZONE_FILE, DEFAULT_ZONE_FILE, load_ru_ipv6_zone, load_ru_zone,
+)
 from routing.source_provider import (  # noqa: E402
     DEFAULT_PROVIDER_FILE, checkout_path, load_provider_config,
     resolve_remote_commit, validate_provider_document, write_provider_config,
@@ -38,6 +40,7 @@ from routing.whitelist.dlc import (  # noqa: E402
 
 STATE = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 ZONE = Path(os.environ.get("SD_RU_ZONE_FILE", str(DEFAULT_ZONE_FILE)))
+IPV6_ZONE = Path(os.environ.get("SD_RU_IPV6_ZONE_FILE", str(DEFAULT_IPV6_ZONE_FILE)))
 GENERATED = STATE / "routing" / "generated" / "client-whitelist.txt"
 CONFIG = STATE / "routing" / "auto-update.yaml"
 PENDING = STATE / "routing" / "pending" / "source-update"
@@ -49,6 +52,8 @@ SYSTEMD = Path("/etc/systemd/system")
 SERVICE = "server-deployment-routing-sources.service"
 TIMER = "server-deployment-routing-sources.timer"
 IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
+IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+MINIMUM_IPV6_ZONE_RECORDS = 1000
 MAX_ZONE_BYTES = 32 * 1024 * 1024
 
 
@@ -152,7 +157,7 @@ ProtectSystem=strict
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 ReadOnlyPaths={ROOT}
-ReadWritePaths={STATE} {ZONE.parent}
+ReadWritePaths={STATE} {ZONE.parent} {IPV6_ZONE.parent}
 """
         calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
         timer = f"""[Unit]
@@ -276,6 +281,31 @@ def download_zone(target: Path, minimum: int) -> dict:
             "unique_networks": zone.unique_network_count, "bytes": target.stat().st_size}
 
 
+def download_ipv6_zone(target: Path, minimum: int = MINIMUM_IPV6_ZONE_RECORDS) -> dict:
+    """Download and validate the separate IPv6 RU-prefix snapshot."""
+    curl = shutil.which("curl")
+    if not curl:
+        raise UpdateError("curl is required for IPv6 RU-zone refresh")
+    subprocess.run(
+        [curl, "-fsSL", "--retry", "3", "--connect-timeout", "15",
+         "--max-time", "180", "--max-filesize", str(MAX_ZONE_BYTES),
+         IPVERSE_IPV6, "-o", str(target)],
+        check=True, capture_output=True, text=True, timeout=200,
+    )
+    if target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
+        raise UpdateError("downloaded ru6.zone is empty or unsafe")
+    zone = load_ru_ipv6_zone(target)
+    if zone.raw_record_count < minimum or zone.unique_network_count < minimum:
+        raise UpdateError("downloaded ru6.zone is below the minimum record threshold")
+    return {
+        "source": IPVERSE_IPV6,
+        "sha256": zone.sha256,
+        "records": zone.raw_record_count,
+        "unique_networks": zone.unique_network_count,
+        "bytes": target.stat().st_size,
+    }
+
+
 def rule_sets(expanded):
     domains = {f"domain:{name}" for name in expanded.suffix_domains}
     domains.update(f"full:{name}" for name in expanded.exact_domains)
@@ -324,6 +354,9 @@ def make_report(result: dict) -> str:
         f"- Candidate commit: {result.get('candidate_commit')}",
         f"- Previous ru.zone SHA-256: {result.get('previous_ru_zone_sha256')}",
         f"- Candidate ru.zone SHA-256: {result.get('candidate_ru_zone_sha256')}",
+        f"- Previous ru6.zone SHA-256: {result.get('previous_ru6_zone_sha256')}",
+        f"- Candidate ru6.zone SHA-256: {result.get('candidate_ru6_zone_sha256')}",
+        f"- IPv6 GeoIP source: {result.get('ru6_zone', {}).get('source')}",
         "", "## Change summary", "",
         f"- Domains added/removed: {diff.get('added_domains_count', 0)} / {diff.get('removed_domains_count', 0)}",
         f"- IPv4 CIDRs added/removed: {diff.get('added_cidrs_count', 0)} / {diff.get('removed_cidrs_count', 0)}",
@@ -361,10 +394,11 @@ def promote(candidate: Path) -> dict:
         raise UpdateError("pending candidate directory is missing or unsafe")
     provider_file = candidate / "provider.yaml"
     zone_file = candidate / "ru.zone"
+    ipv6_zone_file = candidate / "ru6.zone"
     list_file = candidate / "client-whitelist.txt"
     sidecar = candidate / "client-whitelist.txt.manifest.json"
     checkout = candidate / "checkout"
-    for path in (provider_file, zone_file, list_file, sidecar):
+    for path in (provider_file, zone_file, ipv6_zone_file, list_file, sidecar):
         if path.is_symlink() or not path.is_file():
             raise UpdateError(f"candidate is incomplete: {path.name}")
     if checkout.is_symlink() or not (checkout / ".git").is_dir():
@@ -388,6 +422,7 @@ def promote(candidate: Path) -> dict:
     targets = {
         "provider.yaml": DEFAULT_PROVIDER_FILE,
         "ru.zone": ZONE,
+        "ru6.zone": IPV6_ZONE,
         "client-whitelist.txt": GENERATED,
         "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
     }
@@ -417,6 +452,7 @@ def promote(candidate: Path) -> dict:
         for source, target, mode in (
             (provider_file, DEFAULT_PROVIDER_FILE, 0o600),
             (zone_file, ZONE, 0o644),
+            (ipv6_zone_file, IPV6_ZONE, 0o644),
             (list_file, GENERATED, 0o600),
             (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
         ):
@@ -425,13 +461,14 @@ def promote(candidate: Path) -> dict:
         active = load_source_manifest()
         verify_dlc_checkout(new_checkout, active)
         load_ru_zone(ZONE)
+        load_ru_ipv6_zone(IPV6_ZONE)
         load_generated_expansion(GENERATED)
         promoted_hashes = {
             name: file_sha256(target) if target.is_file() else None
             for name, target in targets.items()
         }
         index = {
-            "schema_version": 2,
+            "schema_version": 3,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "files_existed": existed,
             "previous_checkout": str(old_checkout),
@@ -510,6 +547,8 @@ def run_update(scheduled: bool = False) -> dict:
             data = clone(pin["repository"], commit, repo)
             zone = temp / "ru.zone"
             zone_info = download_zone(zone, base["validation"]["minimum_ru_zone_records"])
+            ipv6_zone = temp / "ru6.zone"
+            ipv6_zone_info = download_ipv6_zone(ipv6_zone)
             provider_doc = {
                 "schema_version": 1, "provider_id": pin["provider_id"],
                 "repository": pin["repository"], "ref": ref, "commit": commit,
@@ -523,14 +562,24 @@ def run_update(scheduled: bool = False) -> dict:
             digest = write_expansion(output, expanded, expected_manifest=manifest)
             diff = compare(expanded)
             previous_ru_sha = None
+            previous_ru6_sha = None
             try:
                 previous_ru_sha = load_ru_zone(ZONE).sha256
             except Exception:
                 pass
+            try:
+                previous_ru6_sha = load_ru_ipv6_zone(IPV6_ZONE).sha256
+            except Exception:
+                pass
             if (diff["baseline_available"] and base["dlc"]["commit"] == commit
-                    and previous_ru_sha == zone_info["sha256"]):
-                result = {"mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
-                          "generated_sha256": digest, "panel_changed": False, "firewall_changed": False}
+                    and previous_ru_sha == zone_info["sha256"]
+                    and previous_ru6_sha == ipv6_zone_info["sha256"]):
+                result = {
+                    "mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
+                    "generated_sha256": digest, "ru_zone": zone_info,
+                    "ru6_zone": ipv6_zone_info,
+                    "panel_changed": False, "firewall_changed": False,
+                }
                 persist(result)
                 return result
 
@@ -538,6 +587,7 @@ def run_update(scheduled: bool = False) -> dict:
             candidate.mkdir(mode=0o700)
             for source, name in (
                 (provider_file, "provider.yaml"), (zone, "ru.zone"),
+                (ipv6_zone, "ru6.zone"),
                 (output, "client-whitelist.txt"),
                 (Path(str(output) + ".manifest.json"), "client-whitelist.txt.manifest.json"),
             ):
@@ -550,7 +600,10 @@ def run_update(scheduled: bool = False) -> dict:
                 "previous_commit": base["dlc"]["commit"], "candidate_commit": commit,
                 "previous_ru_zone_sha256": previous_ru_sha,
                 "candidate_ru_zone_sha256": zone_info["sha256"],
-                "generated_sha256": digest, "ru_zone": zone_info, "diff": diff,
+                "previous_ru6_zone_sha256": previous_ru6_sha,
+                "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
+                "generated_sha256": digest, "ru_zone": zone_info,
+                "ru6_zone": ipv6_zone_info, "diff": diff,
                 "panel_changed": False, "firewall_changed": False,
             }
             atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
@@ -570,13 +623,16 @@ def run_update(scheduled: bool = False) -> dict:
         return result
 
 
-def _rollback_targets() -> dict[str, Path]:
-    return {
+def _rollback_targets(include_ipv6: bool = True) -> dict[str, Path]:
+    targets = {
         "provider.yaml": DEFAULT_PROVIDER_FILE,
         "ru.zone": ZONE,
         "client-whitelist.txt": GENERATED,
         "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
     }
+    if include_ipv6:
+        targets["ru6.zone"] = IPV6_ZONE
+    return targets
 
 
 def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
@@ -608,9 +664,13 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
         "promoted_sha256",
     }
-    if not isinstance(index, dict) or set(index) != required or index["schema_version"] != 2:
+    if (
+        not isinstance(index, dict)
+        or set(index) != required
+        or index["schema_version"] not in {2, 3}
+    ):
         raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
-    targets = _rollback_targets()
+    targets = _rollback_targets(include_ipv6=index["schema_version"] == 3)
     existed = index["files_existed"]
     promoted_hashes = index["promoted_sha256"]
     if not isinstance(existed, dict) or set(existed) != set(targets):
@@ -718,7 +778,7 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         for number, (name, target) in enumerate(targets.items()):
             if existed[name]:
                 atomic(target, (backup / name).read_bytes(),
-                       0o644 if name == "ru.zone" else 0o600)
+                       0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
             elif target.exists():
                 target.unlink()
             if failure_hook is not None:
@@ -735,6 +795,8 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         if previous_checkout.exists():
             verify_dlc_checkout(previous_checkout, restored_manifest)
         load_ru_zone(ZONE)
+        if IPV6_ZONE.is_file():
+            load_ru_ipv6_zone(IPV6_ZONE)
         load_generated_expansion(GENERATED)
     except Exception as exc:
         try:
