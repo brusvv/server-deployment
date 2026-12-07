@@ -7,6 +7,7 @@ import ipaddress
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid as uuidlib
@@ -33,6 +34,20 @@ from routing.server_guard import (  # noqa: E402
     select_vps_a_outbound,
     validate_allow_domains,
 )
+
+
+
+# The public CLI must build its argument parser even for --help; this catches
+# undefined defaults and import-time/argument-registration regressions.
+cli_help = subprocess.run(
+    [sys.executable, str(ROOT / "lib" / "routing" / "server_guard.py"), "--help"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+assert cli_help.returncode == 0, cli_help.stderr
+assert "--backup-dir" in cli_help.stdout
+assert "select-vps-a" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
