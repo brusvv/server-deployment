@@ -149,6 +149,7 @@ Group=root
 WorkingDirectory={ROOT}
 Environment=STATE_DIR={STATE}
 Environment=SD_RU_ZONE_FILE={ZONE}
+Environment=SD_RU_IPV6_ZONE_FILE={IPV6_ZONE}
 ExecStart={py} {Path(__file__).resolve()} scheduled-run
 UMask=0077
 NoNewPrivileges=yes
@@ -372,11 +373,11 @@ def make_report(result: dict) -> str:
     if diff.get("review_required"):
         lines.extend(["## Manual review required", "",
                       "The diff is unusually large or there is no valid current baseline.",
-                      "The current pin, ru.zone and generated artifact remain unchanged.",
+                      "The current pin, ru.zone, ru6.zone and generated artifact remain unchanged.",
                       "Review the candidate and explicitly choose PROMOTE in Manage → Routing.", ""])
     else:
         lines.extend(["## Prepared locally", "",
-                      "The source pin, ru.zone and generated artifact were updated locally.",
+                      "The source pin, ru.zone, ru6.zone and generated artifact were updated locally.",
                       "Remnawave and firewall state were not changed.", ""])
     lines.extend(["## Safety boundary", "",
                   "This process does not update Subscription Templates or Config Profiles and never applies nftables.",
@@ -862,7 +863,7 @@ def rollback_latest() -> dict:
         print(f"Latest local source promotion: {backup.name}")
         print(f"Previous commit: {index.get('previous_commit')}")
         print(f"Promoted commit: {index.get('new_commit')}")
-        print("Only local provider files, ru.zone, generated Client Whitelist and DLC checkout will be reverted.")
+        print("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.")
         print("Remnawave Subscription Templates/Config Profiles and the live firewall are not changed.")
         if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
