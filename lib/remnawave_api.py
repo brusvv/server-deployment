@@ -1129,6 +1129,7 @@ def main(argv: list[str] | None = None) -> int:
         help="configure/status the shared Config Profile token or the separate least-privilege Client Whitelist token",
     )
     parser.add_argument("--state-file", default=None)
+    parser.add_argument("--whitelist-state-file", default=None)
     args = parser.parse_args(argv)
     try:
         whitelist_consumer = args.action.endswith("client-whitelist")
@@ -1151,7 +1152,10 @@ def main(argv: list[str] | None = None) -> int:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise RemnawaveAPIError("Interactive Remnawave API configuration requires a TTY")
         if args.action == "configure-extended-plus":
-            configure_extended_plus_tokens()
+            configure_extended_plus_tokens(
+                config_state_file=state_file,
+                whitelist_state_file=args.whitelist_state_file or str(DEFAULT_CLIENT_WHITELIST_STATE_FILE),
+            )
             return 0
         configure_api(
             state_file=state_file,
