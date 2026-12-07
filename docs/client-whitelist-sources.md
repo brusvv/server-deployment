@@ -59,33 +59,37 @@ sudo python3 lib/routing/whitelist/api.py preview \
 
 ## Выбор proxy outbound в Xray Subscription Template
 
-Xray renderer направляет сгенерированные Client Whitelist rules в proxy outbound. По умолчанию ожидается тег `proxy`. Если в выбранном Panel template он называется иначе, можно посмотреть фактические теги без изменения Panel:
+Client Whitelist направляет Xray domain/IP rules в proxy outbound. В Remnawave этот outbound может отсутствовать в сохранённом JSON-шаблоне: Panel добавляет его динамически при генерации подписки.
+
+У штатного `Default Xray JSON` из официального каталога Remnawave в `outbounds` действительно могут находиться только `direct` и `block`. Это само по себе нормально. Для генерации основного outbound с тегом `proxy` нужен корневой объект:
+
+```json
+"remnawave": {
+  "addVirtualHostAsOutbound": true
+}
+```
+
+Добавь его в существующий Xray Subscription Template через Remnawave Panel → Templates → нужный `XRAY_JSON` template. Не заменяй весь JSON: сохрани существующие `routing`, `inbounds`, `outbounds` и пользовательские настройки. Объект `remnawave` должен находиться на корневом уровне рядом с `routing` и `outbounds`.
+
+Когда `addVirtualHostAsOutbound` включён, Panel добавляет Host, которому назначен этот template, в подписку как outbound с тегом `proxy`. Поэтому:
+
+- Host, которому назначен шаблон, должен быть включён и не скрыт;
+- соответствующий inbound должен быть включён в Squad пользователя, чтобы Host попадал в его подписку;
+- механизм Remnawave directives требует Remnawave 2.6.3 или новее.
+
+После сохранения шаблона проверь результат без изменения Panel:
 
 ```bash
 sudo python3 lib/routing/whitelist/api.py inspect-xray
 ```
 
-Команда показывает только имя выбранного Xray Subscription Template и пары `tag / protocol`; она не выводит client UUID, server settings или секреты.
+В корректно настроенном шаблоне команда покажет `dynamic_proxy_available: true` и `remnawave_directives.addVirtualHostAsOutbound: true`. В сохранённом списке `outbounds` по-прежнему могут отображаться только `direct` и `block` — `proxy` добавляется Panel позже, при генерации конкретной подписки.
 
-Если `proxy` отсутствует и в шаблоне ровно один подходящий outbound с распознанным protocol, preview выбирает его автоматически. Если кандидатов несколько, preview останавливается и перечисляет их. Не нужно создавать новый outbound или менять шаблон вручную.
+Затем повтори `Client Whitelist preview`. Renderer направит сгенерированные правила на `outboundTag: proxy`, сохранив директиву `remnawave` и не создавая фиктивный outbound.
 
-Чтобы закрепить конкретный tag, добавь `xray_proxy_tag` в приватный selector-файл `/var/lib/server-deployment/routing/template-selectors.json`. Сохрани существующие значения в `templates`, если они уже заданы:
+Если `proxy` уже задан статически, используется он. Если вместо него задан другой статический outbound, renderer может выбрать единственного подходящего кандидата; при неоднозначности нужно явно задать `xray_proxy_tag` в приватном selector-файле `/var/lib/server-deployment/routing/template-selectors.json`. Не создавай VLESS outbound вручную и не копируй в шаблон server credentials: их формирует Panel.
 
-```json
-{
-  "schema_version": 1,
-  "templates": {
-    "xray": null,
-    "singbox": null,
-    "mihomo": null,
-    "stash": null,
-    "clash": null
-  },
-  "xray_proxy_tag": "YOUR_PROXY_OUTBOUND_TAG"
-}
-```
-
-Файл должен принадлежать `root:root`, иметь режим `0600`, каталог — `0700`. После выбора тега повтори `client-build`, затем `whitelist/api.py preview`. Тег используется только как `outboundTag` у созданных правил; исходные outbounds не переименовываются и не переписываются.
+Официальные материалы: [Xray JSON Advanced — Remnawave directives](https://github.com/remnawave/panel/blob/main/docs/learn/xray-json-advanced.md) и [официальный Default Xray JSON template](https://github.com/remnawave/templates/blob/main/remnawave-default/subscription-templates/xray-json.json).
 ## Обновление DLC
 
 Для upstream DLC включён автоматический **предложитель обновлений**, но не автоматическое применение:
