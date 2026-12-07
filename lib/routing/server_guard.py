@@ -533,6 +533,54 @@ def _get_profile(
 
 
 
+def _routing_references_for_outbound(
+    config: dict[str, Any],
+    outbound_tag: str,
+) -> dict[str, int]:
+    """Count direct routing references and balancer references resolving to an outbound."""
+    routing = config.get("routing")
+    if not isinstance(routing, dict):
+        return {"outbound_tag": 0, "balancer_tag": 0, "total": 0}
+
+    rules = routing.get("rules", [])
+    if not isinstance(rules, list):
+        raise ServerGuardError("Config Profile routing.rules must be an array")
+    direct_references = sum(
+        1 for rule in rules
+        if isinstance(rule, dict) and rule.get("outboundTag") == outbound_tag
+    )
+
+    balancers = routing.get("balancers", [])
+    if not isinstance(balancers, list):
+        raise ServerGuardError("Config Profile routing.balancers must be an array")
+    matching_balancer_tags: set[str] = set()
+    for index, balancer in enumerate(balancers):
+        if not isinstance(balancer, dict):
+            raise ServerGuardError(f"Config Profile routing.balancers[{index}] must be an object")
+        balancer_tag = balancer.get("tag")
+        selector = balancer.get("selector", [])
+        if not isinstance(selector, list) or any(not isinstance(item, str) for item in selector):
+            raise ServerGuardError(
+                f"Config Profile routing.balancers[{index}].selector must be an array of strings"
+            )
+        if (
+            isinstance(balancer_tag, str)
+            and balancer_tag
+            and any(outbound_tag == prefix or outbound_tag.startswith(prefix) for prefix in selector)
+        ):
+            matching_balancer_tags.add(balancer_tag)
+
+    balancer_references = sum(
+        1 for rule in rules
+        if isinstance(rule, dict) and rule.get("balancerTag") in matching_balancer_tags
+    )
+    return {
+        "outbound_tag": direct_references,
+        "balancer_tag": balancer_references,
+        "total": direct_references + balancer_references,
+    }
+
+
 def inspect_server_xray_config(config: dict[str, Any]) -> dict[str, Any]:
     """Describe server-node outbounds without expecting a client-side proxy tag."""
     if not isinstance(config, dict):
@@ -576,10 +624,10 @@ def inspect_server_xray_config(config: dict[str, Any]) -> dict[str, Any]:
         and item["protocol"] not in non_egress_protocols
         and item["tag"] not in {"DIRECT", "BLOCK", "direct", "block", "direct-out", "block-out"}
     ]
-    routing = config.get("routing")
-    rules = routing.get("rules", []) if isinstance(routing, dict) else []
-    if not isinstance(rules, list):
-        raise ServerGuardError("Config Profile routing.rules must be an array")
+    for item in candidates:
+        item["routing_references"] = _routing_references_for_outbound(
+            config, item["tag"]
+        )
     return {
         "role": "SERVER_NODE_CONFIG_PROFILE",
         "proxy_tag_required": False,
@@ -632,12 +680,8 @@ def _attach_vps_a_selection(
         egress["selected_tag"] = selected_tag
         return result
 
-    rules = result.get("_routing_rules", [])
-    references = sum(
-        1 for rule in rules
-        if isinstance(rule, dict) and rule.get("outboundTag") == selected_tag
-    )
-    egress["status"] = "PASS" if references > 0 else "OUTBOUND_NOT_REFERENCED"
+    references = selected.get("routing_references", {"total": 0})
+    egress["status"] = "PASS" if references["total"] > 0 else "OUTBOUND_NOT_REFERENCED"
     egress["selected_tag"] = selected_tag
     egress["selected_protocol"] = selected["protocol"]
     egress["routing_rule_references"] = references
@@ -835,6 +879,12 @@ def select_vps_a_outbound(
     ).strip()
     if answer != "YES":
         raise ServerGuardApplyCancelled("VPS-A outbound selection was not confirmed")
+    references = selected.get("routing_references", {"total": 0})
+    if references["total"] == 0:
+        raise ServerGuardAPIError(
+            f"Selected outbound {selected['tag']!r} is not referenced by routing.rules "
+            "directly or through a balancer; refusing to save it as VPS-A egress."
+        )
 
     _write_server_profile_selector(
         selector_file,
@@ -856,10 +906,7 @@ def select_vps_a_outbound(
             ),
             "selected_tag": selected["tag"],
             "selected_protocol": selected["protocol"],
-            "routing_rule_references": sum(
-                1 for rule in profile["config"].get("routing", {}).get("rules", [])
-                if isinstance(rule, dict) and rule.get("outboundTag") == selected["tag"]
-            ),
+            "routing_rule_references": references,
             "candidates": candidates,
         },
         "selector_file": str(Path(selector_file)),
