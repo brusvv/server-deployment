@@ -331,8 +331,8 @@ manage_data_transfer_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_users_migration)" bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" ;;
-      2) _menu_warn "$(_menu_t manage_users_audit_not_ready)"; manage_pause ;;
+      1) manage_run "$(_menu_t manage_users_migration)" bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" migrate ;;
+      2) manage_run "$(_menu_t manage_users_audit)" bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" audit ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
