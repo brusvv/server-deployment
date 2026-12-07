@@ -84,13 +84,13 @@ _ui_status() {
 }
 
 _ui_note() {
-  local kind="$1" label style
+  local kind="$1" label style language="${SD_LANGUAGE:-ru}"
   shift
   case "$kind" in
-    warning) label='ВНИМАНИЕ'; style='1;33' ;;
-    info)    label='ИНФО'; style='1;36' ;;
-    danger)  label='ОГРАНИЧЕНИЕ'; style='1;31' ;;
-    *)       label='ПРИМЕЧАНИЕ'; style='1;37' ;;
+    warning) if [[ "$language" == ru ]]; then label='ВНИМАНИЕ'; else label='WARNING'; fi; style='1;33' ;;
+    info)    if [[ "$language" == ru ]]; then label='ИНФО'; else label='INFO'; fi; style='1;36' ;;
+    danger)  if [[ "$language" == ru ]]; then label='ОГРАНИЧЕНИЕ'; else label='LIMITATION'; fi; style='1;31' ;;
+    *)       if [[ "$language" == ru ]]; then label='ПРИМЕЧАНИЕ'; else label='NOTE'; fi; style='1;37' ;;
   esac
   printf '  '
   _ui_color "$style" "[$label]"
