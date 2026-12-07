@@ -17,6 +17,11 @@ source "$ROOT/profiles/remnawave-extended/profile.sh"
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
 [[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
 
+source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
+[[ "$PROFILE_ID" == "remnawave-extended-plus" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate routing-protection warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+
 source "$ROOT/profiles/remnawave-cascade/entry.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-entry" ]]
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system validate" ]]
