@@ -130,7 +130,7 @@ if ! profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file 
 fi
 printf "%s\n" "$profile_output"
 
-profile_count="$(printf "%s\n" "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')"
+profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
 (( profile_count > 0 )) || die "The local Panel returned no selectable Config Profiles."
 printf "\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\n"
 printf "Do not select a profile belonging only to another VPS.\n"
@@ -138,7 +138,7 @@ while true; do
   read -r -p "Config Profile number [1-$profile_count]: " profile_choice </dev/tty
   [[ "$profile_choice" =~ ^[0-9]+$ ]] || { warn "Enter a number from 1 to $profile_count."; continue; }
   (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "Enter a number from 1 to $profile_count."; continue; }
-  PROFILE_NAME="$(printf "%s\n" "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")"
+  PROFILE_NAME=$(printf '%s\n' "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")
   [[ -n "$PROFILE_NAME" ]] || { warn "The selected profile could not be resolved."; continue; }
   profile_confirm=""
   read -r -p "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type YES: " profile_confirm </dev/tty
