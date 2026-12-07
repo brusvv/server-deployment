@@ -54,7 +54,7 @@
 
 ## Management menu
 
-`installer/manage.sh` groups operations by operator intent: Route Inspector, Domain Sources & Whitelist, Client Subscriptions & Templates, Server Protection, and Source Auto-Update. Data Transfer & Migration exposes the API-based Remnawave users migration. The Client Subscriptions menu currently exposes the existing read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions are visible as planned entries but deliberately report that they are not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
+`installer/manage.sh` uses seven top-level groups in operator order: **Backups** (create/list/restore are nested here), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Data Transfer & Migration**, **shared Remnawave API credentials**, **Network Services** (WARP/MASQUE and Shadowsocks Bridge), and **Uninstall** last. Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu currently exposes the read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions remain visibly marked as not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
 
 ## Routing configuration
 

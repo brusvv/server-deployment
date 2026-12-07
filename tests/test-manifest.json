@@ -557,7 +557,7 @@
       "area": "migration",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "pseudo_terminal_and_mock_http_api",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
       "requires": [
         "python3",
         "bash",

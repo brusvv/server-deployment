@@ -68,52 +68,63 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
-        if inputs.startswith(b"10"):
-            if language == "en":
-                assert "Full route diagnostics (read-only)" in plain, plain
-                assert "Quick route checks" in plain, plain
-                assert "Configure read-only Route Inspector API token" in plain, plain
-            else:
-                assert "Быстрые проверки маршрута" in plain, plain
-                assert "Подробный отчёт по маршруту (только чтение)" in plain, plain
-            assert "[1/2/3/4/0]" in plain, plain
+        top_labels = (
+            ["Backups", "Diagnostics & Audit", "Routing & Protection", "Data Transfer & Migration",
+             "Shared Remnawave API credentials", "Network Services", "Uninstall"]
+            if language == "en"
+            else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Перенос и миграция данных",
+                  "Общие учётные данные Remnawave API", "Сетевые компоненты", "Удаление"]
+        )
+        positions = [plain.index(label) for label in top_labels]
+        assert positions == sorted(positions), plain
+        if inputs == b"0\n":
+            assert ("Create a backup" if language == "en" else "Создать резервную копию") not in plain, plain
+            assert ("List backups" if language == "en" else "Список резервных копий") not in plain, plain
+            assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+        if inputs.startswith(b"1"):
+            backup_actions = (
+                ["Create a backup", "List backups", "Restore from backup"]
+                if language == "en"
+                else ["Создать резервную копию", "Список резервных копий", "Восстановить из резервной копии"]
+            )
+            assert all(label in plain for label in backup_actions), plain
+            assert "[1/2/3/0]" in plain, plain
+        if inputs.startswith(b"2"):
+            diagnostic_actions = (
+                ["Server / cascade audit", "Configuration and preflight checks"]
+                if language == "en"
+                else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
+            )
+            assert all(label in plain for label in diagnostic_actions), plain
         if inputs.startswith(b"4"):
             migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
             audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
             assert migration in plain and audit in plain, plain
-        if inputs.startswith(b"5"):
+        if inputs.startswith(b"3"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
             domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
             client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
-            server_protection = "Server Protection" if language == "en" else "Защита сервера"
-            source_updates = "Source Auto-Update" if language == "en" else "Автообновление источников"
-            assert all(label in plain for label in (domain_sources, client_subscriptions, server_protection, source_updates)), plain
-        if inputs.startswith(b"5\n3"):
-            domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
-            assert domain_sources in plain, plain
-            show_sources = "Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist"
-            edit_sources = "Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)"
-            assert show_sources in plain and edit_sources in plain, plain
-        if inputs.startswith(b"5\n4"):
-            client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
-            assert client_subscriptions in plain, plain
-            assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
-
+            server_protection = "Server Prot
 def run():
+    run_management_menu("en", b"0\n")
+    run_management_menu("ru", b"0\n")
+    run_management_menu("en", b"1\n0\n0\n")
+    run_management_menu("ru", b"1\n0\n0\n")
+    run_management_menu("en", b"2\n0\n0\n")
+    run_management_menu("ru", b"2\n0\n0\n")
     run_management_menu("en", b"4\n0\n0\n")
     run_management_menu("ru", b"4\n0\n0\n")
     run_management_menu("en")
     run_management_menu("ru")
-    run_management_menu("en", b"10\n0\n0\n")
-    run_management_menu("en", b"10\n2\n0\n0\n0\n")
-    run_management_menu("ru", b"10\n2\n0\n0\n0\n")
-    run_management_menu("en", b"5\n0\n0\n")
-    run_management_menu("ru", b"5\n0\n0\n")
-    run_management_menu("en", b"5\n3\n0\n0\n0\n")
-    run_management_menu("ru", b"5\n3\n0\n0\n0\n")
-    run_management_menu("en", b"5\n4\n0\n0\n0\n")
-    run_management_menu("ru", b"5\n4\n0\n0\n0\n")
+    run_management_menu("en", b"3\n0\n0\n")
+    run_management_menu("ru", b"3\n0\n0\n")
+    run_management_menu("en", b"6\n0\n0\n")
+    run_management_menu("ru", b"6\n0\n0\n")
+    run_management_menu("en", b"3\n3\n0\n0\n0\n")
+    run_management_menu("ru", b"3\n3\n0\n0\n0\n")
+    run_management_menu("en", b"3\n4\n0\n0\n0\n")
+    run_management_menu("ru", b"3\n4\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
 

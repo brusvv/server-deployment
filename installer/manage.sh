@@ -102,6 +102,28 @@ manage_backup_restore() {
   esac
 }
 
+
+manage_backups_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_backups)" "$(_menu_t manage_backups_notice)"
+    _menu_option '1.' "$(_menu_t manage_backup_create)"
+    _menu_option '2.' "$(_menu_t manage_backup_list)"
+    _menu_option '3.' "$(_menu_t manage_backup_restore)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
+      2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
+      3) manage_backup_restore ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_audit() {
   local role
   _menu_title "$(_menu_t manage_role)"
@@ -117,6 +139,25 @@ manage_audit() {
   esac
   printf '\n  %s\n' "$(_menu_t manage_audit_warning)"
   manage_run "$(_menu_t manage_audit)" bash "$ROOT_DIR/checks/cascade-audit.sh" "$role"
+}
+
+manage_diagnostics_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_diagnostics)" "$(_menu_t manage_diagnostics_notice)"
+    _menu_option '1.' "$(_menu_t manage_audit)"
+    _menu_option '2.' "$(_menu_t manage_validate)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_audit ;;
+      2) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
 }
 
 manage_uninstall_menu() {
@@ -152,29 +193,6 @@ manage_quick_checks_menu() {
     case "$choice" in
       1) manage_run "$(_menu_t manage_quick_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" --quick ;;
       2) manage_run "$(_menu_t manage_quick_route_all)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" --quick --all-inbounds ;;
-      0) return 0 ;;
-      *) _menu_warn "$(_menu_t manage_invalid)" ;;
-    esac
-  done
-}
-
-manage_validate_menu() {
-  local choice
-  while true; do
-    _menu_title "$(_menu_t manage_validate)" "$(_menu_t manage_select)"
-    _menu_option '1.' "$(_menu_t manage_validate)"
-    _menu_option '2.' "$(_menu_t manage_quick_checks)"
-    _menu_option '3.' "$(_menu_t manage_domain_route)"
-    _menu_option '4.' "$(_menu_t manage_route_inspector_api)"
-    printf '\n  ──────────────────────────────────────────────────────\n'
-    _menu_option '0.' "$(_menu_t back)"
-    printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/4/0]: ")" || return 0
-    case "$choice" in
-      1) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
-      2) manage_quick_checks_menu ;;
-      3) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
-      4) manage_run "$(_menu_t manage_route_inspector_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-route-inspector ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
@@ -303,10 +321,11 @@ manage_routing_menu() {
     _menu_option '4.' "$(_menu_t manage_client_subscriptions)"
     _menu_option '5.' "$(_menu_t manage_server_protection)"
     _menu_option '6.' "$(_menu_t manage_source_updates)"
+    _menu_option '7.' "$(_menu_t manage_route_inspector_api)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
       2) manage_quick_checks_menu ;;
@@ -314,6 +333,7 @@ manage_routing_menu() {
       4) manage_client_subscriptions_menu ;;
       5) manage_server_protection_menu ;;
       6) manage_source_updates_menu ;;
+      7) manage_run "$(_menu_t manage_route_inspector_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-route-inspector ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
@@ -339,39 +359,50 @@ manage_data_transfer_menu() {
   done
 }
 
+manage_network_services_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_network_services)" "$(_menu_t manage_network_services_notice)"
+    _menu_option '1.' "$(_menu_t manage_warp)"
+    _menu_option '2.' "$(_menu_t manage_bridge)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
+      2) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
     _menu_title "$(_menu_t manage_title)" "$(_menu_t manage_select)"
     _menu_show_status
     _menu_section "$(_menu_t manage_title)"
-    _menu_option '1.' "$(_menu_t manage_backup_create)"
-    _menu_option '2.' "$(_menu_t manage_backup_list)"
-    _menu_option '3.' "$(_menu_t manage_backup_restore)"
+    _menu_option '1.' "$(_menu_t manage_backups)"
+    _menu_option '2.' "$(_menu_t manage_diagnostics)"
+    _menu_option '3.' "$(_menu_t manage_routing)"
     _menu_option '4.' "$(_menu_t manage_data_transfer)"
-    _menu_option '5.' "$(_menu_t manage_routing)"
-    _menu_option '6.' "$(_menu_t manage_api)"
-    _menu_option '7.' "$(_menu_t manage_warp)"
-    _menu_option '8.' "$(_menu_t manage_audit)"
-    _menu_option '9.' "$(_menu_t manage_bridge)"
-    _menu_option '10.' "$(_menu_t manage_validate)"
-    _menu_option '11.' "$(_menu_t manage_uninstall)"
+    _menu_option '5.' "$(_menu_t manage_api)"
+    _menu_option '6.' "$(_menu_t manage_network_services)"
+    _menu_option '7.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–11/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
-      2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
-      3) manage_backup_restore ;;
+      1) manage_backups_menu ;;
+      2) manage_diagnostics_menu ;;
+      3) manage_routing_menu ;;
       4) manage_data_transfer_menu ;;
-      5) manage_routing_menu ;;
-      6) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
-      7) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
-      8) manage_audit ;;
-      9) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      10) manage_validate_menu ;;
-      11) manage_uninstall_menu ;;
+      5) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
+      6) manage_network_services_menu ;;
+      7) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
