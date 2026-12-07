@@ -406,6 +406,7 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
     non_template_rules: list[dict[str, str]] = []
     unsupported: list[dict[str, str]] = []
     overrides: list[dict[str, str]] = []
+    template_resolution_modifiers: list[dict[str, str]] = []
     known_non_template_responses = {
         "BLOCK", "STATUS_CODE_404", "STATUS_CODE_451", "SOCKET_DROP",
     }
@@ -435,6 +436,15 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
                     "rule": str(item.get("name") or "unnamed"),
                     "subscription_template": template_override,
                 })
+            for modifier in (
+                "ignoreHostXrayJsonTemplate",
+                "ignoreServeJsonAtBaseSubscription",
+            ):
+                if modifications.get(modifier) is True:
+                    template_resolution_modifiers.append({
+                        "rule": str(item.get("name") or "unnamed"),
+                        "modifier": modifier,
+                    })
     if not response_rules or not enabled:
         status = "NO_ACTIVE_RESPONSE_RULES"
     else:
@@ -451,6 +461,7 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
         "template_formats_not_selected": sorted(set(RESPONSE_FORMATS.values()) - formats),
         "unsupported_response_types": unsupported,
         "subscription_template_overrides": overrides,
+        "template_resolution_modifiers": template_resolution_modifiers,
         "note": (
             "This is a response-type map, not proof of which Host-level Xray template or "
             "per-user External Squad override the Panel will finally resolve."
