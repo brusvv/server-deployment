@@ -48,6 +48,7 @@ cli_help = subprocess.run(
 assert cli_help.returncode == 0, cli_help.stderr
 assert "--backup-dir" in cli_help.stdout
 assert "select-vps-a" in cli_help.stdout
+assert "--require-vps-a" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
