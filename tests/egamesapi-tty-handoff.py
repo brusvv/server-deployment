@@ -173,8 +173,11 @@ def main():
 
         env["TEST_CONFIRM"] = "yes"
         env["FAKE_INSTALLER_EXIT"] = "0"
+        # Captured pipes do not detach the child from an interactive SSH
+        # session. Start a new session so /dev/tty is genuinely unavailable.
         no_tty = subprocess.run(
-            ["bash", str(module)], env=env, text=True, capture_output=True, check=False
+            ["bash", str(module)], env=env, text=True, capture_output=True,
+            check=False, start_new_session=True
         )
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
         assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr
