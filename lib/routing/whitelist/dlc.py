@@ -776,6 +776,12 @@ def _validate_expansion_provenance(
             raise DLCExpansionError("generated whitelist DLC expansion does not match the pinned source baseline")
     for key, expected_value in required_equal.items():
         if source.get(key) != expected_value:
+            if key == "renderer_tags":
+                raise DLCExpansionError(
+                    "generated whitelist renderer tags are stale or missing; rebuild the local "
+                    "artifact with Manage → Routing & Protection → 5 (client-build) before "
+                    "running template preview/apply"
+                )
             raise DLCExpansionError(
                 f"generated whitelist provenance is stale or mismatched: {key}"
             )
