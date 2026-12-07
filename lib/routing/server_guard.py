@@ -54,7 +54,7 @@ _UUID_RE = re.compile(
 )
 
 
-_BACKUP_FILENAME_RE = re.compile(r"^server-ru-guard-\\d{8}T\\d{6}Z(?:-\\d+)?\\.json$")
+_BACKUP_FILENAME_RE = re.compile(r"^server-ru-guard-\d{8}T\d{6}Z(?:-\d+)?\.json$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_PROFILE_BACKUP_BYTES = 64 * 1024 * 1024
 
