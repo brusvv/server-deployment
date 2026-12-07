@@ -225,8 +225,8 @@ warp-masque     # optional
 - На System подтвердите установку базовых пакетов.
 - В eGamesAPI для этого однохостового профиля выберите **1 → 1**: Install Remnawave Components → Install panel and node on one server. Подтвердите установку после изучения предупреждения о combined Panel + Node.
 - Дождитесь post-install audit контейнеров и Nginx hardening.
-- На API-стадии Extended+ создайте/проверьте оба API token через один Panel administrator sign-in: Config Profiles и Subscription Templates. Это два отдельных least-privilege token с разными scopes; один не заменяет другой.
-- Если один или оба token уже настроены и проходят проверку, установщик переиспользует их и не просит повторную авторизацию для них. При отсутствии обоих потребуется один ввод логина и пароля администратора; пароль не сохраняется.
+- На API-стадии Extended+ создайте/проверьте три отдельных least-privilege token через один Panel administrator sign-in: Config Profiles, Subscription Templates и Client Host Inspector. Третий token имеет только read-only scope `hosts:list` и нужен для проверки Host, назначенного Xray Subscription Template.
+- Если часть token уже настроена и проходит проверку, установщик переиспользует их. При отсутствии одного или нескольких token потребуется один ввод логина и пароля администратора; пароль не сохраняется.
 - MTProxyL, HAProxy и WARP/MASQUE на первом acceptance пропустите, если их установка отдельно не запланирована.
 - На Routing & Protection подтвердите понимание host-wide области действия nftables.
 - Дождитесь списка Config Profiles, полученного из локального Remnawave Panel API. Выберите номер профиля, активного на RemnaNode этого VPS, и подтвердите выбор вводом `YES`. Не выбирайте профиль, принадлежащий только другому VPS.
@@ -331,7 +331,7 @@ sudo sha256sum \\
 Read-only диагностика двух разных Xray-конфигураций и preview компонентов:
 
 ```bash
-# Client Subscription Template: direct/block и статический/динамический proxy
+# Client Subscription Template: direct/block, proxy tag и Remnawave Host binding
 sudo python3 lib/routing/whitelist/api.py inspect-client-xray
 
 # Server Node Config Profile: DIRECT/BLOCK и реальные серверные outbound-кандидаты
@@ -346,9 +346,11 @@ sudo python3 lib/routing/server_guard.py preview --profile-name "ИМЯ_ВАШЕ
 sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
 ```
 
-Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Клиентский Subscription Template и серверный Config Profile не взаимозаменяемы: у клиента используются `direct`/`block` и `proxy` в подписке; на сервере нужны `DIRECT`/`BLOCK` и выбранный outbound до VPS-A. В сохранённом клиентском шаблоне `proxy` может отсутствовать, если Remnawave добавляет его динамически через `remnawave.addVirtualHostAsOutbound`.
+Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Клиентский Subscription Template и серверный Config Profile не взаимозаменяемы: у клиента используются `direct`/`block` и `proxy` в подписке; на сервере — `DIRECT`/`BLOCK` и его собственные правила маршрутизации. Отсутствие `proxy` в сохранённом клиентском шаблоне допустимо, если Panel добавляет outbound из назначенного Host через `remnawave.addVirtualHostAsOutbound`. Эта директива не создаёт балансировщик, второй сервер или каскад.
 
-Команда `select-vps-a` записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и используется прямым `outboundTag`, через `balancerTag`/префиксный selector либо как первый outbound по умолчанию. Ссылка должна быть достижима до универсального catch-all; при заданном `routing.script` статические правила не считаются подтверждением egress. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
+В `host_binding_check.status: PASS` ожидается хотя бы один Host, связанный с выбранным Xray Template, включённый, видимый, назначенный Node и имеющий inbound binding; Host не должен исключать `XRAY_JSON`. При dynamic proxy и провале этого теста Client Whitelist preview должен завершиться ошибкой. Проверка не подтверждает, что inbound разрешён конкретному пользователю через Squad, и не читает итоговый JSON его подписки: отдельно проверь, что выданная подписка содержит outbound `proxy` и пользователь имеет доступ к Host через Squad.
+
+Команда `select-vps-a` относится к отдельному сценарию серверного egress через upstream outbound и не должна трактоваться как проверка клиентского `proxy` или Host binding. Она записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и используется прямым `outboundTag`, через `balancerTag`/префиксный selector либо как первый outbound по умолчанию. Ссылка должна быть достижима до универсального catch-all; при заданном `routing.script` статические правила не считаются подтверждением egress. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
 
 Проверка nftables после APPLY:
 
