@@ -117,19 +117,32 @@ info "Checking and building the Client Whitelist source artifact."
 python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
 python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
 
-info "Configuring the dedicated least-privilege Client Whitelist API token."
-run_tty "Client Whitelist API token setup" \
-  python3 "$REMWAVE_API" configure-client-whitelist
+info "Validating the dedicated Client Whitelist API token created during the initial Panel authorization."
+python3 "$REMWAVE_API" status-client-whitelist >/dev/null ||
+  die "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server."
 
-printf '\n'
-printf 'Enter the exact Config Profile name attached to the local RemnaNode on this VPS.\n'
-printf 'Do not select a profile that belongs only to another VPS.\n'
-read -r -p "Config Profile name: " PROFILE_NAME </dev/tty
-[[ -n "$PROFILE_NAME" ]] || die "A non-empty exact Config Profile name is required."
-profile_prompt="Confirm that $PROFILE_NAME is active on this VPS Node. Type YES: "
-read -r -p "$profile_prompt" profile_confirm </dev/tty
-[[ "$profile_confirm" == "YES" ]] || die "Local Node/Profile association was not confirmed."
+printf "\n"
+printf "Config Profiles returned by the local Remnawave Panel:\n"
+if ! profile_output="$(python3 "$REMWAVE_API" list-config-profiles)"; then
+  die "Could not retrieve Config Profiles from the local Remnawave Panel."
+fi
+printf "%s\n" "$profile_output"
 
+profile_count="$(printf "%s\n" "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')"
+(( profile_count > 0 )) || die "The local Panel returned no selectable Config Profiles."
+printf "\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\n"
+printf "Do not select a profile belonging only to another VPS.\n"
+while true; do
+  read -r -p "Config Profile number [1-$profile_count]: " profile_choice </dev/tty
+  [[ "$profile_choice" =~ ^[0-9]+$ ]] || { warn "Enter a number from 1 to $profile_count."; continue; }
+  (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "Enter a number from 1 to $profile_count."; continue; }
+  PROFILE_NAME="$(printf "%s\n" "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")"
+  [[ -n "$PROFILE_NAME" ]] || { warn "The selected profile could not be resolved."; continue; }
+  profile_confirm=""
+  read -r -p "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type YES: " profile_confirm </dev/tty
+  [[ "$profile_confirm" == "YES" ]] && break
+  warn "Profile selection was not confirmed; choose again."
+done
 info "Previewing all three components before any live apply."
 python3 "$WHITELIST_API" preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
