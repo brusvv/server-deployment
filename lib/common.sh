@@ -124,17 +124,8 @@ confirm() {
   local answer prompt="$1 [y/N] "
   # Keep the prompt visually distinct while preserving Readline editing.
   if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
-    prompt=$'\033[1;33m'"$prompt"$'\033[0m'
-  fi
-  # Readline provides consistent Backspace/Ctrl+U editing. Accept physical
-  # Y/N keys typed under the Russian layout as well (Н/Т).
-  read -e -r -p "$prompt" answer </dev/tty || return 1
-  case "$answer" in
-    [Yy]|[Нн]) return 0 ;;
-    [Nn]|[Тт]|"") return 1 ;;
-    *) return 1 ;;
-  esac
-}
+    prompt=
+
 backup_file() {
   [[ -e "$1" ]] || return 0
   local backup
@@ -144,12 +135,6 @@ backup_file() {
   info "Backup created: $backup"
 }
 \033[1;33m'"$prompt"
-  case "$answer" in
-    [Yy]|[Нн]) return 0 ;;
-    [Nn]|[Тт]|"") return 1 ;;
-    *) return 1 ;;
-  esac
-}
 
 backup_file() {
   [[ -e "$1" ]] || return 0
