@@ -111,6 +111,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_build_whitelist]="Собрать локальный список Whitelist"
   [manage_routing_templates_preview]="Предпросмотр пяти шаблонов подписок"
   [manage_routing_server_guard_preview]="Предпросмотр Xray Server Guard"
+  [manage_routing_server_guard_apply]="Включить Xray Server Guard (применить к Config Profile)"
   [manage_routing_nft_guard_preview]="Предпросмотр nftables Guard"
   [manage_routing_profile_name]="Имя Config Profile"
   [manage_routing_sources_show]="Просмотреть активные источники доменов Whitelist"
