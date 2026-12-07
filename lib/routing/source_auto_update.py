@@ -1,0 +1,592 @@
+#!/usr/bin/env python3
+"""Opt-in runtime refresh for Extended+ Routing & Protection sources.
+
+Only local source pins, ru.zone and the generated Client Whitelist artifact are
+changed. This tool never calls Remnawave and never applies Xray or nftables.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing.server_guard import DEFAULT_ZONE_FILE, load_ru_zone  # noqa: E402
+from routing.source_provider import (  # noqa: E402
+    DEFAULT_PROVIDER_FILE, checkout_path, load_provider_config,
+    resolve_remote_commit, validate_provider_document, write_provider_config,
+)
+from routing.whitelist.dlc import (  # noqa: E402
+    expand_client_whitelist, load_generated_expansion, load_source_manifest,
+    verify_dlc_checkout, write_expansion,
+)
+
+STATE = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
+ZONE = Path(os.environ.get("SD_RU_ZONE_FILE", str(DEFAULT_ZONE_FILE)))
+GENERATED = STATE / "routing" / "generated" / "client-whitelist.txt"
+CONFIG = STATE / "routing" / "auto-update.yaml"
+PENDING = STATE / "routing" / "pending" / "source-update"
+RESULT = STATE / "routing" / "auto-update-result.json"
+REPORT = STATE / "routing" / "auto-update-report.md"
+LOCK = STATE / "routing" / "auto-update.lock"
+BACKUPS = STATE / "routing" / "backups" / "source-auto-update"
+SYSTEMD = Path("/etc/systemd/system")
+SERVICE = "server-deployment-routing-sources.service"
+TIMER = "server-deployment-routing-sources.timer"
+IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
+MAX_ZONE_BYTES = 32 * 1024 * 1024
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path = path.absolute()
+    if path.is_symlink() or path.parent.is_symlink():
+        raise UpdateError(f"refusing symlink target: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700 if mode == 0o600 else 0o755)
+    if mode == 0o600:
+        os.chmod(path.parent, 0o700)
+    fd, temp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        os.chmod(path, mode)
+    except Exception:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def read_config() -> dict:
+    if CONFIG.is_symlink():
+        raise UpdateError("auto-update config must not be a symlink")
+    if not CONFIG.exists():
+        return {"schema_version": 1, "enabled": False, "schedule": "weekly", "updated_at": None}
+    if not CONFIG.is_file() or stat.S_IMODE(CONFIG.stat().st_mode) != 0o600:
+        raise UpdateError("auto-update config must be a regular 0600 file")
+    try:
+        value = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise UpdateError(f"cannot read auto-update config: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"schema_version", "enabled", "schedule", "updated_at"}:
+        raise UpdateError("invalid auto-update config schema")
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        raise UpdateError("unsupported auto-update config version")
+    if type(value["enabled"]) is not bool or value["schedule"] not in {"daily", "weekly"}:
+        raise UpdateError("invalid auto-update config values")
+    return value
+
+
+def systemctl(*args: str, check: bool = True):
+    exe = shutil.which("systemctl")
+    if not exe:
+        raise UpdateError("systemctl is not available")
+    result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=60, check=False)
+    if check and result.returncode:
+        raise UpdateError((result.stderr or result.stdout or "systemctl failed").strip())
+    return result
+
+
+def configure(enabled: bool, schedule: str) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    if schedule not in {"daily", "weekly"}:
+        raise UpdateError("schedule must be daily or weekly")
+    settings = {
+        "schema_version": 1, "enabled": enabled, "schedule": schedule,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    atomic(CONFIG, yaml.safe_dump(settings, sort_keys=False).encode())
+    SYSTEMD.mkdir(parents=True, exist_ok=True)
+    service_path, timer_path = SYSTEMD / SERVICE, SYSTEMD / TIMER
+    if service_path.is_symlink() or timer_path.is_symlink():
+        raise UpdateError("refusing symlinked systemd unit")
+    py = shutil.which("python3") or "/usr/bin/python3"
+    service = f"""[Unit]
+Description=Refresh Server Deployment routing source snapshots
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory={ROOT}
+Environment=STATE_DIR={STATE}
+Environment=SD_RU_ZONE_FILE={ZONE}
+ExecStart={py} {Path(__file__).resolve()} scheduled-run
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadOnlyPaths={ROOT}
+ReadWritePaths={STATE} {ZONE.parent}
+"""
+    calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
+    timer = f"""[Unit]
+Description=Scheduled routing source refresh
+
+[Timer]
+OnCalendar={calendar}
+RandomizedDelaySec=30m
+Persistent=true
+Unit={SERVICE}
+
+[Install]
+WantedBy=timers.target
+"""
+    atomic(service_path, service.encode(), 0o644)
+    atomic(timer_path, timer.encode(), 0o644)
+    systemctl("daemon-reload")
+    if enabled:
+        systemctl("enable", "--now", TIMER)
+    else:
+        systemctl("disable", "--now", TIMER, check=False)
+    return {"mode": "AUTO_UPDATE_ENABLED" if enabled else "AUTO_UPDATE_DISABLED",
+            "enabled": enabled, "schedule": schedule,
+            "panel_changed": False, "firewall_changed": False}
+
+
+def git(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:
+    try:
+        result = subprocess.run(["git", *args], cwd=cwd, check=True,
+                                capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateError(f"git {' '.join(args)} failed: {exc}") from exc
+    return result.stdout.strip()
+
+
+def remote_head(repository: str) -> tuple[str, str]:
+    output = git(["ls-remote", "--symref", repository, "HEAD"], timeout=60)
+    ref, sha = "HEAD", None
+    for line in output.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 2:
+            continue
+        if fields[0].startswith("ref: refs/heads/") and fields[1] == "HEAD":
+            ref = fields[0][5:]
+        elif fields[1] == "HEAD" and len(fields[0]) == 40:
+            sha = fields[0]
+    if not sha or any(ch not in "0123456789abcdef" for ch in sha):
+        raise UpdateError("upstream did not advertise a valid HEAD SHA")
+    return ref, sha
+
+
+def clone(repository: str, sha: str, target: Path) -> Path:
+    git(["clone", "--filter=blob:none", "--no-checkout", "--no-tags", repository, str(target)], timeout=300)
+    git(["fetch", "--quiet", "origin", sha], cwd=target, timeout=300)
+    git(["checkout", "--quiet", "--detach", sha], cwd=target, timeout=120)
+    if git(["rev-parse", "--verify", "HEAD"], cwd=target) != sha:
+        raise UpdateError("checkout commit does not match resolved source SHA")
+    if git(["status", "--porcelain", "--untracked-files=all"], cwd=target):
+        raise UpdateError("fresh source checkout is not clean")
+    data = target / "data"
+    if data.is_symlink() or not data.is_dir():
+        raise UpdateError("source repository has no safe data/ directory")
+    return data
+
+
+def download_zone(target: Path, minimum: int) -> dict:
+    curl = shutil.which("curl")
+    if not curl:
+        raise UpdateError("curl is required for IPdeny refresh")
+    subprocess.run(
+        [curl, "-fsSL", "--retry", "3", "--connect-timeout", "15",
+         "--max-time", "180", "--max-filesize", str(MAX_ZONE_BYTES), IPDENY, "-o", str(target)],
+        check=True, capture_output=True, text=True, timeout=200,
+    )
+    if target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
+        raise UpdateError("downloaded ru.zone is empty or unsafe")
+    zone = load_ru_zone(target)
+    if zone.raw_record_count < minimum or zone.unique_network_count < minimum:
+        raise UpdateError("downloaded ru.zone is below the minimum record threshold")
+    return {"sha256": zone.sha256, "records": zone.raw_record_count,
+            "unique_networks": zone.unique_network_count, "bytes": target.stat().st_size}
+
+
+def rule_sets(expanded):
+    domains = {f"domain:{name}" for name in expanded.suffix_domains}
+    domains.update(f"full:{name}" for name in expanded.exact_domains)
+    return domains, set(expanded.networks)
+
+
+def compare(expanded) -> dict:
+    try:
+        current = load_generated_expansion(GENERATED)
+        old_domains, old_cidrs = rule_sets(current)
+        baseline = True
+    except Exception:
+        old_domains, old_cidrs, baseline = set(), set(), False
+    new_domains, new_cidrs = rule_sets(expanded)
+    added_d, removed_d = sorted(new_domains - old_domains), sorted(old_domains - new_domains)
+    added_c, removed_c = sorted(new_cidrs - old_cidrs), sorted(old_cidrs - new_cidrs)
+    d_limit = max(250, int(max(len(old_domains), 1) * 0.20))
+    c_limit = max(10, int(max(len(old_cidrs), 1) * 0.25))
+    review = (not baseline or len(added_d) + len(removed_d) > d_limit
+              or len(added_c) + len(removed_c) > c_limit)
+    return {
+        "baseline_available": baseline,
+        "added_domains_count": len(added_d), "removed_domains_count": len(removed_d),
+        "added_domains": added_d[:250], "removed_domains": removed_d[:250],
+        "added_cidrs_count": len(added_c), "removed_cidrs_count": len(removed_c),
+        "added_cidrs": added_c[:100], "removed_cidrs": removed_c[:100],
+        "review_required": review, "domain_threshold": d_limit, "cidr_threshold": c_limit,
+    }
+
+
+def copy_private(source: Path, target: Path) -> None:
+    if source.is_symlink() or not source.is_file():
+        raise UpdateError(f"candidate file is missing or unsafe: {source}")
+    atomic(target, source.read_bytes())
+
+
+def make_report(result: dict) -> str:
+    diff = result.get("diff", {})
+    lines = [
+        "# Routing source auto-update report", "",
+        f"- Status: **{result.get('mode')}**",
+        f"- Checked: {result.get('checked_at')}",
+        f"- Provider: {result.get('provider_id')}",
+        f"- Repository: {result.get('repository')}",
+        f"- Previous commit: {result.get('previous_commit')}",
+        f"- Candidate commit: {result.get('candidate_commit')}",
+        f"- Previous ru.zone SHA-256: {result.get('previous_ru_zone_sha256')}",
+        f"- Candidate ru.zone SHA-256: {result.get('candidate_ru_zone_sha256')}",
+        "", "## Change summary", "",
+        f"- Domains added/removed: {diff.get('added_domains_count', 0)} / {diff.get('removed_domains_count', 0)}",
+        f"- IPv4 CIDRs added/removed: {diff.get('added_cidrs_count', 0)} / {diff.get('removed_cidrs_count', 0)}",
+        "",
+    ]
+    for title, key in (("Added domains", "added_domains"), ("Removed domains", "removed_domains"),
+                       ("Added CIDRs", "added_cidrs"), ("Removed CIDRs", "removed_cidrs")):
+        values = diff.get(key) or []
+        if values:
+            lines.extend([f"### {title}", ""])
+            lines.extend(f"- {value}" for value in values)
+            lines.append("")
+    if diff.get("review_required"):
+        lines.extend(["## Manual review required", "",
+                      "The diff is unusually large or there is no valid current baseline.",
+                      "The current pin, ru.zone and generated artifact remain unchanged.",
+                      "Review the candidate and explicitly choose PROMOTE in Manage → Routing.", ""])
+    else:
+        lines.extend(["## Prepared locally", "",
+                      "The source pin, ru.zone and generated artifact were updated locally.",
+                      "Remnawave and firewall state were not changed.", ""])
+    lines.extend(["## Safety boundary", "",
+                  "This process does not update Subscription Templates or Config Profiles and never applies nftables.",
+                  "Review normal previews before any separate APPLY.", ""])
+    return "\n".join(lines)
+
+
+def persist(result: dict) -> None:
+    atomic(RESULT, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode())
+    atomic(REPORT, make_report(result).encode())
+
+
+def promote(candidate: Path) -> dict:
+    if candidate.is_symlink() or not candidate.is_dir():
+        raise UpdateError("pending candidate directory is missing or unsafe")
+    provider_file = candidate / "provider.yaml"
+    zone_file = candidate / "ru.zone"
+    list_file = candidate / "client-whitelist.txt"
+    sidecar = candidate / "client-whitelist.txt.manifest.json"
+    checkout = candidate / "checkout"
+    for path in (provider_file, zone_file, list_file, sidecar):
+        if path.is_symlink() or not path.is_file():
+            raise UpdateError(f"candidate is incomplete: {path.name}")
+    if checkout.is_symlink() or not (checkout / ".git").is_dir():
+        raise UpdateError("candidate Git checkout is missing or unsafe")
+    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    old_id = active_provider["provider_id"] if active_provider else "v2fly"
+    old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
+    new_checkout = checkout_path(proposed["provider_id"], proposed["commit"], state_dir=STATE)
+
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if BACKUPS.is_symlink():
+        raise UpdateError("backup directory must not be a symlink")
+    os.chmod(BACKUPS, 0o700)
+    backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup.mkdir(mode=0o700)
+    targets = {
+        "provider.yaml": DEFAULT_PROVIDER_FILE,
+        "ru.zone": ZONE,
+        "client-whitelist.txt": GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
+    }
+    existed = {}
+    for name, source in targets.items():
+        if source.is_symlink() or (source.exists() and not source.is_file()):
+            raise UpdateError(f"active target is not a regular file: {source}")
+        existed[name] = source.is_file()
+        if existed[name]:
+            copy_private(source, backup / name)
+
+    old_moved = False
+    new_installed = False
+    try:
+        if new_checkout.exists() and new_checkout != old_checkout:
+            new_manifest = load_source_manifest(provider_config_path=provider_file)
+            verify_dlc_checkout(new_checkout, new_manifest)
+        if old_checkout.exists():
+            if old_checkout.is_symlink() or not old_checkout.is_dir():
+                raise UpdateError("active DLC checkout is not a safe directory")
+            shutil.move(str(old_checkout), str(backup / "previous-checkout"))
+            old_moved = True
+        if not new_checkout.exists():
+            new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(checkout, new_checkout)
+            new_installed = True
+        for source, target, mode in (
+            (provider_file, DEFAULT_PROVIDER_FILE, 0o600),
+            (zone_file, ZONE, 0o644),
+            (list_file, GENERATED, 0o600),
+            (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
+        ):
+            atomic(target, source.read_bytes(), mode)
+        active = load_source_manifest()
+        verify_dlc_checkout(new_checkout, active)
+        load_ru_zone(ZONE)
+        load_generated_expansion(GENERATED)
+    except Exception as exc:
+        try:
+            if new_installed and new_checkout.exists():
+                if new_checkout.is_symlink():
+                    raise UpdateError("unsafe new checkout during rollback")
+                shutil.rmtree(new_checkout)
+            if old_moved:
+                old_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if old_checkout.exists():
+                    raise UpdateError("old checkout destination occupied during rollback")
+                os.replace(backup / "previous-checkout", old_checkout)
+            for name, target in targets.items():
+                if existed.get(name):
+                    atomic(target, (backup / name).read_bytes(), 0o644 if name == "ru.zone" else 0o600)
+                elif target.exists():
+                    target.unlink()
+        except Exception as rollback_exc:
+            raise UpdateError(f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}") from exc
+        raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
+
+    index = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files_existed": existed,
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_moved": old_moved,
+        "new_checkout_installed": new_installed,
+    }
+    atomic(backup / "backup-index.json", (json.dumps(index, indent=2) + "\n").encode())
+    return {"backup": str(backup), "checkout": str(new_checkout)}
+
+
+def run_update(scheduled: bool = False) -> dict:
+    settings = read_config()
+    if scheduled and not settings["enabled"]:
+        return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if LOCK.is_symlink():
+        raise UpdateError("lock file must not be a symlink")
+    with LOCK.open("a+") as lock:
+        os.chmod(LOCK, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if PENDING.exists():
+            result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
+                      "panel_changed": False, "firewall_changed": False}
+            persist(result)
+            return result
+        checked = datetime.now(timezone.utc).isoformat()
+        provider, _ = load_provider_config()
+        base = load_source_manifest()
+        pin = provider or {
+            "provider_id": "v2fly", "repository": base["dlc"]["repository"],
+            "ref": "HEAD", "commit": base["dlc"]["commit"], "tags": base["dlc"]["tags"],
+        }
+        if pin["provider_id"] == "v2fly":
+            ref, commit = remote_head(pin["repository"])
+        else:
+            ref, commit = pin["ref"], resolve_remote_commit(pin["repository"], pin["ref"])
+
+        routing_dir = STATE / "routing"
+        routing_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix=".routing-refresh-", dir=routing_dir) as temp:
+            temp = Path(temp)
+            repo = temp / "checkout"
+            data = clone(pin["repository"], commit, repo)
+            zone = temp / "ru.zone"
+            zone_info = download_zone(zone, base["validation"]["minimum_ru_zone_records"])
+            provider_doc = {
+                "schema_version": 1, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref, "commit": commit,
+                "tags": list(pin["tags"]),
+            }
+            provider_file = temp / "provider.yaml"
+            write_provider_config(provider_doc, path=provider_file)
+            manifest = load_source_manifest(provider_config_path=provider_file)
+            expanded = expand_client_whitelist(manifest, data, ru_zone_path=zone)
+            output = temp / "client-whitelist.txt"
+            digest = write_expansion(output, expanded, expected_manifest=manifest)
+            diff = compare(expanded)
+            previous_ru_sha = None
+            try:
+                previous_ru_sha = load_ru_zone(ZONE).sha256
+            except Exception:
+                pass
+            if (diff["baseline_available"] and base["dlc"]["commit"] == commit
+                    and previous_ru_sha == zone_info["sha256"]):
+                result = {"mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
+                          "generated_sha256": digest, "panel_changed": False, "firewall_changed": False}
+                persist(result)
+                return result
+
+            candidate = temp / "candidate"
+            candidate.mkdir(mode=0o700)
+            for source, name in (
+                (provider_file, "provider.yaml"), (zone, "ru.zone"),
+                (output, "client-whitelist.txt"),
+                (Path(str(output) + ".manifest.json"), "client-whitelist.txt.manifest.json"),
+            ):
+                copy_private(source, candidate / name)
+            shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            result = {
+                "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
+                "checked_at": checked, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref,
+                "previous_commit": base["dlc"]["commit"], "candidate_commit": commit,
+                "previous_ru_zone_sha256": previous_ru_sha,
+                "candidate_ru_zone_sha256": zone_info["sha256"],
+                "generated_sha256": digest, "ru_zone": zone_info, "diff": diff,
+                "panel_changed": False, "firewall_changed": False,
+            }
+            atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
+            PENDING.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(candidate, PENDING)
+
+        if result["mode"] == "REVIEW_REQUIRED":
+            result["pending_candidate"] = str(PENDING)
+            persist(result)
+            return result
+        promoted = promote(PENDING)
+        result["mode"] = "PREPARED"
+        result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+        result["backup"] = promoted["backup"]
+        shutil.rmtree(PENDING)
+        persist(result)
+        return result
+
+
+def approve_pending() -> dict:
+    if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UpdateError("pending promotion requires root and an interactive terminal")
+    if PENDING.is_symlink() or not PENDING.is_dir():
+        raise UpdateError("no safe pending source candidate exists")
+    report_file = PENDING / "report.json"
+    if report_file.is_symlink() or not report_file.is_file():
+        raise UpdateError("pending report is missing or unsafe")
+    result = json.loads(report_file.read_text(encoding="utf-8"))
+    diff = result.get("diff", {})
+    print(f"Candidate commit: {result.get('candidate_commit')}")
+    print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
+    print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
+    print("Only local sources and generated files will be promoted; Panel and firewall are unchanged.")
+    if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
+        return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+    promoted = promote(PENDING)
+    result["mode"] = "PREPARED"
+    result["manual_approval"] = True
+    result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+    result["backup"] = promoted["backup"]
+    shutil.rmtree(PENDING)
+    persist(result)
+    return result
+
+
+def status() -> dict:
+    settings = read_config()
+    timer_state = "unknown"
+    if shutil.which("systemctl"):
+        timer_state = "active" if systemctl("is-active", TIMER, check=False).returncode == 0 else "inactive"
+    try:
+        last = json.loads(RESULT.read_text(encoding="utf-8")) if RESULT.is_file() else None
+    except (OSError, json.JSONDecodeError):
+        last = {"mode": "FAILED_TO_READ_RESULT"}
+    return {
+        "mode": "READ_ONLY_AUTO_UPDATE_STATUS", "enabled": settings["enabled"],
+        "schedule": settings["schedule"], "timer": timer_state,
+        "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
+        "last_result": last, "panel_changed": False, "firewall_changed": False,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("status")
+    configure_parser = sub.add_parser("configure")
+    toggle = configure_parser.add_mutually_exclusive_group(required=True)
+    toggle.add_argument("--enable", action="store_true")
+    toggle.add_argument("--disable", action="store_true")
+    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
+    sub.add_parser("run-now")
+    sub.add_parser("scheduled-run")
+    sub.add_parser("report")
+    sub.add_parser("approve-pending")
+    args = parser.parse_args()
+    try:
+        if args.action == "status":
+            result = status()
+        elif args.action == "configure":
+            result = configure(args.enable, args.schedule)
+        elif args.action == "run-now":
+            result = run_update()
+        elif args.action == "scheduled-run":
+            result = run_update(scheduled=True)
+        elif args.action == "report":
+            if REPORT.is_file():
+                print(REPORT.read_text(encoding="utf-8"))
+                return 0
+            result = {"mode": "NO_REPORT"}
+        else:
+            result = approve_pending()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        failed = {"mode": "FAILED", "error": str(exc),
+                  "checked_at": datetime.now(timezone.utc).isoformat(),
+                  "panel_changed": False, "firewall_changed": False}
+        try:
+            persist(failed)
+        except Exception:
+            pass
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
