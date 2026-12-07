@@ -921,7 +921,6 @@ with tempfile.TemporaryDirectory() as temp:
     config_state = root / 'api.json'
     whitelist_state = root / 'client-whitelist-api.json'
     calls = []
-    mint_index = 0
     minted = {
         api.TOKEN_NAME: (TOKEN_UUID, 'config-profile-token'),
         api.CLIENT_WHITELIST_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440001', 'template-token'),
