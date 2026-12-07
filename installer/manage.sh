@@ -134,7 +134,7 @@ manage_audit() {
   printf '  1. VPS A — Entry\n'
   printf '  2. VPS B — Panel + Exit\n'
   printf '  0. %s\n\n' "$(_menu_t back)"
-  role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+  role="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
   case "$role" in
     1) role=A ;;
     2) role=B ;;
@@ -284,6 +284,9 @@ manage_xray_server_guard_menu() {
     _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
     _menu_option '1.' "$(_menu_t manage_routing_server_guard_preview)"
     _menu_option '2.' "$(_menu_t manage_routing_server_guard_apply)"
+    _menu_option '3.' "$(_menu_t manage_routing_server_guard_backups)"
+    _menu_option '4.' "$(_menu_t manage_routing_server_guard_rollback_preview)"
+    _menu_option '5.' "$(_menu_t manage_routing_server_guard_rollback)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
@@ -298,6 +301,21 @@ manage_xray_server_guard_menu() {
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
         profile_name="${profile_name:-StealConfig}"
         manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile_name"
+        ;;
+      3)
+        profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+        profile_name="${profile_name:-StealConfig}"
+        manage_run "$(_menu_t manage_routing_server_guard_backups)" python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile_name"
+        ;;
+      4)
+        profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+        profile_name="${profile_name:-StealConfig}"
+        manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile_name"
+        ;;
+      5)
+        profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+        profile_name="${profile_name:-StealConfig}"
+        manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile_name"
         ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
