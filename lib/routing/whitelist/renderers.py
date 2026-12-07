@@ -148,8 +148,7 @@ def render_xray_template(
         else:
             available = ", ".join(f"{tag} ({protocol})" for tag, protocol in candidates) or "none"
             hint = (
-                " The template can use Remnawave dynamic injection: add root-level "
-                "\"remnawave\": {\"addVirtualHostAsOutbound\": true}" and assign it to an enabled, visible Host."
+                ' Add root-level `remnawave: {"addVirtualHostAsOutbound": true}` and assign this template to an enabled, visible Host.'
                 if not candidates else
                 " Set the exact xray_proxy_tag in the private template-selectors.json file."
             )
