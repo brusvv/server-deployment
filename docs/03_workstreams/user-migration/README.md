@@ -1,9 +1,13 @@
 # Remnawave user migration
 
-Текущая реализация переноса пользователей и read-only audit живёт в отдельной ветке:
+The API-based account migration is integrated in the current branch.
 
-`feature/remnawave-user-migration` — HEAD `ef586b1afbb64c78a2085c9c330c125f65849e51` на момент документационного аудита.
+Entry point: **Manage server → Data Transfer & Migration → Migrate Remnawave users**.
 
-Ветка не является ancestor текущей `feature/backup-restore-integration`. Функциональность не переносилась в этот baseline. См. [статус реализации и ограничения](USER_MIGRATION_STATUS.md).
+Implementation: `modules/09-remnawave-user-migration.sh` and
+`lib/remnawave-users.sh`. Fixture tests:
+`tests/remnawave-user-migration-api.py`.
 
-Не использовать команды или интерфейсы этой ветки, пока реализация не будет выборочно интегрирована и протестирована в целевой ветке.
+This is intentionally separate from project filesystem archives and from
+Remnawave PostgreSQL backups. See [status and limitations](USER_MIGRATION_STATUS.md)
+and [operator guide](../../remnawave-user-migration.md).
