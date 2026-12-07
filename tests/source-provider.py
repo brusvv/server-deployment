@@ -116,4 +116,69 @@ except SourceProviderError:
 else:
     raise AssertionError("RoscomVPN provider accepted a substituted repository")
 
+
+# Runtime pins can also represent the reviewed v2fly repository.
+v2fly = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": "https://github.com/v2fly/domain-list-community.git",
+    "ref": "refs/heads/master",
+    "commit": commit,
+    "tags": ["youtube", "google"],
+}
+assert validate_provider_document(v2fly)["provider_id"] == "v2fly"
+try:
+    validate_provider_document(dict(v2fly, repository="https://github.com/attacker/repo.git"))
+except SourceProviderError:
+    pass
+else:
+    raise AssertionError("v2fly pin accepted a substituted repository")
+
+
+def fake_annotated_tag(command, **kwargs):
+    assert command == [
+        "git", "ls-remote", "--exit-code",
+        "https://github.com/example/repo.git", "refs/tags/v1",
+    ]
+    return subprocess.CompletedProcess(
+        command, 0, f"{'d' * 40}\\trefs/tags/v1\\n{'e' * 40}\\trefs/tags/v1^{{}}\\n", ""
+    )
+
+
+assert resolve_remote_commit(
+    "https://github.com/example/repo", "v1", run_fn=fake_annotated_tag
+) == "e" * 40
+
+# Server-side updater configuration is typed and private; large diffs require review.
+import importlib.util
+import yaml
+auto_spec = importlib.util.spec_from_file_location(
+    "source_auto_update", ROOT / "lib" / "routing" / "source_auto_update.py"
+)
+assert auto_spec is not None and auto_spec.loader is not None
+auto = importlib.util.module_from_spec(auto_spec)
+sys.modules[auto_spec.name] = auto
+auto_spec.loader.exec_module(auto)
+
+with tempfile.TemporaryDirectory() as temp:
+    config = Path(temp) / "state" / "routing" / "auto-update.yaml"
+    auto.CONFIG = config
+    config_doc = {
+        "schema_version": 1,
+        "enabled": True,
+        "schedule": "weekly",
+        "updated_at": "2026-12-07T04:23:00+00:00",
+    }
+    auto.atomic(config, yaml.safe_dump(config_doc, sort_keys=False).encode())
+    assert auto.read_config()["enabled"] is True
+    assert config.stat().st_mode & 0o777 == 0o600
+    assert config.parent.stat().st_mode & 0o777 == 0o700
+
+class ChangedRules:
+    suffix_domains = tuple(f"new-{i}.example" for i in range(300))
+    exact_domains = ("login.example",)
+    networks = ("198.51.100.0/24",)
+
+assert auto.compare(ChangedRules())["review_required"] is True
+
 print("Pinned source provider tests passed.")
