@@ -325,6 +325,42 @@ with tempfile.TemporaryDirectory() as temp:
         "xray_proxy_tag": "custom-vless-out",
     })
     assert load_xray_proxy_tag(selector_file) == "custom-vless-out"
+    # The stock Remnawave template has only direct/block. A root-level
+    # addVirtualHostAsOutbound directive makes the proxy appear dynamically
+    # when Panel builds an actual user subscription.
+    xray_uuid = next(uuid for uuid, item in fake.templates.items() if item["templateType"] == "XRAY_JSON")
+    fake.templates[xray_uuid]["templateJson"] = {
+        "routing": {"rules": []},
+        "outbounds": [
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "block", "protocol": "blackhole"},
+        ],
+        "remnawave": {"addVirtualHostAsOutbound": True},
+    }
+    private_file(selector_file, {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": None,
+    })
+    dynamic_info = inspect_xray_template(state_file=state, selectors_file=selector_file, api_call_fn=fake)
+    assert dynamic_info["dynamic_proxy_available"] is True
+    assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
+    dynamic_preview = preview_client_whitelist(
+        expanded,
+        state_file=state,
+        sidecar_file=sidecar,
+        selectors_file=selector_file,
+        api_call_fn=fake,
+    )
+    assert dynamic_preview["changed_templates"] == 5
+    xray_template = fake.templates[xray_uuid]["templateJson"]
+    assert all(
+        rule["outboundTag"] == "proxy"
+        for rule in xray_template["routing"]["rules"]
+        if str(rule.get("ruleTag", "")).startswith("server-deployment:client-whitelist:")
+    )
+    assert [item["tag"] for item in xray_template["outbounds"]] == ["direct", "block"]
+
     assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
     assert not sidecar.exists()
     assert not backup_dir.exists()
