@@ -208,6 +208,10 @@ for invalid in (0, 21, True, "3"):
 # JSON-at-base and extra path settings do not disturb other Response Rules fields.
 with tempfile.TemporaryDirectory() as temp:
     api = FakePanel()
+    module.apply_preset(
+        api, "standard", confirmed=True,
+        backup_dir=Path(temp) / "backups", api_call_fn=api,
+    )
     before_rules = copy.deepcopy(api.settings["responseRules"])
     module.toggle_json_at_base(
         api, enabled=True, confirmed=True, backup_dir=Path(temp) / "backups", api_call_fn=api
