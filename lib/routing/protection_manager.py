@@ -250,20 +250,80 @@ def ensure_pinned_dlc_checkout(
     *,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> Path:
-    """Clone only the manifest-pinned repository/commit; never reset an existing checkout."""
+    """Prepare the exact manifest pin; safely fast-forward only a clean verified checkout."""
     manifest = load_source_manifest(manifest_path)
     source = manifest["dlc"]
     target = Path(repo_dir or _active_dlc_repo_dir(manifest)).expanduser().absolute()
     _reject_symlink_components(target, "DLC checkout")
 
+    if shutil.which("git") is None:
+        raise ProtectionManagerError("Git is required to fetch the pinned Client Whitelist source")
+
+    def git(*args: str, timeout: int = 30, check: bool = True):
+        try:
+            return subprocess.run(
+                ["git", "-C", str(target), *args],
+                check=check,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ProtectionManagerError(f"could not inspect or update DLC checkout: {exc}") from exc
+
     if target.exists():
         if not target.is_dir():
             raise ProtectionManagerError(f"DLC checkout path is not a directory: {target}")
-        data_dir = verify_dlc_checkout(target, manifest)
-        return data_dir
+        status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
+        if status:
+            raise ProtectionManagerError(
+                "DLC checkout has local modifications or untracked files; refusing to update it"
+            )
+        remote = git("remote", "get-url", "origin").stdout.strip().removesuffix(".git").rstrip("/")
+        expected_remote = source["repository"].removesuffix(".git").rstrip("/")
+        allowed_remotes = {expected_remote}
+        if expected_remote == "https://github.com/v2fly/domain-list-community":
+            allowed_remotes.update({
+                "git@github.com:v2fly/domain-list-community",
+                "ssh://git@github.com/v2fly/domain-list-community",
+            })
+        if remote not in allowed_remotes:
+            raise ProtectionManagerError(
+                "existing DLC checkout origin does not match the active source provider; refusing to modify it"
+            )
+        current_commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
+        if current_commit == source["commit"]:
+            return verify_dlc_checkout(target, manifest)
 
-    if shutil.which("git") is None:
-        raise ProtectionManagerError("Git is required to fetch the pinned Client Whitelist source")
+        ancestor = git(
+            "merge-base", "--is-ancestor", current_commit, source["commit"],
+            check=False,
+        )
+        if ancestor.returncode != 0:
+            raise ProtectionManagerError(
+                "new pinned DLC commit is not a fast-forward from the existing checkout; "
+                "manual reconciliation is required"
+            )
+        try:
+            git("fetch", "--quiet", "origin", source["commit"], timeout=300)
+            fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
+            if fetched != source["commit"]:
+                raise ProtectionManagerError("fetched DLC object does not match the manifest pin")
+            git("checkout", "--quiet", "--detach", source["commit"], timeout=120)
+            return verify_dlc_checkout(target, manifest)
+        except Exception as exc:
+            # Checkout is allowed only after a clean-tree and fast-forward check.
+            # Restore the previous detached commit if any later verification fails.
+            try:
+                git("checkout", "--quiet", "--detach", current_commit, timeout=120)
+            except Exception as rollback_exc:
+                raise ProtectionManagerError(
+                    f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})"
+                ) from exc
+            if isinstance(exc, ProtectionManagerError):
+                raise
+            raise ProtectionManagerError(f"could not advance the clean DLC checkout: {exc}") from exc
+
     parent = target.parent
     _reject_symlink_components(parent, "DLC checkout parent")
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
