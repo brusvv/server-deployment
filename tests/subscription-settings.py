@@ -180,7 +180,7 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert result["applied"] is False
     assert api.patch_count == before
-    assert module.list_backups(Path(temp) / "backups") == []
+    assert len(module.list_backups(Path(temp) / "backups")) == 1
 
 # HWID keeps unknown settings fields and enforces the supported 1..20 range.
 with tempfile.TemporaryDirectory() as temp:
