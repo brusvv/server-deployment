@@ -114,6 +114,7 @@ def render_xray_template(
     proxy_tag: str = "proxy",
     direct_tag: str = "direct",
     block_tag: str = "block",
+    auto_detect_proxy: bool = True,
 ) -> dict[str, Any]:
     """Render a managed Xray rule block without replacing user rules/outbounds.
 
@@ -130,7 +131,21 @@ def render_xray_template(
         raise RendererError("Xray proxy/direct/block outbound tags must be distinct")
 
     if proxy_tag not in existing:
-        raise RendererError(f"Xray template has no proxy outbound tagged {proxy_tag!r}")
+        candidates = [
+            (tag, outbound.get("protocol"))
+            for tag, outbound in existing.items()
+            if tag not in {direct_tag, block_tag}
+            and outbound.get("protocol") not in {"freedom", "blackhole", "dns"}
+        ]
+        if auto_detect_proxy and len(candidates) == 1:
+            proxy_tag = candidates[0][0]
+        else:
+            available = ", ".join(f"{tag} ({protocol})" for tag, protocol in candidates) or "none"
+            hint = " Set the exact xray_proxy_tag in the private template-selectors.json file." if candidates else ""
+            raise RendererError(
+                f"Xray template has no proxy outbound tagged {proxy_tag!r}. "
+                f"Available proxy candidates: {available}.{hint}"
+            )
     if direct_tag in existing and existing[direct_tag].get("protocol") not in {"freedom", None}:
         raise RendererError(f"Xray outbound {direct_tag!r} exists but is not freedom")
     if direct_tag not in existing:
