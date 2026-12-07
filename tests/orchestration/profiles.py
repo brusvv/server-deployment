@@ -164,6 +164,35 @@ exit 0
 """,
             encoding="utf-8",
         )
+        fake_install = fixture / "fakebin" / "install"
+        fake_install.write_text(
+            """#!/usr/bin/env bash
+set -Eeuo pipefail
+mode=755
+if [[ "${1:-}" == "-d" ]]; then
+  shift
+  while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+      -m) shift; mode="$1" ;;
+    esac
+    shift
+  done
+  mkdir -p "$1"
+  chmod "$mode" "$1"
+else
+  while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+      -o|-g) shift ;;
+      -m) shift; mode="$1" ;;
+    esac
+    shift
+  done
+  cp "$1" "$2"
+  chmod "$mode" "$2"
+fi
+""",
+            encoding="utf-8",
+        )
         fake_curl = fixture / "fakebin" / "curl"
         fake_curl.write_text(
             """#!/usr/bin/env bash
@@ -181,6 +210,7 @@ exit 2
         )
         fake_python.chmod(0o755)
         fake_curl.chmod(0o755)
+        fake_install.chmod(0o755)
         zone = fixture / "etc" / "nftables.d" / "ru.zone"
         state = fixture / "state"
         log = fixture / "python-commands.log"
@@ -199,16 +229,6 @@ exit 2
 
         pid, fd = pty.fork()
         if pid == 0:
-            if os.geteuid() != 0:
-                command = [
-                    "sudo", "-n", "env",
-                    f"SD_ROOT={fixture}", f"STATE_DIR={state}",
-                    f"SD_RU_ZONE_FILE={zone}", f"FAKE_PY_LOG={log}",
-                    f"FAIL_AUTO_UPDATE={env['FAIL_AUTO_UPDATE']}",
-                    f"PATH={env['PATH']}", "bash",
-                    str(fixture / "modules" / "12-routing-protection.sh"),
-                ]
-                os.execvpe("sudo", command, env)
             os.execvpe(
                 "bash",
                 ["bash", str(fixture / "modules" / "12-routing-protection.sh")],
@@ -234,7 +254,7 @@ exit 2
                 break
         else:
             os.kill(pid, 9)
-            raise AssertionError("Extended+ Routing & Protection module timed out")
+            raise AssertionError("Extended+ Routing & Protection module timed out: " + bytes(output).decode(errors="replace"))
         try:
             waited, final_status = os.waitpid(pid, os.WNOHANG)
             if waited == pid:
