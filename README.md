@@ -140,6 +140,13 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 ```
 
+Future updates can use the filtered `origin` remote:
+
+```bash
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
+```
+
 A previously downloaded full clone keeps old Markdown Git objects inside `.git`; sparse checkout removes their working-tree copies but cannot retroactively undo the initial transfer or shrink the existing object pack. A fresh filtered clone avoids that initial transfer entirely.
 
 ```bash
