@@ -73,20 +73,34 @@ _installer_stage_header() {
 }
 
 _installer_stage_result() {
-  local kind="$1" message="$2" symbol style
+  local kind="$1" stage="$2" result="${3:-}" symbol style message
   case "$kind" in
     success) symbol='✓'; style='1;32' ;;
     skipped|warning) symbol='!'; style='1;33' ;;
     error) symbol='✗'; style='1;31' ;;
     *) symbol='·'; style='1;36' ;;
   esac
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+    case "$kind" in
+      success) message="Результат этапа $stage: успешно." ;;
+      skipped) message="Результат этапа $stage: пропущен (необязательный этап)." ;;
+      warning) message="необязательный этап $stage не выполнен; продолжаем профиль." ;;
+      error) message="Этап $stage завершился с кодом $result; профиль остановлен." ;;
+    esac
+  else
+    case "$kind" in
+      success) message="Stage $stage: completed." ;;
+      skipped) message="Stage $stage: skipped (optional)." ;;
+      warning) message="Optional stage $stage failed; continuing the profile." ;;
+      error) message="Stage $stage exited with code $result; profile stopped." ;;
+    esac
+  fi
   printf '  '
   _menu_style "$style"
   printf "%s" "$symbol"
   _menu_reset
   printf "  %s\n" "$message"
 }
-
 while true; do
   if installer_menu_main; then
     while true; do
@@ -123,9 +137,17 @@ fi
 
 printf '\n'
 _menu_style '1;36'
-printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
+if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
+else
+  printf "◆ Starting profile: %s\n" "$PROFILE_TITLE"
+fi
 _menu_reset
-printf "  До подтверждения система не изменялась.\n"
+if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  printf "  До подтверждения система не изменялась.\n"
+else
+  printf "  No system changes are made before confirmation.\n"
+fi
 export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
@@ -137,32 +159,39 @@ for stage in "${PROFILE_STAGES[@]}"; do
   stage_title="$(_installer_stage_title "$stage")"
   _installer_stage_header "$stage_index" "$stage_total" "$stage" "$stage_title"
   if bash "$ROOT_DIR/install.sh" --run --stage "$stage"; then
-    _installer_stage_result success "Результат этапа $stage: успешно."
+    _installer_stage_result success "$stage"
   else
     result=$?
     if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       skipped_stages+=("$stage")
-      _installer_stage_result skipped "Результат этапа $stage: пропущен (необязательный этап)."
+      _installer_stage_result skipped "$stage"
       continue
     elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       failed_optional_stages+=("$stage")
-      _installer_stage_result warning "необязательный этап $stage не выполнен; продолжаем профиль."
+      _installer_stage_result warning "$stage"
       continue
     fi
-    _installer_stage_result error "Этап $stage завершился с кодом $result; профиль остановлен." >&2
+    _installer_stage_result error "$stage" "$result" >&2
     exit "$result"
   fi
 done
 
 if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
-  printf '\nПрофиль %s завершил обязательные этапы.\n' "$PROFILE_ID"
-  if (("${#skipped_stages[@]}" > 0)); then
-    printf 'Пропущены необязательные этапы: %s\n' "${skipped_stages[*]}"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+    printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
+    if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "${skipped_stages[*]}"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "${failed_optional_stages[*]}"; fi
+    printf "Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n"
+  else
+    printf "\nProfile %s completed its required stages.\n" "$PROFILE_ID"
+    if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "${skipped_stages[*]}"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "${failed_optional_stages[*]}"; fi
+    printf "The profile is not fully deployed until these components are completed.\n"
   fi
-  if (("${#failed_optional_stages[@]}" > 0)); then
-    printf 'Не удалось выполнить необязательные этапы: %s\n' "${failed_optional_stages[*]}"
-  fi
-  printf 'Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n'
 else
-  printf '\nПрофиль %s завершил все объявленные этапы.\n' "$PROFILE_ID"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+    printf "\nПрофиль %s завершил все объявленные этапы.\n" "$PROFILE_ID"
+  else
+    printf "\nProfile %s completed all declared stages.\n" "$PROFILE_ID"
+  fi
 fi
