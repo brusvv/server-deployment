@@ -146,7 +146,7 @@ for stage in "${PROFILE_STAGES[@]}"; do
       continue
     elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       failed_optional_stages+=("$stage")
-      _installer_stage_result warning "Необязательный этап $stage не выполнен; продолжаем профиль."
+      _installer_stage_result warning "необязательный этап $stage не выполнен; продолжаем профиль."
       continue
     fi
     _installer_stage_result error "Этап $stage завершился с кодом $result; профиль остановлен." >&2
