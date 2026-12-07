@@ -28,6 +28,7 @@ python3 -m py_compile \
   lib/routing/whitelist/dlc.py \
   lib/routing/whitelist/renderers.py \
   lib/routing/whitelist/api.py \
+  lib/routing/subscription_settings.py \
   lib/routing/server_guard.py \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
@@ -91,6 +92,7 @@ python3 tests/routing-core.py
 python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
+python3 tests/subscription-settings.py
 python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/routing-protection-manager.py
