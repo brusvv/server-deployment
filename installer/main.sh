@@ -15,6 +15,78 @@ installer_menu_select_language() {
 
 installer_menu_select_language
 
+_installer_stage_title() {
+  local stage="$1" language="${SD_LANGUAGE:-ru}"
+  if [[ "$language" == "ru" ]]; then
+    case "$stage" in
+      preflight) printf 'Предварительные проверки' ;;
+      backup) printf 'Резервное копирование' ;;
+      system) printf 'Подготовка системы' ;;
+      remnawave) printf 'Установка Remnawave' ;;
+      api) printf 'Авторизация Remnawave API' ;;
+      adapter) printf 'Сетевой адаптер' ;;
+      mtproxyl) printf 'MTProxyL' ;;
+      haproxy) printf 'HAProxy' ;;
+      validate) printf 'Проверка компонентов' ;;
+      routing-protection) printf 'Маршрутизация и защита' ;;
+      warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
+      *) printf "%s" "$stage" ;;
+    esac
+  else
+    case "$stage" in
+      preflight) printf 'Preflight checks' ;;
+      backup) printf 'Backup' ;;
+      system) printf 'System preparation' ;;
+      remnawave) printf 'Remnawave installation' ;;
+      api) printf 'Remnawave API authorization' ;;
+      adapter) printf 'Network adapter' ;;
+      mtproxyl) printf 'MTProxyL' ;;
+      haproxy) printf 'HAProxy' ;;
+      validate) printf 'Component validation' ;;
+      routing-protection) printf 'Routing & Protection' ;;
+      warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
+      *) printf "%s" "$stage" ;;
+    esac
+  fi
+}
+
+_installer_stage_header() {
+  local index="$1" total="$2" stage="$3" title="$4" optional_label
+  printf '\n'
+  _menu_style '1;36'
+  printf '╭─ %02d/%02d  ' "$index" "$total"
+  _menu_reset
+  _menu_style '1;37'
+  printf "%s" "$title"
+  _menu_reset
+  if [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
+    printf '  '
+    _menu_style '1;33'
+    printf "[%s]" "$optional_label"
+    _menu_reset
+  fi
+  printf '\n'
+  _menu_style '2'
+  printf '  ─────────────────────────────────────────────────────────\n'
+  _menu_reset
+}
+
+_installer_stage_result() {
+  local kind="$1" message="$2" symbol style
+  case "$kind" in
+    success) symbol='✓'; style='1;32' ;;
+    skipped|warning) symbol='!'; style='1;33' ;;
+    error) symbol='✗'; style='1;31' ;;
+    *) symbol='·'; style='1;36' ;;
+  esac
+  printf '  '
+  _menu_style "$style"
+  printf "%s" "$symbol"
+  _menu_reset
+  printf "  %s\n" "$message"
+}
+
 while true; do
   if installer_menu_main; then
     while true; do
@@ -49,28 +121,35 @@ if [[ "${EUID:-$(id -u)}" != 0 ]]; then
   exit 1
 fi
 
-printf '\nЗапуск профиля: %s\n' "$PROFILE_ID"
-printf 'До подтверждения система не изменялась.\n\n'
+printf '\n'
+_menu_style '1;36'
+printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
+_menu_reset
+printf "  До подтверждения система не изменялась.\n"
 export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
 failed_optional_stages=()
+stage_index=0
+stage_total="${#PROFILE_STAGES[@]}"
 for stage in "${PROFILE_STAGES[@]}"; do
-  printf '\n========== %s ==========\n' "$stage"
+  ((stage_index += 1))
+  stage_title="$(_installer_stage_title "$stage")"
+  _installer_stage_header "$stage_index" "$stage_total" "$stage" "$stage_title"
   if bash "$ROOT_DIR/install.sh" --run --stage "$stage"; then
-    printf 'Результат этапа %s: успешно.\n' "$stage"
+    _installer_stage_result success "Результат этапа $stage: успешно."
   else
     result=$?
     if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       skipped_stages+=("$stage")
-      printf 'Результат этапа %s: пропущен (необязательный этап).\n' "$stage"
+      _installer_stage_result skipped "Результат этапа $stage: пропущен (необязательный этап)."
       continue
     elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       failed_optional_stages+=("$stage")
-      printf 'WARNING: необязательный этап %s не выполнен; продолжаем профиль.\n' "$stage"
+      _installer_stage_result warning "Необязательный этап $stage не выполнен; продолжаем профиль."
       continue
     fi
-    printf 'ERROR: этап %s завершился с кодом %s; профиль остановлен.\n' "$stage" "$result" >&2
+    _installer_stage_result error "Этап $stage завершился с кодом $result; профиль остановлен." >&2
     exit "$result"
   fi
 done
