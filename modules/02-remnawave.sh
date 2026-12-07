@@ -40,7 +40,7 @@ else
   ui_dependency_warning="Pinning the installer commit does not pin the entire installation environment."
   ui_image_limit="The generated Compose file uses mutable Docker image tags (including backend:3 and latest)."
   ui_source_limit="Missing bundled modules or language files may be fetched from SOURCE_BRANCH=main."
-  ui_docker_limit="The installer may download Docker\047s installer dynamically."
+  ui_docker_limit="The installer may download Docker's installer dynamically."
   ui_pin_summary="Pinning the script commit does not make all dependencies immutable."
   ui_confirm="I understand the single-server Panel + Node limitation; continue with eGamesAPI?"
   ui_declined="eGamesAPI installation was not confirmed."
