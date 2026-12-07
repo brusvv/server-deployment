@@ -1250,6 +1250,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
+    parser.add_argument(
+        "--require-vps-a",
+        action="store_true",
+        help="require a validated upstream outbound to VPS-A (cascade topology only)",
+    )
     args = parser.parse_args(argv)
     try:
         if args.action == "inspect":
@@ -1273,13 +1278,16 @@ def main(argv: list[str] | None = None) -> int:
                 state_file=args.state_file,
                 source_path=args.source,
                 selector_file=args.selector_file,
-                require_vps_a=True,
+                require_vps_a=args.require_vps_a,
             )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ServerGuardApplyCancelled("apply requires an interactive TTY")
             print("This will PATCH the selected Remnawave Config Profile.")
-            print("The VPS-A outbound is only validated; this operation does not rewrite it.")
+            if args.require_vps_a:
+                print("Cascade check: the VPS-A outbound is validated; this operation does not rewrite it.")
+            else:
+                print("Single-server mode: no VPS-A/upstream outbound is required.")
             print("A private full-config backup, optimistic concurrency check and read-back will run.")
             print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
             print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
@@ -1293,7 +1301,7 @@ def main(argv: list[str] | None = None) -> int:
                 source_path=args.source,
                 backup_dir=args.backup_dir,
                 selector_file=args.selector_file,
-                require_vps_a=True,
+                require_vps_a=args.require_vps_a,
             )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
