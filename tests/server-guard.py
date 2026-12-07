@@ -300,8 +300,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert resolved.ipv6_zone_sha256 is None
     assert len(resolved.dns_sha256) == 64
 
-    # A complete IPv6 source allows non-RU AAAA records but rejects any address
-    # inside one of the source's Russian prefixes.
+    # Explicit ALLOW entries may resolve into RU-zone. Keep the exception,
+    # but surface every overlap in the preflight report for operator review.
     ipv6_path = root / "ru6.zone"
     write_ipv6_zone(ipv6_path)
     ipv6_zone = load_ru_ipv6_zone(ipv6_path)
@@ -319,22 +319,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert dual_stack.ipv6_address_count == 16
     assert dual_stack.ipv6_zone_sha256 == ipv6_zone.sha256
 
-    raises(
-        ServerGuardError,
-        validate_allow_domains,
+    ipv6_overlap = validate_allow_domains(
         source.allow_domains,
         zone,
         resolver=lambda domain: ["2001:db8:1::1"],
         ipv6_zone=ipv6_zone,
     )
-
-    raises(
-        ServerGuardError,
-        validate_allow_domains,
+    assert len(ipv6_overlap.ru_zone_overlaps) == 16
+    assert ipv6_overlap.ru_zone_overlaps[0][2] == "2001:db8:1::/48"
+    ipv4_overlap = validate_allow_domains(
         source.allow_domains,
         zone,
         resolver=lambda domain: ["100.64.0.1"],
     )
+    assert len(ipv4_overlap.ru_zone_overlaps) == 16
+    assert ipv4_overlap.ru_zone_overlaps[0][2] == "100.64.0.1/32"
     raises(
         ServerGuardError,
         validate_allow_domains,
