@@ -641,10 +641,10 @@ def expand_client_whitelist(
         "source_repository": manifest["dlc"]["repository"],
         "target_counts": manifest["guide"]["target_counts"],
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
-"renderer_tags": {
-    "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
-    "xray_direct": manifest["client_whitelist"]["direct_tag"],
-},
+        "renderer_tags": {
+            "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
+            "xray_direct": manifest["client_whitelist"]["direct_tag"],
+        },
         "dlc_expansion": {
             "suffix_domains": len(suffix),
             "exact_domains": len(exact),
@@ -755,10 +755,10 @@ def _validate_expansion_provenance(
         "dlc_release": current["dlc"]["release"],
         "dlc_commit": current["dlc"]["commit"],
         "manual_sources": current["client_whitelist"]["_manual_sources"],
-"renderer_tags": {
-    "xray_proxy": current["client_whitelist"]["proxy_tag"],
-    "xray_direct": current["client_whitelist"]["direct_tag"],
-},
+        "renderer_tags": {
+            "xray_proxy": current["client_whitelist"]["proxy_tag"],
+            "xray_direct": current["client_whitelist"]["direct_tag"],
+        },
     }
     if source.get("target_counts") != current["guide"]["target_counts"]:
         raise DLCExpansionError("generated whitelist provenance is stale or mismatched: target_counts")
