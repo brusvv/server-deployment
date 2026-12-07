@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Fixture tests for Response Rules, subscription delivery mapping and rollback."""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "subscription_settings", ROOT / "lib" / "routing" / "subscription_settings.py"
+)
+module = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = module
+SPEC.loader.exec_module(module)
+
+UUID = "550e8400-e29b-41d4-a716-446655440000"
+
+
+class FakePanel:
+    def __init__(self):
+        self.settings = {
+            "uuid": UUID,
+            "serveJsonAtBaseSubscription": False,
+            "hwidSettings": {
+                "enabled": False,
+                "fallbackDeviceLimit": 3,
+                "maxDevicesAnnounce": None,
+                "futureField": "preserve",
+            },
+            "responseRules": {
+                "version": "1",
+                "settings": {
+                    "disableSubscriptionAccessByPath": True,
+                    "futureSettingsField": "preserve",
+                },
+                "rules": [],
+                "futureRulesField": "preserve",
+            },
+            "unrelatedSettings": {"preserve": True},
+        }
+        self.calls = []
+        self.mutate_on_read = False
+        self.read_count = 0
+        self.fail_after_commit = False
+        self.fail_rollback = False
+        self.patch_count = 0
+
+    def __call__(self, panel, method, path, body=None):
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if path != module.SETTINGS_PATH:
+            raise AssertionError((method, path))
+        if method == "GET":
+            self.read_count += 1
+            if self.mutate_on_read and self.read_count == 2:
+                self.settings["responseRules"]["futureRulesField"] = "external-change"
+            return copy.deepcopy(self.settings)
+        if method == "PATCH":
+            self.patch_count += 1
+            if self.fail_rollback and self.fail_after_commit and self.patch_count > 1:
+                raise module.SubscriptionSettingsError("simulated rollback failure")
+            self.settings.update({
+                key: copy.deepcopy(value)
+                for key, value in (body or {}).items()
+                if key != "uuid"
+            })
+            if self.fail_after_commit and self.patch_count == 1:
+                raise module.SubscriptionSettingsError("simulated timeout after commit")
+            return copy.deepcopy(self.settings)
+        raise AssertionError(method)
+
+
+fake = FakePanel()
+
+# Preset structures track the pinned eGamesAPI rule order and response types.
+standard = module.build_preset(fake.settings, "standard", language="en")
+assert len(standard["rules"]) == 4
+assert [item["responseType"] for item in standard["rules"]] == [
+    "BROWSER", "BROWSER", "BROWSER", "XRAY_BASE64"
+]
+assert standard["settings"]["disableSubscriptionAccessByPath"] is True
+assert standard["settings"]["futureSettingsField"] == "preserve"
+assert standard["futureRulesField"] == "preserve"
+
+strict = module.build_preset(fake.settings, "strict", language="en")
+assert len(strict["rules"]) == 8
+assert [item["responseType"] for item in strict["rules"]] == [
+    "XRAY_JSON", "MIHOMO", "SINGBOX", "XRAY_BASE64",
+    "BROWSER", "BROWSER", "BROWSER", "STATUS_CODE_404",
+]
+assert strict["rules"][0]["conditions"][1]["headerName"] == "x-hwid"
+assert strict["rules"][1]["responseType"] == "MIHOMO"
+assert strict["rules"][-1]["conditions"] == []
+
+allow_all = module.build_preset(fake.settings, "allow_all", language="en")
+assert len(allow_all["rules"]) == 1
+assert allow_all["rules"][0]["responseType"] == "XRAY_BASE64"
+assert allow_all["settings"]["disableSubscriptionAccessByPath"] is True
+
+# Only format-specific responses reach the five Subscription Template objects.
+mapping = module.delivery_map({"responseRules": strict})
+assert mapping["template_formats_reachable"] == ["mihomo", "singbox", "xray"]
+assert mapping["generic_xray_base64_rule_count"] == 1
+assert mapping["browser_rule_count"] == 3
+assert "stash" in mapping["template_formats_not_selected"]
+disabled = copy.deepcopy(strict)
+disabled["rules"][1]["enabled"] = False
+assert "mihomo" not in module.delivery_map({"responseRules": disabled})["template_formats_reachable"]
+only_base64 = {"version": "1", "rules": [allow_all["rules"][0]]}
+assert module.delivery_map({"responseRules": only_base64})["template_formats_reachable"] == []
+assert module.delivery_map({"responseRules": only_base64})["generic_xray_base64_rule_count"] == 1
+
+# Preview makes no writes.
+with tempfile.TemporaryDirectory() as temp:
+    preview_api = FakePanel()
+    preview = module.preview_preset(
+        preview_api, "strict", language="en", api_call_fn=preview_api
+    )
+    assert preview["changed"] is True
+    assert preview["new_rule_count"] == 8
+    assert not any(call[0] == "PATCH" for call in preview_api.calls)
+
+# A confirmed apply creates a protected backup and reads back the result.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    original = copy.deepcopy(api.settings)
+    result = module.apply_preset(
+        api, "strict", confirmed=True, language="en",
+        backup_dir=Path(temp) / "backups", api_call_fn=api,
+    )
+    assert result["applied"] is True
+    assert api.settings["responseRules"]["rules"] == strict["rules"]
+    assert api.settings["responseRules"]["settings"]["disableSubscriptionAccessByPath"] is True
+    assert api.settings["responseRules"]["futureRulesField"] == "preserve"
+    assert api.settings["hwidSettings"] == original["hwidSettings"]
+    assert api.settings["unrelatedSettings"] == original["unrelatedSettings"]
+    patch = next(call for call in api.calls if call[0] == "PATCH")
+    assert set(patch[2]) == {"uuid", "responseRules"}
+
+    backup = Path(result["backup"])
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backup.parent.stat().st_mode) == 0o700
+    entries = module.list_backups(Path(temp) / "backups")
+    assert len(entries) == 1 and entries[0]["rule_count"] == 0
+
+    # Restore the saved Response Rules and preserve current unrelated fields.
+    api.settings["unrelatedSettings"]["later"] = True
+    restore = module.restore_backup(
+        api, backup, confirmed=True,
+        backup_dir=Path(temp) / "backups", api_call_fn=api,
+    )
+    assert restore["applied"] is True
+    assert api.settings["responseRules"] == original["responseRules"]
+    assert api.settings["hwidSettings"] == original["hwidSettings"]
+    assert api.settings["unrelatedSettings"]["later"] is True
+    assert len(module.list_backups(Path(temp) / "backups")) == 2
+
+# Confirmation cannot be bypassed through the library API.
+try:
+    module.apply_preset(fake, "standard", confirmed=False, api_call_fn=fake)
+except module.SubscriptionSettingsError as exc:
+    assert "confirmation" in str(exc)
+else:
+    raise AssertionError("unconfirmed preset apply was accepted")
+
+# Re-applying the active preset is idempotent and needs no PATCH or backup.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    module.apply_preset(
+        api, "standard", confirmed=True,
+        backup_dir=Path(temp) / "backups", api_call_fn=api,
+    )
+    before = api.patch_count
+    result = module.apply_preset(
+        api, "standard", confirmed=True,
+        backup_dir=Path(temp) / "backups", api_call_fn=api,
+    )
+    assert result["applied"] is False
+    assert api.patch_count == before
+    assert module.list_backups(Path(temp) / "backups") == []
+
+# HWID keeps unknown settings fields and enforces the supported 1..20 range.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    result = module.set_hwid_limit(
+        api, 5, confirmed=True, backup_dir=Path(temp) / "backups", api_call_fn=api
+    )
+    assert result["applied"] is True
+    assert api.settings["hwidSettings"]["enabled"] is True
+    assert api.settings["hwidSettings"]["fallbackDeviceLimit"] == 5
+    assert api.settings["hwidSettings"]["futureField"] == "preserve"
+    module.disable_hwid(
+        api, confirmed=True, backup_dir=Path(temp) / "backups", api_call_fn=api
+    )
+    assert api.settings["hwidSettings"]["enabled"] is False
+
+for invalid in (0, 21, True, "3"):
+    try:
+        module.set_hwid_limit(fake, invalid, confirmed=True, api_call_fn=fake)
+    except module.SubscriptionSettingsError:
+        pass
+    else:
+        raise AssertionError(f"invalid HWID limit accepted: {invalid!r}")
+
+# JSON-at-base and extra path settings do not disturb other Response Rules fields.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    before_rules = copy.deepcopy(api.settings["responseRules"])
+    module.toggle_json_at_base(
+        api, enabled=True, confirmed=True, backup_dir=Path(temp) / "backups", api_call_fn=api
+    )
+    assert api.settings["serveJsonAtBaseSubscription"] is True
+    assert api.settings["responseRules"] == before_rules
+    module.toggle_extra_paths(
+        api, enabled=True, confirmed=True, backup_dir=Path(temp) / "backups", api_call_fn=api
+    )
+    assert api.settings["responseRules"]["settings"]["disableSubscriptionAccessByPath"] is False
+    assert api.settings["responseRules"]["rules"] == before_rules["rules"]
+
+# Do not open special paths before a Response Rules set exists.
+api = FakePanel()
+api.settings["responseRules"] = None
+try:
+    module.toggle_extra_paths(api, enabled=False, confirmed=True, api_call_fn=api)
+except module.SubscriptionSettingsError as exc:
+    assert "apply a Response Rules preset" in str(exc)
+else:
+    raise AssertionError("extra paths toggled without rules")
+
+# Optimistic concurrency must refuse to overwrite a parallel Panel edit.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    api.mutate_on_read = True
+    try:
+        module.apply_preset(
+            api, "standard", confirmed=True,
+            backup_dir=Path(temp) / "backups", api_call_fn=api,
+        )
+    except module.SubscriptionSettingsError as exc:
+        assert "changed after preview" in str(exc)
+    else:
+        raise AssertionError("concurrent Subscription Settings change was overwritten")
+    assert not any(call[0] == "PATCH" for call in api.calls)
+
+# Ambiguous timeout after Panel commit triggers compensation and verifies restore.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    original = copy.deepcopy(api.settings)
+    api.fail_after_commit = True
+    try:
+        module.apply_preset(
+            api, "standard", confirmed=True,
+            backup_dir=Path(temp) / "backups", api_call_fn=api,
+        )
+    except module.SubscriptionSettingsError as exc:
+        assert "attempted fields were restored" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("ambiguous PATCH timeout was swallowed")
+    assert api.settings == original
+    assert api.patch_count == 2
+
+# Incomplete compensation is reported as a recovery condition, not a success.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    api.fail_after_commit = True
+    api.fail_rollback = True
+    try:
+        module.apply_preset(
+            api, "standard", confirmed=True,
+            backup_dir=Path(temp) / "backups", api_call_fn=api,
+        )
+    except module.SubscriptionSettingsError as exc:
+        assert "rollback was incomplete" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("incomplete rollback was reported as success")
+
+print("Subscription Settings preset, delivery-map, backup and rollback tests passed.")
