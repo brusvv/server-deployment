@@ -31,11 +31,11 @@ cd /opt/server-deployment
 Проверьте, что загружена именно нужная ветка и рабочее дерево чистое:
 
 \`\`\`bash
-git remote -v
-git branch --show-current
-git log -1 --oneline
-git status --short
-git diff --check
+sudo git -C /opt/server-deployment remote -v
+sudo git -C /opt/server-deployment branch --show-current
+sudo git -C /opt/server-deployment log -1 --oneline
+sudo git -C /opt/server-deployment status --short
+sudo git -C /opt/server-deployment diff --check
 \`\`\`
 
 Ожидаемая ветка:
@@ -87,8 +87,8 @@ sudo apt-get install -y shellcheck python3-yaml
 
 \`\`\`bash
 cd /opt/server-deployment
-bash tests/ci-fast.sh
-bash tests/ci-integration.sh
+sudo bash tests/ci-fast.sh
+sudo bash tests/ci-integration.sh
 \`\`\`
 
 Оба набора должны завершиться строкой об успешном прохождении. Первый проверяет ShellCheck, Bash-синтаксис, компиляцию Python и быстрые регрессии. Второй запускает интеграционные и filesystem-тесты в локальных тестовых окружениях.
