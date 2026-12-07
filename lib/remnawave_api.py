@@ -1149,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "action",
         choices=("initial", "configure", "status", "configure-client-whitelist", "status-client-whitelist", "configure-route-inspector", "status-route-inspector", "configure-extended-plus", "list-config-profiles"),
-        help="configure/status the shared Config Profile token or the separate least-privilege Client Whitelist token",
+        help="configure/status shared Config Profile, Client Whitelist and Host Inspector tokens",
     )
     parser.add_argument("--state-file", default=None)
     parser.add_argument("--whitelist-state-file", default=None)
