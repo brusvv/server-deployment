@@ -28,6 +28,7 @@ from routing.whitelist.api import (  # noqa: E402
     apply_client_whitelist,
     discover_templates,
     inspect_xray_template,
+    inspect_xray_template_host_binding,
     load_template_selectors,
     load_xray_proxy_tag,
     preview_client_whitelist,
