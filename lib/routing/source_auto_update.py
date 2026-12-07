@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -878,71 +879,6 @@ def main() -> int:
             result = approve_pending()
         else:
             result = rollback_latest()
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
-    except Exception as exc:
-        failed = {"mode": "FAILED", "error": str(exc),
-                  "checked_at": datetime.now(timezone.utc).isoformat(),
-                  "panel_changed": False, "firewall_changed": False}
-        try:
-            persist(failed)
-        except Exception:
-            pass
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
-def status() -> dict:
-    settings = read_config()
-    timer_state = "unknown"
-    if shutil.which("systemctl"):
-        timer_state = "active" if systemctl("is-active", TIMER, check=False).returncode == 0 else "inactive"
-    try:
-        last = json.loads(RESULT.read_text(encoding="utf-8")) if RESULT.is_file() else None
-    except (OSError, json.JSONDecodeError):
-        last = {"mode": "FAILED_TO_READ_RESULT"}
-    return {
-        "mode": "READ_ONLY_AUTO_UPDATE_STATUS", "enabled": settings["enabled"],
-        "schedule": settings["schedule"], "timer": timer_state,
-        "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
-        "last_result": last, "panel_changed": False, "firewall_changed": False,
-    }
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("status")
-    configure_parser = sub.add_parser("configure")
-    toggle = configure_parser.add_mutually_exclusive_group(required=True)
-    toggle.add_argument("--enable", action="store_true")
-    toggle.add_argument("--disable", action="store_true")
-    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
-    sub.add_parser("run-now")
-    sub.add_parser("scheduled-run")
-    sub.add_parser("report")
-    sub.add_parser("approve-pending")
-    args = parser.parse_args()
-    try:
-        if args.action == "status":
-            result = status()
-        elif args.action == "configure":
-            result = configure(args.enable, args.schedule)
-        elif args.action == "run-now":
-            result = run_update()
-        elif args.action == "scheduled-run":
-            result = run_update(scheduled=True)
-        elif args.action == "report":
-            if REPORT.is_file():
-                print(REPORT.read_text(encoding="utf-8"))
-                return 0
-            result = {"mode": "NO_REPORT"}
-        else:
-            result = approve_pending()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
