@@ -1,6 +1,6 @@
 # Extended+ — установка и приёмочный чек-лист тестового VPS
 
-> Актуально для ветки \`feature/domain-route-inspector-mvp\`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
+> Актуально для ветки `feature/domain-route-inspector-mvp`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
 
 ## 0. Важные ограничения и подготовка
 
@@ -14,9 +14,9 @@
 
 ## 1. Установить репозиторий
 
-Команды выполняются на тестовом VPS. Сначала установите Git, затем явно клонируйте нужную ветку — bootstrap по умолчанию использует \`main\`.
+Команды выполняются на тестовом VPS. Сначала установите Git, затем явно клонируйте нужную ветку — bootstrap по умолчанию использует `main`.
 
-\`\`\`bash
+```bash
 sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
@@ -26,52 +26,116 @@ sudo git clone --depth 1 --single-branch \\
   /opt/server-deployment
 
 cd /opt/server-deployment
-\`\`\`
+```
 
 Проверьте, что загружена именно нужная ветка и рабочее дерево чистое:
 
-\`\`\`bash
+```bash
 sudo git -C /opt/server-deployment remote -v
 sudo git -C /opt/server-deployment branch --show-current
 sudo git -C /opt/server-deployment log -1 --oneline
 sudo git -C /opt/server-deployment status --short
 sudo git -C /opt/server-deployment diff --check
-\`\`\`
+```
 
 Ожидаемая ветка:
 
-\`\`\`text
+```text
 feature/domain-route-inspector-mvp
-\`\`\`
+```
 
 Подготовьте домены:
 
-\`\`\`bash
+```bash
 sudo cp config/domains.env.example config/domains.env
 sudo chown root:root config/domains.env
 sudo chmod 0600 config/domains.env
 sudoedit config/domains.env
-\`\`\`
+```
 
 Заполните реальные домены, которыми вы управляете. Для примера — четыре разных имени, указывающих A-записями на IP тестового VPS:
 
-\`\`\`bash
+```bash
 PANEL_DOMAIN="panel.example.net"
 SUBSCRIPTION_DOMAIN="sub.example.net"
 SELFSTEAL_DOMAIN="node.example.net"
 WEB_DOMAIN="web.example.net"
-\`\`\`
+```
 
-Замените \`example.net\` на свои домены. Не оставляйте example-домены. Добавляйте AAAA-записи только при реально настроенном и доступном IPv6. \`WEB_DOMAIN\` обязателен для preflight; остальные три значения нужны последующим стадиям eGamesAPI.
+Замените `example.net` на свои домены. Не оставляйте example-домены. Добавляйте AAAA-записи только при реально настроенном и доступном IPv6. `WEB_DOMAIN` обязателен для preflight; остальные три значения нужны последующим стадиям eGamesAPI.
 
-Проверьте DNS с самого VPS:
+### Если домены уже сохранены или их нужно изменить до установки
 
-\`\`\`bash
-for d in panel.example.net sub.example.net node.example.net web.example.net; do
+Все исходные домены установщика хранятся в одном файле репозитория:
+
+```bash
+/opt/server-deployment/config/domains.env
+```
+
+Установщик читает этот файл при загрузке конфигурации. Поэтому редактировать домены нужно **до** запуска `sudo ./install.sh` (включая `--check`), а не в файлах eGamesAPI или Remnawave вручную.
+
+Откройте сохранённый файл:
+
+```bash
+cd /opt/server-deployment
+sudo ls -l config/domains.env
+sudoedit config/domains.env
+```
+
+Изменяйте значения непосредственно в существующих строках, сохраняя имена переменных и формат `KEY="value"`. Основные поля:
+
+```bash
+PANEL_DOMAIN="panel.YOUR_DOMAIN"
+SUBSCRIPTION_DOMAIN="sub.YOUR_DOMAIN"
+SELFSTEAL_DOMAIN="node.YOUR_DOMAIN"
+WEB_DOMAIN="web.YOUR_DOMAIN"
+```
+
+Дополнительные поля необязательны:
+
+```bash
+# Дополнительные SNI-имена, направляемые HAProxy на Xray.
+# Не дублируйте PANEL_DOMAIN, SUBSCRIPTION_DOMAIN, SELFSTEAL_DOMAIN или WEB_DOMAIN.
+REMNAWAVE_SNI_DOMAINS="sni1.YOUR_DOMAIN,sni2.YOUR_DOMAIN"
+
+# Пустое значение — не менять политику HTTP redirect.
+# "all" — перенаправлять все HTTP Host на HTTPS.
+# Либо перечислите конкретные домены через запятую.
+HTTP_REDIRECT_DOMAINS=""
+```
+
+После редактирования проверьте, что файл читается как shell-конфигурация, содержит обязательный WEB_DOMAIN и имеет закрытые права:
+
+```bash
+sudo bash -n config/domains.env
+sudo grep -nE '^(PANEL_DOMAIN|SUBSCRIPTION_DOMAIN|SELFSTEAL_DOMAIN|WEB_DOMAIN|REMNAWAVE_SNI_DOMAINS|HTTP_REDIRECT_DOMAINS)=' config/domains.env
+sudo chown root:root config/domains.env
+sudo chmod 0600 config/domains.env
+```
+
+Команда `grep` показывает доменные имена. Не используйте её для файлов с секретами; в `domains.env` секретов быть не должно.
+
+Если файл содержит старые или ошибочные значения, не создавайте второй файл и не редактируйте `domains.env.example`: исправьте именно `config/domains.env`. Шаблон `domains.env.example` нужен только для первоначального создания файла.
+
+Проверьте DNS уже для новых доменов:
+
+```bash
+for d in "panel.YOUR_DOMAIN" "sub.YOUR_DOMAIN" "node.YOUR_DOMAIN" "web.YOUR_DOMAIN"; do
   echo "===== $d ====="
   getent ahosts "$d" || true
 done
-\`\`\`
+```
+
+Замените примеры на реальные FQDN. Все обязательные имена должны разрешаться в ожидаемый публичный IP этого VPS. Если меняете домен после того, как Panel/eGamesAPI уже установлены, изменение `domains.env` само по себе **не** переименовывает существующие URL, сертификаты, reverse proxy или ссылки подписок; это отдельная миграция, не часть предварительной настройки.
+
+Проверьте DNS с самого VPS:
+
+```bash
+for d in "panel.YOUR_DOMAIN" "sub.YOUR_DOMAIN" "node.YOUR_DOMAIN" "web.YOUR_DOMAIN"; do
+  echo "===== $d ====="
+  getent ahosts "$d" || true
+done
+```
 
 Замените имена в команде на свои. Все записи должны разрешаться в ожидаемый IP этого тестового сервера.
 
@@ -79,45 +143,45 @@ done
 
 Установите инструменты для полного локального CI-набора:
 
-\`\`\`bash
+```bash
 sudo apt-get install -y shellcheck python3-yaml
-\`\`\`
+```
 
 Запустите тесты от обычного пользователя из каталога репозитория:
 
-\`\`\`bash
+```bash
 cd /opt/server-deployment
 sudo bash tests/ci-fast.sh
 sudo bash tests/ci-integration.sh
-\`\`\`
+```
 
 Оба набора должны завершиться строкой об успешном прохождении. Первый проверяет ShellCheck, Bash-синтаксис, компиляцию Python и быстрые регрессии. Второй запускает интеграционные и filesystem-тесты в локальных тестовых окружениях.
 
 Проверьте конфигурацию и доступность портов:
 
-\`\`\`bash
+```bash
 sudo ./install.sh --help
 sudo ./install.sh --check
 sudo ss -lntup
-\`\`\`
+```
 
 На preflight не должно быть ошибок доменов, DNS, неподдерживаемой ОС или занятых обязательных портов. Не освобождайте порт вслепую: сначала установите, какой сервис его слушает.
 
 Перед установкой сохраните текущий nftables ruleset, чтобы после применения можно было сравнить изменения:
 
-\`\`\`bash
+```bash
 sudo sh -c 'nft -s list ruleset > /root/nftables-before-extended-plus.txt'
 sudo chmod 0600 /root/nftables-before-extended-plus.txt
-\`\`\`
+```
 
 ## 3. Запустить Extended+
 
 Откройте интерактивный установщик:
 
-\`\`\`bash
+```bash
 cd /opt/server-deployment
 sudo ./install.sh
-\`\`\`
+```
 
 Выберите:
 
@@ -128,7 +192,7 @@ sudo ./install.sh
 
 До подтверждения профиль показывает стадии:
 
-\`\`\`text
+```text
 preflight
 backup
 system
@@ -140,7 +204,7 @@ haproxy         # optional
 validate
 routing-protection
 warp-masque     # optional
-\`\`\`
+```
 
 Во время установки:
 
@@ -151,10 +215,10 @@ warp-masque     # optional
 - MTProxyL, HAProxy и WARP/MASQUE на первом acceptance пропустите, если их установка отдельно не запланирована.
 - На Routing & Protection подтвердите понимание host-wide области действия nftables.
 - Создайте отдельный least-privilege Client Whitelist API token. Он не заменяет общий Config Profile API token.
-- Введите **точное имя Config Profile**, который прикреплён к локальной RemnaNode этого VPS. Подтвердите его вводом \`YES\`.
+- Введите **точное имя Config Profile**, который прикреплён к локальной RemnaNode этого VPS. Подтвердите его вводом `YES`.
 - Изучите preview всех трёх компонентов до применения.
-- Для каждого из трёх компонентов отдельно введите \`APPLY\` только после проверки preview.
-- Для первого теста автообновление источников в конце лучше оставить выключенным (\`N\`). Его проверим отдельно после базовой приёмки.
+- Для каждого из трёх компонентов отдельно введите `APPLY` только после проверки preview.
+- Для первого теста автообновление источников в конце лучше оставить выключенным (`N`). Его проверим отдельно после базовой приёмки.
 
 Если обязательная стадия завершилась ошибкой, остановитесь и устраните её перед повторным запуском. Не запускайте повторно весь профиль вслепую, особенно после частичного успешного APPLY.
 
@@ -162,59 +226,59 @@ warp-masque     # optional
 
 Проверка контейнеров и health:
 
-\`\`\`bash
+```bash
 cd /opt/server-deployment
 sudo bash checks/remnawave-container-audit.sh
-\`\`\`
+```
 
 Должны быть запущены контейнеры:
 
-- \`remnawave-db\`
-- \`remnawave-redis\`
-- \`remnawave\`
-- \`remnawave-nginx\`
-- \`remnawave-subscription-page\`
-- \`remnanode\`
+- `remnawave-db`
+- `remnawave-redis`
+- `remnawave`
+- `remnawave-nginx`
+- `remnawave-subscription-page`
+- `remnanode`
 
-Для БД, Redis и Panel audit ожидает Docker health status \`healthy\`.
+Для БД, Redis и Panel audit ожидает Docker health status `healthy`.
 
 Проверка Nginx:
 
-\`\`\`bash
+```bash
 sudo bash checks/remnawave-nginx-hardening.sh --check
 sudo docker exec remnawave-nginx nginx -t
-\`\`\`
+```
 
 Статус API tokens — команды не выводят сами секреты:
 
-\`\`\`bash
+```bash
 sudo python3 lib/remnawave_api.py status
 sudo python3 lib/remnawave_api.py status-client-whitelist
-\`\`\`
+```
 
 Ожидается, что оба token store настроены. Пути хранения по умолчанию:
 
-- \`/var/lib/server-deployment/remnawave/api.json\`
-- \`/var/lib/server-deployment/remnawave/client-whitelist-api.json\`
+- `/var/lib/server-deployment/remnawave/api.json`
+- `/var/lib/server-deployment/remnawave/client-whitelist-api.json`
 
 Проверьте только владельца и права, не выводя содержимое файлов:
 
-\`\`\`bash
+```bash
 sudo stat -c '%a %U:%G %n' \\
   /var/lib/server-deployment/remnawave \\
   /var/lib/server-deployment/remnawave/api.json \\
   /var/lib/server-deployment/remnawave/client-whitelist-api.json
-\`\`\`
+```
 
-Ожидаемые права каталога и файлов — \`700\` и \`600\`.
+Ожидаемые права каталога и файлов — `700` и `600`.
 
 Дополнительно:
 
-\`\`\`bash
+```bash
 sudo docker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Image}}'
 sudo docker logs --tail 100 remnawave
 sudo docker logs --tail 100 remnanode
-\`\`\`
+```
 
 В логах не должно быть постоянных рестартов, ошибок подключения к Panel или ошибок загрузки конфигурации.
 
@@ -222,15 +286,15 @@ sudo docker logs --tail 100 remnanode
 
 Базовый статус и активный provider:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/protection_manager.py status --ru-zone /etc/nftables.d/ru.zone
 sudo python3 lib/routing/protection_manager.py source-provider-show
 sudo python3 lib/routing/protection_manager.py sources-show
-\`\`\`
+```
 
 Проверьте, что ru.zone и generated Client Whitelist существуют и не пустые:
 
-\`\`\`bash
+```bash
 sudo test -s /etc/nftables.d/ru.zone
 sudo test -s /var/lib/server-deployment/routing/generated/client-whitelist.txt
 sudo test -s /var/lib/server-deployment/routing/generated/client-whitelist.txt.manifest.json
@@ -238,21 +302,21 @@ sudo sha256sum \\
   /etc/nftables.d/ru.zone \\
   /var/lib/server-deployment/routing/generated/client-whitelist.txt \\
   /var/lib/server-deployment/routing/generated/client-whitelist.txt.manifest.json
-\`\`\`
+```
 
 Read-only preview каждого компонента:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/protection_manager.py client-templates-preview
 sudo python3 lib/routing/server_guard.py preview --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
-\`\`\`
+```
 
-Вместо \`ИМЯ_ВАШЕГО_CONFIG_PROFILE\` укажите точное имя из Panel. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
+Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
 
 Проверка nftables после APPLY:
 
-\`\`\`bash
+```bash
 sudo nft list table inet rw-guard
 sudo nft -a list table inet rw-guard
 sudo ls -l \\
@@ -261,25 +325,25 @@ sudo ls -l \\
   /etc/network/if-up.d/ru-guard
 sudo sh -c 'nft -s list ruleset > /root/nftables-after-extended-plus.txt'
 sudo diff -u /root/nftables-before-extended-plus.txt /root/nftables-after-extended-plus.txt || true
-\`\`\`
+```
 
-В ruleset ожидается принадлежащая проекту таблица \`inet rw-guard\`. При сравнении убедитесь, что прочие таблицы и ранее существовавшие правила не были неожиданно изменены. Guard управляет только своей таблицей; при обнаружении чужой таблицы с тем же именем он должен отказаться от её перезаписи.
+В ruleset ожидается принадлежащая проекту таблица `inet rw-guard`. При сравнении убедитесь, что прочие таблицы и ранее существовавшие правила не были неожиданно изменены. Guard управляет только своей таблицей; при обнаружении чужой таблицы с тем же именем он должен отказаться от её перезаписи.
 
 После успешного изменения Xray Config Profile нужно перезапустить локальную Node в согласованное окно обслуживания:
 
-\`\`\`bash
+```bash
 sudo docker restart remnanode
 sudo docker logs --since 10m remnanode
-\`\`\`
+```
 
-Затем проверьте connected/status Node в Panel и протестируйте реальные клиентские подключения. Используйте тестовый профиль и контролируемые endpoint'ы в RU и вне RU; проверяйте фактический egress IP. Проверка \`curl\` на самом VPS не заменяет клиентский тест через Xray.
+Затем проверьте connected/status Node в Panel и протестируйте реальные клиентские подключения. Используйте тестовый профиль и контролируемые endpoint'ы в RU и вне RU; проверяйте фактический egress IP. Проверка `curl` на самом VPS не заменяет клиентский тест через Xray.
 
 Проверка host IPv4/IPv6 egress:
 
-\`\`\`bash
+```bash
 curl -4 -sS https://api.ipify.org; echo
 curl -6 -sS https://api64.ipify.org; echo
-\`\`\`
+```
 
 Отсутствие IPv6-связности может дать ошибку второй команды. Это не означает, что IPv6 защищён: данный nftables Guard IPv6 не фильтрует. IPv6-политику нужно проверять и проектировать отдельно.
 
@@ -289,58 +353,58 @@ curl -6 -sS https://api64.ipify.org; echo
 
 Сначала оставьте таймер выключенным и запустите ручную проверку:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/source_auto_update.py status
 sudo python3 lib/routing/source_auto_update.py run-now
 sudo python3 lib/routing/source_auto_update.py report
 sudo python3 lib/routing/source_auto_update.py status
-\`\`\`
+```
 
-Ручной \`run-now\` разрешён и при отключённом timer. Он скачивает актуальный upstream DLC commit и IPdeny ru.zone, валидирует источники, собирает Client Whitelist и сравнивает наборы правил.
+Ручной `run-now` разрешён и при отключённом timer. Он скачивает актуальный upstream DLC commit и IPdeny ru.zone, валидирует источники, собирает Client Whitelist и сравнивает наборы правил.
 
 Интерпретация результата:
 
-- \`NO_CHANGE\` — исходные данные уже совпадают. Новый backup point не создаётся.
-- \`PREPARED\` — изменения проверены и автоматически продвинуты локально; должна быть создана резервная копия.
-- \`REVIEW_REQUIRED\` — крупный diff или отсутствующий baseline; ничего не продвигается, кандидат ждёт явного подтверждения.
-- \`REVIEW_ALREADY_PENDING\` — уже существует кандидат на проверку; изучите report прежде чем что-либо делать.
-- \`FAILED\` — остановитесь и изучите текст ошибки; не повторяйте команду многократно без диагностики.
+- `NO_CHANGE` — исходные данные уже совпадают. Новый backup point не создаётся.
+- `PREPARED` — изменения проверены и автоматически продвинуты локально; должна быть создана резервная копия.
+- `REVIEW_REQUIRED` — крупный diff или отсутствующий baseline; ничего не продвигается, кандидат ждёт явного подтверждения.
+- `REVIEW_ALREADY_PENDING` — уже существует кандидат на проверку; изучите report прежде чем что-либо делать.
+- `FAILED` — остановитесь и изучите текст ошибки; не повторяйте команду многократно без диагностики.
 
-Для \`REVIEW_REQUIRED\`:
+Для `REVIEW_REQUIRED`:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/source_auto_update.py report
 sudo python3 lib/routing/source_auto_update.py approve-pending
-\`\`\`
+```
 
-Команда approval интерактивная и требует точного ввода \`PROMOTE\`. Она меняет только локальные pin/source/generated файлы, не Panel и не firewall. Подтверждайте только после ручной проверки diff.
+Команда approval интерактивная и требует точного ввода `PROMOTE`. Она меняет только локальные pin/source/generated файлы, не Panel и не firewall. Подтверждайте только после ручной проверки diff.
 
-После \`PREPARED\` или успешного \`approve-pending\` снова выполните:
+После `PREPARED` или успешного `approve-pending` снова выполните:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/protection_manager.py status --ru-zone /etc/nftables.d/ru.zone
 sudo python3 lib/routing/protection_manager.py client-templates-preview
 sudo python3 lib/routing/server_guard.py preview --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
-\`\`\`
+```
 
 Автообновление **не** обновляет Subscription Templates, Xray Config Profiles и nftables. После продвижения локальных источников эти preview нужно изучить отдельно; live APPLY остаётся самостоятельным действием.
 
 ## 7. Проверить ручной rollback
 
-Проверяйте rollback только на тестовом VPS и только сразу после результата \`PREPARED\` или успешного \`approve-pending\`, когда отчёт содержит путь к новому backup point.
+Проверяйте rollback только на тестовом VPS и только сразу после результата `PREPARED` или успешного `approve-pending`, когда отчёт содержит путь к новому backup point.
 
-**Не запускайте rollback, если последний запуск вернул \`NO_CHANGE\`**: в этом случае новая резервная копия не создавалась, и \`rollback-latest\` может выбрать более старое обновление.
+**Не запускайте rollback, если последний запуск вернул `NO_CHANGE`**: в этом случае новая резервная копия не создавалась, и `rollback-latest` может выбрать более старое обновление.
 
-Команда интерактивная, требует root и точного ввода \`ROLLBACK\`:
+Команда интерактивная, требует root и точного ввода `ROLLBACK`:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/source_auto_update.py rollback-latest
-\`\`\`
+```
 
 После подтверждения проверьте:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/protection_manager.py source-provider-show
 sudo python3 lib/routing/protection_manager.py status --ru-zone /etc/nftables.d/ru.zone
 sudo sha256sum \\
@@ -350,7 +414,7 @@ sudo sha256sum \\
 sudo python3 lib/routing/protection_manager.py client-templates-preview
 sudo python3 lib/routing/server_guard.py preview --profile-name "ИМЯ_ВАШЕГО_CONFIG_PROFILE"
 sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
-\`\`\`
+```
 
 Rollback возвращает предыдущий provider pin, ru.zone, generated Client Whitelist + sidecar и предыдущий DLC checkout. Он не возвращает Panel Subscription Templates, Xray Config Profile, nftables или фактический runtime Node. Он отказывается работать при pending candidate, изменённых после promotion файлах или некорректной резервной копии.
 
@@ -358,44 +422,44 @@ Rollback возвращает предыдущий provider pin, ru.zone, genera
 
 Для отдельного теста установки timer включите weekly schedule:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/source_auto_update.py configure --enable --schedule weekly
 sudo systemctl is-enabled server-deployment-routing-sources.timer
 sudo systemctl is-active server-deployment-routing-sources.timer
 sudo systemctl list-timers --all | grep server-deployment-routing-sources
 sudo systemctl cat server-deployment-routing-sources.service
-\`\`\`
+```
 
 Ожидается enabled/active. Weekly расписание: понедельник 04:23 UTC с рандомизированной задержкой до 30 минут. Чтобы проверить фактический service run не дожидаясь расписания:
 
-\`\`\`bash
+```bash
 sudo systemctl start server-deployment-routing-sources.service
 sudo systemctl status server-deployment-routing-sources.service --no-pager
 sudo journalctl -u server-deployment-routing-sources.service -n 100 --no-pager
-\`\`\`
+```
 
 Отключите timer после проверки или оставьте включённым только по осознанному решению:
 
-\`\`\`bash
+```bash
 sudo python3 lib/routing/source_auto_update.py configure --disable
 sudo systemctl is-enabled server-deployment-routing-sources.timer || true
 sudo systemctl is-active server-deployment-routing-sources.timer || true
 sudo python3 lib/routing/source_auto_update.py status
-\`\`\`
+```
 
-После \`--disable\` status должен показывать \`enabled: false\`, timer — inactive. Если настройка systemd завершается ошибкой, конфигурация должна остаться fail-closed (\`enabled: false\`).
+После `--disable` status должен показывать `enabled: false`, timer — inactive. Если настройка systemd завершается ошибкой, конфигурация должна остаться fail-closed (`enabled: false`).
 
 ## 9. Проверка после перезагрузки
 
 На отдельном VPS, после snapshot и только в согласованное окно:
 
-\`\`\`bash
+```bash
 sudo reboot
-\`\`\`
+```
 
 После повторного подключения:
 
-\`\`\`bash
+```bash
 cd /opt/server-deployment
 sudo bash checks/remnawave-container-audit.sh
 sudo bash checks/remnawave-nginx-hardening.sh --check
@@ -403,28 +467,28 @@ sudo docker ps --format 'table {{.Names}}\\t{{.Status}}'
 sudo nft list table inet rw-guard
 sudo systemctl status server-deployment-routing-sources.timer --no-pager
 sudo python3 lib/routing/source_auto_update.py status
-\`\`\`
+```
 
 Проверьте, что контейнеры восстановились, таблица Guard присутствует, timer в ожидаемом состоянии, Panel и локальная Node доступны, а реальные клиентские тесты проходят.
 
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка \`feature/domain-route-inspector-mvp\`, рабочее дерево чистое.
-- [ ] \`tests/ci-fast.sh\` завершился успешно.
-- [ ] \`tests/ci-integration.sh\` завершился успешно.
+- [ ] Клонирована ветка `feature/domain-route-inspector-mvp`, рабочее дерево чистое.
+- [ ] `tests/ci-fast.sh` завершился успешно.
+- [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.
-- [ ] \`install.sh --check\` завершился без ошибок.
+- [ ] `install.sh --check` завершился без ошибок.
 - [ ] eGamesAPI Panel + Node установлены; все шесть ожидаемых контейнеров запущены; health БД/Redis/Panel — healthy.
-- [ ] Nginx \`server_tokens off;\` присутствует, \`nginx -t\` проходит.
+- [ ] Nginx `server_tokens off;` присутствует, `nginx -t` проходит.
 - [ ] Общий Config Profile API token и отдельный Client Whitelist API token настроены; права файлов 0600.
-- [ ] Использован Config Profile, активный на локальной Node; подтверждение \`YES\` дано осознанно.
+- [ ] Использован Config Profile, активный на локальной Node; подтверждение `YES` дано осознанно.
 - [ ] Все три preview прошли; каждый APPLY применён отдельно и успешно.
 - [ ] Node перезапущена; в Panel она connected; проверены клиентские подписки и реальные egress.
-- [ ] Таблица \`inet rw-guard\` присутствует; прочие nftables таблицы не изменились неожиданно.
+- [ ] Таблица `inet rw-guard` присутствует; прочие nftables таблицы не изменились неожиданно.
 - [ ] Проверено восстановление контейнеров и Guard после reboot.
-- [ ] Auto-update проверен через \`run-now\`; mode и diff изучены.
-- [ ] На тестовом VPS проверен rollback после свежего \`PREPARED\`.
+- [ ] Auto-update проверен через `run-now`; mode и diff изучены.
+- [ ] На тестовом VPS проверен rollback после свежего `PREPARED`.
 - [ ] Weekly timer активен только если его включение действительно требуется.
 - [ ] Независимый VPS snapshot и все результаты приёмки сохранены.
 
@@ -432,7 +496,7 @@ sudo python3 lib/routing/source_auto_update.py status
 
 Быстрый набор команд для сбора состояния без вывода секретов:
 
-\`\`\`bash
+```bash
 cd /opt/server-deployment
 git status --short
 git branch --show-current
@@ -449,6 +513,6 @@ sudo systemctl status server-deployment-routing-sources.timer --no-pager
 sudo journalctl -u server-deployment-routing-sources.service -n 100 --no-pager
 sudo nft list table inet rw-guard
 sudo ss -lntup
-\`\`\`
+```
 
 Перед отправкой диагностического вывода кому-либо проверьте его на публичные/частные IP, домены и другие сведения об инфраструктуре. Никогда не прикладывайте содержимое API token JSON, admin пароль, subscription UUID, приватные ключи или полный Docker environment.
