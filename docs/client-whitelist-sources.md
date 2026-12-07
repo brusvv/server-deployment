@@ -59,9 +59,11 @@ sudo python3 lib/routing/whitelist/api.py preview \
 
 ## Выбор proxy outbound в Xray Subscription Template
 
-Client Whitelist направляет Xray domain/IP rules в proxy outbound. В Remnawave этот outbound может отсутствовать в сохранённом JSON-шаблоне: Panel добавляет его динамически при генерации подписки.
+Client Whitelist направляет Xray domain/IP rules в outbound с тегом `proxy`. Этот тег должен вести к Host, через который клиент подключается к текущему Remnawave Node.
 
-У штатного `Default Xray JSON` из официального каталога Remnawave в `outbounds` действительно могут находиться только `direct` и `block`. Это само по себе нормально. Для генерации основного outbound с тегом `proxy` нужен корневой объект:
+**`addVirtualHostAsOutbound` — не балансировщик и не настройка каскада.** При одном сервере и одном Host это обычный способ попросить Panel сформировать в клиентской подписке outbound `proxy` из этого Host. Дополнительный сервер или второй hop директива не создаёт.
+
+Если в шаблоне уже есть статический outbound с тегом `proxy`, директива не нужна. У штатного `Default Xray JSON` могут быть только `direct` и `block`; тогда, если Client Whitelist должен направлять разрешённые домены через Host, используй root-level Remnawave directive:
 
 ```json
 "remnawave": {
@@ -69,29 +71,40 @@ Client Whitelist направляет Xray domain/IP rules в proxy outbound. В
 }
 ```
 
-Добавь его в существующий Xray Subscription Template через Remnawave Panel → Templates → нужный `XRAY_JSON` template. Не заменяй весь JSON: сохрани существующие `routing`, `inbounds`, `outbounds` и пользовательские настройки. Объект `remnawave` должен находиться на корневом уровне рядом с `routing` и `outbounds`.
+Добавь её в существующий Xray Subscription Template через Remnawave Panel → Templates → нужный `XRAY_JSON` template. Не заменяй весь JSON: сохрани существующие `routing`, `inbounds`, `outbounds` и пользовательские настройки. Объект `remnawave` должен находиться на корневом уровне рядом с `routing` и `outbounds`.
 
-Когда `addVirtualHostAsOutbound` включён, Panel добавляет Host, которому назначен этот template, в подписку как outbound с тегом `proxy`. Поэтому:
+Для обычного одиночного Host проверь:
+- у Host в поле Xray JSON Template назначен выбранный шаблон;
+- Host включён и не скрыт;
+- Host назначен хотя бы одной Node и связан с inbound Config Profile;
+- Host не исключён из типа подписки `XRAY_JSON`;
+- inbound, связанный с Host, доступен пользователю через его Squad;
+- Remnawave поддерживает directives (версия 2.6.3 или новее).
 
-- Host, которому назначен шаблон, должен быть включён и не скрыт;
-- соответствующий inbound должен быть включён в Squad пользователя, чтобы Host попадал в его подписку;
-- механизм Remnawave directives требует Remnawave 2.6.3 или новее.
+### Автоматическая проверка Host binding
 
-Альтернативный вариант — `remnawave.injectHosts` с группой, у которой `tagPrefix` равен `proxy`. В этом случае Panel создаёт outbound'ы из выбранных Hosts; нужно убедиться, что selector действительно находит хотя бы один включённый Host. Если `selectFrom` не задан, Remnawave по умолчанию выбирает скрытые Hosts. Для обычной одиночной ноды проще и надёжнее `addVirtualHostAsOutbound: true`.
+Для проверки Host добавлен отдельный read-only API token `sd-client-host-inspector` только со scope `hosts:list`. Он не может менять Hosts, шаблоны, Config Profiles или пользователей. API setup создаёт/проверяет его вместе с двумя остальными Extended+ tokens.
 
-После сохранения шаблона проверь результат без изменения Panel:
+Обнови/проверь tokens через меню API (или командой):
 
 ```bash
-sudo python3 lib/routing/whitelist/api.py inspect-xray
+sudo python3 lib/remnawave_api.py configure-extended-plus
 ```
 
-В корректно настроенном шаблоне команда покажет `dynamic_proxy_available: true` и `remnawave_directives.addVirtualHostAsOutbound: true`. В сохранённом списке `outbounds` по-прежнему могут отображаться только `direct` и `block` — `proxy` добавляется Panel позже, при генерации конкретной подписки.
+Затем выполни:
 
-Затем повтори `Client Whitelist preview`. Renderer направит сгенерированные правила на `outboundTag: proxy`, сохранив директиву `remnawave` и не создавая фиктивный outbound.
+```bash
+sudo python3 lib/routing/whitelist/api.py inspect-client-xray
+```
 
-Если `proxy` уже задан статически, используется он. Если вместо него задан другой статический outbound, renderer может выбрать единственного подходящего кандидата; при неоднозначности нужно явно задать `xray_proxy_tag` в приватном selector-файле `/var/lib/server-deployment/routing/template-selectors.json`. Не создавай VLESS outbound вручную и не копируй в шаблон server credentials: их формирует Panel.
+В отчёте `host_binding_check.status: PASS` означает, что Panel нашла хотя бы один Host, привязанный к выбранному Xray-шаблону, включённый, видимый, назначенный Node, с inbound binding и без исключения из `XRAY_JSON`. Если `addVirtualHostAsOutbound` включён, но такого Host нет, `dynamic_proxy_available` останется `false`, а Client Whitelist preview остановится с ошибкой.
+
+Это проверка конфигурации Host на стороне Panel, **не** проверка конкретного пользователя. API token намеренно не получает доступ к Users/Squads или персональным подпискам. Поэтому `user_squad_access` и `generated_subscription_proxy` будут явно отмечены как `NOT_VERIFIED`: после Preview проверь клиентскую подписку отдельно — outbound `proxy` должен реально присутствовать, а inbound Host должен быть доступен пользователю через Squad.
+
+Если вместо dynamic Host используется собственный статический proxy outbound, Remnawave Host binding check не требуется. Если proxy-tag отсутствует, не создавай фиктивный VLESS outbound и не копируй в шаблон server credentials: их формирует Panel при генерации подписки. `injectHosts` с `tagPrefix: "proxy"` — альтернативный механизм для выборки набора Hosts; для одного обычного Host он не нужен.
 
 Официальные материалы: [Xray JSON Advanced — Remnawave directives](https://github.com/remnawave/panel/blob/main/docs/learn/xray-json-advanced.md) и [официальный Default Xray JSON template](https://github.com/remnawave/templates/blob/main/remnawave-default/subscription-templates/xray-json.json).
+
 ## Два независимых режима Xray: клиент и сервер
 
 Не смешивай Xray Subscription Template и Xray Config Profile: это разные объекты Remnawave, с разными ролями и проверками.
