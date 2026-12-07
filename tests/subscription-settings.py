@@ -2,8 +2,10 @@
 """Fixture tests for Response Rules, subscription delivery mapping and rollback."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
+import io
 import stat
 import sys
 import tempfile
@@ -283,4 +285,47 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("incomplete rollback was reported as success")
 
-print("Subscription Settings preset, delivery-map, backup and rollback tests passed.")
+
+# Ctrl+C in the interactive menu is a clean cancellation, not a traceback.
+original_menu = module.interactive_menu
+module.interactive_menu = lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt())
+interrupt_output = io.StringIO()
+try:
+    with contextlib.redirect_stderr(interrupt_output):
+        assert module.main(["menu"]) == 130
+finally:
+    module.interactive_menu = original_menu
+assert "cancelled" in interrupt_output.getvalue().lower()
+
+# Ctrl+C after a Subscription Settings PATCH starts still triggers compensation.
+with tempfile.TemporaryDirectory() as temp:
+    api = FakePanel()
+    original = copy.deepcopy(api.settings)
+    interrupted = [False]
+
+    def interrupt_once(panel, method, path, body=None):
+        if method == "PATCH" and not interrupted[0]:
+            interrupted[0] = True
+            api.settings.update({
+                key: copy.deepcopy(value)
+                for key, value in (body or {}).items()
+                if key != "uuid"
+            })
+            raise KeyboardInterrupt
+        return api(panel, method, path, body)
+
+    try:
+        module.apply_preset(
+            api,
+            "standard",
+            confirmed=True,
+            backup_dir=Path(temp) / "backups",
+            api_call_fn=interrupt_once,
+        )
+    except module.SubscriptionSettingsError as exc:
+        assert "attempted fields were restored" in str(exc)
+    else:
+        raise AssertionError("interrupted Subscription Settings PATCH was not reported")
+    assert api.settings == original
+
+print("Subscription Settings preset, delivery-map, backup, rollback and interrupt tests passed.")
