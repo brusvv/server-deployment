@@ -223,9 +223,9 @@ exit 2
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
-        user_input = "StealConfig\\nYES\\n" + auto_answer + "\\n"
+        user_input = "StealConfig\nYES\n" + auto_answer + "\n"
         if auto_answer.lower() in {"y", "yes"}:
-            user_input += schedule + "\\n"
+            user_input += schedule + "\n"
 
         pid, fd = pty.fork()
         if pid == 0:
