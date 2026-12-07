@@ -405,7 +405,7 @@ def inspect_xray_template(
         "user_squad_access": "NOT_VERIFIED",
         "generated_subscription_proxy": "NOT_VERIFIED",
     }
-    if static_proxy is None and effective_proxy_tag == "proxy" and dynamic_proxy:
+    if static_proxy is None and effective_proxy_tag == "proxy":
         try:
             host_binding_check = inspect_xray_template_host_binding(
                 target.uuid,
