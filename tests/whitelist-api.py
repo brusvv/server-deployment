@@ -186,11 +186,14 @@ class FakePanel:
         self.concurrent_change_used = False
         self.template_get_counts = {}
         self.rollback_fail_uuid = None
+        self.hosts = []
 
     def __call__(self, panel, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == "GET" and path == "/api/config-profiles":
             return {"configProfiles": []}
+        if method == "GET" and path == "/api/hosts":
+            return copy.deepcopy(self.hosts)
         if method == "GET" and path == TEMPLATE_LIST_PATH:
             return {"total": len(self.listing), "templates": copy.deepcopy(self.listing)}
         if method == "GET" and path.startswith(TEMPLATE_LIST_PATH + "/"):
@@ -242,6 +245,22 @@ def setup_state(root: Path) -> Path:
                 "subscription-template:get",
                 "subscription-template:update",
             ],
+        },
+        state,
+    )
+    return state
+
+
+def setup_host_inspector_state(root: Path) -> Path:
+    state = root / "state" / "remnawave" / "client-host-inspector-api.json"
+    remnawave_api.save_config(
+        {
+            "url": "http://127.0.0.1:3000",
+            "token": "host-inspector-test-token",
+            "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440001",
+            "consumers": ["client-host-inspector"],
+            "scopes": ["hosts:list"],
         },
         state,
     )
@@ -349,12 +368,31 @@ with tempfile.TemporaryDirectory() as temp:
         ],
         "remnawave": {"addVirtualHostAsOutbound": True},
     }
+    host_state = setup_host_inspector_state(root)
+    fake.hosts = [{
+        "remark": "Primary Host",
+        "xrayJsonTemplateUuid": xray_uuid,
+        "isDisabled": False,
+        "isHidden": False,
+        "nodes": ["node-1"],
+        "inbound": {
+            "configProfileUuid": "profile-1",
+            "configProfileInboundUuid": "inbound-1",
+        },
+        "excludeFromSubscriptionTypes": [],
+    }]
     private_file(selector_file, {
         "schema_version": 1,
         "templates": {fmt: None for fmt in FORMATS},
         "xray_proxy_tag": None,
     })
-    dynamic_info = inspect_xray_template(state_file=state, selectors_file=selector_file, api_call_fn=fake)
+    dynamic_info = inspect_xray_template(
+        state_file=state, host_state_file=host_state,
+        selectors_file=selector_file, api_call_fn=fake,
+    )
+    assert dynamic_info["host_binding_check"]["status"] == "PASS"
+    assert dynamic_info["host_binding_check"]["eligible_host_count"] == 1
+    assert dynamic_info["host_binding_check"]["user_squad_access"] == "NOT_VERIFIED"
     assert dynamic_info["dynamic_proxy_available"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
     assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
@@ -367,6 +405,7 @@ with tempfile.TemporaryDirectory() as temp:
     dynamic_preview = preview_client_whitelist(
         expanded,
         state_file=state,
+        host_state_file=host_state,
         sidecar_file=sidecar,
         selectors_file=selector_file,
         api_call_fn=fake,
