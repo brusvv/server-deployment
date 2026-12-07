@@ -633,13 +633,14 @@ def _attach_vps_a_selection(
         return result
 
     rules = result.get("_routing_rules", [])
-    egress["status"] = "PASS"
-    egress["selected_tag"] = selected_tag
-    egress["selected_protocol"] = selected["protocol"]
-    egress["routing_rule_references"] = sum(
+    references = sum(
         1 for rule in rules
         if isinstance(rule, dict) and rule.get("outboundTag") == selected_tag
     )
+    egress["status"] = "PASS" if references > 0 else "OUTBOUND_NOT_REFERENCED"
+    egress["selected_tag"] = selected_tag
+    egress["selected_protocol"] = selected["protocol"]
+    egress["routing_rule_references"] = references
     return result
 
 
@@ -845,7 +846,14 @@ def select_vps_a_outbound(
         "mode": "SERVER_VPS_A_OUTBOUND_SELECTED",
         "profile": {"name": name, "uuid": profile_uuid},
         "vps_a_egress": {
-            "status": "PASS",
+            "status": (
+                "PASS"
+                if any(
+                    isinstance(rule, dict) and rule.get("outboundTag") == selected["tag"]
+                    for rule in profile["config"].get("routing", {}).get("rules", [])
+                )
+                else "OUTBOUND_NOT_REFERENCED"
+            ),
             "selected_tag": selected["tag"],
             "selected_protocol": selected["protocol"],
             "routing_rule_references": sum(
