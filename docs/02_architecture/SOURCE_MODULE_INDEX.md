@@ -48,13 +48,13 @@
 | `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
 | `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
 | `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |
-| `lib/routing/subscription_rules.py` | Planned: Response Rules inspection/preset compiler for Happ/INCY and browser/fallback tiers; separate subscription-settings token; live PATCH only after preview + explicit APPLY |
+| `lib/routing/subscription_settings.py` | eGamesAPI-aligned Response Rules presets, HWID limit, JSON-at-base, extra-path access, private backup/restore and a read-only map from active response types to the five Subscription Template formats using its own least-privilege token |
 | `lib/routing/server_guard.py` | Server Xray RU Guard: точные source-managed allow/block rules, DNS/RU-zone preflight, Config Profile preview/PATCH/read-back/rollback |
 | `lib/routing/nft_guard.py` | Transactional IPv4 nftables Guard: owned inet rw-guard table, checked batch replacement, backup, persistence hook, mode enforcement and rollback |
 
 ## Management menu
 
-`installer/manage.sh` uses seven top-level groups in operator order: **Backups** (create/list/restore are nested here), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Data Transfer & Migration**, **shared Remnawave API credentials**, **Network Services** (WARP/MASQUE and Shadowsocks Bridge), and **Uninstall** last. Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu currently exposes the read-only Xray template inspector and Client Whitelist preview; Response Rules, HWID, and subscription-path actions remain visibly marked as not implemented until a dedicated least-privilege `subscription-settings` token and API contract tests exist.
+`installer/manage.sh` uses seven top-level groups in operator order: **Backups** (create/list/restore are nested here), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Data Transfer & Migration**, **shared Remnawave API credentials**, **Network Services** (WARP/MASQUE and Shadowsocks Bridge), and **Uninstall** last. Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu exposes an eGamesAPI-aligned Response Rules manager (Clients & Browsers, Strict, Allow All), HWID limit, JSON-at-base, extra-path access, private backup/list/restore, read-only delivery map, Xray template inspector and Client Whitelist preview. Response Rules use their own least-privilege `subscription-settings` token and do not reuse Client Whitelist or Config Profile credentials. The delivery map is descriptive only: Host-level Xray JSON selection, per-user External Squad overrides and real-client compatibility still require live acceptance.
 
 ## Routing configuration
 
@@ -100,6 +100,7 @@
 | `tests/routing-source-data.py` | Exact source hashes/counts, curated list parity and DLC expansion regressions |
 | `tests/whitelist-renderers.py` | Fixtures for five subscription renderers, ownership, preservation and idempotence |
 | `tests/whitelist-api.py` | Mocked API discovery, selectors, preview, apply, backup, concurrency, timeout fault-injection and rollback |
+| `tests/subscription-settings.py` | Response Rules preset parity, delivery mapping, HWID/JSON/path mutations, private backups, restore, concurrency and rollback |
 | `tests/server-guard.py` | Source-backed Server Xray RU Guard, DNS/RU-zone preflight, Config Profile API and rollback fixtures |
 | `tests/nft-guard.py` | Fake-nft transaction, owned-table protection, syntax-check, persistence, backup and rollback fixtures |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
