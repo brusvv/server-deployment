@@ -203,10 +203,11 @@ manage_routing_menu() {
     _menu_option '16.' "$(_menu_t manage_routing_auto_run)"
     _menu_option '17.' "$(_menu_t manage_routing_auto_report)"
     _menu_option '18.' "$(_menu_t manage_routing_auto_approve)"
+    _menu_option '19.' "$(_menu_t manage_routing_auto_rollback)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–18/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–19/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
       2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
@@ -230,6 +231,7 @@ manage_routing_menu() {
       16) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
       17) manage_run "$(_menu_t manage_routing_auto_report)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report ;;
       18) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
+      19) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
