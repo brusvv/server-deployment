@@ -76,7 +76,9 @@ Client Whitelist направляет Xray domain/IP rules в outbound с тег
 Для обычного одиночного Host проверь:
 - у Host в поле Xray JSON Template назначен выбранный шаблон;
 - Host включён и не скрыт;
-- Host назначен хотя бы одной Node и связан с inbound Config Profile;
+- Host связан с inbound Config Profile, включённым на целевой RemnaNode;
+- адрес Host указывает на сервер, где работает соответствующий inbound;
+- поле Nodes в карточке Host можно использовать для визуальной группировки, но оно не является обязательной runtime-привязкой и не блокирует проверку;
 - Host не исключён из типа подписки `XRAY_JSON`;
 - inbound, связанный с Host, доступен пользователю через его Squad;
 - Remnawave поддерживает directives (версия 2.6.3 или новее).
@@ -97,7 +99,7 @@ sudo python3 lib/remnawave_api.py configure-extended-plus
 sudo python3 lib/routing/whitelist/api.py inspect-client-xray
 ```
 
-В отчёте `host_binding_check.status: PANEL_READY` означает, что Panel нашла хотя бы один Host, привязанный к выбранному Xray-шаблону, включённый, видимый, назначенный Node, с inbound binding и явно проверенным `excludeFromSubscriptionTypes`, не содержащим `XRAY_JSON`. Если список исключений отсутствует или имеет неизвестный формат, проверка завершается ошибкой. При `addVirtualHostAsOutbound` успешная проверка выставляет `dynamic_proxy_panel_ready: true`; иначе Preview остановится с ошибкой.
+В отчёте `host_binding_check.status: PANEL_READY` означает, что Panel нашла хотя бы один Host, привязанный к выбранному Xray-шаблону, включённый, видимый, с корректным inbound binding и явно проверенным `excludeFromSubscriptionTypes`, не содержащим `XRAY_JSON`. Пустой `nodes[]` не является ошибкой: поле Nodes в карточке Host — только визуальная связь для администратора. Этот статус не подтверждает, что адрес Host ведёт на нужный Node или что inbound активен на нём; это проверяется отдельно. Если список исключений отсутствует или имеет неизвестный формат, проверка завершается ошибкой. При `addVirtualHostAsOutbound` успешная проверка выставляет `dynamic_proxy_panel_ready: true`; иначе Preview остановится с ошибкой.
 
 Это именно preflight на уровне Panel, а не гарантия фактической доступности для каждого пользователя. В `dynamic_proxy_verification` поля `user_squad_access` и `generated_subscription_proxy` остаются `NOT_VERIFIED`: общий токен не получает доступ к Users/Squads или персональным подпискам.
 
