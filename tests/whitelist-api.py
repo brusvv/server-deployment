@@ -348,6 +348,25 @@ with tempfile.TemporaryDirectory() as temp:
     assert selected["xray"].uuid == duplicate_uuid
     assert selected["xray"].name == "Second Xray Template"
 
+# A mismatch between Panel's declared inventory total and returned rows is rejected.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+
+    class IncompleteInventoryPanel(FakePanel):
+        def __call__(self, panel, method, path, body=None):
+            response = super().__call__(panel, method, path, body)
+            if method == "GET" and path == TEMPLATE_LIST_PATH:
+                response["total"] += 1
+            return response
+
+    raises(
+        WhitelistAPIError,
+        list_template_candidates,
+        state_file=state,
+        api_call_fn=IncompleteInventoryPanel(),
+    )
+
 # Preview uses the verified artifact and all five templates, but never PATCHes
 # or creates backup/sidecar state.
 with tempfile.TemporaryDirectory() as temp:
