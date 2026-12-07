@@ -93,6 +93,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_auto_run]="Проверить и подготовить обновления сейчас"
   [manage_routing_auto_report]="Показать последний отчёт обновления"
   [manage_routing_auto_approve]="Подтвердить крупное ожидающее обновление"
+  [manage_routing_auto_rollback]="Откатить последнее локальное обновление источников"
   [manage_uninstall]="Удаление"
   [manage_uninstall_components]="Удалить установленные компоненты (включая Docker volumes и данные)"
   [manage_uninstall_self]="Удалить Server Deployment (установленные сервисы не затрагивать)"
