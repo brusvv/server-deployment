@@ -98,6 +98,12 @@ except RendererError as exc:
 else:
     raise AssertionError("ambiguous proxy outbounds must not be guessed")
 
+# An explicit operator-selected proxy tag is used exactly; invalid overrides fail closed.
+explicit_xray = render_xray_template(custom_xray, DATA, proxy_tag="node-egress", auto_detect_proxy=False)
+explicit_rules = [rule for rule in explicit_xray["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert explicit_rules and all(rule["outboundTag"] == "node-egress" for rule in explicit_rules)
+raises(RendererError, render_xray_template, custom_xray, DATA, proxy_tag="missing-egress", auto_detect_proxy=False)
+
 # A non-direct unowned catch-all must not be silently overwritten.
 xray_bad = copy.deepcopy(xray_template)
 xray_bad["routing"]["rules"].append({
