@@ -39,6 +39,9 @@ from routing.common.models import normalize_domain  # noqa: E402
 
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
 DEFAULT_ZONE_FILE = Path("/etc/nftables.d/ru.zone")
+DEFAULT_IPV6_ZONE_FILE = Path(
+    os.environ.get("SD_RU_IPV6_ZONE_FILE", "/etc/nftables.d/ru6.zone")
+)
 DEFAULT_BACKUP_DIR = remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups"
 DEFAULT_PROFILE_SELECTOR_FILE = (
     remnawave_api.DEFAULT_STATE_DIR / "routing" / "server-profile-selectors.json"
@@ -81,10 +84,21 @@ class ZoneSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class IPv6ZoneSnapshot:
+    path: str
+    sha256: str
+    raw_record_count: int
+    unique_network_count: int
+    networks: tuple[ipaddress.IPv6Network, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AllowResolution:
     domain_count: int
     address_count: int
     ipv4_address_count: int
+    ipv6_address_count: int
+    ipv6_zone_sha256: str | None
     dns_sha256: str
 
 
@@ -106,6 +120,7 @@ class GuardPlan:
     after_sha256: str
     source: GuardSource
     zone: ZoneSnapshot
+    ipv6_zone: IPv6ZoneSnapshot | None
     allow_resolution: AllowResolution
     server_egress: dict[str, Any]
 
@@ -132,6 +147,20 @@ class GuardPlan:
                 "raw_records": self.zone.raw_record_count,
                 "unique_ipv4_networks": self.zone.unique_network_count,
             },
+            "preserved_ipv6_zone": (
+                {
+                    "path": self.ipv6_zone.path,
+                    "sha256": self.ipv6_zone.sha256,
+                    "raw_records": self.ipv6_zone.raw_record_count,
+                    "unique_ipv6_networks": self.ipv6_zone.unique_network_count,
+                }
+                if self.ipv6_zone is not None
+                else {
+                    "available": False,
+                    "expected_path": str(DEFAULT_IPV6_ZONE_FILE),
+                    "required_when_aaaa_answers_exist": True,
+                }
+            ),
             "server_egress": self.server_egress,
             "allow_match": {
                 "mode": "domain suffix",
@@ -141,10 +170,12 @@ class GuardPlan:
                 "domains": self.allow_resolution.domain_count,
                 "addresses": self.allow_resolution.address_count,
                 "ipv4_addresses": self.allow_resolution.ipv4_address_count,
+                "ipv6_addresses": self.allow_resolution.ipv6_address_count,
+                "ipv6_zone_sha256": self.allow_resolution.ipv6_zone_sha256,
                 "sha256": self.allow_resolution.dns_sha256,
                 "result": "passed",
                 "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
-                "ipv6_policy": "AAAA results rejected until a verified IPv6 RU-zone source exists",
+                "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
             },
             "restart_required": True,
         }
@@ -283,6 +314,65 @@ def load_ru_zone(path: str | Path, *, minimum_records: int = _MIN_ZONE_RECORDS) 
     )
 
 
+def load_ru_ipv6_zone(
+    path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    *,
+    minimum_records: int = _MIN_ZONE_RECORDS,
+) -> IPv6ZoneSnapshot:
+    """Load a complete IPv6 RU-prefix snapshot used only by Server Xray Guard preflight."""
+    zone_path = Path(path)
+    for component in (zone_path, *zone_path.parents):
+        if component.is_symlink():
+            raise ServerGuardError(f"symlink in IPv6 RU-zone path: {component}")
+    try:
+        info = zone_path.stat()
+        if not zone_path.is_file():
+            raise ServerGuardError("IPv6 RU-zone source must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_ZONE_BYTES:
+            raise ServerGuardError("IPv6 RU-zone source is empty or exceeds 32 MiB")
+        raw = zone_path.read_bytes()
+    except OSError as exc:
+        raise ServerGuardError(f"cannot read IPv6 RU-zone source {zone_path}: {exc}") from exc
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ServerGuardError("IPv6 RU-zone source is not UTF-8") from exc
+
+    networks: list[ipaddress.IPv6Network] = []
+    records = 0
+    for line_number, raw_line in enumerate(content.splitlines(), start=1):
+        token = raw_line.split("#", 1)[0].strip()
+        if not token:
+            continue
+        records += 1
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError as exc:
+            raise ServerGuardError(
+                f"IPv6 RU-zone line {line_number} is not valid CIDR: {token!r}"
+            ) from exc
+        if network.version != 6:
+            raise ServerGuardError(
+                f"IPv6 RU-zone line {line_number} is IPv4; this source must contain IPv6 only"
+            )
+        networks.append(network)
+
+    unique = set(networks)
+    if records < minimum_records or len(unique) < minimum_records:
+        raise ServerGuardError(
+            f"IPv6 RU-zone source is incomplete: {records} records / {len(unique)} unique; "
+            f"at least {minimum_records} are required"
+        )
+    collapsed = tuple(ipaddress.collapse_addresses(unique))
+    return IPv6ZoneSnapshot(
+        path=str(zone_path),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        raw_record_count=records,
+        unique_network_count=len(unique),
+        networks=collapsed,
+    )
+
+
 def _default_resolver(domain: str) -> Iterable[str]:
     try:
         results = socket.getaddrinfo(
@@ -301,16 +391,18 @@ def validate_allow_domains(
     zone: ZoneSnapshot,
     *,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone: IPv6ZoneSnapshot | None = None,
 ) -> AllowResolution:
-    """Require every allow hostname to resolve only to addresses verifiably outside RU.
+    """Require every ALLOW DNS answer to be outside the matching RU prefix snapshot.
 
-    The migrated source only contains IPv4 ru.zone. Any AAAA answer therefore
-    blocks this preflight rather than being silently assumed to be non-RU.
+    IPv4 answers use ru.zone. AAAA answers require the separate ru6.zone source;
+    without it, their location is unknown and the preflight remains fail-closed.
     """
     domain_list = tuple(domains)
     digest_rows: list[str] = []
     address_count = 0
     ipv4_count = 0
+    ipv6_count = 0
     for domain in domain_list:
         answers = sorted(set(resolver(domain)))
         if not answers:
@@ -323,17 +415,26 @@ def validate_allow_domains(
                     f"DNS resolver returned an invalid address for {domain}: {raw_address!r}"
                 ) from exc
             if address.version == 6:
-                raise ServerGuardError(
-                    f"ALLOW domain {domain} has AAAA address {address}; "
-                    "IPv6 RU-zone data is unavailable, so its location cannot be verified"
-                )
-            overlaps = [network for network in zone.networks if address in network]
-            if overlaps:
-                raise ServerGuardError(
-                    f"ALLOW domain {domain} resolves into RU-zone network {overlaps[0]}"
-                )
+                if ipv6_zone is None:
+                    raise ServerGuardError(
+                        f"ALLOW domain {domain} has AAAA address {address}; "
+                        f"IPv6 RU-zone data is required at {DEFAULT_IPV6_ZONE_FILE} "
+                        "or pass --ru-zone-ipv6"
+                    )
+                overlaps = [network for network in ipv6_zone.networks if address in network]
+                if overlaps:
+                    raise ServerGuardError(
+                        f"ALLOW domain {domain} resolves into IPv6 RU-zone network {overlaps[0]}"
+                    )
+                ipv6_count += 1
+            else:
+                overlaps = [network for network in zone.networks if address in network]
+                if overlaps:
+                    raise ServerGuardError(
+                        f"ALLOW domain {domain} resolves into RU-zone network {overlaps[0]}"
+                    )
+                ipv4_count += 1
             address_count += 1
-            ipv4_count += 1
             digest_rows.append(f"{domain} {address}")
     digest_rows.sort()
     canonical = ("\n".join(digest_rows) + "\n").encode("utf-8")
@@ -341,6 +442,8 @@ def validate_allow_domains(
         domain_count=len(domain_list),
         address_count=address_count,
         ipv4_address_count=ipv4_count,
+        ipv6_address_count=ipv6_count,
+        ipv6_zone_sha256=ipv6_zone.sha256 if ipv6_zone is not None and ipv6_count else None,
         dns_sha256=hashlib.sha256(canonical).hexdigest(),
     )
 
@@ -972,13 +1075,23 @@ def build_guard_plan(
     *,
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
     require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
 ) -> GuardPlan:
     source = load_guard_source(source_path)
     zone = load_ru_zone(zone_path)
-    dns = validate_allow_domains(source.allow_domains, zone, resolver=resolver)
+    ipv6_path = Path(ipv6_zone_path)
+    if ipv6_path.is_symlink():
+        raise ServerGuardError(f"symlink in IPv6 RU-zone path: {ipv6_path}")
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path) if ipv6_path.exists() else None
+    dns = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=resolver,
+        ipv6_zone=ipv6_zone,
+    )
     profile_uuid, name = _discover_profile(
         panel,
         profile_name,
@@ -1013,6 +1126,7 @@ def build_guard_plan(
         after_sha256=_sha256(after),
         source=source,
         zone=zone,
+        ipv6_zone=ipv6_zone,
         allow_resolution=dns,
         server_egress=server_egress,
     )
@@ -1044,6 +1158,7 @@ def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
         "config": plan.before_config,
         "source_sha256": plan.source.source_sha256,
         "ru_zone_sha256": plan.zone.sha256,
+        "ru_ipv6_zone_sha256": plan.ipv6_zone.sha256 if plan.ipv6_zone is not None else None,
         "allow_dns_sha256": plan.allow_resolution.dns_sha256,
     }
     descriptor, temporary = tempfile.mkstemp(prefix=".server-ru-guard.", dir=str(directory))
@@ -1637,6 +1752,7 @@ def preview_server_ru_guard(
     state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
     require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
@@ -1648,6 +1764,7 @@ def preview_server_ru_guard(
         zone_path,
         source_path=source_path,
         resolver=resolver,
+        ipv6_zone_path=ipv6_zone_path,
         selector_file=selector_file,
         require_vps_a=require_vps_a,
         api_call_fn=api_call_fn,
@@ -1664,6 +1781,7 @@ def apply_server_ru_guard(
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
     require_vps_a: bool = False,
     api_call_fn: Callable | None = None,
@@ -1679,6 +1797,7 @@ def apply_server_ru_guard(
         zone_path,
         source_path=source_path,
         resolver=resolver,
+        ipv6_zone_path=ipv6_zone_path,
         selector_file=selector_file,
         require_vps_a=require_vps_a,
         api_call_fn=api_call_fn,
@@ -1696,6 +1815,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=("inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
     parser.add_argument("--profile-name", required=True, help="exact Remnawave Config Profile name")
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
+    parser.add_argument(
+        "--ru-zone-ipv6",
+        default=str(DEFAULT_IPV6_ZONE_FILE),
+        help="separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)",
+    )
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
@@ -1728,6 +1852,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.ru_zone,
                 state_file=args.state_file,
                 source_path=args.source,
+                ipv6_zone_path=args.ru_zone_ipv6,
                 selector_file=args.selector_file,
                 require_vps_a=args.require_vps_a,
             )
@@ -1794,6 +1919,10 @@ def main(argv: list[str] | None = None) -> int:
             print("A private full-config backup, optimistic concurrency check and read-back will run.")
             print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
             print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
+            print(
+                "AAAA answers require a separate IPv6 RU-zone source: "
+                f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU."
+            )
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
@@ -1808,6 +1937,7 @@ def main(argv: list[str] | None = None) -> int:
                 state_file=args.state_file,
                 source_path=args.source,
                 backup_dir=args.backup_dir,
+                ipv6_zone_path=args.ru_zone_ipv6,
                 selector_file=args.selector_file,
                 require_vps_a=args.require_vps_a,
             )
