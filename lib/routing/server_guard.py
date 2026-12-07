@@ -54,6 +54,11 @@ _UUID_RE = re.compile(
 )
 
 
+_BACKUP_FILENAME_RE = re.compile(r"^server-ru-guard-\\d{8}T\\d{6}Z(?:-\\d+)?\\.json$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MAX_PROFILE_BACKUP_BYTES = 64 * 1024 * 1024
+
+
 class ServerGuardError(ValueError):
     """Server RU Guard source data, DNS preflight, or policy error."""
 
@@ -1065,6 +1070,451 @@ def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
     return path
 
 
+
+def _validate_private_backup_directory(directory: str | Path) -> Path:
+    target = Path(directory)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile backup directory: {component}")
+    if not target.exists():
+        return target
+    try:
+        info = target.stat()
+    except OSError as exc:
+        raise ServerGuardAPIError(f"cannot inspect Config Profile backup directory {target}: {exc}") from exc
+    if not stat.S_ISDIR(info.st_mode):
+        raise ServerGuardAPIError(f"Config Profile backup path is not a directory: {target}")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise ServerGuardAPIError(
+            f"Config Profile backup directory must be private (0700): {target}"
+        )
+    return target
+
+
+def _load_private_server_guard_backup(
+    backup_path: str | Path,
+    *,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+) -> dict[str, Any]:
+    directory = _validate_private_backup_directory(backup_dir)
+    if not directory.is_dir():
+        raise ServerGuardAPIError(f"Config Profile backup directory does not exist: {directory}")
+    supplied = Path(backup_path)
+    if not supplied.is_absolute():
+        supplied = directory / supplied
+    directory_abs = Path(os.path.abspath(directory))
+    target = Path(os.path.abspath(supplied))
+    if target.parent != directory_abs:
+        raise ServerGuardAPIError(
+            "Config Profile backup must be a direct child of the configured backup directory"
+        )
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile backup path: {component}")
+    if not _BACKUP_FILENAME_RE.fullmatch(target.name):
+        raise ServerGuardAPIError(
+            "backup filename is not a recognized server-ru-guard backup"
+        )
+    try:
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ServerGuardAPIError("Config Profile backup must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_PROFILE_BACKUP_BYTES:
+            raise ServerGuardAPIError("Config Profile backup is empty or exceeds 64 MiB")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise ServerGuardAPIError("Config Profile backup must have mode 0600")
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except ServerGuardAPIError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ServerGuardAPIError(f"cannot read Config Profile backup {target}: {exc}") from exc
+
+    expected_keys = {
+        "schema_version",
+        "kind",
+        "created_at",
+        "profile",
+        "before_config_sha256",
+        "after_config_sha256",
+        "config",
+        "source_sha256",
+        "ru_zone_sha256",
+        "allow_dns_sha256",
+    }
+    if not isinstance(document, dict) or set(document) != expected_keys:
+        raise ServerGuardAPIError("Config Profile backup has unknown or missing fields")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise ServerGuardAPIError("unsupported Config Profile backup schema_version")
+    if document["kind"] != "server-deployment-xray-ru-guard":
+        raise ServerGuardAPIError("backup is not a Server Deployment Xray RU Guard backup")
+    profile = document["profile"]
+    if not isinstance(profile, dict) or set(profile) != {"uuid", "name"}:
+        raise ServerGuardAPIError("Config Profile backup has invalid profile metadata")
+    profile_uuid = profile["uuid"]
+    if not isinstance(profile_uuid, str) or not _UUID_RE.fullmatch(profile_uuid):
+        raise ServerGuardAPIError("Config Profile backup contains an invalid profile UUID")
+    if str(uuidlib.UUID(profile_uuid)) != profile_uuid.lower():
+        raise ServerGuardAPIError("Config Profile backup UUID is not canonical")
+    profile_name = _validate_profile_name(profile["name"])
+    config = document["config"]
+    if not isinstance(config, dict):
+        raise ServerGuardAPIError("Config Profile backup config must be an object")
+    for field in (
+        "before_config_sha256",
+        "after_config_sha256",
+        "source_sha256",
+        "ru_zone_sha256",
+        "allow_dns_sha256",
+    ):
+        value = document[field]
+        if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+            raise ServerGuardAPIError(f"Config Profile backup has invalid {field}")
+    if _sha256(config) != document["before_config_sha256"]:
+        raise ServerGuardAPIError("Config Profile backup config checksum does not match its contents")
+    created_at = document["created_at"]
+    if not isinstance(created_at, str):
+        raise ServerGuardAPIError("Config Profile backup created_at must be a timestamp")
+    try:
+        parsed_created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ServerGuardAPIError("Config Profile backup created_at is invalid") from exc
+    if parsed_created_at.tzinfo is None:
+        raise ServerGuardAPIError("Config Profile backup created_at must include a timezone")
+    return {
+        **document,
+        "profile": {"uuid": profile_uuid.lower(), "name": profile_name},
+        "_path": str(target),
+        "_created_at_sort": parsed_created_at.timestamp(),
+    }
+
+
+def list_server_guard_backups(
+    profile_name: str | None = None,
+    *,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+) -> dict[str, Any]:
+    """List validated private Xray Server Guard backups without contacting the Panel."""
+    directory = _validate_private_backup_directory(backup_dir)
+    if not directory.exists():
+        return {
+            "mode": "READ_ONLY_SERVER_GUARD_BACKUPS",
+            "backup_directory": str(directory),
+            "backups": [],
+            "panel_changed": False,
+        }
+    if profile_name is not None:
+        profile_name = _validate_profile_name(profile_name)
+    backups: list[dict[str, Any]] = []
+    for candidate in directory.glob("server-ru-guard-*.json"):
+        if not _BACKUP_FILENAME_RE.fullmatch(candidate.name):
+            continue
+        document = _load_private_server_guard_backup(candidate, backup_dir=directory)
+        if profile_name is not None and document["profile"]["name"] != profile_name:
+            continue
+        backups.append({
+            "path": document["_path"],
+            "created_at": document["created_at"],
+            "profile": document["profile"],
+            "before_config_sha256": document["before_config_sha256"],
+            "after_config_sha256": document["after_config_sha256"],
+        })
+    backups.sort(key=lambda item: (item["created_at"], item["path"]), reverse=True)
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_BACKUPS",
+        "backup_directory": str(directory),
+        "backups": backups,
+        "panel_changed": False,
+    }
+
+
+def _select_server_guard_backup(
+    profile_uuid: str,
+    profile_name: str,
+    *,
+    backup_path: str | Path | None,
+    backup_dir: str | Path,
+) -> dict[str, Any]:
+    if backup_path is not None:
+        selected = _load_private_server_guard_backup(backup_path, backup_dir=backup_dir)
+    else:
+        listing = list_server_guard_backups(profile_name, backup_dir=backup_dir)
+        candidates = [
+            item for item in listing["backups"]
+            if item["profile"]["uuid"] == profile_uuid
+        ]
+        if not candidates:
+            raise ServerGuardAPIError(
+                f"no saved Xray Server Guard backup exists for Config Profile {profile_name!r}"
+            )
+        selected = _load_private_server_guard_backup(
+            candidates[0]["path"],
+            backup_dir=backup_dir,
+        )
+    if (
+        selected["profile"]["uuid"] != profile_uuid
+        or selected["profile"]["name"] != profile_name
+    ):
+        raise ServerGuardAPIError(
+            "selected backup belongs to a different Config Profile; refusing cross-profile restore"
+        )
+    return selected
+
+
+def _prepare_server_guard_rollback(
+    profile_name: str,
+    *,
+    backup_path: str | Path | None,
+    state_file: str | Path,
+    backup_dir: str | Path,
+    api_call_fn: Callable | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    backup = _select_server_guard_backup(
+        profile_uuid,
+        name,
+        backup_path=backup_path,
+        backup_dir=backup_dir,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    current_sha256 = _sha256(profile["config"])
+    if current_sha256 == backup["before_config_sha256"]:
+        state = "ALREADY_RESTORED"
+    elif current_sha256 == backup["after_config_sha256"]:
+        state = "READY_TO_ROLLBACK"
+    else:
+        raise ServerGuardAPIError(
+            "current Config Profile does not match the saved post-Guard checksum; "
+            "it may contain later operator changes, so rollback was refused"
+        )
+    return panel, backup, profile, state
+
+
+def preview_server_ru_guard_rollback(
+    profile_name: str,
+    *,
+    backup_path: str | Path | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Preview restoring a Config Profile from its exact pre-Guard backup."""
+    _panel, backup, profile, state = _prepare_server_guard_rollback(
+        profile_name,
+        backup_path=backup_path,
+        state_file=state_file,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_ROLLBACK_PREVIEW",
+        "profile": backup["profile"],
+        "backup": {
+            "path": backup["_path"],
+            "created_at": backup["created_at"],
+            "before_config_sha256": backup["before_config_sha256"],
+            "after_config_sha256": backup["after_config_sha256"],
+        },
+        "current_config_sha256": _sha256(profile["config"]),
+        "restore_config_sha256": backup["before_config_sha256"],
+        "state": state,
+        "can_rollback": state == "READY_TO_ROLLBACK",
+        "restart_required": state == "READY_TO_ROLLBACK",
+        "panel_changed": False,
+    }
+
+
+def _write_rollback_recovery_backup(
+    backup_dir: str | Path,
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    current_config: dict[str, Any],
+    restore_config: dict[str, Any],
+    original_backup: dict[str, Any],
+) -> Path:
+    directory = _validate_private_backup_directory(backup_dir)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = directory / f"server-ru-guard-recovery-{timestamp}.json"
+    suffix = 1
+    while path.exists():
+        path = directory / f"server-ru-guard-recovery-{timestamp}-{suffix}.json"
+        suffix += 1
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-xray-ru-guard-recovery",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile": {"uuid": profile_uuid, "name": profile_name},
+        "current_config_sha256": _sha256(current_config),
+        "restore_config_sha256": _sha256(restore_config),
+        "config": current_config,
+        "rollback_of": Path(original_backup["_path"]).name,
+    }
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".server-ru-guard-recovery.", dir=str(directory)
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(document, output, ensure_ascii=False, indent=2)
+            output.write("\\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def rollback_server_ru_guard(
+    profile_name: str,
+    *,
+    confirmed: bool = False,
+    backup_path: str | Path | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Restore the selected Config Profile to the exact config saved before Guard apply."""
+    if confirmed is not True:
+        raise ServerGuardApplyCancelled(
+            "Server RU Guard rollback requires explicit operator confirmation"
+        )
+    panel, backup, _preview_profile, state = _prepare_server_guard_rollback(
+        profile_name,
+        backup_path=backup_path,
+        state_file=state_file,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+    if state == "ALREADY_RESTORED":
+        return {
+            "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+            "rolled_back": False,
+            "profile": backup["profile"],
+            "backup": backup["_path"],
+            "restart_required": False,
+            "panel_changed": False,
+        }
+
+    # Re-read immediately before PATCH so a concurrent operator edit is never overwritten.
+    latest = _get_profile(
+        panel,
+        backup["profile"]["uuid"],
+        backup["profile"]["name"],
+        api_call_fn=api_call_fn,
+    )
+    latest_sha256 = _sha256(latest["config"])
+    if latest_sha256 == backup["before_config_sha256"]:
+        return {
+            "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+            "rolled_back": False,
+            "profile": backup["profile"],
+            "backup": backup["_path"],
+            "restart_required": False,
+            "panel_changed": False,
+        }
+    if latest_sha256 != backup["after_config_sha256"]:
+        raise ServerGuardAPIError(
+            "Config Profile changed after rollback preview; no stale overwrite was attempted"
+        )
+
+    restore_config = backup["config"]
+    recovery_backup = _write_rollback_recovery_backup(
+        backup_dir,
+        profile_uuid=backup["profile"]["uuid"],
+        profile_name=backup["profile"]["name"],
+        current_config=latest["config"],
+        restore_config=restore_config,
+        original_backup=backup,
+    )
+    body = {"uuid": backup["profile"]["uuid"], "config": restore_config}
+    response_lost = False
+    try:
+        _api_call(
+            panel,
+            "PATCH",
+            PROFILE_PATCH_PATH,
+            body,
+            api_call_fn=api_call_fn,
+        )
+    except Exception as original:  # noqa: BLE001 - response may be lost after Panel commit
+        try:
+            after_error = _get_profile(
+                panel,
+                backup["profile"]["uuid"],
+                backup["profile"]["name"],
+                api_call_fn=api_call_fn,
+            )
+        except Exception as read_error:  # noqa: BLE001
+            raise ServerGuardAPIError(
+                "rollback PATCH outcome is unknown because read-back failed; "
+                f"recovery backup: {recovery_backup}; PATCH error: {original}; "
+                f"read-back error: {read_error}"
+            ) from original
+        if after_error["config"] != restore_config:
+            raise ServerGuardAPIError(
+                "rollback PATCH failed and the saved Config Profile was not restored; "
+                f"recovery backup: {recovery_backup}; cause: {original}"
+            ) from original
+        response_lost = True
+
+    if not response_lost:
+        try:
+            restored = _get_profile(
+                panel,
+                backup["profile"]["uuid"],
+                backup["profile"]["name"],
+                api_call_fn=api_call_fn,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ServerGuardAPIError(
+                "rollback PATCH was sent but read-back verification failed; "
+                f"recovery backup: {recovery_backup}; cause: {exc}"
+            ) from exc
+        if restored["config"] != restore_config:
+            raise ServerGuardAPIError(
+                "rollback read-back mismatch; refusing to claim the profile was restored; "
+                f"recovery backup: {recovery_backup}"
+            )
+
+    return {
+        "mode": "SERVER_XRAY_GUARD_ROLLED_BACK",
+        "rolled_back": True,
+        "api_response_lost_but_restore_verified": response_lost,
+        "profile": backup["profile"],
+        "backup": backup["_path"],
+        "recovery_backup": str(recovery_backup),
+        "restored_config_sha256": backup["before_config_sha256"],
+        "restart_required": True,
+        "restart_note": (
+            "Restart/redeploy the affected RemnaNode so its active Xray process loads "
+            "the restored Config Profile."
+        ),
+        "panel_changed": True,
+    }
+
 def _rollback_profile(
     panel: dict[str, Any],
     plan: GuardPlan,
@@ -1243,12 +1693,13 @@ def apply_server_ru_guard(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inspect", "select-vps-a", "preview", "apply"))
+    parser.add_argument("action", choices=("inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
     parser.add_argument("--profile-name", required=True, help="exact Remnawave Config Profile name")
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    parser.add_argument("--backup", help="exact saved Server Guard backup path or filename")
     parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
     parser.add_argument(
         "--require-vps-a",
@@ -1280,6 +1731,58 @@ def main(argv: list[str] | None = None) -> int:
                 selector_file=args.selector_file,
                 require_vps_a=args.require_vps_a,
             )
+        elif args.action == "list-backups":
+            result = list_server_guard_backups(
+                args.profile_name,
+                backup_dir=args.backup_dir,
+            )
+        elif args.action == "rollback-preview":
+            result = preview_server_ru_guard_rollback(
+                args.profile_name,
+                backup_path=args.backup,
+                state_file=args.state_file,
+                backup_dir=args.backup_dir,
+            )
+        elif args.action == "rollback":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ServerGuardApplyCancelled("rollback requires an interactive TTY")
+            preview = preview_server_ru_guard_rollback(
+                args.profile_name,
+                backup_path=args.backup,
+                state_file=args.state_file,
+                backup_dir=args.backup_dir,
+            )
+            print("This will restore the entire Config Profile from its saved pre-Guard backup.")
+            print("The current profile must still match the exact post-Guard checksum; later edits are never overwritten.")
+            print("A private recovery backup of the current profile will be written before PATCH.")
+            print(json.dumps(preview, ensure_ascii=False, indent=2))
+            if not preview["can_rollback"]:
+                print("The selected backup is already restored; no changes are needed.")
+                result = {
+                    "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+                    "rolled_back": False,
+                    "profile": preview["profile"],
+                    "backup": preview["backup"]["path"],
+                    "restart_required": False,
+                    "panel_changed": False,
+                }
+            else:
+                try:
+                    answer = input("Type ROLLBACK to restore the saved Config Profile: ").strip()
+                except KeyboardInterrupt:
+                    print(file=sys.stderr)
+                    print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                    return 130
+                if answer != "ROLLBACK":
+                    print("Cancelled before confirmation; no changes were applied.")
+                    return 130
+                result = rollback_server_ru_guard(
+                    args.profile_name,
+                    confirmed=True,
+                    backup_path=args.backup,
+                    state_file=args.state_file,
+                    backup_dir=args.backup_dir,
+                )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ServerGuardApplyCancelled("apply requires an interactive TTY")
