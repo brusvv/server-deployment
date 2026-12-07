@@ -9,7 +9,7 @@ ZONE_DIR="$(dirname -- "$ZONE_FILE")"
 STATE_ROOT="${STATE_DIR:-/var/lib/server-deployment}"
 GENERATED_LIST="$STATE_ROOT/routing/generated/client-whitelist.txt"
 PROTECTION_MANAGER="$SD_ROOT/lib/routing/protection_manager.py"
-WHITELIST_API="$SD_ROOT/lib/routing/whitelist/api.py"
+CLIENT_PROTECTION="$SD_ROOT/lib/routing/client_protection.py"
 SERVER_GUARD="$SD_ROOT/lib/routing/server_guard.py"
 NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
 REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
@@ -149,14 +149,14 @@ info "Single-server topology selected; VPS-A outbound selection is not required.
 info "The optional VPS-A selector remains available for a separate cascade deployment."
 
 info "Previewing all three components before any live apply."
-python3 "$WHITELIST_API" preview --expanded-list "$GENERATED_LIST"
+python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\nAll previews passed. Each apply below asks for the exact word APPLY.\n'
 
 run_tty "Client Whitelist apply" \
-  python3 "$WHITELIST_API" apply --expanded-list "$GENERATED_LIST"
+  python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
 applied_components+=("Client Whitelist")
 
 run_tty "Xray Server Guard apply" \

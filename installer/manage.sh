@@ -236,19 +236,23 @@ manage_client_subscriptions_menu() {
     _menu_title "$(_menu_t manage_client_subscriptions)" "$(_menu_t manage_client_subscriptions_notice)"
     _menu_option '1.' "$(_menu_t manage_client_rules_configure)"
     _menu_option '2.' "$(_menu_t manage_client_templates_inspect)"
-    _menu_option '3.' "$(_menu_t manage_client_templates_preview)"
-    _menu_option '4.' "$(_menu_t manage_client_protection_preview)"
-    _menu_option '5.' "$(_menu_t manage_client_protection_apply)"
+    _menu_option '3.' "$(_menu_t manage_client_protection_preview)"
+    _menu_option '4.' "$(_menu_t manage_client_protection_apply)"
+    _menu_option '5.' "$(_menu_t manage_client_whitelist_status)"
+    _menu_option '6.' "$(_menu_t manage_client_whitelist_disable_preview)"
+    _menu_option '7.' "$(_menu_t manage_client_whitelist_disable)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_client_rules_configure)" python3 "$ROOT_DIR/lib/routing/subscription_settings.py" menu ;;
       2) manage_run "$(_menu_t manage_client_templates_inspect)" python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray ;;
-      3) manage_run "$(_menu_t manage_client_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
-      4) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
-      5) manage_run "$(_menu_t manage_client_protection_apply)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
+      3) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
+      4) manage_run "$(_menu_t manage_client_protection_apply)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
+      5) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
+      6) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
+      7) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

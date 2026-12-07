@@ -128,21 +128,36 @@ class WhitelistPlan:
         return tuple(operation for operation in self.operations if operation.changed)
 
     def summary(self) -> dict[str, Any]:
-        return {
+        templates = [
+            {
+                "format": item.target.format,
+                "template_type": item.target.template_type,
+                "name": item.target.name,
+                "uuid": item.target.uuid,
+                "changed": item.changed,
+                "before_sha256": item.before_sha256,
+                "after_sha256": item.after_sha256,
+            }
+            for item in self.operations
+        ]
+        plan_sha256 = _sha256({
             "templates": [
                 {
                     "format": item.target.format,
-                    "template_type": item.target.template_type,
-                    "name": item.target.name,
                     "uuid": item.target.uuid,
-                    "changed": item.changed,
                     "before_sha256": item.before_sha256,
                     "after_sha256": item.after_sha256,
                 }
                 for item in self.operations
             ],
+            "previous_sidecar": self.previous_sidecar,
+            "next_sidecar": self.next_sidecar,
+        })
+        return {
+            "templates": templates,
             "changed_templates": len(self.changed),
             "total_templates": len(self.operations),
+            "plan_sha256": plan_sha256,
         }
 
 
@@ -975,7 +990,7 @@ def _apply_plan(
     api_call_fn: Callable | None,
     before_apply_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    if not plan.changed:
+    if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
 
     backup = _write_backup(backup_dir, plan)

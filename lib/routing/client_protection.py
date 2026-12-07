@@ -21,6 +21,7 @@ if str(_LIB) not in sys.path:
 
 import remnawave_api  # noqa: E402
 from routing import subscription_settings  # noqa: E402
+from routing import client_whitelist_lifecycle  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
 
 DEFAULT_EXPANDED_LIST = (
@@ -365,7 +366,7 @@ def _print_json(value: Any) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("preview", "apply", "status", "disable-preview", "disable", "install-preview", "install-enable"))
     parser.add_argument("--expanded-list", default=str(DEFAULT_EXPANDED_LIST))
     parser.add_argument("--subscription-settings-state", default=str(DEFAULT_SUBSCRIPTION_SETTINGS_STATE))
     parser.add_argument("--client-whitelist-state", default=str(DEFAULT_CLIENT_WHITELIST_STATE))
@@ -373,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
     parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    parser.add_argument("--lifecycle-state", default=None)
     args = parser.parse_args(argv)
     try:
         options = {
@@ -382,14 +384,90 @@ def main(argv: list[str] | None = None) -> int:
             "selectors_file": args.selectors_file,
             "sidecar_file": args.sidecar_file,
         }
-        if args.action == "preview":
-            _print_json(preview_active_client_protection(
-                args.expanded_list, **options
+        lifecycle = client_whitelist_lifecycle
+        lifecycle_state = args.lifecycle_state or str(lifecycle.DEFAULT_STATE_FILE)
+        if args.action in {"install-preview", "install-enable"}:
+            install_preview = whitelist_api.preview_client_whitelist(
+                args.expanded_list,
+                formats=list(whitelist_api.FORMATS),
+                state_file=args.client_whitelist_state,
+                host_state_file=args.host_inspector_state,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+            )
+            _print_json({
+                "mode": "EXTENDED_PLUS_ALL_FORMATS_TEMPLATE_PREVIEW",
+                "formats": list(whitelist_api.FORMATS),
+                "client_whitelist_preview": install_preview,
+                "lifecycle": lifecycle.status(lifecycle_state),
+                "panel_changed": False,
+            })
+            if args.action == "install-preview":
+                return 0
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ClientProtectionError("install-enable requires an interactive TTY")
+            print("Extended+ applies Whitelist-only to all five supported client formats.")
+            print("The original template contents are stored so the operation can be reversed later.")
+            if input("Type APPLY to enable Client Whitelist for all five formats: ").strip() != "APPLY":
+                print("Cancelled; no Panel template was changed.")
+                return 10
+            result = lifecycle.enable_all_formats(
+                args.expanded_list,
+                confirmed=True,
+                expected_plan_fingerprint=install_preview["plan_sha256"],
+                backup_dir=args.backup_dir,
+                state_file=lifecycle_state,
+                client_whitelist_state_file=args.client_whitelist_state,
+                host_inspector_state_file=args.host_inspector_state,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+            )
+            _print_json(result)
+            return 0
+        if args.action == "status":
+            _print_json(lifecycle.status(lifecycle_state))
+            return 0
+        if args.action == "disable-preview":
+            _print_json(lifecycle.preview_disable(
+                client_whitelist_state_file=args.client_whitelist_state,
+                sidecar_file=args.sidecar_file,
+                state_file=lifecycle_state,
             ))
+            return 0
+        if args.action == "preview":
+            preview = preview_active_client_protection(args.expanded_list, **options)
+            preview["client_whitelist_lifecycle"] = lifecycle.status(lifecycle_state)
+            _print_json(preview)
             return 0
 
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            raise ClientProtectionError("apply requires an interactive TTY")
+            raise ClientProtectionError(f"{args.action} requires an interactive TTY")
+
+        if args.action == "disable":
+            preview = lifecycle.preview_disable(
+                client_whitelist_state_file=args.client_whitelist_state,
+                sidecar_file=args.sidecar_file,
+                state_file=lifecycle_state,
+            )
+            _print_json(preview)
+            if not preview.get("can_disable"):
+                print("Disable is blocked; resolve the conflicts shown above first.")
+                return 10
+            print("This restores the exact pre-Whitelist template payloads and sidecar.")
+            if input("Type DISABLE to continue: ").strip() != "DISABLE":
+                print("Cancelled; no Panel template was changed.")
+                return 10
+            result = lifecycle.disable(
+                confirmed=True,
+                expected_state_sha256=preview["state_sha256"],
+                client_whitelist_state_file=args.client_whitelist_state,
+                sidecar_file=args.sidecar_file,
+                backup_dir=args.backup_dir,
+                state_file=lifecycle_state,
+            )
+            _print_json(result)
+            return 0
+
         preview = preview_active_client_protection(args.expanded_list, **options)
         _print_json(preview)
         formats = preview["protection_scope"]["formats_to_protect"]
@@ -401,15 +479,18 @@ def main(argv: list[str] | None = None) -> int:
             for reason in preview["protection_scope"]["manual_review_reasons"]:
                 print("  - " + reason)
             return 10
-        print("Only the formats listed above will be patched. The template transaction has backup/read-back/rollback.")
-        if input("Type APPLY to continue: ").strip() != "APPLY":
+        print("Only the formats listed above will be patched. Full Tunnel defaults targeting the known proxy are changed to DIRECT.")
+        print("The original template contents are stored for a later exact restore.")
+        if input("Type APPLY to enable/update Client Whitelist: ").strip() != "APPLY":
             print("Cancelled; no Panel template was changed.")
             return 10
-        result = apply_active_client_protection(
+        result = lifecycle.enable_or_update(
             args.expanded_list,
             confirmed=True,
             expected_delivery_fingerprint=preview["delivery_fingerprint"],
+            expected_plan_fingerprint=preview["client_whitelist_preview"]["plan_sha256"],
             backup_dir=args.backup_dir,
+            state_file=lifecycle_state,
             **options,
         )
         _print_json(result)
@@ -418,7 +499,9 @@ def main(argv: list[str] | None = None) -> int:
         ClientProtectionError,
         subscription_settings.SubscriptionSettingsError,
         whitelist_api.WhitelistAPIError,
+        whitelist_api.RendererError,
         remnawave_api.RemnawaveAPIError,
+        lifecycle.ClientWhitelistLifecycleError,
     ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

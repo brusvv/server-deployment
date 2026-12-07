@@ -30,6 +30,7 @@ python3 -m py_compile \
   lib/routing/whitelist/api.py \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
+  lib/routing/client_whitelist_lifecycle.py \
   lib/routing/server_guard.py \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \

@@ -137,10 +137,17 @@ no_dynamic_proxy = copy.deepcopy(dynamic_xray)
 no_dynamic_proxy.pop("remnawave")
 raises(RendererError, render_xray_template, no_dynamic_proxy, DATA)
 
-# A non-direct unowned catch-all must not be silently overwritten.
+# A known Full Tunnel catch-all is explicitly converted to DIRECT for Whitelist-only.
+xray_full_tunnel = copy.deepcopy(xray_template)
+xray_full_tunnel["routing"]["rules"].append({
+    "type": "field", "network": "tcp,udp", "outboundTag": "proxy"
+})
+xray_whitelist = render_xray_template(xray_full_tunnel, DATA)
+assert xray_whitelist["routing"]["rules"][-1]["outboundTag"] == "direct"
+# An unknown catch-all is still rejected.
 xray_bad = copy.deepcopy(xray_template)
 xray_bad["routing"]["rules"].append({
-    "type": "field", "network": "tcp,udp", "outboundTag": "proxy"
+    "type": "field", "network": "tcp,udp", "outboundTag": "unmapped-egress"
 })
 raises(RendererError, render_xray_template, xray_bad, DATA)
 xray_bad_order = copy.deepcopy(xray_template)
@@ -202,8 +209,12 @@ sing_three = render_singbox_template(
     with_duplicate, DATA, previous_managed_rules=sing_one.managed_rules
 )
 assert sing_three.template["route"]["rules"].count(sing_one.managed_rules[0]) == 2
+sing_full_tunnel = copy.deepcopy(sing_template)
+sing_full_tunnel["route"]["final"] = "→ Remnawave"
+sing_whitelist = render_singbox_template(sing_full_tunnel, DATA)
+assert sing_whitelist.template["route"]["final"] == "direct"
 sing_bad = copy.deepcopy(sing_template)
-sing_bad["route"]["final"] = "→ Remnawave"
+sing_bad["route"]["final"] = "missing-outbound"
 raises(RendererError, render_singbox_template, sing_bad, DATA)
 
 # Each YAML-family format gets an independent invocation/validation while the
@@ -273,16 +284,14 @@ yaml_generated_match = render_mihomo_template(yaml_no_match, DATA)
 assert yaml_generated_match.count("MATCH,DIRECT") == 1
 assert yaml.safe_load(yaml_generated_match)["rules"][-1] == "MATCH,DIRECT"
 assert "# rw-whitelist-end" in yaml_generated_match
-# Existing non-direct or non-final catch-all is an explicit conflict.
-yaml_bad = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,→ Remnawave")
-try:
-    render_clash_template(yaml_bad, DATA)
-except RendererError as exc:
-    assert "MATCH,→ Remnawave" in str(exc)
-    assert "MATCH,DIRECT" in str(exc)
-    assert "default-routing policy" in str(exc)
-else:
-    raise AssertionError("non-direct catch-all must be rejected with an actionable message")
+# The known Remnawave Full Tunnel catch-all is explicitly migrated to DIRECT.
+yaml_full_tunnel = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,→ Remnawave")
+yaml_whitelist = render_clash_template(yaml_full_tunnel, DATA)
+assert yaml_whitelist.count("MATCH,DIRECT") == 1
+assert "MATCH,→ Remnawave" not in yaml_whitelist
+# Unknown catch-all groups remain a hard conflict.
+yaml_unknown = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,UnknownGroup")
+raises(RendererError, render_clash_template, yaml_unknown, DATA)
 yaml_bad_order = yaml_templates["clash"].replace(
     "  - MATCH,DIRECT\n", "  - MATCH,DIRECT\n  - DOMAIN,unreachable.example,DIRECT\n"
 )

@@ -225,9 +225,16 @@ def render_xray_template(
             )
         catchall = kept[catchall_positions[0]]
         if catchall.get("outboundTag") != direct_tag:
-            raise RendererError(
-                "Xray template has an unowned non-direct catch-all rule"
-            )
+            if catchall.get("outboundTag") != proxy_tag:
+                raise RendererError(
+                    "Xray template has a catch-all targeting an outbound other than the "
+                    "selected proxy or DIRECT; refusing to change an unknown routing policy"
+                )
+            # Whitelist-only is an explicit proxy-to-DIRECT policy transition.
+            # The lifecycle manager snapshots the original template before apply.
+            direct_catchall = deepcopy(catchall)
+            direct_catchall["outboundTag"] = direct_tag
+            kept[catchall_positions[0]] = direct_catchall
     else:
         kept.append({
             "type": "field",
@@ -319,9 +326,14 @@ def render_singbox_template(
 
     final = route.get("final", direct_tag)
     if final != direct_tag:
-        raise RendererError(
-            "sing-box route.final is not direct; refusing to change an existing default route"
-        )
+        final_outbound = outbound_map.get(final) if isinstance(final, str) else None
+        if not isinstance(final_outbound, dict) or final_outbound.get("type") in {"direct", "block", "dns"}:
+            raise RendererError(
+                "sing-box route.final targets an unknown or non-proxy outbound; "
+                "refusing to change an existing default route"
+            )
+        # Whitelist-only explicitly changes an existing proxy default to DIRECT.
+        # The lifecycle manager keeps the full pre-enable template for restoration.
     route["final"] = direct_tag
     route.setdefault("auto_detect_interface", True)
     route.setdefault("default_domain_resolver", "local")
@@ -459,16 +471,26 @@ def render_yaml_template(
         fields = [part.strip() for part in catchall.split(",")]
         target = fields[1] if len(fields) >= 2 else "<missing>"
         if target.upper() != direct_group.upper():
-            raise RendererError(
-                f"{kind} template has catch-all {catchall!r} targeting {target!r}; "
-                "Client Whitelist "
-                f"requires a {direct_group} fallback so only managed whitelist rules "
-                f"use the proxy group. Change the final rule to MATCH,{direct_group} "
-                "after reviewing the intended default-routing policy."
-            )
+            if target != proxy_group:
+                raise RendererError(
+                    f"{kind} template catch-all {catchall!r} targets {target!r}, not the "
+                    f"known Remnawave proxy group {proxy_group!r}; refusing to change an unknown policy"
+                )
         if len(match_line_indices) != 1:
             raise RendererError("could not identify the exact raw catch-all rule line")
         insertion_index = match_line_indices[0]
+        if target.upper() != direct_group.upper():
+            # Convert only the known Full Tunnel catch-all. The lifecycle state
+            # stores the original YAML for exact restoration when Whitelist is disabled.
+            raw_line = unowned_lines[insertion_index]
+            match = re.match(r"^(\s*-\s*(?:MATCH|FINAL)\s*,)(.*)$", raw_line, re.IGNORECASE)
+            if not match:
+                raise RendererError("could not rewrite the exact YAML catch-all line")
+            parts = [part.strip() for part in match.group(2).split(",")]
+            if not parts or parts[0] != proxy_group:
+                raise RendererError("YAML catch-all target changed during policy conversion")
+            parts[0] = direct_group
+            unowned_lines[insertion_index] = match.group(1) + ",".join(parts)
     elif match_line_indices:
         raise RendererError("raw YAML catch-all line does not match the parsed rules array")
 

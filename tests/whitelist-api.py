@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
+from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist.api import (  # noqa: E402
     DEFAULT_BACKUP_DIR,
     DiscoveredTemplate,
@@ -668,4 +669,184 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("incomplete rollback was reported as successful")
 
-print("Client Whitelist API discovery, preview, apply and rollback tests passed.")
+
+# The lifecycle stores the exact baseline, performs idempotent updates, and
+# restores the original template payloads and sidecar on disable.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    originals = copy.deepcopy(fake.templates)
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    backups = root / "state" / "routing" / "backups"
+    initial_preview = preview_client_whitelist(
+        expanded,
+        formats=list(FORMATS),
+        state_file=api_state,
+        sidecar_file=sidecar,
+        api_call_fn=fake,
+    )
+
+    enabled = lifecycle.enable_all_formats(
+        expanded,
+        confirmed=True,
+        expected_plan_fingerprint=initial_preview["plan_sha256"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        backup_dir=backups,
+        template_api_call_fn=fake,
+    )
+    assert enabled["mode"] == "CLIENT_WHITELIST_ENABLED"
+    assert enabled["status"] == "ACTIVE"
+    assert enabled["formats"] == list(FORMATS)
+    assert enabled["scope_mode"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
+    assert lifecycle.status(lifecycle_state)["status"] == "ACTIVE"
+    assert lifecycle.status(lifecycle_state)["managed_template_count"] == 5
+    assert lifecycle_state.exists()
+    assert stat.S_IMODE(lifecycle_state.stat().st_mode) == 0o600
+    assert stat.S_IMODE(lifecycle_state.parent.stat().st_mode) == 0o700
+    assert fake.templates != originals
+    assert sidecar.is_file()
+
+    # Re-running with an unchanged artifact is idempotent and keeps the first baseline.
+    patches_before_update = len([call for call in fake.calls if call[0] == "PATCH"])
+    update_preview = preview_client_whitelist(
+        expanded,
+        formats=list(FORMATS),
+        state_file=api_state,
+        sidecar_file=sidecar,
+        api_call_fn=fake,
+    )
+    updated = lifecycle.enable_all_formats(
+        expanded,
+        confirmed=True,
+        expected_plan_fingerprint=update_preview["plan_sha256"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        backup_dir=backups,
+        template_api_call_fn=fake,
+    )
+    patches_after_update = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert updated["mode"] == "CLIENT_WHITELIST_UPDATED"
+    assert updated["template_apply"]["applied"] is False
+    assert patches_after_update == patches_before_update
+
+    disable_preview = lifecycle.preview_disable(
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        template_api_call_fn=fake,
+    )
+    assert disable_preview["status"] == "READY"
+    assert disable_preview["can_disable"] is True
+    disabled = lifecycle.disable(
+        confirmed=True,
+        expected_state_sha256=disable_preview["state_sha256"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        backup_dir=backups,
+        template_api_call_fn=fake,
+    )
+    assert disabled["status"] == "OFF"
+    assert disabled["restored_formats"] == list(FORMATS)
+    assert fake.templates == originals
+    assert not sidecar.exists()
+    assert lifecycle.status(lifecycle_state)["status"] == "OFF"
+    assert Path(disabled["backup"]).is_file()
+
+# A template change after the displayed preview invalidates the plan fingerprint.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    stale_preview = preview_client_whitelist(
+        expanded,
+        formats=list(FORMATS),
+        state_file=api_state,
+        sidecar_file=sidecar,
+        api_call_fn=fake,
+    )
+    xray_uuid = fake.listing[0]["uuid"]
+    fake.templates[xray_uuid]["templateJson"]["log"] = {"loglevel": "debug"}
+    patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
+    try:
+        lifecycle.enable_all_formats(
+            expanded,
+            confirmed=True,
+            expected_plan_fingerprint=stale_preview["plan_sha256"],
+            client_whitelist_state_file=api_state,
+            sidecar_file=sidecar,
+            state_file=lifecycle_state,
+            backup_dir=root / "backups",
+            template_api_call_fn=fake,
+        )
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "changed after preview" in str(exc)
+    else:
+        raise AssertionError("lifecycle accepted a stale template plan fingerprint")
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == patches_before
+    assert not lifecycle_state.exists()
+
+# Disable refuses to overwrite an operator's manual edit made after enable.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    manual_edit_preview = preview_client_whitelist(
+        expanded,
+        formats=list(FORMATS),
+        state_file=api_state,
+        sidecar_file=sidecar,
+        api_call_fn=fake,
+    )
+    lifecycle.enable_all_formats(
+        expanded,
+        confirmed=True,
+        expected_plan_fingerprint=manual_edit_preview["plan_sha256"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        backup_dir=root / "backups",
+        template_api_call_fn=fake,
+    )
+    xray_uuid = fake.listing[0]["uuid"]
+    fake.templates[xray_uuid]["templateJson"]["log"] = {"loglevel": "debug"}
+    patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
+    report = lifecycle.preview_disable(
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        template_api_call_fn=fake,
+    )
+    assert report["status"] == "CONFLICT"
+    assert report["can_disable"] is False
+    try:
+        lifecycle.disable(
+            confirmed=True,
+            expected_state_sha256=report["state_sha256"],
+            client_whitelist_state_file=api_state,
+            sidecar_file=sidecar,
+            state_file=lifecycle_state,
+            backup_dir=root / "backups",
+            template_api_call_fn=fake,
+        )
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "manual changes" in str(exc)
+    else:
+        raise AssertionError("lifecycle disable overwrote a manual Panel template edit")
+    patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert patches_after == patches_before
+    assert lifecycle.status(lifecycle_state)["status"] == "ACTIVE"
+
+print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")

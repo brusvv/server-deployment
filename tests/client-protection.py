@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -240,4 +242,38 @@ with patch.object(module, "_load_settings_snapshot", side_effect=racing_snapshot
         raise AssertionError("Response Rules race before PATCH was not detected")
     assert apply.call_count == 1
 
-print("Response Rules-aware Client Whitelist scope, preview and concurrency tests passed.")
+
+# Lifecycle state is private, checksummed, and defaults to OFF without a state file.
+from routing import client_whitelist_lifecycle as lifecycle
+
+with tempfile.TemporaryDirectory() as temp:
+    state_path = Path(temp) / "routing" / "client-whitelist-lifecycle.json"
+    assert lifecycle.status(state_path)["status"] == "OFF"
+    state_path.parent.mkdir(mode=0o700)
+    state_path.parent.chmod(0o700)
+    state_document = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+        "formats": ["mihomo"],
+        "templates": [{"format": "mihomo", "uuid": UUID}],
+        "artifact_sha256": "a" * 64,
+        "delivery_fingerprint": "b" * 64,
+    }
+    lifecycle._write_state(state_path, state_document)
+    lifecycle_report = lifecycle.status(state_path)
+    assert lifecycle_report["status"] == "ACTIVE"
+    assert lifecycle_report["managed_template_count"] == 1
+    assert (state_path.stat().st_mode & 0o777) == 0o600
+    state_path.write_text(state_path.read_text(encoding="utf-8").replace('"ACTIVE"', '"OFF"'), encoding="utf-8")
+    state_path.chmod(0o600)
+    try:
+        lifecycle.status(state_path)
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "checksum mismatch" in str(exc)
+    else:
+        raise AssertionError("tampered lifecycle state must fail checksum validation")
+
+print("Response Rules-aware Client Whitelist scope, concurrency and lifecycle state tests passed.")
