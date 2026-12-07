@@ -51,6 +51,7 @@ strict = settings(
 )
 scope = module.resolve_protection_scope(strict)
 assert scope["scope_mode"] == "ACTIVE_RESPONSE_RULE_FORMATS"
+assert scope["apply_allowed"] is True
 assert scope["formats_to_protect"] == ["xray", "singbox", "mihomo"]
 assert scope["formats_not_in_scope"] == ["stash", "clash"]
 assert scope["extra_paths_blocked"] is True
@@ -63,10 +64,16 @@ assert scope["formats_to_protect"] == list(module.FORMATS)
 assert scope["widen_reasons"]
 
 unknown = settings(["XRAY_JSON", "FUTURE_RESPONSE_TYPE"])
-assert module.resolve_protection_scope(unknown)["formats_to_protect"] == list(module.FORMATS)
+unknown_scope = module.resolve_protection_scope(unknown)
+assert unknown_scope["formats_to_protect"] == list(module.FORMATS)
+assert unknown_scope["apply_allowed"] is False
+assert unknown_scope["manual_review_reasons"]
 
 override = settings(["XRAY_JSON"], override=True)
-assert module.resolve_protection_scope(override)["formats_to_protect"] == list(module.FORMATS)
+override_scope = module.resolve_protection_scope(override)
+assert override_scope["formats_to_protect"] == list(module.FORMATS)
+assert override_scope["apply_allowed"] is False
+assert override_scope["manual_review_reasons"]
 
 # Base JSON at the root URL is a separate way to reach Xray JSON.
 base_json = settings(["MIHOMO"], json_at_base=True)
@@ -117,6 +124,17 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
     assert report["status"] == "NO_CLIENT_TEMPLATE_FORMATS_SELECTED"
     assert report["templates"][0]["whitelist_preview"] == "NOT_REQUIRED"
     preview.assert_not_called()
+
+# A custom Response Rule template override widens preview scope but blocks automatic apply.
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, override)), \
+     patch.object(module.whitelist_api, "apply_client_whitelist") as apply:
+    try:
+        module.apply_active_client_protection("generated-list.txt", confirmed=True)
+    except module.ClientProtectionError as exc:
+        assert "manual template mapping" in str(exc)
+    else:
+        raise AssertionError("unresolved subscriptionTemplate override was auto-applied")
+    apply.assert_not_called()
 
 # Apply is forbidden without explicit confirmation.
 try:
