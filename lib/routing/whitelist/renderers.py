@@ -460,7 +460,8 @@ def render_yaml_template(
         target = fields[1] if len(fields) >= 2 else "<missing>"
         if target.upper() != direct_group.upper():
             raise RendererError(
-                f"{kind} template catch-all targets {target!r}; Client Whitelist "
+                f"{kind} template has catch-all {catchall!r} targeting {target!r}; "
+                "Client Whitelist "
                 f"requires a {direct_group} fallback so only managed whitelist rules "
                 f"use the proxy group. Change the final rule to MATCH,{direct_group} "
                 "after reviewing the intended default-routing policy."
