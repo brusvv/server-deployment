@@ -143,7 +143,7 @@ def fake_annotated_tag(command, **kwargs):
         "https://github.com/example/repo.git", "refs/tags/v1",
     ]
     return subprocess.CompletedProcess(
-        command, 0, f"{'d' * 40}\\trefs/tags/v1\\n{'e' * 40}\\trefs/tags/v1^{{}}\\n", ""
+        command, 0, f"{'d' * 40}\trefs/tags/v1\n{'e' * 40}\trefs/tags/v1^{{}}\n", ""
     )
 
 
