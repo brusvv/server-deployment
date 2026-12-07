@@ -20,9 +20,11 @@ import remnawave_api  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
 from routing.whitelist.api import (  # noqa: E402
     DEFAULT_BACKUP_DIR,
+    DiscoveredTemplate,
     FORMATS,
     TEMPLATE_LIST_PATH,
     WhitelistAPIError,
+    _render_payload,
     apply_client_whitelist,
     discover_templates,
     inspect_xray_template,
@@ -354,12 +356,23 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert dynamic_preview["changed_templates"] == 5
     xray_template = fake.templates[xray_uuid]["templateJson"]
-    assert all(
-        rule["outboundTag"] == "proxy"
-        for rule in xray_template["routing"]["rules"]
-        if str(rule.get("ruleTag", "")).startswith("server-deployment:client-whitelist:")
+    target = DiscoveredTemplate(
+        "xray", xray_uuid, fake.templates[xray_uuid]["name"], "XRAY_JSON"
     )
-    assert [item["tag"] for item in xray_template["outbounds"]] == ["direct", "block"]
+    rendered_payload, _ = _render_payload(
+        target,
+        fake.templates[xray_uuid],
+        load_generated_expansion(expanded),
+        {"schema_version": 1, "templates": {}},
+    )
+    rendered_xray = rendered_payload["templateJson"]
+    generated_rules = [
+        rule for rule in rendered_xray["routing"]["rules"]
+        if str(rule.get("ruleTag", "")).startswith("server-deployment:client-whitelist:")
+    ]
+    assert generated_rules and all(rule["outboundTag"] == "proxy" for rule in generated_rules)
+    assert [item["tag"] for item in rendered_xray["outbounds"]] == ["direct", "block"]
+    assert rendered_xray["remnawave"]["addVirtualHostAsOutbound"] is True
 
     assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
     assert not sidecar.exists()
