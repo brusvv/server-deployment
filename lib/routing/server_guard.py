@@ -545,8 +545,39 @@ def _routing_references_for_outbound(
     rules = routing.get("rules", [])
     if not isinstance(rules, list):
         raise ServerGuardError("Config Profile routing.rules must be an array")
+
+    # Xray evaluates the first matching rule. A universal catch-all therefore
+    # shadows any later direct/balancer references. A configured routing script
+    # takes over rule selection, so static rule references cannot be trusted.
+    match_fields = {
+        "domain", "ip", "port", "sourcePort", "localPort", "user",
+        "inboundTag", "protocol", "attrs", "process", "localIP",
+        "sourceIP", "vlessRoute", "sourceGeoIP", "geoip",
+        "networkInterface",
+    }
+
+    def is_universal_catch_all(rule: Any) -> bool:
+        return (
+            isinstance(rule, dict)
+            and rule.get("type", "field") == "field"
+            and all(rule.get(key) in (None, [], "", {}) for key in match_fields)
+            and rule.get("network") in (
+                None, "", [], "tcp,udp", "udp,tcp", ["tcp", "udp"], ["udp", "tcp"]
+            )
+        )
+
+    catch_all_index = next(
+        (index for index, rule in enumerate(rules) if is_universal_catch_all(rule)),
+        None,
+    )
+    script_managed = routing.get("script") not in (None, "")
+    reachable_rules = (
+        [] if script_managed
+        else rules if catch_all_index is None
+        else rules[:catch_all_index + 1]
+    )
     direct_references = sum(
-        1 for rule in rules
+        1 for rule in reachable_rules
         if isinstance(rule, dict) and rule.get("outboundTag") == outbound_tag
     )
 
@@ -571,35 +602,21 @@ def _routing_references_for_outbound(
             matching_balancer_tags.add(balancer_tag)
 
     balancer_references = sum(
-        1 for rule in rules
+        1 for rule in reachable_rules
         if isinstance(rule, dict)
         and not rule.get("outboundTag")
         and rule.get("balancerTag") in matching_balancer_tags
     )
 
     # Xray sends unmatched traffic through the first outbound by default.
-    # Do not infer this when a routing script or a universal catch-all rule
-    # takes control of the routing decision.
-    match_fields = {
-        "domain", "ip", "port", "sourcePort", "localPort", "user",
-        "inboundTag", "protocol", "attrs", "process", "localIP",
-        "sourceIP", "vlessRoute", "sourceGeoIP", "geoip",
-        "networkInterface",
-    }
-    has_universal_catch_all = any(
-        isinstance(rule, dict)
-        and rule.get("type", "field") == "field"
-        and all(rule.get(key) in (None, [], "", {}) for key in match_fields)
-        and rule.get("network") in (None, "", [], "tcp,udp", "udp,tcp", ["tcp", "udp"], ["udp", "tcp"])
-        for rule in rules
-    )
+    # This applies only without a routing script or an earlier universal rule.
     first_outbound_tag = None
     outbounds = config.get("outbounds", [])
     if isinstance(outbounds, list) and outbounds and isinstance(outbounds[0], dict):
         first_outbound_tag = outbounds[0].get("tag")
     default_references = int(
-        routing.get("script") in (None, "")
-        and not has_universal_catch_all
+        not script_managed
+        and catch_all_index is None
         and first_outbound_tag == outbound_tag
     )
     return {
