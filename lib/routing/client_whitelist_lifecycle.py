@@ -435,7 +435,7 @@ def enable_or_update(
         intended["updated_at"] = _now()
         intended["managed_sidecar_existed"] = sidecar_path.exists()
         _write_state(state_file, intended)
-    except Exception as exc:
+    except BaseException as exc:
         # Keep the prior lifecycle checkpoint only when every template is back
         # at its expected pre-operation state. Otherwise preserve a recovery marker.
         if active_state:
@@ -652,7 +652,7 @@ def disable(
         current_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
         if current_sidecar != state["baseline_sidecar"] or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]:
             raise ClientWhitelistLifecycleError("Sing-box ownership sidecar restore read-back mismatch")
-    except Exception as exc:
+    except BaseException as exc:
         rollback_errors: list[str] = []
         for record in reversed(attempted):
             try:
