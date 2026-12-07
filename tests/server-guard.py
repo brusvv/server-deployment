@@ -53,7 +53,16 @@ class _InteractiveBuffer(io.StringIO):
 
 _cancel_stdout = _InteractiveBuffer()
 _cancel_stderr = io.StringIO()
-with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt):
+with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch(
+    "routing.server_guard.preview_server_ru_guard",
+    return_value={
+        "allow_dns_preflight": {
+            "domains": 16, "ipv4_addresses": 16, "ipv6_addresses": 0,
+            "result": "passed", "manual_allow_ru_overlaps": [],
+            "manual_allow_ru_overlap_count": 0,
+        }
+    },
+):
     cancel_code = server_guard_cli.main(["apply", "--profile-name", "StealConfig"])
 assert cancel_code == 130
 assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
