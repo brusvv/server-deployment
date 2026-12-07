@@ -125,7 +125,7 @@ printf '\n'
 printf 'Enter the exact Config Profile name attached to the local RemnaNode on this VPS.\n'
 printf 'Do not select a profile that belongs only to another VPS.\n'
 read -r -p "Config Profile name: " PROFILE_NAME </dev/tty
-[[ -n "$PROFILE_NAME" && "$PROFILE_NAME" == "${PROFILE_NAME//[
+[[ -n "$PROFILE_NAME" && "$PROFILE_NAME" == "${PROFILE_NAME//[$'\t\r\n']/}" ]] || die "A non-empty exact Config Profile name is required."
 read -r -p "Confirm that '$PROFILE_NAME' is active on this VPS Node. Type YES: " profile_confirm </dev/tty
 [[ "$profile_confirm" == "YES" ]] || die "Local Node/Profile association was not confirmed."
 
