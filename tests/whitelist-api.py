@@ -369,6 +369,11 @@ with tempfile.TemporaryDirectory() as temp:
         "remnawave": {"addVirtualHostAsOutbound": True},
     }
     host_state = setup_host_inspector_state(root)
+    private_file(selector_file, {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": None,
+    })
     unbound_info = inspect_xray_template(
         state_file=state, host_state_file=host_state,
         selectors_file=selector_file, api_call_fn=fake,
