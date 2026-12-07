@@ -94,10 +94,10 @@ def build_artifact(root: Path) -> Path:
             "dlc_commit": manifest["dlc"]["commit"],
             "target_counts": manifest["guide"]["target_counts"],
             "manual_sources": manifest["client_whitelist"]["_manual_sources"],
-"renderer_tags": {
-    "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
-    "xray_direct": manifest["client_whitelist"]["direct_tag"],
-},
+            "renderer_tags": {
+                "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
+                "xray_direct": manifest["client_whitelist"]["direct_tag"],
+            },
             "dlc_expansion": {
                 "suffix_domains": expected["dlc_suffix_domains"],
                 "exact_domains": expected["exact_domains"],
@@ -313,11 +313,18 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert result["total_templates"] == 5
     assert result["changed_templates"] == 5
-    inspected = inspect_xray_template(state_file=state, api_call_fn=fake)
+    selector_file = root / "state" / "routing" / "template-selectors.json"
+    inspected = inspect_xray_template(state_file=state, selectors_file=selector_file, api_call_fn=fake)
     assert inspected["template"]["name"] == "Test Xray Template"
     assert inspected["proxy_candidates"] == [{"tag": "custom-vless-out", "protocol": "vless"}]
     assert inspected["panel_changed"] is False
-    assert load_xray_proxy_tag() is None
+    assert load_xray_proxy_tag(selector_file) is None
+    private_file(selector_file, {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": "custom-vless-out",
+    })
+    assert load_xray_proxy_tag(selector_file) == "custom-vless-out"
     assert len([item for item in fake.calls if item[0] == "PATCH"]) == 0
     assert not sidecar.exists()
     assert not backup_dir.exists()
