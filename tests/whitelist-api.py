@@ -374,6 +374,30 @@ with tempfile.TemporaryDirectory() as temp:
         "templates": {fmt: None for fmt in FORMATS},
         "xray_proxy_tag": None,
     })
+    fake.templates[xray_uuid]["templateJson"]["remnawave"] = {
+        "injectHosts": [{
+            "selector": {"type": "uuids", "values": ["another-host"]},
+            "tagPrefix": "proxy",
+        }]
+    }
+    inject_only_info = inspect_xray_template(
+        state_file=state, host_state_file=host_state,
+        selectors_file=selector_file, api_call_fn=fake,
+    )
+    assert inject_only_info["dynamic_proxy_available"] is False
+    assert inject_only_info["host_binding_check"]["status"] == "NOT_CHECKED"
+    raises(
+        WhitelistAPIError,
+        preview_client_whitelist,
+        expanded,
+        state_file=state,
+        host_state_file=host_state,
+        selectors_file=selector_file,
+        api_call_fn=fake,
+    )
+    fake.templates[xray_uuid]["templateJson"]["remnawave"] = {
+        "addVirtualHostAsOutbound": True
+    }
     unbound_info = inspect_xray_template(
         state_file=state, host_state_file=host_state,
         selectors_file=selector_file, api_call_fn=fake,
