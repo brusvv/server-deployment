@@ -125,7 +125,61 @@ printf '\n'
 printf 'Enter the exact Config Profile name attached to the local RemnaNode on this VPS.\n'
 printf 'Do not select a profile that belongs only to another VPS.\n'
 read -r -p "Config Profile name: " PROFILE_NAME </dev/tty
-[[ -n "$PROFILE_NAME" && "$PROFILE_NAME" == "${PROFILE_NAME//[$'\\t\\r\\n']/}" ]] || die "A non-empty exact Config Profile name is required."
+[[ -n "$PROFILE_NAME" && "$PROFILE_NAME" == "${PROFILE_NAME//[
+read -r -p "Confirm that '$PROFILE_NAME' is active on this VPS Node. Type YES: " profile_confirm </dev/tty
+[[ "$profile_confirm" == "YES" ]] || die "Local Node/Profile association was not confirmed."
+
+info "Previewing all three components before any live apply."
+python3 "$WHITELIST_API" preview --expanded-list "$GENERATED_LIST"
+python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
+python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
+
+printf '\nAll previews passed. Each apply below asks for the exact word APPLY.\n'
+
+run_tty "Client Whitelist apply" \
+  python3 "$WHITELIST_API" apply --expanded-list "$GENERATED_LIST"
+applied_components+=("Client Whitelist")
+
+run_tty "Xray Server Guard apply" \
+  python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
+applied_components+=("Xray Server Guard")
+
+run_tty "nftables Guard apply" \
+  python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
+applied_components+=("nftables Guard")
+
+cat <<'EOF'
+
+Extended+ Routing & Protection applied successfully.
+
+Next actions:
+  - Redeploy/restart the local RemnaNode so the updated Xray Config Profile is loaded.
+  - Verify the actual client egress and RU blocking behavior.
+  - Confirm nftables persistence after a reboot and test both IPv4 and IPv6 policy.
+EOF
+info "Applied components successfully."
+
+printf '\n'
+read -r -p "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: " auto_update_answer </dev/tty
+case "$auto_update_answer" in
+  y|Y|yes|YES)
+    printf '  1. Weekly (recommended)\n  2. Daily\n'
+    read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
+    case "$auto_update_schedule" in
+      2) auto_update_schedule=daily ;;
+      *) auto_update_schedule=weekly ;;
+    esac
+    if STATE_DIR="$STATE_ROOT" SD_RU_ZONE_FILE="$ZONE_FILE" python3 "$SD_ROOT/lib/routing/source_auto_update.py" configure --enable --schedule "$auto_update_schedule"; then
+      info "Routing source auto-update enabled ($auto_update_schedule)."
+    else
+      warn "Could not enable the source auto-update timer. Extended+ remains installed; enable it later from Manage → Routing."
+    fi
+    ;;
+  *)
+    info "Routing source auto-update remains disabled. Enable it later from Manage → Routing."
+    ;;
+esac
+\t\r\n']/}" ]] || die "A non-empty exact Config Profile name is required."
 read -r -p "Confirm that '$PROFILE_NAME' is active on this VPS Node. Type YES: " profile_confirm </dev/tty
 [[ "$profile_confirm" == "YES" ]] || die "Local Node/Profile association was not confirmed."
 
