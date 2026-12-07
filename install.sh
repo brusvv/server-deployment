@@ -51,17 +51,19 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
 
       configure_server_checkout "$INSTALL_DIR"
       fetch_filter_args=()
+      fetch_remote="$REPO_URL"
       origin_url="$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)"
       if [[ "${SD_KEEP_MARKDOWN:-0}" != "1" && -n "$origin_url" && "${origin_url%.git}" == "${REPO_URL%.git}" ]]; then
         fetch_filter_args=(--filter=blob:none)
+        fetch_remote="origin"
       fi
       if [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == "true" ]]; then
-        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet --unshallow "$fetch_remote" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." >&2
           exit 1
         }
       else
-        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet "$fetch_remote" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not fetch $REPO_REF from $REPO_URL." >&2
           exit 1
         }
