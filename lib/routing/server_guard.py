@@ -580,8 +580,7 @@ def _routing_references_for_outbound(
     # Xray sends unmatched traffic through the first outbound by default.
     # Do not infer this when a routing script or a universal catch-all rule
     # takes control of the routing decision.
-    catch_all_fields = {
-        "type", "network", "outboundTag", "balancerTag", "ruleTag",
+    match_fields = {
         "domain", "ip", "port", "sourcePort", "localPort", "user",
         "inboundTag", "protocol", "attrs", "process", "localIP",
         "sourceIP", "vlessRoute", "sourceGeoIP", "geoip",
@@ -590,7 +589,7 @@ def _routing_references_for_outbound(
     has_universal_catch_all = any(
         isinstance(rule, dict)
         and rule.get("type", "field") == "field"
-        and all(rule.get(key) in (None, [], "", {}) for key in catch_all_fields if key not in {"type", "network"})
+        and all(rule.get(key) in (None, [], "", {}) for key in match_fields)
         and rule.get("network") in (None, "", [], "tcp,udp", "udp,tcp", ["tcp", "udp"], ["udp", "tcp"])
         for rule in rules
     )
