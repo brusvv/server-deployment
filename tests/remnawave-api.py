@@ -50,12 +50,20 @@ SCOPE_CATALOG = {
             "endpoints": [
                 {"key": "hosts:list", "kind": "read", "method": "GET", "path": "/hosts", "description": "List hosts"},
             ],
+        }, {
+            "resource": "subscription-settings",
+            "resourceScopes": ["subscription-settings:*", "subscription-settings:read", "subscription-settings:write"],
+            "endpoints": [
+                {"key": "subscription-settings:get", "kind": "read", "method": "GET", "path": "/subscription-settings", "description": "Get Subscription Settings"},
+                {"key": "subscription-settings:update", "kind": "write", "method": "PATCH", "path": "/subscription-settings", "description": "Update Subscription Settings"},
+            ],
         }]
     }
 }
 EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
 TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
 HOST_INSPECTOR_SCOPES = ["hosts:list"]
+SUBSCRIPTION_SETTINGS_SCOPES = ["subscription-settings:get", "subscription-settings:update"]
 
 
 # Invalid success bodies report the endpoint and content metadata,
@@ -158,6 +166,8 @@ def fake_responses(calls):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         if url.endswith("/api/subscription-templates"):
             return {"response": {"templates": [{"uuid": "template-1"}]}}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"version": "1", "rules": []}, "hwidSettings": {"enabled": False, "fallbackDeviceLimit": 3}, "serveJsonAtBaseSubscription": False}}
         if url.endswith("/nodes"):
             return {"response": {"nodes": []}}
         if url.endswith("/users"):
@@ -197,6 +207,9 @@ assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
 assert api.resolve_token_scopes(
     SCOPE_CATALOG, consumers=("subscription-templates",)
 ) == TEMPLATE_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("subscription-settings",)
+) == SUBSCRIPTION_SETTINGS_SCOPES
 assert api.resolve_token_scopes(
     SCOPE_CATALOG, consumers=("config-profiles", "subscription-templates")
 ) == EXPECTED_SCOPES + TEMPLATE_SCOPES
@@ -354,6 +367,43 @@ with tempfile.TemporaryDirectory() as temp:
         assert "exactly match" in str(exc)
     else:
         raise AssertionError("template token without stored exact scopes was accepted")
+
+
+# Subscription Settings gets its own GET/PATCH-only token, separate from template write access.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "subscription-settings-api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            consumers=("subscription-settings",),
+            token_name=api.SUBSCRIPTION_SETTINGS_TOKEN_NAME,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved["consumers"] == ["subscription-settings"]
+    assert saved["scopes"] == SUBSCRIPTION_SETTINGS_SCOPES
+    assert saved["tokenUuid"] == TOKEN_UUID
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[3] == {
+        "name": "sd-subscription-settings",
+        "expiresInDays": 365,
+        "scopes": SUBSCRIPTION_SETTINGS_SCOPES,
+    }
+    assert calls[-1][0].endswith("/api/subscription-settings")
+    assert "*" not in mint[3]["scopes"]
+    assert "subscription-template:update" not in mint[3]["scopes"]
+    assert "config-profiles:update" not in mint[3]["scopes"]
+    api._assert_token_consumers(saved, ("subscription-settings",))
+    try:
+        api._assert_token_consumers(saved, ("subscription-templates",))
+    except api.RemnawaveAPIError as exc:
+        assert "not authorized" in str(exc)
+    else:
+        raise AssertionError("Subscription Settings token was reused as a template token")
 
 # A newly minted token is revoked with the admin JWT when validation fails.
 with tempfile.TemporaryDirectory() as temp:
