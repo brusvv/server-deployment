@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
 import routing.server_guard as server_guard_cli  # noqa: E402
+import routing.source_auto_update as source_auto_update  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE,
     PROFILE_LIST_PATH,
@@ -334,6 +335,22 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert len(ipv4_overlap.ru_zone_overlaps) == 16
     assert ipv4_overlap.ru_zone_overlaps[0][2] == "100.64.0.1/32"
+
+    # The scheduled updater uses the same validated IPv6 parser and includes
+    # ru6.zone in the new backup schema while retaining the legacy target set.
+    download_path = root / "downloaded-ru6.zone"
+    def fake_curl(command, **kwargs):
+        assert source_auto_update.IPVERSE_IPV6 in command
+        write_ipv6_zone(Path(command[-1]))
+        return subprocess.CompletedProcess(command, 0, "", "")
+    with patch("routing.source_auto_update.subprocess.run", side_effect=fake_curl):
+        downloaded = source_auto_update.download_ipv6_zone(download_path)
+    assert downloaded["records"] == 1100
+    assert downloaded["unique_networks"] == 1100
+    assert len(downloaded["sha256"]) == 64
+    assert "ru6.zone" in source_auto_update._rollback_targets()
+    assert "ru6.zone" not in source_auto_update._rollback_targets(include_ipv6=False)
+
     raises(
         ServerGuardError,
         validate_allow_domains,
@@ -381,6 +398,7 @@ with tempfile.TemporaryDirectory() as temp:
         "ru_ip_rules": 1,
     }
     assert preview["allow_dns_preflight"]["result"] == "passed"
+    assert preview["allow_dns_preflight"]["manual_allow_ru_overlap_count"] == 0
     assert preview["allow_dns_preflight"]["ipv6_addresses"] == 0
     assert preview["preserved_ipv6_zone"]["available"] is False
     assert preview["allow_dns_preflight"]["scope"] == (
@@ -388,6 +406,18 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert preview["allow_match"]["mode"] == "domain suffix"
     assert preview["restart_required"] is True
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    overlap_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: ["100.64.0.1"],
+        api_call_fn=fake,
+    )
+    assert overlap_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert overlap_preview["allow_dns_preflight"]["manual_allow_ru_overlap_count"] == 16
+    assert overlap_preview["allow_dns_preflight"]["manual_allow_ru_overlaps"][0]["domain"] == "google.ru"
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
     # The full preview path also loads and records the explicit IPv6 snapshot.
