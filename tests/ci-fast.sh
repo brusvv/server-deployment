@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
   lib/routing/domain_sources.py \
+  lib/routing/source_auto_update.py \
   scripts/update-dlc-pin.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
