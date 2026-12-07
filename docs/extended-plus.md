@@ -34,6 +34,16 @@ If a later component fails, earlier successful components are not rolled back as
 
 After a successful Xray Guard update, restart/redeploy the local RemnaNode so it loads the updated Config Profile. Verify actual client egress and RU blocking. Verify nftables persistence after reboot and test IPv4 and IPv6 behavior independently.
 
+## Server-side source auto-update
+
+Extended+ can optionally enable a dedicated systemd timer after Routing & Protection is applied. The default is disabled; the installer offers weekly (recommended) or daily refresh. The same controls are available under Manage → Routing.
+
+The updater follows the active provider: v2fly tracks the upstream default branch, while RoscomVPN and Custom GitHub follow the selected ref. Every run resolves an immutable commit SHA, downloads an IPdeny IPv4 ru.zone snapshot, validates source parsing and completeness, regenerates Client Whitelist, and checks proxy-CIDR overlap with the candidate RU-zone data. Hand-maintained domains and CIDRs are retained.
+
+Normal-sized changes are backed up and promoted to local runtime source state. An unusually large change or missing valid baseline is staged for explicit PROMOTE approval. Failed validation or promotion leaves/restores the previous local files. The updater never writes to Remnawave, Xray or nftables. Review the normal Whitelist, Xray Server Guard and nftables previews before any separate APPLY.
+
+Weekly runs are scheduled for Monday 04:23 UTC with a 30-minute randomized delay; daily runs use 04:23 UTC. Auto-update remains disabled unless explicitly enabled.
+
 ## Cascade roles are deliberately separate
 
 Do not use Extended+ on VPS A or VPS B in the A → B cascade:
