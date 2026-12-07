@@ -28,11 +28,15 @@ DEFAULT_STATE_FILE = Path(
 DEFAULT_CLIENT_WHITELIST_STATE_FILE = (
     DEFAULT_STATE_DIR / "remnawave" / "client-whitelist-api.json"
 )
+DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE = (
+    DEFAULT_STATE_DIR / "remnawave" / "client-host-inspector-api.json"
+)
 DEFAULT_ROUTE_INSPECTOR_STATE_FILE = (
     DEFAULT_STATE_DIR / "remnawave" / "route-inspector-api.json"
 )
 TOKEN_NAME = "server-deployment-api"
 CLIENT_WHITELIST_TOKEN_NAME = "sd-client-whitelist"
+CLIENT_HOST_INSPECTOR_TOKEN_NAME = "sd-client-host-inspector"
 ROUTE_INSPECTOR_TOKEN_NAME = "sd-route-inspector"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
@@ -50,6 +54,12 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ("GET", "/subscription-templates", "subscription-template:list"),
             ("GET", "/subscription-templates/{uuid}", "subscription-template:get"),
             ("PATCH", "/subscription-templates", "subscription-template:update"),
+        ),
+    },
+    "client-host-inspector": {
+        "resource": "hosts",
+        "endpoints": (
+            ("GET", "/hosts", "hosts:list"),
         ),
     },
     # Separate least-privilege token used only to populate Route Inspector menus.
@@ -538,6 +548,15 @@ def validate_panel_token(
         raise RemnawaveAPIError("Unsupported or empty API token consumer selection")
     results: dict[str, dict] = {}
     for consumer in selected:
+        if consumer == "client-host-inspector":
+            hosts = _call(
+                panel, "GET", "/api/hosts",
+                api_call_fn=api_call_fn, http_json_fn=http_json_fn,
+            )
+            if not isinstance(hosts, list):
+                raise RemnawaveAPIError("Panel API response is incompatible; expected Host list")
+            results[consumer] = {"hosts": hosts}
+            continue
         if consumer == "route-inspector":
             nodes = _call(panel, "GET", "/api/nodes", api_call_fn=api_call_fn, http_json_fn=http_json_fn)
             profiles = _call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn, http_json_fn=http_json_fn)
@@ -927,15 +946,19 @@ def configure_extended_plus_tokens(
     *,
     config_state_file: Path | str = DEFAULT_STATE_FILE,
     whitelist_state_file: Path | str = DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_inspector_state_file: Path | str = DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE,
     url: str | None = None,
     http_json_fn: Callable = http_json,
     input_fn: Callable = input,
     password_fn: Callable = getpass.getpass,
 ) -> dict[str, dict]:
-    """Provision two least-privilege Extended+ tokens after one admin login."""
+    """Provision three least-privilege Extended+ tokens after one admin login."""
     targets = {
         "config-profiles": (Path(config_state_file), TOKEN_NAME),
         "subscription-templates": (Path(whitelist_state_file), CLIENT_WHITELIST_TOKEN_NAME),
+        "client-host-inspector": (
+            Path(host_inspector_state_file), CLIENT_HOST_INSPECTOR_TOKEN_NAME
+        ),
     }
     existing_configs: dict[str, dict] = {}
     for consumer, (target, _token_name) in targets.items():
