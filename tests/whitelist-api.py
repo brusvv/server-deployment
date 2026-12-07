@@ -27,7 +27,9 @@ from routing.whitelist.api import (  # noqa: E402
     WhitelistAPIError,
     _render_payload,
     apply_client_whitelist,
+    configure_template_selectors_interactive,
     discover_templates,
+    list_template_candidates,
     inspect_xray_template,
     inspect_xray_template_host_binding,
     load_template_selectors,
@@ -309,7 +311,34 @@ with tempfile.TemporaryDirectory() as temp:
         "viewPosition": 99,
     })
     panel = {"url": "http://127.0.0.1:3000", "token": "fake"}
-    raises(WhitelistAPIError, discover_templates, panel, api_call_fn=fake)
+    try:
+        discover_templates(panel, api_call_fn=fake)
+    except WhitelistAPIError as exc:
+        assert "First Xray Template" in str(exc)
+        assert "Second Xray Template" in str(exc)
+        assert "list-templates" in str(exc)
+    else:
+        raise AssertionError("ambiguous Xray templates were accepted without a selector")
+
+    state = setup_state(root)
+    inventory = list_template_candidates(state_file=state, api_call_fn=fake)
+    xray_candidates = [item for item in inventory["templates"] if item["format"] == "xray"]
+    assert {item["name"] for item in xray_candidates} == {
+        "Test Xray Template", "Second Xray Template"
+    }
+    interactive_selector_path = root / "state" / "routing" / "template-selectors-interactive.json"
+    selector_result = configure_template_selectors_interactive(
+        state_file=state,
+        selectors_file=interactive_selector_path,
+        api_call_fn=fake,
+        input_fn=lambda _prompt: "2",
+        print_fn=lambda _line: None,
+    )
+    assert selector_result["selected_templates"]["xray"] == "Second Xray Template"
+    assert stat.S_IMODE(interactive_selector_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(interactive_selector_path.parent.stat().st_mode) == 0o700
+    assert load_template_selectors(interactive_selector_path)["xray"] == "Second Xray Template"
+
     selectors_path = selector_file(root, {"xray": "Second Xray Template"})
     selected = discover_templates(
         panel,
