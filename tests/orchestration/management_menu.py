@@ -117,8 +117,20 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"3\n4"):
             assert ("Manage Response Rules, HWID and subscription delivery settings" if language == "en" else "Управление Response Rules, HWID и параметрами выдачи подписки") in plain, plain
         if inputs.startswith(b"3\n4\n"):
-            assert ("Preview protection compatibility for active client formats" if language == "en" else "Проверить совместимость защиты с активными форматами (только чтение)") in plain, plain
-            assert ("Apply Client Whitelist to reachable templates" if language == "en" else "Применить Client Whitelist к используемым шаблонам") in plain, plain
+            lifecycle_labels = (
+                ["Preview protection compatibility for active client formats",
+                 "Enable / update Client Whitelist",
+                 "Client Whitelist status",
+                 "Preview disable and template restore",
+                 "Disable Whitelist and restore original templates"]
+                if language == "en"
+                else ["Проверить совместимость защиты с активными форматами (только чтение)",
+                      "Включить / обновить Client Whitelist",
+                      "Состояние Client Whitelist",
+                      "Предпросмотр отключения и восстановления шаблонов",
+                      "Отключить Whitelist и восстановить исходные шаблоны"]
+            )
+            assert all(label in plain for label in lifecycle_labels), plain
         if inputs.startswith(b"6"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
