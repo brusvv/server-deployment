@@ -369,6 +369,30 @@ assert default_candidate["routing_references"] == {
     "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
 }
 
+# A candidate that is neither routed directly, selected by a balancer, nor
+# the implicit default outbound cannot be recorded as the VPS-A path.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.config["routing"]["rules"] = [
+        rule for rule in fake.config["routing"]["rules"]
+        if rule.get("outboundTag") != "VPS-A"
+    ]
+    selector = root / "state" / "routing" / "server-profile-selectors.json"
+    raw_answers = iter(["1", "YES"])
+    raises(
+        ServerGuardAPIError,
+        select_vps_a_outbound,
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        input_fn=lambda prompt: next(raw_answers),
+        api_call_fn=fake,
+    )
+    assert not selector.exists()
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
 # Server-side inspection is independent from Client Subscription Template proxy
 # resolution. VPS-A is selected from real transport outbounds, not from a tag
 # named "proxy"; selection is persisted locally and does not PATCH the Panel.
