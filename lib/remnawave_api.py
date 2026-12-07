@@ -1082,7 +1082,7 @@ def print_config_profiles(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
         return 10
     print("CONFIG PROFILES")
     for index, profile in enumerate(profiles, start=1):
-        print(f"  {index}. {profile["name"]}")
+        print(f"  {index}. {profile['name']}")
     return 0
 
 def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
