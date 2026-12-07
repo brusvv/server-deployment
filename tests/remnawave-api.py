@@ -914,4 +914,120 @@ with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "missing-route-inspector.json"
     assert api.main(["status-route-inspector", "--state-file", str(state)]) == 10
 
+# Extended+ creates both long-lived tokens after one administrator sign-in,
+# while keeping each token confined to its own exact endpoint scopes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / 'remnawave'
+    config_state = root / 'api.json'
+    whitelist_state = root / 'client-whitelist-api.json'
+    calls = []
+    mint_index = 0
+    minted = {
+        api.TOKEN_NAME: (TOKEN_UUID, 'config-profile-token'),
+        api.CLIENT_WHITELIST_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440001', 'template-token'),
+    }
+
+    def bundle_http(url, method, headers, body=None):
+        nonlocal_unused = None
+        calls.append((url, method, headers, body))
+        if url.endswith('/api/auth/login'):
+            return {'response': {'accessToken': ADMIN_JWT}}
+        if url.endswith('/api/tokens/scopes'):
+            return SCOPE_CATALOG
+        if url.endswith('/api/tokens') and method == 'POST':
+            token_uuid, token = minted[body['name']]
+            return {'response': {'uuid': token_uuid, 'token': token}}
+        if url.endswith('/api/config-profiles'):
+            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
+        if url.endswith('/api/subscription-templates'):
+            return {'response': {'templates': [{'uuid': 'template-1'}]}}
+        if '/api/tokens/' in url and method == 'DELETE':
+            return {'response': {'isDeleted': True}}
+        raise AssertionError((url, method, body))
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_extended_plus_tokens(
+            config_state_file=config_state,
+            whitelist_state_file=whitelist_state,
+            url=API_URL,
+            http_json_fn=bundle_http,
+            input_fn=lambda _prompt: 'admin',
+            password_fn=lambda _prompt: 'admin-password',
+        )
+    assert set(saved) == {'config-profiles', 'subscription-templates'}
+    assert len([call for call in calls if call[0].endswith('/api/auth/login')]) == 1
+    assert len([call for call in calls if call[0].endswith('/api/tokens/scopes')]) == 1
+    token_posts = [call for call in calls if call[0].endswith('/api/tokens') and call[1] == 'POST']
+    assert len(token_posts) == 2
+    posted_scopes = {call[3]['name']: call[3]['scopes'] for call in token_posts}
+    assert posted_scopes[api.TOKEN_NAME] == EXPECTED_SCOPES
+    assert posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME] == TEMPLATE_SCOPES
+    assert 'subscription-template:update' not in posted_scopes[api.TOKEN_NAME]
+    assert 'config-profiles:update' not in posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME]
+    assert api.read_config(config_state)['token'] == 'config-profile-token'
+    assert api.read_config(whitelist_state)['token'] == 'template-token'
+    assert 'admin-password' not in config_state.read_text(encoding='utf-8')
+    assert 'admin-password' not in whitelist_state.read_text(encoding='utf-8')
+    assert os.stat(config_state).st_mode & 0o777 == 0o600
+    assert os.stat(whitelist_state).st_mode & 0o777 == 0o600
+    assert os.stat(root).st_mode & 0o777 == 0o700
+    assert 'config-profile-token' not in output.getvalue()
+    assert 'template-token' not in output.getvalue()
+    profiles = api.list_config_profiles(config_state, http_json_fn=bundle_http)
+    assert profiles == [{'name': 'Production', 'uuid': 'profile-1'}]
+
+    # Re-running setup reuses both validated tokens and does not prompt for admin credentials.
+    calls.clear()
+    reused = api.configure_extended_plus_tokens(
+        config_state_file=config_state,
+        whitelist_state_file=whitelist_state,
+        url=API_URL,
+        http_json_fn=bundle_http,
+        input_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected admin prompt')),
+        password_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected password prompt')),
+    )
+    assert reused == saved
+    assert not any(call[0].endswith('/api/auth/login') for call in calls)
+    assert not any(call[0].endswith('/api/tokens') and call[1] == 'POST' for call in calls)
+
+# If the second Extended+ token cannot be minted, the first is revoked and
+# no partial credential bundle is left on disk.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / 'remnawave'
+    config_state = root / 'api.json'
+    whitelist_state = root / 'client-whitelist-api.json'
+    calls = []
+    mint_count = 0
+
+    def failing_bundle_http(url, method, headers, body=None):
+        nonlocal_dummy = None
+        calls.append((url, method, body))
+        if url.endswith('/api/auth/login'):
+            return {'response': {'accessToken': ADMIN_JWT}}
+        if url.endswith('/api/tokens/scopes'):
+            return SCOPE_CATALOG
+        if url.endswith('/api/tokens') and method == 'POST':
+            if body['name'] == api.CLIENT_WHITELIST_TOKEN_NAME:
+                raise api.RemnawaveAPIError('simulated second token failure')
+            return {'response': {'uuid': TOKEN_UUID, 'token': 'temporary-config-token'}}
+        if url.endswith('/api/config-profiles'):
+            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
+        if url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE':
+            return {'response': {'isDeleted': True}}
+        raise AssertionError((url, method, body))
+
+    try:
+        api.configure_extended_plus_tokens(
+            config_state_file=config_state, whitelist_state_file=whitelist_state,
+            url=API_URL, http_json_fn=failing_bundle_http,
+            input_fn=lambda _prompt: 'admin', password_fn=lambda _prompt: 'admin-password',
+        )
+    except api.RemnawaveAPIError as exc:
+        assert 'simulated second token failure' in str(exc)
+    else:
+        raise AssertionError('partial Extended+ token setup was accepted')
+    assert not config_state.exists() and not whitelist_state.exists()
+    assert any(url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE' for url, method, _ in calls)
+
 print("Shared Remnawave API tests passed.")
