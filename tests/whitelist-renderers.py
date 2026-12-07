@@ -121,6 +121,17 @@ assert dynamic_rules and all(rule["outboundTag"] == "proxy" for rule in dynamic_
 assert [item["tag"] for item in dynamic_xray_rendered["outbounds"]] == ["direct", "block"]
 assert dynamic_xray_rendered["remnawave"]["addVirtualHostAsOutbound"] is True
 
+# An injectHosts group with tagPrefix=proxy also creates the first outbound as proxy.
+injected_xray = copy.deepcopy(dynamic_xray)
+injected_xray["remnawave"] = {
+    "injectHosts": [
+        {"selector": {"type": "tagRegex", "pattern": "^edge-"}, "tagPrefix": "proxy"}
+    ]
+}
+injected_xray_rendered = render_xray_template(injected_xray, DATA)
+injected_rules = [rule for rule in injected_xray_rendered["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert injected_rules and all(rule["outboundTag"] == "proxy" for rule in injected_rules)
+
 # Without a static proxy, an explicit Remnawave injection directive is required.
 no_dynamic_proxy = copy.deepcopy(dynamic_xray)
 no_dynamic_proxy.pop("remnawave")
