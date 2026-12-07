@@ -8,6 +8,7 @@ Active token consumers:
 
 - **Config Profiles token** — Server Xray RU Guard and WARP/MASQUE. It can list/read/update Config Profiles only.
 - **Client Whitelist token** — Subscription Template list/detail/update only. It does not reuse the Config Profiles token.
+- **Client Host Inspector token** — read-only Host discovery for the Client Whitelist Xray dynamic-outbound preflight. It has only the `hosts:list` scope.
 - **Route Inspector token** — read-only Node and Config Profile discovery. Optional read scopes enrich the display when the deployed Panel advertises them.
 - **eGamesAPI Subscription Page token** — separate credential owned by eGamesAPI; Server Deployment never extracts or reuses it.
 
@@ -22,7 +23,7 @@ Migration/reconciliation are not automatically granted API access. Add a new con
 5. The helper posts to `/api/auth/login`, checks that the returned access-token payload carries `role=ADMIN`, then creates a Server Deployment API token through `POST /api/tokens`.
 6. The Config Profiles token is validated using `GET /api/config-profiles` before it is saved.
 7. WARP/MASQUE and Xray Server RU Guard use this Config Profiles token; they do not get Subscription Template permissions.
-8. Extended+ Routing & Protection separately creates/validates the dedicated Client Whitelist token before template preview/apply.
+8. Extended+ Routing & Protection separately creates/validates the dedicated Client Whitelist token and the read-only Client Host Inspector token before template preview/apply.
 9. Route Inspector has its own read-only token setup and state file.
 10. If validation or local persistence fails after a remote token has been minted, the helper attempts `DELETE /api/tokens/{uuid}` with the still-in-memory administrator JWT. If cleanup itself fails, it reports the token UUID without printing the one-time token secret and preserves the original setup error.
 
@@ -35,6 +36,7 @@ Default managed state files:
 ```text
 /var/lib/server-deployment/remnawave/api.json
 /var/lib/server-deployment/remnawave/client-whitelist-api.json
+/var/lib/server-deployment/remnawave/client-host-inspector-api.json
 /var/lib/server-deployment/remnawave/route-inspector-api.json
 ```
 
@@ -62,6 +64,7 @@ The current contracts are:
 |---|---|---|
 | `server-deployment-api` | Server RU Guard, WARP/MASQUE | `config-profiles:list`, `config-profiles:get`, `config-profiles:update` |
 | `sd-client-whitelist` | Client Whitelist | `subscription-template:list`, `subscription-template:get`, `subscription-template:update` |
+| `sd-client-host-inspector` | Client Whitelist Host binding preflight | `hosts:list` |
 | `sd-route-inspector` | Domain Route Inspector | `nodes:list`, `config-profiles:list`; optional exact read-only scopes for profile details/computed config and users only when advertised |
 
 Client Whitelist uses these calls:
@@ -70,7 +73,11 @@ Client Whitelist uses these calls:
 - `GET /api/subscription-templates/{uuid}` — read a selected template;
 - `PATCH /api/subscription-templates` — update only selected subscription templates.
 
-Its token is stored separately in `client-whitelist-api.json`; the stored consumer and exact scope list are checked before reuse. It cannot be reused as a Config Profiles token. Config Profile credentials do not inherit Subscription Template scopes. Route Inspector has a third state file and read-only contract.
+The separate Client Host Inspector token uses only:
+
+- `GET /api/hosts` — read Host-to-Xray-template assignment, enabled/visible state, Node/inbound binding and subscription-type exclusions.
+
+Its token is stored separately in `client-whitelist-api.json`; the Host Inspector token is stored in `client-host-inspector-api.json`. Both consumers and exact scope lists are checked before reuse. Neither token can be reused as a Config Profiles token, and the Host Inspector token cannot modify Hosts, templates, Config Profiles or users. Config Profile credentials do not inherit Subscription Template or Host scopes. Route Inspector has its own state file and read-only contract.
 
 The token lifetime is 365 days. The Config Profiles token payload is equivalent to:
 
@@ -129,7 +136,7 @@ A transient API error aborts the migration and preserves the legacy file. A reje
 
 The Config Profiles `api` stage runs after the Remnawave container audit and Nginx hardening. It is optional in Standard/Extended profiles and in the Cascade Exit profile, but Extended+ declares it mandatory. Declining it or running without a controlling TTY stops Extended+ before Routing & Protection; the installer must not report Extended+ as successfully deployed.
 
-The dedicated Client Whitelist token is configured inside the mandatory Extended+ Routing & Protection stage, after the RU-zone/DLC preparation and before template preview/apply. If token setup or validation fails, the stage stops before any template PATCH, Config Profile PATCH or nftables apply.
+The dedicated Client Whitelist and Client Host Inspector tokens are configured inside the mandatory Extended+ Routing & Protection stage, after the RU-zone/DLC preparation and before template preview/apply. The Host Inspector token is used only when checking a Remnawave-generated Xray `proxy` outbound. If either token setup or validation fails, the stage stops before any template PATCH, Config Profile PATCH or nftables apply.
 
 Route Inspector credentials are separate and configured from its management/read-only workflow. Check-only and dry-run modes do not mint or update credentials.
 
@@ -137,7 +144,7 @@ The eGamesAPI Subscription Page credential is not modified by any of these flows
 
 ## Removal
 
-Both Server Deployment removal modes delete the configured `STATE_DIR` (default `/var/lib/server-deployment`), which includes the managed Config Profiles, Client Whitelist and Route Inspector credentials:
+Both Server Deployment removal modes delete the configured `STATE_DIR` (default `/var/lib/server-deployment`), which includes the managed Config Profiles, Client Whitelist, Client Host Inspector and Route Inspector credentials:
 - component removal deletes the Server Deployment state along with local component paths;
 - self-removal deletes the configured project state and logs while preserving the backup directory.
 
