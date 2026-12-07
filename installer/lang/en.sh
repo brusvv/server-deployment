@@ -145,6 +145,7 @@ declare -gA MENU_TEXT=(
   [manage_audit_warning]="The audit is read-only, but its output may contain IP addresses and network details."
   [manage_done]="Operation completed."
   [manage_failed]="Operation failed."
+  [manage_cancelled]="Cancelled; no changes were applied."
   [manage_root_required]="Run the installer with sudo to manage this server."
   [manage_invalid]="Invalid selection."
   [press_enter]="Press Enter to continue..."
