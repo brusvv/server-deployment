@@ -144,6 +144,11 @@ while true; do
   [[ "$profile_confirm" == "YES" ]] && break
   warn "Profile selection was not confirmed; choose again."
 done
+
+info "Inspecting server-node outbounds. Select the real upstream outbound connected to VPS-A."
+run_tty "VPS-A outbound selection" \
+  python3 "$SERVER_GUARD" select-vps-a --profile-name "$PROFILE_NAME"
+
 info "Previewing all three components before any live apply."
 python3 "$WHITELIST_API" preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
