@@ -312,6 +312,28 @@ with tempfile.TemporaryDirectory() as temp:
     assert loaded.networks == trusted_artifact.networks
     assert loaded.source_metadata["ru_zone"]["sha256"] == ru_metadata["sha256"]
 
+    # Renderer-tag policy was added after earlier local artifacts may have
+    # been generated. Such artifacts must fail closed with an actionable hint.
+    stale_renderer_source = {
+        **trusted_source,
+        "renderer_tags": {
+            "xray_proxy": "old-proxy",
+            "xray_direct": "old-direct",
+        },
+    }
+    stale_renderer_artifact = ExpandedClientList(
+        trusted_artifact.suffix_domains,
+        trusted_artifact.exact_domains,
+        trusted_artifact.networks,
+        source_metadata=stale_renderer_source,
+    )
+    try:
+        write_expansion(root / "state" / "stale-renderer.txt", stale_renderer_artifact)
+    except DLCExpansionError as exc:
+        assert "client-build" in str(exc)
+    else:
+        raise AssertionError("stale Xray renderer tags must invalidate the generated whitelist")
+
     first = output.read_bytes()
     write_expansion(output, trusted_artifact)
     assert output.read_bytes() == first
