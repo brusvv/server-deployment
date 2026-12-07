@@ -156,6 +156,9 @@ warn() { printf 'WARN: %s\\n' "$*"; }
             """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_PY_LOG"
 case "$*" in
+  *"list-config-profiles"*)
+    printf 'CONFIG PROFILES\\n  1. Production\\n  2. StealConfig\\n'
+    ;;
   *"source_auto_update.py configure --enable"*)
     if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
     ;;
@@ -261,7 +264,8 @@ exit 2
             read_until(marker)
             os.write(fd, (value + "\n").encode())
 
-        answer("Config Profile name:", "StealConfig")
+        answer("Config Profile number [1-2]:", "2")
+        answer("Confirm 'StealConfig' is active", "YES")
         answer("Type YES:", "YES")
         answer("Enable automatic routing source refresh?", auto_answer)
         if auto_answer.lower() in {"y", "yes"}:
