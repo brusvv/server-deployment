@@ -48,9 +48,11 @@ ALLOWED_BACKUP_FIELDS = {
     "hwidSettings",
     "serveJsonAtBaseSubscription",
 }
+# XRAY_BASE64 is a generic text/base64 response and does not use a JSON
+# Subscription Template object. Only the format-specific response types below
+# can reach one of the five Panel Subscription Templates.
 RESPONSE_FORMATS = {
     "XRAY_JSON": "xray",
-    "XRAY_BASE64": "xray",
     "MIHOMO": "mihomo",
     "STASH": "stash",
     "CLASH": "clash",
@@ -400,12 +402,15 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
     enabled = [item for item in rules if isinstance(item, dict) and item.get("enabled") is True]
     formats: set[str] = set()
     browser_rules = 0
+    base64_rules = 0
     unsupported: list[dict[str, str]] = []
     overrides: list[dict[str, str]] = []
     for item in enabled:
         response_type = item.get("responseType")
         if response_type == "BROWSER":
             browser_rules += 1
+        elif response_type == "XRAY_BASE64":
+            base64_rules += 1
         elif isinstance(response_type, str) and response_type in RESPONSE_FORMATS:
             formats.add(RESPONSE_FORMATS[response_type])
         elif isinstance(response_type, str):
@@ -430,6 +435,7 @@ def delivery_map(settings: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "enabled_rule_count": len(enabled),
         "browser_rule_count": browser_rules,
+        "generic_xray_base64_rule_count": base64_rules,
         "template_formats_reachable": sorted(formats),
         "template_formats_not_selected": sorted(set(RESPONSE_FORMATS.values()) - formats),
         "unsupported_response_types": unsupported,
@@ -851,8 +857,19 @@ def _print_status(settings: dict[str, Any]) -> None:
     for item in state["rules"]:
         marker = "✓" if item["enabled"] else "✗"
         print(f"  {marker} {item['name']} -> {item['response_type']}")
+        for condition in item["conditions"]:
+            if isinstance(condition, dict):
+                print(
+                    "      "
+                    + str(condition.get("headerName", "?"))
+                    + " "
+                    + str(condition.get("operator", "?"))
+                    + " "
+                    + json.dumps(condition.get("value", ""), ensure_ascii=False)
+                )
     mapped = state["delivery_map"]
     print("Template formats reachable: " + (", ".join(mapped["template_formats_reachable"]) or "none"))
+    print(f"Generic Base64 rules: {mapped['generic_xray_base64_rule_count']}")
     if mapped["status"] != "ACTIVE":
         print(_localized(
             lang,
@@ -1024,7 +1041,8 @@ def interactive_menu(
         print("  6. " + _localized(language, "Лимит устройств HWID", "HWID device limit"))
         print("  7. " + _localized(language, "JSON на базовом URL подписки", "JSON at base subscription URL"))
         print("  8. " + _localized(language, "Доступ к дополнительным путям", "Additional subscription paths"))
-        print("  9. " + _localized(language, "Восстановить Response Rules из копии", "Restore Response Rules backup"))
+        print("  9. " + _localized(language, "Список резервных копий", "List backups"))
+        print("  10. " + _localized(language, "Восстановить Response Rules из копии", "Restore Response Rules backup"))
         print("  0. " + _localized(language, "Назад", "Back"))
         choice = input(_localized(language, "Выберите действие: ", "Choose an action: ")).strip()
         if choice == "0":
@@ -1036,7 +1054,16 @@ def interactive_menu(
                 token_name=remnawave_api.SUBSCRIPTION_SETTINGS_TOKEN_NAME,
             )
             continue
-        if choice in {"2", "3", "4", "5", "6", "7", "8", "9"}:
+        if choice == "9":
+            backups = list_backups(backup_dir)
+            if not backups:
+                print(_localized(language, "Резервных копий пока нет.", "No backups were found."))
+            else:
+                print(_localized(language, "РЕЗЕРВНЫЕ КОПИИ RESPONSE RULES", "RESPONSE RULES BACKUPS"))
+                for index, item in enumerate(backups, start=1):
+                    print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {item['name']}")
+            continue
+        if choice in {"2", "3", "4", "5", "6", "7", "8", "10"}:
             panel = load_panel(state_file)
             if choice == "2":
                 settings = get_settings(panel)
@@ -1058,7 +1085,7 @@ def interactive_menu(
                 _run_toggle(panel, "json", backup_dir=backup_dir)
             elif choice == "8":
                 _run_toggle(panel, "paths", backup_dir=backup_dir)
-            elif choice == "9":
+            elif choice == "10":
                 _run_restore(panel, backup_dir=backup_dir)
             continue
         print(_localized(language, "Некорректный выбор.", "Invalid selection."))
