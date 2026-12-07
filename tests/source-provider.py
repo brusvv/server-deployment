@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,4 +186,173 @@ class ChangedRules:
 
 assert auto.compare(ChangedRules())["review_required"] is True
 
-print("Pinned source provider tests passed.")
+
+
+# Enabling the timer is fail-closed: a systemd failure leaves config disabled.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    auto.CONFIG = root / "state" / "routing" / "auto-update.yaml"
+    auto.SYSTEMD = root / "systemd"
+    real_geteuid = auto.os.geteuid
+    real_systemctl = auto.systemctl
+    calls = []
+
+    def fail_enable(*args, check=True):
+        calls.append(args)
+        if args and args[0] == "enable" and check:
+            raise auto.UpdateError("injected systemd enable failure")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    try:
+        auto.os.geteuid = lambda: 0
+        auto.systemctl = fail_enable
+        try:
+            auto.configure(True, "weekly")
+        except auto.UpdateError as exc:
+            assert "remains disabled" in str(exc)
+        else:
+            raise AssertionError("systemd enable failure was not reported")
+        assert auto.read_config()["enabled"] is False
+        assert ("disable", "--now", auto.TIMER) in calls
+    finally:
+        auto.os.geteuid = real_geteuid
+        auto.systemctl = real_systemctl
+
+
+def prepare_rollback_fixture(root: Path):
+    state = root / "state"
+    routing = state / "routing"
+    auto.STATE = state
+    auto.DEFAULT_PROVIDER_FILE = routing / "domain-provider.yaml"
+    auto.ZONE = root / "etc" / "nftables.d" / "ru.zone"
+    auto.GENERATED = routing / "generated" / "client-whitelist.txt"
+    auto.PENDING = routing / "pending" / "source-update"
+    auto.LOCK = routing / "auto-update.lock"
+    auto.BACKUPS = routing / "backups" / "source-auto-update"
+    auto.BACKUPS.mkdir(parents=True)
+    auto.DEFAULT_PROVIDER_FILE.parent.mkdir(parents=True)
+    auto.ZONE.parent.mkdir(parents=True)
+    auto.GENERATED.parent.mkdir(parents=True)
+
+    old_commit = "1" * 40
+    new_commit = "2" * 40
+    auto.DEFAULT_PROVIDER_FILE.write_text("new-provider", encoding="utf-8")
+    auto.ZONE.write_text("new-zone", encoding="utf-8")
+    auto.GENERATED.write_text("new-generated", encoding="utf-8")
+    Path(str(auto.GENERATED) + ".manifest.json").write_text("new-sidecar", encoding="utf-8")
+
+    backup = auto.BACKUPS / "20261207T090000.000001Z"
+    backup.mkdir()
+    (backup / "provider.yaml").write_text("old-provider", encoding="utf-8")
+    (backup / "ru.zone").write_text("old-zone", encoding="utf-8")
+    (backup / "client-whitelist.txt").write_text("old-generated", encoding="utf-8")
+    (backup / "client-whitelist.txt.manifest.json").write_text("old-sidecar", encoding="utf-8")
+
+    def checkout_path(provider_id, commit, *, state_dir):
+        return Path(state_dir) / "routing" / "sources" / "providers" / f"{provider_id}-{commit[:12]}"
+
+    auto.checkout_path = checkout_path
+    old_checkout = checkout_path("custom", old_commit, state_dir=state)
+    new_checkout = checkout_path("custom", new_commit, state_dir=state)
+    old_checkout.parent.mkdir(parents=True)
+    new_checkout.mkdir(parents=True)
+    (new_checkout / ".git").write_text(new_commit, encoding="utf-8")
+    previous_checkout = backup / "previous-checkout"
+    previous_checkout.mkdir()
+    (previous_checkout / ".git").write_text(old_commit, encoding="utf-8")
+
+    active_provider = auto.DEFAULT_PROVIDER_FILE
+    backup_provider = backup / "provider.yaml"
+
+    def fake_load_provider_config(path=None):
+        target = Path(path) if path is not None else active_provider
+        assert target.is_file()
+        return {"provider_id": "custom"}, "test-digest"
+
+    def fake_load_source_manifest(path=None, *, overrides_path=None, provider_config_path=None):
+        target = Path(provider_config_path) if provider_config_path is not None else active_provider
+        commit = old_commit if target == backup_provider or target.read_text(encoding="utf-8") == "old-provider" else new_commit
+        return {"dlc": {"commit": commit}}
+
+    def fake_verify_dlc_checkout(path, manifest):
+        assert Path(path).is_dir() and (Path(path) / ".git").is_file()
+        assert (Path(path) / ".git").read_text(encoding="utf-8") == manifest["dlc"]["commit"]
+
+    def fake_load_ru_zone(path):
+        assert Path(path).is_file()
+        return object()
+
+    def fake_load_generated(path):
+        assert Path(path).is_file()
+        return object()
+
+    auto.load_provider_config = fake_load_provider_config
+    auto.load_source_manifest = fake_load_source_manifest
+    auto.verify_dlc_checkout = fake_verify_dlc_checkout
+    auto.load_ru_zone = fake_load_ru_zone
+    auto.load_generated_expansion = fake_load_generated
+    auto.git = lambda args, cwd=None, timeout=300: new_commit
+
+    targets = {
+        "provider.yaml": auto.DEFAULT_PROVIDER_FILE,
+        "ru.zone": auto.ZONE,
+        "client-whitelist.txt": auto.GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(auto.GENERATED) + ".manifest.json"),
+    }
+    promoted_hashes = {name: auto.file_sha256(path) for name, path in targets.items()}
+    index = {
+        "schema_version": 2,
+        "created_at": "2026-12-07T09:00:00+00:00",
+        "files_existed": {name: True for name in targets},
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_moved": True,
+        "new_checkout_installed": True,
+        "previous_provider_id": "custom",
+        "previous_commit": old_commit,
+        "new_provider_id": "custom",
+        "new_commit": new_commit,
+        "promoted_sha256": promoted_hashes,
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    return backup, targets, old_checkout, new_checkout, previous_checkout
+
+
+# Successful manual rollback restores source files and the previous DLC checkout.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(Path(temp))
+    result = auto.rollback_backup(backup)
+    assert result["mode"] == "ROLLED_BACK"
+    assert targets["provider.yaml"].read_text(encoding="utf-8") == "old-provider"
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "old-zone"
+    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "old-generated"
+    assert Path(str(targets["client-whitelist.txt"]) + ".manifest.json").read_text(encoding="utf-8") == "old-sidecar"
+    assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
+    assert not new_checkout.exists()
+    assert previous_checkout.is_dir()  # the backup remains reusable
+
+
+# Fault injection after the first restored file must put the promoted state back.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(Path(temp))
+
+    def inject_rollback_failure(name, number):
+        if number == 0:
+            raise RuntimeError("injected mid-rollback failure")
+
+    try:
+        auto.rollback_backup(backup, failure_hook=inject_rollback_failure)
+    except auto.UpdateError as exc:
+        assert "current active state was restored" in str(exc)
+    else:
+        raise AssertionError("fault-injected rollback unexpectedly succeeded")
+    assert targets["provider.yaml"].read_text(encoding="utf-8") == "new-provider"
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "new-zone"
+    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "new-generated"
+    assert new_checkout.is_dir() and (new_checkout / ".git").read_text(encoding="utf-8") == "2" * 40
+    assert not old_checkout.exists()
+    assert previous_checkout.is_dir()
+    assert not list(auto.BACKUPS.glob(".rollback-*"))
+
+print("Source auto-update rollback and fail-closed tests passed.")
+
