@@ -400,10 +400,12 @@ def validate_allow_domains(
     resolver: Callable[[str], Iterable[str]] = _default_resolver,
     ipv6_zone: IPv6ZoneSnapshot | None = None,
 ) -> AllowResolution:
-    """Require every ALLOW DNS answer to be outside the matching RU prefix snapshot.
+    """Validate ALLOW DNS answers and report any matches in RU prefix snapshots.
 
     IPv4 answers use ru.zone. AAAA answers require the separate ru6.zone source;
     without it, their location is unknown and the preflight remains fail-closed.
+    RU-zone overlaps are warnings, because an explicit ALLOW route intentionally
+    takes precedence over the later geoip:ru BLOCK rule.
     """
     domain_list = tuple(domains)
     digest_rows: list[str] = []
@@ -1939,6 +1941,7 @@ def main(argv: list[str] | None = None) -> int:
                 "AAAA answers require a separate IPv6 RU-zone source: "
                 f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU."
             )
+            print("Explicit ALLOW domains that resolve into RU-zone are reported as warnings; ALLOW takes precedence over geoip:ru BLOCK.")
             print("The target RemnaNode/Xray must then be restarted/redeployed.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
