@@ -747,7 +747,7 @@ def build_plan(
         if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
             raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
         full_template = _get_template(panel, target, api_call_fn=api_call_fn)
-        if fmt == "xray" and xray_proxy_tag is None:
+        if fmt == "xray" and xray_proxy_tag in (None, "proxy"):
             xray_json = full_template.get("templateJson")
             if isinstance(xray_json, dict):
                 xray_outbounds = xray_json.get("outbounds", [])
