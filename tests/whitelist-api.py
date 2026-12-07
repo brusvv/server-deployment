@@ -30,6 +30,7 @@ from routing.whitelist.api import (  # noqa: E402
 )
 from routing.whitelist.dlc import (  # noqa: E402
     ExpandedClientList,
+    load_generated_expansion,
     load_source_manifest,
     validate_ru_zone_overlap,
     write_expansion,
@@ -80,7 +81,7 @@ def build_artifact(root: Path) -> Path:
             for index in range(expected["combined_suffix_domains"])
         ),
         exact_domains=tuple(
-            f"exact-{index:04d}.other.invalid"
+            "host.suffix-0000.domain.invalid" if index == 0 else f"exact-{index:04d}.other.invalid"
             for index in range(expected["exact_domains"])
         ),
         networks=networks,
@@ -101,6 +102,12 @@ def build_artifact(root: Path) -> Path:
     )
     output = root / "state" / "client-whitelist.txt"
     write_expansion(output, artifact)
+    # The source inventory intentionally retains a full:host entry even when
+    # it is already covered by a broader domain:suffix entry.
+    loaded = load_generated_expansion(output)
+    assert len(loaded.suffix_domains) == expected["combined_suffix_domains"]
+    assert len(loaded.exact_domains) == expected["exact_domains"]
+    assert "host.suffix-0000.domain.invalid" in loaded.exact_domains
     return output
 
 
