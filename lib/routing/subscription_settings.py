@@ -482,10 +482,10 @@ def status_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
 def _backup_file_name(backup_dir: Path) -> Path:
     _ensure_private_dir(backup_dir)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    candidate = backup_dir / f"response-rules-{timestamp}.json"
+    candidate = backup_dir / f"subscription-settings-{timestamp}.json"
     suffix = 1
     while candidate.exists():
-        candidate = backup_dir / f"response-rules-{timestamp}-{suffix}.json"
+        candidate = backup_dir / f"subscription-settings-{timestamp}-{suffix}.json"
         suffix += 1
     return candidate
 
@@ -512,7 +512,7 @@ def write_backup(
     target = _backup_file_name(backup_dir)
     _atomic_private_json(target, document)
     backups = sorted(
-        (item for item in backup_dir.glob("response-rules-*.json") if item.is_file() and not item.is_symlink()),
+        (item for item in backup_dir.glob("subscription-settings-*.json") if item.is_file() and not item.is_symlink()),
         key=lambda item: item.stat().st_mtime,
         reverse=True,
     )
@@ -535,7 +535,7 @@ def list_backups(
         raise SubscriptionSettingsError(f"backup path is not a directory: {directory}")
     entries: list[dict[str, Any]] = []
     for path in sorted(
-        directory.glob("response-rules-*.json"),
+        directory.glob("subscription-settings-*.json"),
         key=lambda item: item.stat().st_mtime if item.exists() else 0,
         reverse=True,
     ):
@@ -547,14 +547,19 @@ def list_backups(
         snapshot = document.get("settings")
         if not isinstance(snapshot, dict) or document.get("sha256") != _sha256(snapshot):
             raise SubscriptionSettingsError(f"response-rules backup checksum mismatch: {path.name}")
+        response_rules = snapshot.get("responseRules")
+        rules = response_rules.get("rules", []) if isinstance(response_rules, dict) else []
+        hwid = snapshot.get("hwidSettings")
+        response_settings = response_rules.get("settings", {}) if isinstance(response_rules, dict) else {}
         entries.append({
             "path": str(path),
             "name": path.name,
             "created_at": document.get("created_at"),
-            "rule_count": len(snapshot.get("responseRules", {}).get("rules", []))
-            if isinstance(snapshot.get("responseRules"), dict)
-            and isinstance(snapshot["responseRules"].get("rules"), list)
-            else 0,
+            "rule_count": len(rules) if isinstance(rules, list) else 0,
+            "hwid_enabled": hwid.get("enabled") is True if isinstance(hwid, dict) else None,
+            "json_at_base": snapshot.get("serveJsonAtBaseSubscription") is True,
+            "extra_paths_blocked": response_settings.get("disableSubscriptionAccessByPath") is True
+            if isinstance(response_settings, dict) else None,
         })
     return entries
 
@@ -1001,9 +1006,9 @@ def _run_restore(
 ) -> int:
     backups = list_backups(backup_dir)
     if not backups:
-        print("No Response Rules backups were found.")
+        print("No Subscription Settings backups were found.")
         return 10
-    print("RESPONSE RULES BACKUPS")
+    print("SUBSCRIPTION SETTINGS BACKUPS")
     for index, item in enumerate(backups, start=1):
         print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {item['name']}")
     print("  0. Back")
@@ -1013,7 +1018,7 @@ def _run_restore(
     if not answer.isdigit() or not 1 <= int(answer) <= len(backups):
         raise SubscriptionSettingsError("invalid backup selection")
     selected = backups[int(answer) - 1]
-    if not _confirmed(f"Restore {selected['name']}? Current settings will be backed up first. Type APPLY: "):
+    if not _confirmed(f"Restore all saved subscription settings from {selected['name']}? Current settings will be backed up first. Type APPLY: "):
         print("Cancelled; Panel settings were not changed.")
         return 10
     result = restore_backup(
@@ -1042,7 +1047,7 @@ def interactive_menu(
         print("  7. " + _localized(language, "JSON на базовом URL подписки", "JSON at base subscription URL"))
         print("  8. " + _localized(language, "Доступ к дополнительным путям", "Additional subscription paths"))
         print("  9. " + _localized(language, "Список резервных копий", "List backups"))
-        print("  10. " + _localized(language, "Восстановить Response Rules из копии", "Restore Response Rules backup"))
+        print("  10. " + _localized(language, "Восстановить Response Rules из копии", "Restore Subscription Settings backup"))
         print("  0. " + _localized(language, "Назад", "Back"))
         choice = input(_localized(language, "Выберите действие: ", "Choose an action: ")).strip()
         if choice == "0":
@@ -1059,9 +1064,13 @@ def interactive_menu(
             if not backups:
                 print(_localized(language, "Резервных копий пока нет.", "No backups were found."))
             else:
-                print(_localized(language, "РЕЗЕРВНЫЕ КОПИИ RESPONSE RULES", "RESPONSE RULES BACKUPS"))
+                print(_localized(language, "РЕЗЕРВНЫЕ КОПИИ RESPONSE RULES", "SUBSCRIPTION SETTINGS BACKUPS"))
                 for index, item in enumerate(backups, start=1):
-                    print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {item['name']}")
+                    flags = (
+                        f"HWID={'on' if item['hwid_enabled'] else 'off' if item['hwid_enabled'] is not None else 'unknown'}, "
+                        f"JSON-base={'on' if item['json_at_base'] else 'off'}"
+                    )
+                    print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
             continue
         if choice in {"2", "3", "4", "5", "6", "7", "8", "10"}:
             panel = load_panel(state_file)
