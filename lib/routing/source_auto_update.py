@@ -623,7 +623,7 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         raise UpdateError("backup checkout flags are invalid")
 
     # A rollback that would restore an incomplete Extended+ state is refused.
-    required_previous = {"provider.yaml", "ru.zone", "client-whitelist.txt",
+    required_previous = {"ru.zone", "client-whitelist.txt",
                          "client-whitelist.txt.manifest.json"}
     if not all(existed.get(name) for name in required_previous):
         raise UpdateError("backup predates a complete Client Whitelist state; refusing partial rollback")
@@ -631,12 +631,18 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         saved = backup / name
         if saved.is_symlink() or not saved.is_file():
             raise UpdateError(f"backup is incomplete: {name}")
+    previous_provider_file = backup / "provider.yaml"
+    if existed["provider.yaml"]:
+        if previous_provider_file.is_symlink() or not previous_provider_file.is_file():
+            raise UpdateError("backup provider config is missing or unsafe")
+    elif previous_provider_file.exists() or previous_provider_file.is_symlink():
+        raise UpdateError("backup provider-config absence marker conflicts with a saved file")
 
-    previous_provider, _ = load_provider_config(backup / "provider.yaml")
+    previous_provider, _ = load_provider_config(previous_provider_file)
     parsed_previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
     if parsed_previous_id != index["previous_provider_id"]:
         raise UpdateError("backup previous provider does not match its index")
-    previous_manifest = load_source_manifest(provider_config_path=backup / "provider.yaml")
+    previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
     if previous_manifest["dlc"]["commit"] != index["previous_commit"]:
         raise UpdateError("backup previous commit does not match its provider manifest")
     previous_checkout = _checked_backup_path(
