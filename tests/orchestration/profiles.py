@@ -195,8 +195,17 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api"],
         profile="remnawave-extended-plus",
         optional="mtproxyl haproxy warp-masque",
-        fail="api",
-        expected_code=42,
+        optional_fail="api",
+        expected_code=11,
+        output_contains=("профиль остановлен",),
+    )
+    assert_case(
+        "Extended+ API cannot be skipped when no TTY is available",
+        "1\n3\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api"],
+        profile="remnawave-extended-plus",
+        optional="api",
+        expected_code=10,
         output_contains=("профиль остановлен",),
     )
     assert_case(
