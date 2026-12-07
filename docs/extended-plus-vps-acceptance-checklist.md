@@ -43,6 +43,13 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 ```
 
+Будущие обновления можно получать через filtered remote `origin`:
+
+```bash
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
+```
+
 Уже скачанный полный clone сохраняет старые Markdown Git-объекты внутри `.git`: sparse checkout удалит их копии из рабочей директории, но не отменит первоначальную загрузку и не уменьшит старый pack-файл. Чтобы не скачивать их изначально, нужен новый filtered clone.
 
 Проверьте, что загружена именно нужная ветка и рабочее дерево чистое:
