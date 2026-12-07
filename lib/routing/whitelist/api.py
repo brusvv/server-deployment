@@ -406,20 +406,31 @@ def inspect_xray_template(
         "generated_subscription_proxy": "NOT_VERIFIED",
     }
     if static_proxy is None and effective_proxy_tag == "proxy":
-        try:
-            host_binding_check = inspect_xray_template_host_binding(
-                target.uuid,
-                state_file=host_state_file,
-                api_call_fn=api_call_fn,
-            )
-        except (WhitelistAPIError, remnawave_api.RemnawaveAPIError) as exc:
+        if proxy_injection_groups and not add_virtual_host:
             host_binding_check = {
                 "status": "NOT_CHECKED",
-                "reason": str(exc),
+                "reason": (
+                    "proxy-tag injectHosts selectors are not evaluated by this inspector; "
+                    "use addVirtualHostAsOutbound for the primary Host or verify the generated subscription separately."
+                ),
                 "user_squad_access": "NOT_VERIFIED",
                 "generated_subscription_proxy": "NOT_VERIFIED",
             }
-    dynamic_proxy_ready = dynamic_proxy and host_binding_check.get("status") == "PASS"
+        else:
+            try:
+                host_binding_check = inspect_xray_template_host_binding(
+                    target.uuid,
+                    state_file=host_state_file,
+                    api_call_fn=api_call_fn,
+                )
+            except (WhitelistAPIError, remnawave_api.RemnawaveAPIError) as exc:
+                host_binding_check = {
+                    "status": "NOT_CHECKED",
+                    "reason": str(exc),
+                    "user_squad_access": "NOT_VERIFIED",
+                    "generated_subscription_proxy": "NOT_VERIFIED",
+                }
+    dynamic_proxy_ready = add_virtual_host and host_binding_check.get("status") == "PASS"
     if static_proxy is not None:
         proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
     elif effective_proxy_tag == "proxy" and dynamic_proxy_ready:
@@ -758,6 +769,15 @@ def build_plan(
                             for group in inject_hosts
                         )
                 if dynamic_injection and not has_static_proxy:
+                    if not (
+                        isinstance(directives, dict)
+                        and directives.get("addVirtualHostAsOutbound") is True
+                    ):
+                        raise WhitelistAPIError(
+                            "Xray Client Whitelist cannot validate a proxy-tag injectHosts selector by itself. "
+                            "For the primary single Host, enable root-level remnawave.addVirtualHostAsOutbound "
+                            "or use a static outbound tagged proxy; verify the generated subscription separately."
+                        )
                     host_check = inspect_xray_template_host_binding(
                         target.uuid,
                         state_file=host_state_file,
