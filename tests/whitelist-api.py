@@ -355,6 +355,11 @@ with tempfile.TemporaryDirectory() as temp:
     dynamic_info = inspect_xray_template(state_file=state, selectors_file=selector_file, api_call_fn=fake)
     assert dynamic_info["dynamic_proxy_available"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
+    assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
+    assert dynamic_info["proxy_resolution"] == {
+        "status": "REMNAWAVE_DYNAMIC_OUTBOUND",
+        "tag": "proxy",
+    }
     dynamic_preview = preview_client_whitelist(
         expanded,
         state_file=state,
