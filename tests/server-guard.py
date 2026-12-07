@@ -96,7 +96,7 @@ def write_zone(path: Path, count: int = 1100) -> None:
 
 def write_ipv6_zone(path: Path, count: int = 1100) -> None:
     rows = [f"2001:db8:{index:x}::/48" for index in range(1, count + 1)]
-    path.write_text("# test IPv6 RU zone\\n" + "\\n".join(rows) + "\\n", encoding="utf-8")
+    path.write_text("# test IPv6 RU zone\n" + "\n".join(rows) + "\n", encoding="utf-8")
 
 
 def fake_resolver(domain: str):
