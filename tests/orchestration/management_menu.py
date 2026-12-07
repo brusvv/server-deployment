@@ -102,32 +102,48 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert migration in plain and audit in plain, plain
         if inputs.startswith(b"3"):
             route_labels = (
-                ["Full route diagnostics (read-only)", "Quick route checks", "Domain Sources & Whitelist",
-                 "Client Subscriptions & Templates", "Server Protection", "Source Auto-Update",
+                ["Component status (read-only)", "Route Diagnostics and Validation", "Domain Sources & Whitelist",
+                 "Client Subscriptions & Templates", "Server Protection", "Source Auto-Update"]
+                if language == "en"
+                else ["Состояние компонентов (только чтение)", "Проверка и диагностика маршрутов",
+                      "Источники доменов и Whitelist", "Клиентские подписки и шаблоны",
+                      "Защита сервера", "Автообновление источников"]
+            )
+            assert all(label in plain for label in route_labels), plain
+            assert "Configure read-only Route Inspector API token" not in plain
+            assert "Настроить read-only API-токен валидатора" not in plain
+        if inputs.startswith(b"3\\n2"):
+            diagnostics_labels = (
+                ["Full route diagnostics (read-only)", "Quick route checks",
                  "Configure read-only Route Inspector API token"]
                 if language == "en"
                 else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
-                      "Источники доменов и Whitelist", "Клиентские подписки и шаблоны",
-                      "Защита сервера", "Автообновление источников", "Настроить read-only API-токен валидатора"]
+                      "Настроить read-only API-токен валидатора"]
             )
-            assert all(label in plain for label in route_labels), plain
-        if inputs.startswith(b"3\n3"):
-            assert ("Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist") in plain, plain
-            assert ("Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)") in plain, plain
-        if inputs.startswith(b"3\n5"):
-            server_guard_labels = (
-                ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)", "Preview nftables Guard",
-                 "Enable nftables Guard (apply host-wide IPv4 policy)"]
+            assert all(label in plain for label in diagnostics_labels), plain
+        if inputs.startswith(b"3\\n3"):
+            domain_labels = (
+                ["Configure dedicated Client Whitelist API token", "Prepare pinned domain-list source",
+                 "Preview Whitelist source data", "Build local Whitelist", "Show active Whitelist domain sources",
+                 "Edit Whitelist domain sources (editor)", "Select domain-list provider"]
                 if language == "en"
-                else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)", "Предпросмотр nftables Guard",
-                      "Включить nftables Guard (применить host-wide IPv4-политику)"]
+                else ["Настроить отдельный API-токен Client Whitelist", "Подготовить закреплённый источник доменов",
+                      "Предпросмотр источников Whitelist", "Собрать локальный список Whitelist",
+                      "Просмотреть активные источники доменов Whitelist",
+                      "Изменить источники доменов Whitelist (редактор)",
+                      "Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"]
             )
-            assert all(label in plain for label in server_guard_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
-            assert '4) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;' in manage_source
-        if inputs.startswith(b"3\n4"):
-            assert ("Manage Response Rules, HWID and subscription delivery settings" if language == "en" else "Управление Response Rules, HWID и параметрами выдачи подписки") in plain, plain
-        if inputs.startswith(b"3\n4\n"):
+            assert all(label in plain for label in domain_labels), plain
+        if inputs.startswith(b"3\\n4"):
+            subscription_labels = (
+                ["Manage Response Rules, HWID and subscription delivery settings",
+                 "Inspect Xray JSON Template and outbound tags (read-only)", "Client Whitelist protection"]
+                if language == "en"
+                else ["Управление Response Rules, HWID и параметрами выдачи подписки",
+                      "Проверить Xray JSON Template и outbound-теги (read-only)", "Защита Client Whitelist"]
+            )
+            assert all(label in plain for label in subscription_labels), plain
+        if inputs.startswith(b"3\\n4\\n3"):
             lifecycle_labels = (
                 ["Preview protection compatibility for active client formats",
                  "Enable / update Client Whitelist",
@@ -142,6 +158,25 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Отключить Whitelist и восстановить исходные шаблоны"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
+        if inputs.startswith(b"3\\n5"):
+            server_labels = ["Xray Server Guard", "nftables Guard"]
+            assert all(label in plain for label in server_labels), plain
+        if inputs.startswith(b"3\\n5\\n1"):
+            xray_labels = (
+                ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)"]
+                if language == "en"
+                else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)"]
+            )
+            assert all(label in plain for label in xray_labels), plain
+        if inputs.startswith(b"3\\n5\\n2"):
+            nft_labels = (
+                ["Preview nftables Guard", "Enable nftables Guard (apply host-wide IPv4 policy)"]
+                if language == "en"
+                else ["Предпросмотр nftables Guard", "Включить nftables Guard (применить host-wide IPv4-политику)"]
+            )
+            assert all(label in plain for label in nft_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert '2) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;' in manage_source
         if inputs.startswith(b"6"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
@@ -162,6 +197,13 @@ def run():
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
+        run_management_menu(language, b"3\\n2\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n3\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n4\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n4\\n3\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n5\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n5\\n1\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n5\\n2\\n0\\n0\\n0\\n")
     print("Installer management menu tests passed.")
 
 
