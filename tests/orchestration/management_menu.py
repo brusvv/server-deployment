@@ -115,7 +115,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert ("Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist") in plain, plain
             assert ("Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)") in plain, plain
         if inputs.startswith(b"3\n4"):
-            assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
+            assert ("Manage Response Rules, HWID and subscription delivery settings" if language == "en" else "Управление Response Rules, HWID и параметрами выдачи подписки") in plain, plain
         if inputs.startswith(b"6"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
