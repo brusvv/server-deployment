@@ -189,7 +189,7 @@ with patch.object(wm, "get_profile", return_value=profile_fixture) as get_profil
     assert "Fixture" in rendered and "vless-in" in rendered and "DIRECT" in rendered
     assert "domain=domain:example.com" in rendered and "outboundTag=DIRECT" in rendered
     assert "DO_NOT_PRINT" not in rendered and "privateKey" not in rendered and "secret" not in rendered
-    assert "no changes were made" in rendered
+    assert wm.tr("Secrets and raw config values were not displayed; no changes were made.") in rendered
 
 creds={"privateKey":"PRIVATE","publicKey":"PUBLIC","address":["172.16.0.2/32"],"endpoint":"162.159.198.2"}
 out=wm.build_outbound(creds,cfg,"h2")
