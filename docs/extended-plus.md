@@ -17,7 +17,7 @@ During Routing & Protection the installer:
 1. Downloads the IPdeny IPv4 `ru.zone` snapshot to a temporary file, validates it, backs up an existing snapshot and installs the validated file.
 2. Prepares the exact DLC commit from the tracked manifest. A stale local DLC checkout may be advanced only when its origin is correct, its working tree is clean, and the new pin is a fast-forward.
 3. Runs Client Whitelist source preview and builds the local generated artifact plus provenance sidecar.
-4. Configures a dedicated Client Whitelist API token. This token is separate from the shared Config Profile token and from eGamesAPI's Subscription Page token.
+4. Configures separate Client Whitelist and read-only Client Host Inspector API tokens. Both are separate from the shared Config Profile token and eGamesAPI's Subscription Page token.
 5. Collects the exact Config Profile name and requires explicit confirmation that it is active on the local Node.
 6. Previews Client Whitelist, Xray Server Guard and nftables Guard before any of the three apply steps.
 7. Runs the three guarded apply CLIs in order. Each independently requires typing `APPLY` and performs its own backup/read-back/rollback handling.
