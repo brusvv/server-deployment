@@ -101,30 +101,40 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
             assert migration in plain and audit in plain, plain
         if inputs.startswith(b"3"):
-            routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
-            assert routing_expected in plain, plain
-            domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
-            client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
-            server_protection = "Server Prot
+            route_labels = (
+                ["Full route diagnostics (read-only)", "Quick route checks", "Domain Sources & Whitelist",
+                 "Client Subscriptions & Templates", "Server Protection", "Source Auto-Update",
+                 "Configure read-only Route Inspector API token"]
+                if language == "en"
+                else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
+                      "Источники доменов и Whitelist", "Клиентские подписки и шаблоны",
+                      "Защита сервера", "Автообновление источников", "Настроить read-only API-токен валидатора"]
+            )
+            assert all(label in plain for label in route_labels), plain
+        if inputs.startswith(b"3\\n3"):
+            assert ("Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist") in plain, plain
+            assert ("Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)") in plain, plain
+        if inputs.startswith(b"3\\n4"):
+            assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
+        if inputs.startswith(b"6"):
+            network_labels = (
+                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
+                if language == "en"
+                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
+            )
+            assert all(label in plain for label in network_labels), plain
+
+
 def run():
-    run_management_menu("en", b"0\n")
-    run_management_menu("ru", b"0\n")
-    run_management_menu("en", b"1\n0\n0\n")
-    run_management_menu("ru", b"1\n0\n0\n")
-    run_management_menu("en", b"2\n0\n0\n")
-    run_management_menu("ru", b"2\n0\n0\n")
-    run_management_menu("en", b"4\n0\n0\n")
-    run_management_menu("ru", b"4\n0\n0\n")
-    run_management_menu("en")
-    run_management_menu("ru")
-    run_management_menu("en", b"3\n0\n0\n")
-    run_management_menu("ru", b"3\n0\n0\n")
-    run_management_menu("en", b"6\n0\n0\n")
-    run_management_menu("ru", b"6\n0\n0\n")
-    run_management_menu("en", b"3\n3\n0\n0\n0\n")
-    run_management_menu("ru", b"3\n3\n0\n0\n0\n")
-    run_management_menu("en", b"3\n4\n0\n0\n0\n")
-    run_management_menu("ru", b"3\n4\n0\n0\n0\n")
+    for language in ("en", "ru"):
+        run_management_menu(language, b"0\\n")
+        run_management_menu(language, b"1\\n0\\n0\\n")
+        run_management_menu(language, b"2\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n0\\n0\\n")
+        run_management_menu(language, b"4\\n0\\n0\\n")
+        run_management_menu(language, b"6\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n3\\n0\\n0\\n0\\n")
+        run_management_menu(language, b"3\\n4\\n0\\n0\\n0\\n")
     print("Installer management menu tests passed.")
 
 
