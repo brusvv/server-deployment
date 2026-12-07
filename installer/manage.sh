@@ -196,10 +196,17 @@ manage_routing_menu() {
     _menu_option '9.' "$(_menu_t manage_routing_sources_show)"
     _menu_option '10.' "$(_menu_t manage_routing_sources_edit)"
     _menu_option '11.' "$(_menu_t manage_routing_source_provider)"
+    _menu_option '12.' "$(_menu_t manage_routing_auto_status)"
+    _menu_option '13.' "$(_menu_t manage_routing_auto_enable_weekly)"
+    _menu_option '14.' "$(_menu_t manage_routing_auto_enable_daily)"
+    _menu_option '15.' "$(_menu_t manage_routing_auto_disable)"
+    _menu_option '16.' "$(_menu_t manage_routing_auto_run)"
+    _menu_option '17.' "$(_menu_t manage_routing_auto_report)"
+    _menu_option '18.' "$(_menu_t manage_routing_auto_approve)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–11/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–18/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
       2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
@@ -216,6 +223,13 @@ manage_routing_menu() {
       9) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
       10) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
       11) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
+      12) manage_run "$(_menu_t manage_routing_auto_status)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status ;;
+      13) manage_run "$(_menu_t manage_routing_auto_enable_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly ;;
+      14) manage_run "$(_menu_t manage_routing_auto_enable_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily ;;
+      15) manage_run "$(_menu_t manage_routing_auto_disable)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --disable ;;
+      16) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
+      17) manage_run "$(_menu_t manage_routing_auto_report)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report ;;
+      18) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
