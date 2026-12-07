@@ -348,7 +348,7 @@ sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
 
 Вместо `ИМЯ_ВАШЕГО_CONFIG_PROFILE` укажите точное имя из Panel. Клиентский Subscription Template и серверный Config Profile не взаимозаменяемы: у клиента используются `direct`/`block` и `proxy` в подписке; на сервере нужны `DIRECT`/`BLOCK` и выбранный outbound до VPS-A. В сохранённом клиентском шаблоне `proxy` может отсутствовать, если Remnawave добавляет его динамически через `remnawave.addVirtualHostAsOutbound`.
 
-Команда `select-vps-a` записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и действительно используется прямым routing rule, balancer или как default outbound. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
+Команда `select-vps-a` записывает только локальную привязку к UUID/имени профиля и тегу outbound с правами `0600`; она не изменяет Config Profile или Panel. Preview проверяет, что выбранный outbound существует и используется прямым `outboundTag`, через `balancerTag`/префиксный selector либо как первый outbound по умолчанию. Ссылка должна быть достижима до универсального catch-all; при заданном `routing.script` статические правила не считаются подтверждением egress. Все три preview должны завершиться без ошибки. Preview не применяет изменения.
 
 Проверка nftables после APPLY:
 
