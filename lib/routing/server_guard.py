@@ -1248,7 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
-    parser.add_argument("--backup-dir", default=str(DEFAULT_STATE_DIR / "routing" / "backups"))
+    parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
     args = parser.parse_args(argv)
     try:
