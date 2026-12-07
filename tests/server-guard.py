@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import ipaddress
 import json
 from pathlib import Path
@@ -11,11 +12,13 @@ import subprocess
 import sys
 import tempfile
 import uuid as uuidlib
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+import routing.server_guard as server_guard_cli  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE,
     PROFILE_LIST_PATH,
@@ -35,6 +38,21 @@ from routing.server_guard import (  # noqa: E402
     validate_allow_domains,
 )
 
+
+
+# Ctrl+C while waiting for APPLY is a clean cancellation before any Panel write.
+class _InteractiveBuffer(io.StringIO):
+    def isatty(self):
+        return True
+
+
+_cancel_stdout = _InteractiveBuffer()
+_cancel_stderr = io.StringIO()
+with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt):
+    cancel_code = server_guard_cli.main(["apply", "--profile-name", "StealConfig"])
+assert cancel_code == 130
+assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
+assert "Traceback" not in _cancel_stderr.getvalue()
 
 
 # The public CLI must build its argument parser even for --help; this catches
