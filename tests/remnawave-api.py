@@ -44,11 +44,18 @@ SCOPE_CATALOG = {
                 {"key": "subscription-template:get", "kind": "read", "method": "GET", "path": "/subscription-templates/{uuid}", "description": "Get subscription template"},
                 {"key": "subscription-template:update", "kind": "write", "method": "PATCH", "path": "/subscription-templates", "description": "Update subscription template"},
             ],
+        }, {
+            "resource": "hosts",
+            "resourceScopes": ["hosts:*", "hosts:read", "hosts:write"],
+            "endpoints": [
+                {"key": "hosts:list", "kind": "read", "method": "GET", "path": "/hosts", "description": "List hosts"},
+            ],
         }]
     }
 }
 EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
 TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
+HOST_INSPECTOR_SCOPES = ["hosts:list"]
 
 
 # Invalid success bodies report the endpoint and content metadata,
@@ -920,10 +927,12 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp) / 'remnawave'
     config_state = root / 'api.json'
     whitelist_state = root / 'client-whitelist-api.json'
+    host_state = root / 'client-host-inspector-api.json'
     calls = []
     minted = {
         api.TOKEN_NAME: (TOKEN_UUID, 'config-profile-token'),
         api.CLIENT_WHITELIST_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440001', 'template-token'),
+        api.CLIENT_HOST_INSPECTOR_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440002', 'host-inspector-token'),
     }
 
     def bundle_http(url, method, headers, body=None):
@@ -940,6 +949,8 @@ with tempfile.TemporaryDirectory() as temp:
             return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
         if url.endswith('/api/subscription-templates'):
             return {'response': {'templates': [{'uuid': 'template-1'}]}}
+        if url.endswith('/api/hosts'):
+            return {'response': []}
         if '/api/tokens/' in url and method == 'DELETE':
             return {'response': {'isDeleted': True}}
         raise AssertionError((url, method, body))
@@ -949,19 +960,21 @@ with tempfile.TemporaryDirectory() as temp:
         saved = api.configure_extended_plus_tokens(
             config_state_file=config_state,
             whitelist_state_file=whitelist_state,
+            host_inspector_state_file=host_state,
             url=API_URL,
             http_json_fn=bundle_http,
             input_fn=lambda _prompt: 'admin',
             password_fn=lambda _prompt: 'admin-password',
         )
-    assert set(saved) == {'config-profiles', 'subscription-templates'}
+    assert set(saved) == {'config-profiles', 'subscription-templates', 'client-host-inspector'}
     assert len([call for call in calls if call[0].endswith('/api/auth/login')]) == 1
     assert len([call for call in calls if call[0].endswith('/api/tokens/scopes')]) == 1
     token_posts = [call for call in calls if call[0].endswith('/api/tokens') and call[1] == 'POST']
-    assert len(token_posts) == 2
+    assert len(token_posts) == 3
     posted_scopes = {call[3]['name']: call[3]['scopes'] for call in token_posts}
     assert posted_scopes[api.TOKEN_NAME] == EXPECTED_SCOPES
     assert posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME] == TEMPLATE_SCOPES
+    assert posted_scopes[api.CLIENT_HOST_INSPECTOR_TOKEN_NAME] == HOST_INSPECTOR_SCOPES
     assert 'subscription-template:update' not in posted_scopes[api.TOKEN_NAME]
     assert 'config-profiles:update' not in posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME]
     assert api.read_config(config_state)['token'] == 'config-profile-token'
@@ -973,6 +986,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert os.stat(root).st_mode & 0o777 == 0o700
     assert 'config-profile-token' not in output.getvalue()
     assert 'template-token' not in output.getvalue()
+    assert 'host-inspector-token' not in output.getvalue()
+    assert api.read_config(host_state)['scopes'] == HOST_INSPECTOR_SCOPES
     profiles = api.list_config_profiles(config_state, http_json_fn=bundle_http)
     assert profiles == [{'name': 'Production', 'uuid': 'profile-1'}]
 
@@ -981,6 +996,7 @@ with tempfile.TemporaryDirectory() as temp:
     reused = api.configure_extended_plus_tokens(
         config_state_file=config_state,
         whitelist_state_file=whitelist_state,
+        host_inspector_state_file=host_state,
         url=API_URL,
         http_json_fn=bundle_http,
         input_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected admin prompt')),
@@ -996,6 +1012,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp) / 'remnawave'
     config_state = root / 'api.json'
     whitelist_state = root / 'client-whitelist-api.json'
+    host_state = root / 'client-host-inspector-api.json'
     calls = []
     mint_count = 0
 
@@ -1019,6 +1036,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         api.configure_extended_plus_tokens(
             config_state_file=config_state, whitelist_state_file=whitelist_state,
+            host_inspector_state_file=host_state,
             url=API_URL, http_json_fn=failing_bundle_http,
             input_fn=lambda _prompt: 'admin', password_fn=lambda _prompt: 'admin-password',
         )
@@ -1026,7 +1044,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert 'simulated second token failure' in str(exc)
     else:
         raise AssertionError('partial Extended+ token setup was accepted')
-    assert not config_state.exists() and not whitelist_state.exists()
+    assert not config_state.exists() and not whitelist_state.exists() and not host_state.exists()
     assert any(url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE' for url, method, _ in calls)
 
 print("Shared Remnawave API tests passed.")
