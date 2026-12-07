@@ -139,8 +139,8 @@ def update_manifest_text(
         f"  release: '{release}'", "DLC release",
     )
     updated = replace_unique_line(
-        updated, r"^  commit: [0-9a-f]{40}$",
-        f"  commit: {commit}", "DLC commit",
+        updated, r"^  commit: (?:'[0-9a-f]{40}'|[0-9a-f]{40})$",
+        f"  commit: '{commit}'", "DLC commit",
     )
     for key in (
         "dlc_suffix_domains",
