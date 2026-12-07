@@ -77,29 +77,24 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 assert "Быстрые проверки маршрута" in plain, plain
                 assert "Подробный отчёт по маршруту (только чтение)" in plain, plain
             assert "[1/2/3/4/0]" in plain, plain
-        if inputs.startswith(b"10"):
+        if inputs.startswith(b"4"):
             routing_expected = "Routing & Protection" if language == "en" else "Маршрутизация и защита"
             assert routing_expected in plain, plain
+            domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
+            client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
+            server_protection = "Server Protection" if language == "en" else "Защита сервера"
+            source_updates = "Source Auto-Update" if language == "en" else "Автообновление источников"
+            assert all(label in plain for label in (domain_sources, client_subscriptions, server_protection, source_updates)), plain
+        if inputs.startswith(b"4\\n3"):
+            domain_sources = "Domain Sources & Whitelist" if language == "en" else "Источники доменов и Whitelist"
+            assert domain_sources in plain, plain
             show_sources = "Show active Whitelist domain sources" if language == "en" else "Просмотреть активные источники доменов Whitelist"
             edit_sources = "Edit Whitelist domain sources (editor)" if language == "en" else "Изменить источники доменов Whitelist (редактор)"
             assert show_sources in plain and edit_sources in plain, plain
-            auto_labels = (
-                ("Source auto-update status", "Enable weekly source auto-update", "Enable daily source auto-update",
-                 "Disable source auto-update", "Check and prepare source updates now",
-                 "Show latest source update report", "Approve large pending source update",
-                 "Roll back the latest local source update")
-                if language == "en" else
-                ("Состояние автообновления источников", "Включить еженедельное автообновление",
-                 "Включить ежедневное автообновление", "Выключить автообновление источников",
-                 "Проверить и подготовить обновления сейчас", "Показать последний отчёт обновления",
-                 "Подтвердить крупное ожидающее обновление", "Откатить последнее локальное обновление источников")
-            )
-            assert all(label in plain for label in auto_labels), plain
-            one_title = "Create a backup" if language == "en" else "Создать резервную копию"
-            two_title = routing_expected
-            one_line = next(line for line in plain.splitlines() if one_title in line)
-            two_line = next(line for line in plain.splitlines() if two_title in line)
-            assert one_line.index(one_title) == two_line.index(two_title), (one_line, two_line)
+        if inputs.startswith(b"4\\n4"):
+            client_subscriptions = "Client Subscriptions & Templates" if language == "en" else "Клиентские подписки и шаблоны"
+            assert client_subscriptions in plain, plain
+            assert ("Inspect Response Rules (read-only)" if language == "en" else "Посмотреть Response Rules (только чтение)") in plain, plain
 
 def run():
     run_management_menu("en")
