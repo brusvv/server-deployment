@@ -382,7 +382,9 @@ with tempfile.TemporaryDirectory() as temp:
         api_call_fn=fake,
     )
     assert strict_preview["server_egress"]["vps_a_egress"]["status"] == "PASS"
-    assert strict_preview["server_egress"]["vps_a_egress"]["routing_rule_references"] == 1
+    assert strict_preview["server_egress"]["vps_a_egress"]["routing_rule_references"] == {
+        "outbound_tag": 1, "balancer_tag": 0, "total": 1
+    }
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
 # Duplicate profile names are ambiguous and cannot reach PATCH.
