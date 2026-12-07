@@ -24,9 +24,13 @@ from routing.server_guard import (  # noqa: E402
     ServerGuardError,
     apply_server_ru_guard,
     build_xray_guard_config,
+    inspect_server_xray_config,
+    inspect_server_xray_profile,
     load_guard_source,
     load_ru_zone,
+    load_server_profile_selector,
     preview_server_ru_guard,
+    select_vps_a_outbound,
     validate_allow_domains,
 )
 
@@ -70,6 +74,7 @@ def profile_config() -> dict:
             {"tag": "DIRECT", "protocol": "freedom", "settings": {}},
             {"tag": "BLOCK", "protocol": "blackhole", "settings": {}},
             {"tag": "custom-out", "protocol": "freedom", "settings": {}},
+            {"tag": "VPS-A", "protocol": "vless", "settings": {}},
         ],
         "routing": {
             "domainStrategy": "IPIfNonMatch",
@@ -84,6 +89,11 @@ def profile_config() -> dict:
                     "type": "field",
                     "domain": ["domain:operator.example"],
                     "outboundTag": "custom-out",
+                },
+                {
+                    "type": "field",
+                    "domain": ["domain:upstream.example"],
+                    "outboundTag": "VPS-A",
                 },
                 {
                     "type": "field",
@@ -300,6 +310,77 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert preview["allow_match"]["mode"] == "domain suffix"
     assert preview["restart_required"] is True
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+
+
+# Server-side inspection is independent from Client Subscription Template proxy
+# resolution. VPS-A is selected from real transport outbounds, not from a tag
+# named "proxy"; selection is persisted locally and does not PATCH the Panel.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    selector = root / "state" / "routing" / "server-profile-selectors.json"
+
+    raw_answers = iter(["1", "YES"])
+    selected = select_vps_a_outbound(
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        input_fn=lambda prompt: next(raw_answers),
+        api_call_fn=fake,
+    )
+    assert selected["mode"] == "SERVER_VPS_A_OUTBOUND_SELECTED"
+    assert selected["vps_a_egress"]["status"] == "PASS"
+    assert selected["vps_a_egress"]["selected_tag"] == "VPS-A"
+    assert selected["vps_a_egress"]["routing_rule_references"] == 1
+    assert selected["panel_changed"] is False
+    assert stat.S_IMODE(selector.stat().st_mode) == 0o600
+    assert stat.S_IMODE(selector.parent.stat().st_mode) == 0o700
+    saved_selector = load_server_profile_selector(selector)
+    assert saved_selector["vps_a_outbound_tag"] == "VPS-A"
+
+    server_report = inspect_server_xray_profile(
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        api_call_fn=fake,
+    )
+    assert server_report["role"] == "SERVER_NODE_CONFIG_PROFILE"
+    assert server_report["proxy_tag_required"] is False
+    assert server_report["required_outbounds"]["DIRECT"]["valid"] is True
+    assert server_report["required_outbounds"]["BLOCK"]["valid"] is True
+    assert server_report["vps_a_egress"]["status"] == "PASS"
+    assert server_report["vps_a_egress"]["selected_tag"] == "VPS-A"
+    assert not any(item["tag"] == "proxy" for item in server_report["outbounds"])
+
+    # The strict CLI preview path requires a selected VPS-A egress; the public
+    # library API remains backward-compatible for non-cascade test callers.
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        selector_file=root / "state" / "missing-selector.json",
+        require_vps_a=True,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    strict_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        selector_file=selector,
+        require_vps_a=True,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert strict_preview["server_egress"]["vps_a_egress"]["status"] == "PASS"
+    assert strict_preview["server_egress"]["vps_a_egress"]["routing_rule_references"] == 1
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
 # Duplicate profile names are ambiguous and cannot reach PATCH.
