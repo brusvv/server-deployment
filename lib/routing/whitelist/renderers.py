@@ -130,7 +130,12 @@ def render_xray_template(
     if len({proxy_tag, direct_tag, block_tag}) != 3:
         raise RendererError("Xray proxy/direct/block outbound tags must be distinct")
 
-    if proxy_tag not in existing:
+    dynamic_proxy = (
+        proxy_tag == "proxy"
+        and isinstance(result.get("remnawave"), dict)
+        and result["remnawave"].get("addVirtualHostAsOutbound") is True
+    )
+    if proxy_tag not in existing and not dynamic_proxy:
         candidates = [
             (tag, outbound.get("protocol"))
             for tag, outbound in existing.items()
@@ -142,7 +147,12 @@ def render_xray_template(
             proxy_tag = candidates[0][0]
         else:
             available = ", ".join(f"{tag} ({protocol})" for tag, protocol in candidates) or "none"
-            hint = " Set the exact xray_proxy_tag in the private template-selectors.json file." if candidates else ""
+            hint = (
+                " The template can use Remnawave dynamic injection: add root-level "
+                "\"remnawave\": {\"addVirtualHostAsOutbound\": true}" and assign it to an enabled, visible Host."
+                if not candidates else
+                " Set the exact xray_proxy_tag in the private template-selectors.json file."
+            )
             raise RendererError(
                 f"Xray template has no proxy outbound tagged {proxy_tag!r}. "
                 f"Available proxy candidates: {available}.{hint}"
