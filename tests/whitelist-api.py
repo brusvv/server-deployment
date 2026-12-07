@@ -419,7 +419,7 @@ with tempfile.TemporaryDirectory() as temp:
         "xrayJsonTemplateUuid": xray_uuid,
         "isDisabled": False,
         "isHidden": False,
-        "nodes": ["node-1"],
+        "nodes": [],
         "inbound": {
             "configProfileUuid": "profile-1",
             "configProfileInboundUuid": "inbound-1",
@@ -452,6 +452,8 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert dynamic_info["host_binding_check"]["status"] == "PANEL_READY"
     assert dynamic_info["host_binding_check"]["eligible_host_count"] == 1
+    assert dynamic_info["host_binding_check"]["hosts"][0]["linked_node_count"] == 0
+    assert dynamic_info["host_binding_check"]["hosts"][0]["nodes_linkage"] == "VISUAL_ONLY"
     assert dynamic_info["host_binding_check"]["user_squad_access"] == "NOT_VERIFIED"
     assert dynamic_info["dynamic_proxy_verification"] == {
         "panel_host_binding": "PANEL_READY",
