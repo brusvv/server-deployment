@@ -237,14 +237,18 @@ manage_client_subscriptions_menu() {
     _menu_option '1.' "$(_menu_t manage_client_rules_configure)"
     _menu_option '2.' "$(_menu_t manage_client_templates_inspect)"
     _menu_option '3.' "$(_menu_t manage_client_templates_preview)"
+    _menu_option '4.' "$(_menu_t manage_client_protection_preview)"
+    _menu_option '5.' "$(_menu_t manage_client_protection_apply)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_client_rules_configure)" python3 "$ROOT_DIR/lib/routing/subscription_settings.py" menu ;;
       2) manage_run "$(_menu_t manage_client_templates_inspect)" python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray ;;
       3) manage_run "$(_menu_t manage_client_templates_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-templates-preview ;;
+      4) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
+      5) manage_run "$(_menu_t manage_client_protection_apply)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
