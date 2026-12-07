@@ -513,6 +513,8 @@ def _render_payload(
     template: dict[str, Any],
     data: ExpandedClientList,
     previous_sidecar: dict[str, Any],
+    *,
+    xray_proxy_tag: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     fmt = target.format
     field = TEMPLATE_FIELDS[fmt]
@@ -523,7 +525,18 @@ def _render_payload(
         source = template[field]
         if not isinstance(source, dict):
             raise WhitelistAPIError(f"Xray templateJson for {target.uuid} is not an object")
-        return {field: render_xray_template(source, data)}, None
+        renderer_tags = data.source_metadata.get("renderer_tags", {})
+        configured_proxy = xray_proxy_tag or renderer_tags.get("xray_proxy", "proxy")
+        direct_tag = renderer_tags.get("xray_direct", "direct")
+        return {
+            field: render_xray_template(
+                source,
+                data,
+                proxy_tag=configured_proxy,
+                direct_tag=direct_tag,
+                auto_detect_proxy=xray_proxy_tag is None,
+            )
+        }, None
 
     if fmt == "singbox":
         source = template[field]
@@ -563,6 +576,7 @@ def build_plan(
     discovered: dict[str, DiscoveredTemplate],
     *,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    xray_proxy_tag: str | None = None,
     api_call_fn: Callable | None = None,
 ) -> WhitelistPlan:
     """GET and render all five templates before any live PATCH."""
@@ -587,6 +601,7 @@ def build_plan(
             full_template,
             data,
             sidecar,
+            xray_proxy_tag=xray_proxy_tag,
         )
         if managed_rules is not None:
             next_sidecar["templates"][target.uuid] = managed_rules
