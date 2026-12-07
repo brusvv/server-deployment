@@ -162,9 +162,17 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in server_labels), plain
         if inputs.startswith(b"3\n5\n1"):
             xray_labels = (
-                ["Preview Xray Server Guard", "Enable Xray Server Guard (apply to Config Profile)"]
+                ["Preview Xray Server Guard",
+                 "Enable Xray Server Guard (apply to Config Profile)",
+                 "List saved Xray Server Guard backups",
+                 "Preview Xray Server Guard rollback",
+                 "Disable Xray Server Guard (restore Config Profile backup)"]
                 if language == "en"
-                else ["Предпросмотр Xray Server Guard", "Включить Xray Server Guard (применить к Config Profile)"]
+                else ["Предпросмотр Xray Server Guard",
+                      "Включить Xray Server Guard (применить к Config Profile)",
+                      "Список резервных копий Xray Server Guard",
+                      "Предпросмотр отката Xray Server Guard",
+                      "Выключить Xray Server Guard (восстановить Config Profile)"]
             )
             assert all(label in plain for label in xray_labels), plain
         if inputs.startswith(b"3\n5\n2"):
@@ -199,6 +207,9 @@ def run():
         run_management_menu(language, b"3\n4\n3\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n1\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n3\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n4\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n5\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n2\n0\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
