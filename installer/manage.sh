@@ -134,7 +134,7 @@ manage_audit() {
   printf '  1. VPS A — Entry\n'
   printf '  2. VPS B — Panel + Exit\n'
   printf '  0. %s\n\n' "$(_menu_t back)"
-  role="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+  role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
   case "$role" in
     1) role=A ;;
     2) role=B ;;
@@ -154,7 +154,7 @@ manage_diagnostics_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
       1) manage_audit ;;
       2) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
@@ -290,7 +290,7 @@ manage_xray_server_guard_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
     case "$choice" in
       1)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
