@@ -107,7 +107,9 @@ check. The editor does not update the Panel, subscription templates, Xray
 Config Profiles or nftables. Server RU Guard's domain rules and its
 outside-RU ALLOW list remain a separate source file.
 
-The management menu separates domain-source lifecycle, client subscription delivery, server protections, and source auto-update. The Client Subscriptions submenu uses the existing Xray template inspector and Client Whitelist preview; Response Rules, HWID limits, and extra-path controls are reserved menu entries only until their API scopes and mock-Panel contracts are implemented. Do not reuse the Client Whitelist template token for subscription settings: the latter requires a separate least-privilege consumer.\n\nThe API manager consumes only a generated whitelist accepted by
+The management menu separates domain-source lifecycle, client subscription delivery, server protections, and source auto-update. The Client Subscriptions submenu uses the existing Xray template inspector and Client Whitelist preview; Response Rules, HWID limits, and extra-path controls are reserved menu entries only until their API scopes and mock-Panel contracts are implemented. Do not reuse the Client Whitelist template token for subscription settings: the latter requires a separate least-privilege consumer.
+
+The API manager consumes only a generated whitelist accepted by
 `load_generated_expansion()`. It uses a dedicated Server Deployment token
 stored at `/var/lib/server-deployment/remnawave/client-whitelist-api.json`,
 scoped only to the exact Subscription Template list/detail/update endpoints.
