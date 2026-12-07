@@ -24,7 +24,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 import uuid as uuidlib
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -81,6 +81,18 @@ class WhitelistAPIError(RuntimeError):
 
 class WhitelistApplyCancelled(WhitelistAPIError):
     """The operator did not explicitly approve the live apply."""
+
+
+def _normalize_formats(formats: Iterable[str] | None = None) -> tuple[str, ...]:
+    """Validate a requested subset while preserving the canonical format order."""
+    if formats is None:
+        return FORMATS
+    requested = tuple(formats)
+    if not requested or any(not isinstance(item, str) or item not in FORMATS for item in requested):
+        raise WhitelistAPIError("formats must be a non-empty subset of the five supported client formats")
+    if len(set(requested)) != len(requested):
+        raise WhitelistAPIError("formats contains duplicate client formats")
+    return tuple(fmt for fmt in FORMATS if fmt in set(requested))
 
 
 @dataclass(frozen=True, slots=True)
@@ -567,9 +579,11 @@ def discover_templates(
     panel: dict[str, Any],
     *,
     selectors: dict[str, str | None] | None = None,
+    formats: Iterable[str] | None = None,
     api_call_fn: Callable | None = None,
 ) -> dict[str, DiscoveredTemplate]:
-    """Discover one unambiguous Panel template per managed core format."""
+    """Discover exactly one unambiguous Panel template for each requested format."""
+    requested_formats = _normalize_formats(formats)
     selected = selectors or {fmt: None for fmt in FORMATS}
     if set(selected) != set(FORMATS):
         raise WhitelistAPIError("all five format selectors must be supplied")
@@ -624,7 +638,7 @@ def discover_templates(
 
     discovered: dict[str, DiscoveredTemplate] = {}
     chosen_uuids: set[str] = set()
-    for fmt in FORMATS:
+    for fmt in requested_formats:
         template_type = TEMPLATE_TYPES[fmt]
         candidates = by_type.get(template_type, [])
         selector = selected[fmt]
@@ -752,20 +766,22 @@ def build_plan(
     data: ExpandedClientList,
     discovered: dict[str, DiscoveredTemplate],
     *,
+    formats: Iterable[str] | None = None,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     xray_proxy_tag: str | None = None,
     api_call_fn: Callable | None = None,
 ) -> WhitelistPlan:
-    """GET and render all five templates before any live PATCH."""
-    if set(discovered) != set(FORMATS):
-        raise WhitelistAPIError("exactly one discovered template per supported format is required")
+    """GET and render the requested client templates before any live PATCH."""
+    requested_formats = _normalize_formats(formats)
+    if set(discovered) != set(requested_formats):
+        raise WhitelistAPIError("one discovered template per requested client format is required")
     sidecar = load_singbox_sidecar(sidecar_file)
     next_sidecar = deepcopy(sidecar)
     next_sidecar.setdefault("templates", {})
     operations: list[TemplateOperation] = []
 
-    for fmt in FORMATS:
+    for fmt in requested_formats:
         target = discovered[fmt]
         if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
             raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
@@ -1049,21 +1065,26 @@ def _apply_plan(
 def preview_client_whitelist(
     expanded_list_path: str | Path,
     *,
+    formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
-    """Read-only discovery, GET and local render; no API write or state mutation."""
+    """Read-only discovery and local render for all or selected formats."""
+    requested_formats = _normalize_formats(formats)
     data = load_generated_expansion(expanded_list_path)
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    discovered = discover_templates(
+        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
+    )
     plan = build_plan(
         panel,
         data,
         discovered,
+        formats=requested_formats,
         sidecar_file=sidecar_file,
         host_state_file=host_state_file,
         xray_proxy_tag=load_xray_proxy_tag(selectors_file),
@@ -1076,33 +1097,41 @@ def apply_client_whitelist(
     expanded_list_path: str | Path,
     *,
     confirmed: bool = False,
+    formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
+    before_apply_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Backup, PATCH, read back and compensate every attempted template."""
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
+    requested_formats = _normalize_formats(formats)
     data = load_generated_expansion(expanded_list_path)
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    discovered = discover_templates(
+        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
+    )
     sidecar_path = Path(sidecar_file)
     sidecar_existed = sidecar_path.exists()
     plan = build_plan(
         panel,
         data,
         discovered,
+        formats=requested_formats,
         sidecar_file=sidecar_path,
         host_state_file=host_state_file,
         xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
+    if before_apply_check is not None:
+        before_apply_check()
     return _apply_plan(
         panel,
         plan,
