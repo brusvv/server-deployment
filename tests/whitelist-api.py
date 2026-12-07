@@ -372,7 +372,7 @@ with tempfile.TemporaryDirectory() as temp:
     private_file(selector_file, {
         "schema_version": 1,
         "templates": {fmt: None for fmt in FORMATS},
-        "xray_proxy_tag": None,
+        "xray_proxy_tag": "proxy",
     })
     fake.templates[xray_uuid]["templateJson"]["remnawave"] = {
         "injectHosts": [{
