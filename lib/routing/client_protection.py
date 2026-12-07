@@ -203,6 +203,8 @@ def preview_active_client_protection(
             "formats_to_protect": formats,
             "formats_not_in_scope": scope["formats_not_in_scope"],
             "widen_reasons": scope["widen_reasons"],
+            "manual_review_reasons": scope["manual_review_reasons"],
+            "apply_allowed": scope["apply_allowed"],
             "formats": scope["formats"],
         },
         "templates": [],
@@ -267,7 +269,12 @@ def preview_active_client_protection(
             "template": template,
         })
     report["client_whitelist_preview"] = plan
-    report["status"] = "READY" if plan.get("total_templates") == len(formats) else "INCOMPLETE"
+    if plan.get("total_templates") != len(formats):
+        report["status"] = "INCOMPLETE"
+    elif not scope["apply_allowed"]:
+        report["status"] = "MANUAL_REVIEW_REQUIRED"
+    else:
+        report["status"] = "READY"
     return report
 
 
