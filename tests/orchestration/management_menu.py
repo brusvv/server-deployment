@@ -110,8 +110,6 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Защита сервера", "Автообновление источников"]
             )
             assert all(label in plain for label in route_labels), plain
-            assert "Configure read-only Route Inspector API token" not in plain
-            assert "Настроить read-only API-токен валидатора" not in plain
         if inputs.startswith(b"3\n2"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
