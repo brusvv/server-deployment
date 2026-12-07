@@ -130,11 +130,16 @@ def render_xray_template(
     if len({proxy_tag, direct_tag, block_tag}) != 3:
         raise RendererError("Xray proxy/direct/block outbound tags must be distinct")
 
-    dynamic_proxy = (
-        proxy_tag == "proxy"
-        and isinstance(result.get("remnawave"), dict)
-        and result["remnawave"].get("addVirtualHostAsOutbound") is True
-    )
+    remnawave_directives = result.get("remnawave")
+    dynamic_proxy = False
+    if proxy_tag == "proxy" and isinstance(remnawave_directives, dict):
+        dynamic_proxy = remnawave_directives.get("addVirtualHostAsOutbound") is True
+        inject_hosts = remnawave_directives.get("injectHosts")
+        if isinstance(inject_hosts, list):
+            dynamic_proxy = dynamic_proxy or any(
+                isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+                for group in inject_hosts
+            )
     if proxy_tag not in existing and not dynamic_proxy:
         candidates = [
             (tag, outbound.get("protocol"))
