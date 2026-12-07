@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
   lib/routing/domain_sources.py \
+  scripts/update-dlc-pin.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/backup-archive-tests.py \
@@ -92,5 +93,6 @@ python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/routing-protection-manager.py
 python3 tests/domain-sources.py
+python3 tests/dlc-update-pin.py
 
 echo "Fast/static suite passed."
