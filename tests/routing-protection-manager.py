@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -226,6 +227,57 @@ with tempfile.TemporaryDirectory() as temp:
             raise AssertionError("an invalid existing DLC checkout was silently replaced")
         verify.assert_called_once()
         run.assert_not_called()
+
+
+# A clean verified DLC checkout advances only to a newer manifest pin.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-test@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "youtube").write_text("domain:old.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "old DLC"], check=True, capture_output=True)
+    old_commit = subprocess.run(
+        ["git", "-C", str(seed), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+
+    (seed / "data" / "youtube").write_text(
+        "domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "new DLC"], check=True, capture_output=True)
+    new_commit = subprocess.run(
+        ["git", "-C", str(seed), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
+
+    subprocess.run(["git", "clone", "--no-checkout", str(upstream), str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", old_commit], check=True, capture_output=True)
+
+    newer_manifest = copy.deepcopy(MANIFEST)
+    newer_manifest["dlc"]["repository"] = str(upstream)
+    newer_manifest["dlc"]["commit"] = new_commit
+    with patch.object(pm, "load_source_manifest", return_value=newer_manifest):
+        result = pm.ensure_pinned_dlc_checkout(checkout)
+    head = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert result == checkout / "data"
+    assert head == new_commit
+    assert "new.example.net" in (checkout / "data" / "youtube").read_text(encoding="utf-8")
 
 
 # The manager CLI intentionally has no apply/disable action in this first increment.
