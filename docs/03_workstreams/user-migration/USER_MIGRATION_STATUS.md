@@ -39,8 +39,7 @@ disposable PostgreSQL fixture. It must remain distinct from the project
 
 ## Safety boundary
 
-The read-only related-data audit from the source branch has not been imported
-into this branch yet. Do not copy DB rows or numeric IDs directly. HWID,
+The read-only related-data audit from the source branch is included as a separate CLI action. Do not copy DB rows or numeric IDs directly. HWID,
 request history and network metadata require explicit operator awareness.
 The current CLI tests use deterministic API/Docker fixtures. They do not prove
 live compatibility with the deployed Remnawave Panel version.
