@@ -183,6 +183,7 @@ def main():
         assert not reload_log.exists(), "HAProxy reloaded while Xray still owned :443"
 
         # Headless invocation must fail before prompting or writing a plan.
+        headless_baseline = config.read_bytes()
         plan.unlink()
         # Detach the child from the caller's controlling terminal. Captured
         # stdout/stderr alone do not remove /dev/tty access when this test is
@@ -193,7 +194,7 @@ def main():
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
         assert "requires a terminal" in no_tty.stderr, no_tty.stderr
         assert not plan.exists(), "headless HAProxy stage wrote a pending plan"
-        assert config.read_bytes() == original
+        assert config.read_bytes() == headless_baseline
         assert not reload_log.exists()
 
     print("HAProxy stage readiness/rollback guard tests passed.")
