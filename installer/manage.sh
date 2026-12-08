@@ -504,23 +504,23 @@ manage_nft_guard_restore_menu() {
   if [[ -d "$backup_dir" ]]; then
     mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name 'nft-ru-guard-disable-*.json' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
   fi
-  if (( \${#backups[@]} == 0 )); then
+  if (( ${#backups[@]} == 0 )); then
     _menu_warn "No nftables RU Guard recovery backups were found in $backup_dir"
     manage_pause
     return 0
   fi
   printf '\n  Available nftables RU Guard recovery backups:\n\n'
   local index=1
-  for path in "\${backups[@]}"; do
+  for path in "${backups[@]}"; do
     printf '  %s. %s\n' "$index" "$(basename -- "$path")"
     ((index+=1))
   done
   printf '\n'
-  choice="$(installer_menu_read "  Select backup number [1-$((\${#backups[@]}))] (0 to cancel): ")" || return 0
+  choice="$(installer_menu_read "  Select backup number [1-$((${#backups[@]}))] (0 to cancel): ")" || return 0
   [[ "$choice" =~ ^[0-9]+$ ]] || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
   (( choice == 0 )) && return 0
-  (( choice >= 1 && choice <= \${#backups[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
-  path="\${backups[$((choice-1))]}"
+  (( choice >= 1 && choice <= ${#backups[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
+  path="${backups[$((choice-1))]}"
   printf '\n  Recovery preview for %s\n\n' "$path"
   if ! preview="$(python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$path")"; then
     _menu_warn "Recovery backup validation failed."
