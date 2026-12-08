@@ -28,6 +28,7 @@ from routing.server_guard import (  # noqa: E402
     ServerGuardAPIError,
     ServerGuardApplyCancelled,
     ServerGuardError,
+    ServerGuardDNSNameNotFound,
     apply_server_ru_guard,
     build_xray_guard_config,
     inspect_server_xray_config,
@@ -55,12 +56,22 @@ with patch(
     assert server_guard_cli._default_resolver("ggpht.ru") == set()
 with patch(
     "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+):
+    try:
+        server_guard_cli._default_resolver("googleapis.ru")
+    except ServerGuardDNSNameNotFound:
+        pass
+    else:
+        raise AssertionError("EAI_NONAME must be classified as a missing apex warning")
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
     side_effect=socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution"),
 ):
     try:
         server_guard_cli._default_resolver("ggpht.ru")
-    except ServerGuardError:
-        pass
+    except ServerGuardError as exc:
+        assert not isinstance(exc, ServerGuardDNSNameNotFound)
     else:
         raise AssertionError("EAI_AGAIN must remain a blocking DNS error")
 
@@ -81,6 +92,7 @@ with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdou
             "result": "passed", "manual_allow_ru_overlaps": [],
             "manual_allow_ru_overlap_count": 0,
             "apex_without_addresses": [], "apex_without_addresses_count": 0,
+            "apex_not_found": [], "apex_not_found_count": 0,
         }
     },
 ):
@@ -379,6 +391,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(all_nodata.apex_without_addresses) == 16
     assert all_nodata.address_count == 0
 
+    # EAI_NONAME is kept distinct from EAI_NODATA and timeouts. It becomes a
+    # visible missing-apex warning without hiding errors for other domains.
+    def apex_nxdomain(domain):
+        if domain == "googleapis.ru":
+            raise ServerGuardDNSNameNotFound("googleapis.ru is not found")
+        return fake_resolver(domain)
+    missing_apex = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=apex_nxdomain,
+    )
+    assert missing_apex.apex_not_found == ("googleapis.ru",)
+    assert missing_apex.apex_without_addresses == ()
+    assert missing_apex.address_count == 30
+
     # The scheduled updater uses the same validated IPv6 parser and includes
     # ru6.zone in the new backup schema while retaining the legacy target set.
     download_path = root / "downloaded-ru6.zone"
@@ -479,6 +506,23 @@ with tempfile.TemporaryDirectory() as temp:
     assert nodata_preview["allow_dns_preflight"]["apex_without_addresses"] == ["ggpht.ru"]
     assert nodata_preview["allow_dns_preflight"]["apex_without_addresses_count"] == 1
     assert nodata_preview["allow_dns_preflight"]["addresses"] == 30
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    def preview_nxdomain(domain):
+        if domain == "googleapis.ru":
+            raise ServerGuardDNSNameNotFound("googleapis.ru is not found")
+        return fake_resolver(domain)
+    nxdomain_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=preview_nxdomain,
+        api_call_fn=fake,
+    )
+    assert nxdomain_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert nxdomain_preview["allow_dns_preflight"]["apex_not_found"] == ["googleapis.ru"]
+    assert nxdomain_preview["allow_dns_preflight"]["apex_not_found_count"] == 1
+    assert nxdomain_preview["allow_dns_preflight"]["addresses"] == 30
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
     # The full preview path also loads and records the explicit IPv6 snapshot.
