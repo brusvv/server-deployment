@@ -30,7 +30,8 @@ mkdir -p "$fixture/bin"
 cat > "$fixture/bin/ss" <<'EOF'
 #!/usr/bin/env bash
 case "${SS_FAKE_OCCUPIED:-0}:$*" in
-  1:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
+  80:*:80*) printf 'LISTEN 0 4096 *:80 *:* users:(("web",pid=124,fd=4))\n' ;;
+  443:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
 esac
 EOF
 chmod 0700 "$fixture/bin/ss"
@@ -77,6 +78,20 @@ grep -q "Public TCP port 443 is already occupied" "$tmp/occupied.out" || {
   exit 1
 }
 [[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 443 was occupied" >&2; exit 1; }
+
+# HTTP-01's listener must not silently collide with an existing service either.
+set +e
+SS_FAKE_OCCUPIED=80 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
+ MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied80.out" 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || { echo "Occupied public port 80 unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
+grep -q "Public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
+  cat "$tmp/occupied80.out" >&2
+  echo "Expected occupied 80 safety guard was not reported" >&2
+  exit 1
+}
+[[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 80 was occupied" >&2; exit 1; }
 
 # Check-only invokes the read-only checker, but never executes the supplied installer.
 marker="$tmp/readiness-called"
