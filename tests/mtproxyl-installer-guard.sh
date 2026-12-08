@@ -29,10 +29,17 @@ EOF
 mkdir -p "$fixture/bin"
 cat > "$fixture/bin/ss" <<'EOF'
 #!/usr/bin/env bash
-case "${SS_FAKE_OCCUPIED:-0}:$*" in
-  80:*:80*) printf 'LISTEN 0 4096 *:80 *:* users:(("web",pid=124,fd=4))\n' ;;
-  24443:*:24443*) printf 'LISTEN 0 4096 *:24443 *:* users:(("other-service",pid=125,fd=4))\n' ;;
-  *:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
+requested=""
+for arg in "$@"; do
+  if [[ "$arg" =~ sport[[:space:]]*=[[:space:]]*:([0-9]+) ]]; then
+    requested="${BASH_REMATCH[1]}"
+    break
+  fi
+done
+case "${SS_FAKE_OCCUPIED:-443}:$requested" in
+  80:80) printf 'LISTEN 0 4096 *:80 *:* users:(("web",pid=124,fd=4))\\n' ;;
+  24443:24443) printf 'LISTEN 0 4096 *:24443 *:* users:(("other-service",pid=125,fd=4))\\n' ;;
+  443:443) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\\n' ;;
 esac
 EOF
 chmod 0700 "$fixture/bin/ss"
