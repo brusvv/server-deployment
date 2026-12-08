@@ -247,7 +247,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Validates local installer path guard; does not execute the full upstream installer."
+      "notes": "Validates latest official Liafanx/MTProxyL main resolution, fetches the installer at the resolved commit, confirms no execution after operator decline, checks public-port guard, validates local override paths and proves check-only does not fetch or execute."
     },
     {
       "id": "egamesapi-tty-handoff",
@@ -275,7 +275,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real MTProxyL stage with a fake installer in a PTY; confirms installer stdout is attached to the TTY, headless execution fails closed before side effects, and a failing installer exit code is propagated unchanged."
+      "notes": "Executes the MTProxyL stage with a fake local installer in a PTY; confirms installer stdout is attached to the TTY, headless execution fails closed before side effects, and a failing installer exit code is propagated unchanged."
     },
     {
       "id": "bootstrap-refresh",
@@ -665,7 +665,7 @@
       "area": "mtproxyl",
       "priority": "P1",
       "evidence_level": "disposable_vm",
-      "description": "Full external installer hand-off and side-effect validation."
+      "description": "Full official latest-stable MTProxyL installer hand-off, Telemt engine resolution, WEB/Selfmask selection, port ownership and rollback validation on a disposable VM."
     },
     {
       "id": "acceptance-warp-panel-egress",
