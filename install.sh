@@ -12,6 +12,23 @@ REPO_URL="${SD_REPO_URL:-https://github.com/brusvv/server-deployment.git}"
 REPO_REF="${SD_GIT_REF:-main}"
 INSTALL_DIR="${SD_INSTALL_DIR:-/opt/server-deployment}"
 
+configure_server_checkout() {
+  local checkout="$1"
+  [[ "${SD_KEEP_MARKDOWN:-0}" == "1" ]] && return 0
+  # Deployment hosts need executable sources/configuration, not repository docs.
+  git -C "$checkout" sparse-checkout init --no-cone
+  git -C "$checkout" sparse-checkout set --no-cone "/*" "!*.md" "!/docs/"
+  # Mark origin as a promisor remote so later fetches can omit Markdown blobs too.
+  local origin_url
+  origin_url="$(git -C "$checkout" remote get-url origin 2>/dev/null || true)"
+  if [[ -n "$origin_url" && "${origin_url%.git}" == "${REPO_URL%.git}" ]]; then
+    git -C "$checkout" config extensions.partialClone origin
+    git -C "$checkout" config remote.origin.promisor true
+    git -C "$checkout" config remote.origin.partialclonefilter blob:none
+  fi
+}
+
+
 if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
   command -v git >/dev/null 2>&1 || {
     echo "ERROR: git is required for remote bootstrap." >&2
@@ -32,13 +49,21 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
         exit 1
       fi
 
+      configure_server_checkout "$INSTALL_DIR"
+      fetch_filter_args=()
+      fetch_remote="$REPO_URL"
+      origin_url="$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)"
+      if [[ "${SD_KEEP_MARKDOWN:-0}" != "1" && -n "$origin_url" && "${origin_url%.git}" == "${REPO_URL%.git}" ]]; then
+        fetch_filter_args=(--filter=blob:none)
+        fetch_remote="origin"
+      fi
       if [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == "true" ]]; then
-        git -C "$INSTALL_DIR" fetch --quiet --unshallow "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet --unshallow "$fetch_remote" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." >&2
           exit 1
         }
       else
-        git -C "$INSTALL_DIR" fetch --quiet "$REPO_URL" "refs/heads/$REPO_REF" || {
+        git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet "$fetch_remote" "refs/heads/$REPO_REF" || {
           echo "ERROR: could not fetch $REPO_REF from $REPO_URL." >&2
           exit 1
         }
@@ -65,7 +90,9 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
   else
     mkdir -p "$(dirname -- "$INSTALL_DIR")"
     echo "Cloning server-deployment into $INSTALL_DIR ..."
-    git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+    git clone --filter=blob:none --no-checkout --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
+    configure_server_checkout "$INSTALL_DIR"
+    git -C "$INSTALL_DIR" checkout --quiet
   fi
 
   exec bash "$INSTALL_DIR/install.sh" "$@"
@@ -87,7 +114,7 @@ if [[ "${1:-}" == "backup" ]]; then
   exec bash "$ROOT_DIR/modules/07-backup.sh" "$@"
 fi
 MODE=check STAGE=all DRY_RUN=0 CONFIGURE_BRIDGE=0
-usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|mtproxyl|haproxy|validate|backup|warp-masque]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
+usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|mtproxyl|haproxy|validate|backup|warp-masque|routing-protection]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
 persist_bridge_settings(){
  local file="$SD_ROOT/config/ports.env" tmp backup
  [[ -f "$file" && ! -L "$file" ]] || die "Expected a regular config file: $file"
@@ -186,8 +213,19 @@ if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
  set +a
 fi
 init_logging
-run_stage(){ local name="$1" file="$2"; info "===== $name ====="; if [[ -n "$_log_file" ]]; then bash "$ROOT_DIR/modules/$file" 2>&1 | tee -a "$_log_file"; else bash "$ROOT_DIR/modules/$file"; fi; }
-run_optional_stage(){
+run_stage() {
+ local name="$1" file="$2"
+ info "===== $name ====="
+ if [[ -n "$_log_file" ]]; then
+  # Child stage stderr is piped through tee, so it is not a TTY. Enable the
+  # same ANSI level colors for the live console, but strip them from the log.
+  SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 \
+   | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file")
+ else
+  bash "$ROOT_DIR/modules/$file"
+ fi
+}
+run_optional_stage() {
  local name="$1" file="$2" result
  if run_stage "$name" "$file"; then
   return 0
@@ -221,5 +259,6 @@ else
   remnawave) run_stage "$STAGE" 02-remnawave.sh;; api) run_stage "$STAGE" 11-remnawave-api.sh;; adapter) run_stage "$STAGE" 03-network-adapter.sh;;
   mtproxyl) run_stage "$STAGE" 04-mtproxyl.sh;; haproxy) run_stage "$STAGE" 05-haproxy.sh;;
   validate) run_stage "$STAGE" 06-validation.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
+  routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
   *) die "Unknown stage: $STAGE";; esac
 fi

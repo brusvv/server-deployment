@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Discover, preview and transactionally apply Client Whitelist templates.
 
-This module uses the shared Server Deployment Remnawave API token. It never
+This module uses a dedicated Server Deployment API token scoped only to
+Subscription Template list/detail/update operations. It never reuses the
+Config Profile token or eGamesAPI's Subscription Page token. It never
 creates/deletes Panel objects or VPN users. Template discovery is read-only;
 apply is a sequence of compensating PATCH/read-back operations, not a Panel
 transaction.
@@ -22,7 +24,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 import uuid as uuidlib
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -61,6 +63,8 @@ TEMPLATE_FIELDS = {
     "clash": "encodedTemplateYaml",
 }
 TEMPLATE_LIST_PATH = "/api/subscription-templates"
+HOST_LIST_PATH = "/api/hosts"
+DEFAULT_HOST_INSPECTOR_STATE_FILE = remnawave_api.DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE
 DEFAULT_STATE_DIR = remnawave_api.DEFAULT_STATE_DIR
 DEFAULT_SELECTORS_FILE = DEFAULT_STATE_DIR / "routing" / "template-selectors.json"
 DEFAULT_SIDECAR_FILE = DEFAULT_STATE_DIR / "routing" / "client-whitelist-sidecar.json"
@@ -77,6 +81,18 @@ class WhitelistAPIError(RuntimeError):
 
 class WhitelistApplyCancelled(WhitelistAPIError):
     """The operator did not explicitly approve the live apply."""
+
+
+def _normalize_formats(formats: Iterable[str] | None = None) -> tuple[str, ...]:
+    """Validate a requested subset while preserving the canonical format order."""
+    if formats is None:
+        return FORMATS
+    requested = tuple(formats)
+    if not requested or any(not isinstance(item, str) or item not in FORMATS for item in requested):
+        raise WhitelistAPIError("formats must be a non-empty subset of the five supported client formats")
+    if len(set(requested)) != len(requested):
+        raise WhitelistAPIError("formats contains duplicate client formats")
+    return tuple(fmt for fmt in FORMATS if fmt in set(requested))
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,21 +128,36 @@ class WhitelistPlan:
         return tuple(operation for operation in self.operations if operation.changed)
 
     def summary(self) -> dict[str, Any]:
-        return {
+        templates = [
+            {
+                "format": item.target.format,
+                "template_type": item.target.template_type,
+                "name": item.target.name,
+                "uuid": item.target.uuid,
+                "changed": item.changed,
+                "before_sha256": item.before_sha256,
+                "after_sha256": item.after_sha256,
+            }
+            for item in self.operations
+        ]
+        plan_sha256 = _sha256({
             "templates": [
                 {
                     "format": item.target.format,
-                    "template_type": item.target.template_type,
-                    "name": item.target.name,
                     "uuid": item.target.uuid,
-                    "changed": item.changed,
                     "before_sha256": item.before_sha256,
                     "after_sha256": item.after_sha256,
                 }
                 for item in self.operations
             ],
+            "previous_sidecar": self.previous_sidecar,
+            "next_sidecar": self.next_sidecar,
+        })
+        return {
+            "templates": templates,
             "changed_templates": len(self.changed),
             "total_templates": len(self.operations),
+            "plan_sha256": plan_sha256,
         }
 
 
@@ -234,8 +265,13 @@ def load_template_selectors(
         _reject_symlink_components(target)
         return {fmt: None for fmt in FORMATS}
     document = _read_private_json(target, "Subscription Template selector file")
-    if set(document) != {"schema_version", "templates"}:
-        raise WhitelistAPIError("selector file must contain only schema_version and templates")
+    if not {"schema_version", "templates"} <= set(document) or set(document) - {"schema_version", "templates", "xray_proxy_tag"}:
+        raise WhitelistAPIError("selector file may contain only schema_version, templates and optional xray_proxy_tag")
+    proxy_tag = document.get("xray_proxy_tag")
+    if proxy_tag is not None and (
+        not isinstance(proxy_tag, str) or not proxy_tag.strip() or proxy_tag != proxy_tag.strip()
+    ):
+        raise WhitelistAPIError("xray_proxy_tag must be null or an exact non-empty outbound tag")
     if type(document["schema_version"]) is not int or document["schema_version"] != 1:
         raise WhitelistAPIError("unsupported selector schema_version; expected integer 1")
     selections = document["templates"]
@@ -255,6 +291,239 @@ def load_template_selectors(
         result[fmt] = value
     return result
 
+
+
+
+def load_xray_proxy_tag(path: str | Path = DEFAULT_SELECTORS_FILE) -> str | None:
+    """Read an optional exact proxy outbound tag from the private selector file."""
+    target = Path(path)
+    if not target.exists():
+        _reject_symlink_components(target)
+        return None
+    document = _read_private_json(target, "Subscription Template selector file")
+    allowed = {"schema_version", "templates", "xray_proxy_tag"}
+    if not {"schema_version", "templates"} <= set(document) or set(document) - allowed:
+        raise WhitelistAPIError("selector file may contain only schema_version, templates and optional xray_proxy_tag")
+    value = document.get("xray_proxy_tag")
+    if value is not None and (
+        not isinstance(value, str) or not value.strip() or value != value.strip()
+    ):
+        raise WhitelistAPIError("xray_proxy_tag must be null or an exact non-empty outbound tag")
+    return value
+
+
+def inspect_xray_template_host_binding(
+    template_uuid: str,
+    *,
+    state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only check that an enabled, visible Host is bound to this Xray template."""
+    panel = _load_panel_credentials(
+        state_file,
+        consumer="client-host-inspector",
+        api_call_fn=api_call_fn,
+    )
+    hosts = _api_call(panel, "GET", HOST_LIST_PATH, api_call_fn=api_call_fn)
+    if not isinstance(hosts, list):
+        raise WhitelistAPIError("Panel API response is incompatible; expected GET /api/hosts list")
+
+    matching: list[dict[str, Any]] = []
+    eligible_count = 0
+    for index, host in enumerate(hosts):
+        if not isinstance(host, dict):
+            raise WhitelistAPIError(f"Panel hosts[{index}] is not an object")
+        if host.get("xrayJsonTemplateUuid") != template_uuid:
+            continue
+
+        reasons: list[str] = []
+        if host.get("isDisabled") is not False:
+            reasons.append("host_disabled_or_status_unknown")
+        if host.get("isHidden") is not False:
+            reasons.append("host_hidden_or_status_unknown")
+        # Remnawave's Host.nodes field is an administrator-facing visual link,
+        # not the runtime Host -> Node route. Runtime reachability is determined
+        # by the Host address, its selected inbound, and that inbound being
+        # active on a Node. Keep this field informational only.
+        nodes = host.get("nodes")
+        linked_node_count = len(nodes) if isinstance(nodes, list) else 0
+        inbound = host.get("inbound")
+        if (
+            not isinstance(inbound, dict)
+            or not isinstance(inbound.get("configProfileUuid"), str)
+            or not inbound.get("configProfileUuid")
+            or not isinstance(inbound.get("configProfileInboundUuid"), str)
+            or not inbound.get("configProfileInboundUuid")
+        ):
+            reasons.append("inbound_binding_missing")
+        excluded = host.get("excludeFromSubscriptionTypes")
+        if not isinstance(excluded, list) or any(
+            not isinstance(item, str) or not item for item in excluded
+        ):
+            reasons.append("subscription_exclusions_unknown")
+        elif "XRAY_JSON" in excluded:
+            reasons.append("excluded_from_xray_json")
+
+        eligible = not reasons
+        if eligible:
+            eligible_count += 1
+        matching.append({
+            "remark": host.get("remark") if isinstance(host.get("remark"), str) else None,
+            "eligible": eligible,
+            "reasons": reasons,
+            "linked_node_count": linked_node_count,
+            "nodes_linkage": "VISUAL_ONLY",
+        })
+
+    status = "PANEL_READY" if eligible_count else "FAIL"
+    return {
+        "status": status,
+        "template_uuid": template_uuid,
+        "matching_host_count": len(matching),
+        "eligible_host_count": eligible_count,
+        "hosts": matching,
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_proxy": "NOT_VERIFIED",
+    }
+
+
+def inspect_xray_template(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read only the selected Xray Subscription Template and list outbound tags."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    target = discovered["xray"]
+    template = _get_template(panel, target, api_call_fn=api_call_fn)
+    template_json = template.get("templateJson")
+    if not isinstance(template_json, dict):
+        raise WhitelistAPIError(f"Xray template {target.uuid} has no object templateJson")
+    outbounds = template_json.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise WhitelistAPIError("Xray templateJson has no outbounds array")
+    entries: list[dict[str, Any]] = []
+    for index, outbound in enumerate(outbounds):
+        if not isinstance(outbound, dict):
+            raise WhitelistAPIError(f"Xray outbounds[{index}] is not an object")
+        tag, protocol = outbound.get("tag"), outbound.get("protocol")
+        if not isinstance(tag, str) or not tag:
+            raise WhitelistAPIError(f"Xray outbounds[{index}] has no non-empty tag")
+        entries.append({"tag": tag, "protocol": protocol if isinstance(protocol, str) else None})
+    candidates = [
+        item for item in entries
+        if item["tag"] not in {"direct", "DIRECT", "block", "BLOCK"}
+        and isinstance(item["protocol"], str)
+        and item["protocol"] not in {"freedom", "blackhole", "dns", "dokodemo-door"}
+    ]
+    remnawave = template_json.get("remnawave")
+    add_virtual_host = (
+        isinstance(remnawave, dict)
+        and remnawave.get("addVirtualHostAsOutbound") is True
+    )
+    inject_hosts = remnawave.get("injectHosts") if isinstance(remnawave, dict) else None
+    proxy_injection_groups = 0
+    if isinstance(inject_hosts, list):
+        proxy_injection_groups = sum(
+            1 for group in inject_hosts
+            if isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+        )
+    configured_proxy_tag = load_xray_proxy_tag(selectors_file)
+    effective_proxy_tag = configured_proxy_tag or "proxy"
+    static_proxy = next((item for item in entries if item["tag"] == effective_proxy_tag), None)
+    dynamic_proxy = add_virtual_host or proxy_injection_groups > 0
+    host_binding_check: dict[str, Any] = {
+        "status": "NOT_REQUIRED",
+        "reason": "A static outbound already provides the configured proxy tag.",
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_proxy": "NOT_VERIFIED",
+    }
+    if static_proxy is None and effective_proxy_tag == "proxy":
+        if proxy_injection_groups and not add_virtual_host:
+            host_binding_check = {
+                "status": "NOT_CHECKED",
+                "reason": (
+                    "proxy-tag injectHosts selectors are not evaluated by this inspector; "
+                    "use addVirtualHostAsOutbound for the primary Host or verify the generated subscription separately."
+                ),
+                "user_squad_access": "NOT_VERIFIED",
+                "generated_subscription_proxy": "NOT_VERIFIED",
+            }
+        else:
+            try:
+                host_binding_check = inspect_xray_template_host_binding(
+                    target.uuid,
+                    state_file=host_state_file,
+                    api_call_fn=api_call_fn,
+                )
+            except (WhitelistAPIError, remnawave_api.RemnawaveAPIError) as exc:
+                host_binding_check = {
+                    "status": "NOT_CHECKED",
+                    "reason": str(exc),
+                    "user_squad_access": "NOT_VERIFIED",
+                    "generated_subscription_proxy": "NOT_VERIFIED",
+                }
+    dynamic_proxy_panel_ready = add_virtual_host and host_binding_check.get("status") == "PANEL_READY"
+    has_static_proxy_tag = any(item["tag"] == "proxy" for item in entries)
+    proxy_tag_collision = dynamic_proxy and has_static_proxy_tag
+    if proxy_tag_collision and effective_proxy_tag == "proxy":
+        proxy_resolution = {"status": "DUPLICATE_PROXY_TAG_RISK", "tag": "proxy"}
+    elif static_proxy is not None:
+        proxy_resolution = {"status": "STATIC_OUTBOUND", "tag": effective_proxy_tag}
+    elif effective_proxy_tag == "proxy" and dynamic_proxy_panel_ready:
+        proxy_resolution = {
+            "status": "REMNAWAVE_DYNAMIC_OUTBOUND_PANEL_READY",
+            "tag": "proxy",
+        }
+    elif effective_proxy_tag == "proxy" and dynamic_proxy:
+        proxy_resolution = {"status": "DYNAMIC_HOST_NOT_VERIFIED", "tag": "proxy"}
+    elif effective_proxy_tag == "proxy" and len(candidates) == 1:
+        proxy_resolution = {
+            "status": "SINGLE_STATIC_CANDIDATE",
+            "tag": candidates[0]["tag"],
+        }
+    elif effective_proxy_tag == "proxy" and len(candidates) > 1:
+        proxy_resolution = {"status": "AMBIGUOUS_STATIC_CANDIDATES", "tag": None}
+    else:
+        proxy_resolution = {"status": "MISSING_CONFIGURED_OUTBOUND", "tag": effective_proxy_tag}
+
+    by_tag = {item["tag"]: item for item in entries}
+    return {
+        "mode": "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE",
+        "role": "CLIENT_SUBSCRIPTION_TEMPLATE",
+        "template": {"name": target.name, "uuid": target.uuid},
+        "required_outbounds": {
+            "direct": {
+                "present": "direct" in by_tag,
+                "valid": "direct" in by_tag and by_tag["direct"]["protocol"] == "freedom",
+            },
+            "block": {
+                "present": "block" in by_tag,
+                "valid": "block" in by_tag and by_tag["block"]["protocol"] == "blackhole",
+            },
+        },
+        "configured_xray_proxy_tag": configured_proxy_tag,
+        "proxy_resolution": proxy_resolution,
+        "outbounds": entries,
+        "proxy_candidates": candidates,
+        "remnawave_directives": {
+            "addVirtualHostAsOutbound": add_virtual_host,
+            "proxy_injection_groups": proxy_injection_groups,
+        },
+        "host_binding_check": host_binding_check,
+        "dynamic_proxy_panel_ready": dynamic_proxy_panel_ready,
+        "proxy_tag_collision": proxy_tag_collision,
+        "dynamic_proxy_verification": {
+            "panel_host_binding": host_binding_check.get("status", "NOT_CHECKED"),
+            "user_squad_access": "NOT_VERIFIED" if dynamic_proxy else "NOT_APPLICABLE",
+            "generated_subscription_proxy": "NOT_VERIFIED" if dynamic_proxy else "NOT_APPLICABLE",
+        },
+        "panel_changed": False,
+    }
 
 def load_singbox_sidecar(
     path: str | Path = DEFAULT_SIDECAR_FILE,
@@ -304,12 +573,14 @@ def _api_call(
 
 
 def _load_panel_credentials(
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     *,
+    consumer: str = "subscription-templates",
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     panel = remnawave_api.get_managed_config(
         state_file,
+        consumers=(consumer,),
         api_call_fn=api_call_fn,
     )
     if not isinstance(panel, dict) or not panel.get("token"):
@@ -319,29 +590,31 @@ def _load_panel_credentials(
     return panel
 
 
-def discover_templates(
+def _template_inventory(
     panel: dict[str, Any],
     *,
-    selectors: dict[str, str | None] | None = None,
     api_call_fn: Callable | None = None,
-) -> dict[str, DiscoveredTemplate]:
-    """Discover one unambiguous Panel template per managed core format."""
-    selected = selectors or {fmt: None for fmt in FORMATS}
-    if set(selected) != set(FORMATS):
-        raise WhitelistAPIError("all five format selectors must be supplied")
-
-    response = _api_call(
-        panel,
-        "GET",
-        TEMPLATE_LIST_PATH,
-        api_call_fn=api_call_fn,
-    )
+) -> dict[str, list[dict[str, str]]]:
+    """Return all supported Panel templates grouped by core type."""
+    response = _api_call(panel, "GET", TEMPLATE_LIST_PATH, api_call_fn=api_call_fn)
     if not isinstance(response, dict) or not isinstance(response.get("templates"), list):
         raise WhitelistAPIError(
             "Panel template list response is incompatible; expected response.templates"
         )
+    reported_total = response.get("total")
+    if (
+        isinstance(reported_total, bool)
+        or not isinstance(reported_total, int)
+        or reported_total != len(response["templates"])
+    ):
+        raise WhitelistAPIError(
+            "Panel template inventory is incomplete or malformed: "
+            f"response.total={reported_total!r}, "
+            f"received templates={len(response['templates'])}; "
+            "refusing to assume this is the full template inventory"
+        )
 
-    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_type: dict[str, list[dict[str, str]]] = defaultdict(list)
     seen_uuids: set[str] = set()
     for index, item in enumerate(response["templates"]):
         if not isinstance(item, dict):
@@ -368,7 +641,9 @@ def discover_templates(
                 f"Panel returned a non-canonical UUID for a {raw_type} template"
             )
         if canonical_uuid in seen_uuids:
-            raise WhitelistAPIError(f"Panel template list contains duplicate UUID {canonical_uuid}")
+            raise WhitelistAPIError(
+                f"Panel template list contains duplicate UUID {canonical_uuid}"
+            )
         seen_uuids.add(canonical_uuid)
         if not isinstance(raw_name, str) or not raw_name.strip():
             raise WhitelistAPIError(f"Panel template {canonical_uuid} has an empty name")
@@ -377,10 +652,139 @@ def discover_templates(
             "name": raw_name,
             "template_type": raw_type,
         })
+    return by_type
+
+
+def list_template_candidates(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only inventory of every supported template and current selector."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    selectors = load_template_selectors(selectors_file)
+    inventory = _template_inventory(panel, api_call_fn=api_call_fn)
+    rows = []
+    for fmt in FORMATS:
+        template_type = TEMPLATE_TYPES[fmt]
+        selected_name = selectors[fmt]
+        candidates = inventory.get(template_type, [])
+        for item in candidates:
+            rows.append({
+                "format": fmt,
+                "template_type": template_type,
+                "name": item["name"],
+                "uuid": item["uuid"],
+                "selected": item["name"] == selected_name if selected_name is not None else len(candidates) == 1,
+                "ambiguous": len(candidates) > 1 and selected_name is None,
+            })
+    return {
+        "mode": "READ_ONLY_SUBSCRIPTION_TEMPLATE_INVENTORY",
+        "selectors_file": str(selectors_file),
+        "formats": [
+            {
+                "format": fmt,
+                "template_type": TEMPLATE_TYPES[fmt],
+                "candidate_count": len(inventory.get(TEMPLATE_TYPES[fmt], [])),
+                "selected_name": selectors[fmt],
+            }
+            for fmt in FORMATS
+        ],
+        "templates": rows,
+        "panel_changed": False,
+    }
+
+
+def configure_template_selectors_interactive(
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+    input_fn: Callable[[str], str] = input,
+    print_fn: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """Let the operator choose exact template names when a format is ambiguous."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    inventory = _template_inventory(panel, api_call_fn=api_call_fn)
+    existing = load_template_selectors(selectors_file)
+    selected: dict[str, str | None] = {}
+
+    for fmt in FORMATS:
+        template_type = TEMPLATE_TYPES[fmt]
+        candidates = inventory.get(template_type, [])
+        if not candidates:
+            selected[fmt] = None
+            print_fn(f"{fmt}: no {template_type} templates found")
+            continue
+
+        current = existing[fmt]
+        matches = [item for item in candidates if item["name"] == current] if current else []
+        if len(matches) == 1:
+            selected[fmt] = current
+            continue
+        if len(candidates) == 1:
+            selected[fmt] = candidates[0]["name"]
+            continue
+
+        print_fn(f"\n{fmt} ({template_type}): choose the exact template to manage")
+        for index, item in enumerate(candidates, start=1):
+            print_fn(f"  {index}. {item['name']}  [{item['uuid']}]")
+        answer = input_fn(f"Select {fmt} template [1-{len(candidates)}] (0 cancels): ").strip()
+        if answer == "0":
+            raise WhitelistApplyCancelled(
+                "template selection cancelled; selector file was not changed"
+            )
+        if not answer.isdigit() or not 1 <= int(answer) <= len(candidates):
+            raise WhitelistAPIError(f"invalid selection for {fmt}; enter a number from 1 to {len(candidates)}")
+        selected[fmt] = candidates[int(answer) - 1]["name"]
+
+    for fmt in FORMATS:
+        name = selected[fmt]
+        if name is not None:
+            matches = [
+                item for item in inventory.get(TEMPLATE_TYPES[fmt], [])
+                if item["name"] == name
+            ]
+            if len(matches) != 1:
+                raise WhitelistAPIError(
+                    f"{fmt} template name {name!r} is not unique; rename duplicate templates in Panel first"
+                )
+
+    document: dict[str, Any] = {
+        "schema_version": 1,
+        "templates": selected,
+    }
+    proxy_tag = load_xray_proxy_tag(selectors_file)
+    if proxy_tag is not None:
+        document["xray_proxy_tag"] = proxy_tag
+    _atomic_private_json(Path(selectors_file), document)
+    return {
+        "mode": "SUBSCRIPTION_TEMPLATE_SELECTORS_SAVED",
+        "selectors_file": str(selectors_file),
+        "selected_templates": selected,
+        "panel_changed": False,
+    }
+
+
+def discover_templates(
+    panel: dict[str, Any],
+    *,
+    selectors: dict[str, str | None] | None = None,
+    formats: Iterable[str] | None = None,
+    api_call_fn: Callable | None = None,
+) -> dict[str, DiscoveredTemplate]:
+    """Discover exactly one unambiguous Panel template for each requested format."""
+    requested_formats = _normalize_formats(formats)
+    selected = selectors or {fmt: None for fmt in FORMATS}
+    if set(selected) != set(FORMATS):
+        raise WhitelistAPIError("all five format selectors must be supplied")
+
+    by_type = _template_inventory(panel, api_call_fn=api_call_fn)
 
     discovered: dict[str, DiscoveredTemplate] = {}
     chosen_uuids: set[str] = set()
-    for fmt in FORMATS:
+    for fmt in requested_formats:
         template_type = TEMPLATE_TYPES[fmt]
         candidates = by_type.get(template_type, [])
         selector = selected[fmt]
@@ -393,9 +797,14 @@ def discover_templates(
             match = matches[0]
         else:
             if len(candidates) != 1:
+                candidate_labels = ", ".join(
+                    f"{item['name']!r} [{item['uuid']}]"
+                    for item in candidates
+                ) or "none"
                 raise WhitelistAPIError(
                     f"Panel has {len(candidates)} {template_type} templates; "
-                    f"set an exact name in the selector file to disambiguate"
+                    f"candidates: {candidate_labels}. "
+                    "Run client_protection.py list-templates, then select-templates."
                 )
             match = candidates[0]
         if match["uuid"] in chosen_uuids:
@@ -446,6 +855,8 @@ def _render_payload(
     template: dict[str, Any],
     data: ExpandedClientList,
     previous_sidecar: dict[str, Any],
+    *,
+    xray_proxy_tag: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     fmt = target.format
     field = TEMPLATE_FIELDS[fmt]
@@ -456,7 +867,18 @@ def _render_payload(
         source = template[field]
         if not isinstance(source, dict):
             raise WhitelistAPIError(f"Xray templateJson for {target.uuid} is not an object")
-        return {field: render_xray_template(source, data)}, None
+        renderer_tags = data.source_metadata.get("renderer_tags", {})
+        configured_proxy = xray_proxy_tag or renderer_tags.get("xray_proxy", "proxy")
+        direct_tag = renderer_tags.get("xray_direct", "direct")
+        return {
+            field: render_xray_template(
+                source,
+                data,
+                proxy_tag=configured_proxy,
+                direct_tag=direct_tag,
+                auto_detect_proxy=xray_proxy_tag is None,
+            )
+        }, None
 
     if fmt == "singbox":
         source = template[field]
@@ -495,22 +917,78 @@ def build_plan(
     data: ExpandedClientList,
     discovered: dict[str, DiscoveredTemplate],
     *,
+    formats: Iterable[str] | None = None,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
+    xray_proxy_tag: str | None = None,
     api_call_fn: Callable | None = None,
 ) -> WhitelistPlan:
-    """GET and render all five templates before any live PATCH."""
-    if set(discovered) != set(FORMATS):
-        raise WhitelistAPIError("exactly one discovered template per supported format is required")
+    """GET and render the requested client templates before any live PATCH."""
+    requested_formats = _normalize_formats(formats)
+    if set(discovered) != set(requested_formats):
+        raise WhitelistAPIError("one discovered template per requested client format is required")
     sidecar = load_singbox_sidecar(sidecar_file)
     next_sidecar = deepcopy(sidecar)
     next_sidecar.setdefault("templates", {})
     operations: list[TemplateOperation] = []
 
-    for fmt in FORMATS:
+    for fmt in requested_formats:
         target = discovered[fmt]
         if target.format != fmt or target.template_type != TEMPLATE_TYPES[fmt]:
             raise WhitelistAPIError(f"discovered template mapping is inconsistent for {fmt}")
         full_template = _get_template(panel, target, api_call_fn=api_call_fn)
+        if fmt == "xray":
+            xray_json = full_template.get("templateJson")
+            if isinstance(xray_json, dict):
+                xray_outbounds = xray_json.get("outbounds", [])
+                has_static_proxy = (
+                    isinstance(xray_outbounds, list)
+                    and any(
+                        isinstance(item, dict) and item.get("tag") == "proxy"
+                        for item in xray_outbounds
+                    )
+                )
+                directives = xray_json.get("remnawave")
+                add_virtual_host = (
+                    isinstance(directives, dict)
+                    and directives.get("addVirtualHostAsOutbound") is True
+                )
+                proxy_injection = False
+                if isinstance(directives, dict):
+                    inject_hosts = directives.get("injectHosts")
+                    if isinstance(inject_hosts, list):
+                        proxy_injection = any(
+                            isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+                            for group in inject_hosts
+                        )
+                dynamic_proxy = add_virtual_host or proxy_injection
+
+                if dynamic_proxy and has_static_proxy:
+                    raise WhitelistAPIError(
+                        "Xray template has both a Remnawave-generated proxy outbound "
+                        "and a static outbound tagged proxy. Remove one source to avoid "
+                        "duplicate proxy tags in the generated client configuration."
+                    )
+
+                if xray_proxy_tag in (None, "proxy") and dynamic_proxy:
+                    if not add_virtual_host:
+                        raise WhitelistAPIError(
+                            "Xray Client Whitelist cannot validate a proxy-tag injectHosts selector by itself. "
+                            "For the primary single Host, enable root-level remnawave.addVirtualHostAsOutbound "
+                            "or use a static outbound tagged proxy; verify the generated subscription separately."
+                        )
+                    host_check = inspect_xray_template_host_binding(
+                        target.uuid,
+                        state_file=host_state_file,
+                        api_call_fn=api_call_fn,
+                    )
+                    if host_check.get("status") != "PANEL_READY":
+                        raise WhitelistAPIError(
+                            "Xray Client Whitelist needs the Remnawave dynamic proxy, "
+                            "but no enabled, visible Host assigned to this Xray template "
+                            "passed the Panel-level Host binding check. Inspect Hosts and the template "
+                            "assignment before preview/apply."
+                        )
         field = TEMPLATE_FIELDS[fmt]
         if field not in full_template:
             raise WhitelistAPIError(f"{fmt} template {target.uuid} is missing {field}")
@@ -520,6 +998,7 @@ def build_plan(
             full_template,
             data,
             sidecar,
+            xray_proxy_tag=xray_proxy_tag,
         )
         if managed_rules is not None:
             next_sidecar["templates"][target.uuid] = managed_rules
@@ -645,8 +1124,9 @@ def _apply_plan(
     sidecar_existed: bool,
     backup_dir: str | Path,
     api_call_fn: Callable | None,
+    before_apply_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    if not plan.changed:
+    if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
 
     backup = _write_backup(backup_dir, plan)
@@ -654,8 +1134,10 @@ def _apply_plan(
     attempted: list[TemplateOperation] = []
     sidecar_conflict = False
     try:
+        # Preflight every selected template before the cross-resource rules check.
+        # This gives the Response Rules fingerprint check the latest practical
+        # position before the first template PATCH.
         for operation in plan.changed:
-            # Optimistic concurrency guard immediately before write.
             current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
             if any(
                 current.get(key) != value
@@ -663,6 +1145,20 @@ def _apply_plan(
             ):
                 raise WhitelistAPIError(
                     f"{operation.target.format} template changed after preview; no stale overwrite was attempted"
+                )
+
+        if before_apply_check is not None:
+            before_apply_check()
+
+        for operation in plan.changed:
+            # Keep a second per-template check immediately before each write.
+            current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
+            if any(
+                current.get(key) != value
+                for key, value in operation.before_payload.items()
+            ):
+                raise WhitelistAPIError(
+                    f"{operation.target.format} template changed after preflight; no stale overwrite was attempted"
                 )
 
             # Add before PATCH: a timeout may happen after the Panel commits it.
@@ -737,21 +1233,29 @@ def _apply_plan(
 def preview_client_whitelist(
     expanded_list_path: str | Path,
     *,
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    formats: Iterable[str] | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
-    """Read-only discovery, GET and local render; no API write or state mutation."""
+    """Read-only discovery and local render for all or selected formats."""
+    requested_formats = _normalize_formats(formats)
     data = load_generated_expansion(expanded_list_path)
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    discovered = discover_templates(
+        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
+    )
     plan = build_plan(
         panel,
         data,
         discovered,
+        formats=requested_formats,
         sidecar_file=sidecar_file,
+        host_state_file=host_state_file,
+        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
     return plan.summary()
@@ -761,28 +1265,37 @@ def apply_client_whitelist(
     expanded_list_path: str | Path,
     *,
     confirmed: bool = False,
-    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    formats: Iterable[str] | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
+    before_apply_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Backup, PATCH, read back and compensate every attempted template."""
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
+    requested_formats = _normalize_formats(formats)
     data = load_generated_expansion(expanded_list_path)
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(panel, selectors=selectors, api_call_fn=api_call_fn)
+    discovered = discover_templates(
+        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
+    )
     sidecar_path = Path(sidecar_file)
     sidecar_existed = sidecar_path.exists()
     plan = build_plan(
         panel,
         data,
         discovered,
+        formats=requested_formats,
         sidecar_file=sidecar_path,
+        host_state_file=host_state_file,
+        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
         api_call_fn=api_call_fn,
     )
     return _apply_plan(
@@ -792,31 +1305,56 @@ def apply_client_whitelist(
         sidecar_existed=sidecar_existed,
         backup_dir=backup_dir,
         api_call_fn=api_call_fn,
+        before_apply_check=before_apply_check,
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray", "list-templates", "select-templates"))
     parser.add_argument(
         "--expanded-list",
-        required=True,
-        help="verified generated list and adjacent provenance sidecar",
+        required=False,
+        help="verified generated list and adjacent provenance sidecar (preview/apply only)",
     )
-    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
+    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE))
+    parser.add_argument("--host-state-file", default=str(DEFAULT_HOST_INSPECTOR_STATE_FILE))
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
     parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     args = parser.parse_args(argv)
     try:
-        if args.action == "preview":
+        if args.action == "list-templates":
+            result = list_template_candidates(
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action == "select-templates":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("select-templates requires an interactive TTY")
+            result = configure_template_selectors_interactive(
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action in {"inspect-xray", "inspect-client-xray"}:
+            result = inspect_xray_template(
+                state_file=args.state_file,
+                host_state_file=args.host_state_file,
+                selectors_file=args.selectors_file,
+            )
+        elif args.action == "preview":
+            if not args.expanded_list:
+                raise WhitelistAPIError("--expanded-list is required for preview")
             result = preview_client_whitelist(
                 args.expanded_list,
                 state_file=args.state_file,
+                host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
             )
         else:
+            if not args.expanded_list:
+                raise WhitelistAPIError("--expanded-list is required for apply")
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise WhitelistApplyCancelled("apply requires an interactive TTY")
             print("This will PATCH the five discovered Remnawave Subscription Templates.")
@@ -826,6 +1364,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.expanded_list,
                 confirmed=(answer == "APPLY"),
                 state_file=args.state_file,
+                host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
                 backup_dir=args.backup_dir,
@@ -841,6 +1380,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

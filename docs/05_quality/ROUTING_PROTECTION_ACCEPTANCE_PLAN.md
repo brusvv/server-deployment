@@ -1,8 +1,8 @@
 # Routing Protection — подробный план проверок и приёмки
 
-> **Целевая ветка:** `feature/remnawave-api-auth-and-fresh-install`  
+> **Целевая ветка:** `feature/domain-route-inspector-mvp`  
 > **Статус документа:** план приёмки; live-проверки не запускались этим документом.  
-> **Общий статус:** IMPLEMENTATION_PRESENT / LOCAL_TESTS_EXIST / LIVE_ACCEPTANCE_NOT_RUN / INSTALLER_WIRING_NOT_VERIFIED.  
+> **Общий статус:** IMPLEMENTATION_PRESENT / LOCAL_REGRESSIONS_PRESENT / INSTALLER_PROFILE_AND_PTY_WIRING_TESTED / LIVE_ACCEPTANCE_NOT_RUN.  
 > **Назначение:** зафиксировать проверяемые сценарии для Client Whitelist, Server RU Guard (Xray) и nftables RU Guard, включая API-права, безопасное применение, восстановление, перезагрузку и интеграцию в установщик.
 
 ## Архитектурная спецификация
@@ -124,26 +124,37 @@ API-контракт, который следует из текущего код
 
 Важно: nftables RU Guard — отдельный системный слой. Он не эквивалентен Xray routing и не заменяет проверку фактического маршрута приложения.
 
-### 2.4 Критичный API scope gap — блокер до live whitelist
+### 2.4 Раздельные least-privilege API tokens — live-проверка ещё обязательна
 
-Общий helper `lib/remnawave_api.py` в текущей реализации разрешает только три fine-grained scope Config Profiles:
-- `config-profiles:list`;
-- `config-profiles:get`;
-- `config-profiles:update`.
+В текущем исходном коде scope gap устранён архитектурно: consumers используют **раздельные токены и отдельные state-файлы**, а не один общий токен с объединёнными полномочиями.
 
-При этом Client Whitelist использует тот же shared token, но обращается к `/api/subscription-templates` (GET list, GET detail, PATCH). Поэтому текущий token contract **не доказывает**, что Client Whitelist сможет работать с этим токеном. Не считать whitelist live-ready до закрытия этого разрыва.
+| Consumer | State file | Минимальный scope contract |
+|---|---|---|
+| Server RU Guard и WARP/MASQUE | `/var/lib/server-deployment/remnawave/api.json` | Config Profiles list/get/update |
+| Client Whitelist | `/var/lib/server-deployment/remnawave/client-whitelist-api.json` | Subscription Templates list/get/update |
+| Domain Route Inspector | `/var/lib/server-deployment/remnawave/route-inspector-api.json` | Read-only Nodes/Config Profiles; дополнительные read scopes — только если они объявлены Panel |
 
-Обязательные действия:
-1. На disposable Panel получить реальный `GET /api/tokens/scopes`.
-2. Найти в каталоге точные endpoint entries для всех трёх операций Subscription Templates: method + path + key.
-3. Проверить, поддерживает ли Panel отдельные list/get/update scopes именно для этих endpoint.
-4. Расширить resolver только точными scope keys, которые реально объявлены каталогом, без угадывания имён.
-5. Если каталог не предоставляет однозначные granular scopes, оставить fail-closed и зафиксировать BLOCKED; не использовать wildcard или resource-wide grant как workaround.
-6. Добавить тесты на отсутствие scope, дубликат endpoint, неверный method/path, broad scope вместо endpoint scope и отсутствие wildcard fallback.
-7. Проверить, что итоговый shared token содержит минимальный набор scopes для реально включённых consumers (Whitelist, Server Guard, WARP/MASQUE и другие подтверждённые потребители). Не добавлять права на несуществующие/неподключённые функции.
+Client Whitelist использует отдельный токен `sd-client-whitelist`, а не Config Profile token и не eGamesAPI Subscription Page token. Для него в `lib/remnawave_api.py` описаны точные endpoint scopes:
 
-До этого исправления API-тесты Config Profiles не закрывают Client Whitelist.
+- `GET /api/subscription-templates` — `subscription-template:list`;
+- `GET /api/subscription-templates/{uuid}` — `subscription-template:get`;
+- `PATCH /api/subscription-templates` — `subscription-template:update`.
 
+Resolver сопоставляет live scope catalog по точным resource + method + path + key, требует единственное совпадение и отказывается от wildcard/resource-wide fallback. Тесты `tests/remnawave-api.py` проверяют выдачу только template scopes, отсутствие Config Profile scopes в whitelist token, запрет повторного использования этого токена для Config Profiles, а также отказ от wildcard/broad scope.
+
+**Оставшийся блокер — не отсутствие реализации resolver, а отсутствие L3-доказательства на disposable Panel.** Mock catalog и unit-тесты не доказывают, что выбранная поддерживаемая версия Panel реально публикует эти три endpoint scopes и принимает такой token payload.
+
+Обязательные live-действия:
+
+1. На disposable Panel зафиксировать версию/build и получить реальный `GET /api/tokens/scopes`.
+2. Сверить для Subscription Templates точные resource, method, path и key с тремя scopes выше.
+3. Создать выделенный Client Whitelist token и подтвердить, что он проходит GET list/detail и PATCH только для тестовых шаблонов.
+4. Убедиться, что он не может читать/изменять Config Profiles, Nodes, users и другие не относящиеся к нему ресурсы.
+5. Проверить read-back, отказ в лишних правах, revoke и повторный выпуск токена.
+6. Повторить scope-isolation checks для Config Profile token и Route Inspector token.
+7. При несовпадении каталога оставить поведение fail-closed и зафиксировать BLOCKED; не добавлять wildcard или resource-wide grant.
+
+До L3-проверки Client Whitelist имеет статус **локально протестирован, но не принят для live apply**.
 ---
 
 ## 3. Общая подготовка тестовой среды
@@ -190,18 +201,17 @@ API-контракт, который следует из текущего код
 
 ## 4. Client Whitelist — тестовая матрица
 
-### WL-01 — API token и scope coverage
-**Уровень:** L0/L2/L3 · **Статус:** BLOCKED до закрытия scope gap
+### WL-01 — Отдельный Client Whitelist token и scope coverage
+**Уровень:** L0/L2/L3 · **Статус:** LOCAL_TESTED / LIVE_ACCEPTANCE_NOT_RUN
 
-- Подтвердить, что shared token валиден через Config Profiles, как сейчас делает общий helper.
-- Проверить фактический scope catalog для Subscription Templates.
-- Проверить GET list, GET detail и PATCH отдельными операциями.
-- Убедиться, что token не может изменять Config Profiles, пользователей, Node, inbound или другие ресурсы, не требуемые включёнными функциями.
-- Проверить, что отсутствующий scope останавливает настройку до создания токена.
-- Проверить revoke/rollback токена, если выдача токена прошла, но последующая проверка или сохранение не удались.
+- Подтвердить отдельный state-файл `client-whitelist-api.json` и отсутствие повторного использования Config Profile token.
+- Проверить live scope catalog для Subscription Templates: GET list, GET detail и PATCH с точными granular keys.
+- Проверить, что выданный token содержит только `subscription-template:list`, `subscription-template:get`, `subscription-template:update`.
+- Убедиться, что token не читает/изменяет Config Profiles, Nodes, users и другие не требуемые ресурсы.
+- Проверить, что отсутствующий или неоднозначный scope останавливает выдачу до mint.
+- Проверить revoke/rollback токена, если выдача прошла, но последующая проверка или сохранение не удались.
 
-**PASS:** реальные запросы выполняются с минимальными granular scopes; нерелевантные операции запрещены; токен и credentials не попадают в логи.
-
+**PASS:** live Panel принимает минимальный набор scopes; разрешённые операции проходят, лишние запрещены; read-back корректен; token и credentials не попадают в логи.
 ### WL-02 — Discovery пяти форматов
 **Уровень:** L2/L3 · **Статус:** NOT_RUN
 
@@ -623,45 +633,44 @@ API-контракт, который следует из текущего код
 
 ## 7. Общие cross-component сценарии
 
-### INT-01 — Один shared API token для нескольких consumers
-**Уровень:** L0/L2/L3 · **Статус:** BLOCKED до закрытия scope gap
+### INT-01 — Раздельные least-privilege API tokens по consumers
+**Уровень:** L0/L2/L3 · **Статус:** LOCAL_TESTED / LIVE_ACCEPTANCE_NOT_RUN
 
-Составить матрицу потребителей и минимальных прав:
-- Client Whitelist: Subscription Templates list/get/update;
-- Server RU Guard: Config Profiles list/get/update;
-- WARP/MASQUE: Config Profiles list/get/update;
-- другие потребители — только после подтверждения реального использования.
+Проверить отдельные credentials и границы полномочий:
+
+- Config Profile token: Config Profiles list/get/update для Server RU Guard и WARP/MASQUE.
+- Client Whitelist token: только Subscription Templates list/get/update.
+- Route Inspector token: read-only Nodes/Config Profiles; optional read endpoints не превращаются в write-доступ.
+- eGamesAPI Subscription Page token остаётся отдельной учётной записью и не мигрирует в Server Deployment state.
 
 Проверить:
-- каждый scope получен из live scope catalog по exact method/path/key;
-- дубли и неоднозначность отвергаются;
-- отсутствующие scopes приводят к fail-closed;
-- нет wildcard/resource-wide grants;
-- token scopes соответствуют только включённым компонентам;
-- revoke/rotation не ломает конфигурацию незаметно;
-- секрет хранится с permissions 0600, каталог 0700;
-- логирование не раскрывает token, admin JWT, password.
+- каждый scope получен из live scope catalog по exact resource + method + path + key;
+- duplicate/ambiguous entries, missing endpoints и broad scopes отвергаются;
+- ни один token не содержит wildcard/resource-wide grants;
+- token нельзя использовать вместо credential другого consumer;
+- state-файлы и каталоги имеют permissions 0600/0700;
+- revoke/rotation не ломают конфигурацию незаметно;
+- rollback после неудачной выдачи или локального сохранения проверен;
+- логи не раскрывают token, admin JWT или password.
 
-**PASS:** один shared token покрывает только реальные вызовы выбранных функций и не содержит лишних прав.
-
+**PASS:** каждый consumer работает со своим минимальным набором прав; попытки использовать token за пределами его назначения отклоняются.
 ### INT-02 — Установщик и пользовательский workflow
-**Уровень:** L0/L2/L3/L4 · **Статус:** NOT_RUN
+**Уровень:** L0/L2/L3/L4 · **Статус:** PROFILE_AND_PTY_REGRESSION_PRESENT / LIVE_ACCEPTANCE_NOT_RUN
 
 Проверить:
-- где именно в installer/menu доступен Routing Protection;
-- доступны ли Client Whitelist, Xray RU Guard и nftables RU Guard как независимые функции;
-- можно ли отказаться от каждого компонента отдельно;
-- не включается ли firewall apply автоматически при установке;
-- требуется ли explicit confirmation для каждого mutation;
-- preview показывает точный scope изменений;
-- install/upgrade не перезаписывает пользовательские selectors, sidecar, backups и source data;
-- повторный запуск обнаруживает уже настроенные компоненты;
-- состояние компонента отражается в status/diagnostics;
-- отключение компонента не удаляет чужие правила;
-- ошибка одного компонента не оставляет другой в частично изменённом состоянии без явной диагностики.
+- Extended+ доступен как отдельный пункт меню и отображается как Foreign Single, не как Cascade A/B.
+- PTY test подтверждает точный порядок обязательных этапов: `api` и `routing-protection` входят в профиль, MTProxyL/HAProxy/WARP остаются необязательными.
+- Отказ/ошибка обязательного Config Profile API token останавливает Extended+ до Routing & Protection; профиль не объявляется успешно установленным.
+- Routing & Protection готовит DLC/ru.zone и локальный generated whitelist, затем показывает preview всех трёх компонентов до первой мутации.
+- Client Whitelist, Xray Server Guard и nftables Guard требуют отдельного typed `APPLY` подтверждения.
+- Отказ от очередного apply останавливает последовательность; ранее успешно применённые компоненты остаются в состоянии, указанном в диагностике. Не обещать cross-system transaction или автоматический rollback всех компонентов.
+- check/dry-run не выполняет сетевые fetch, mint token, Panel PATCH или firewall apply.
+- Preview и confirmation явно описывают область воздействия выбранного Config Profile и host-wide nftables.
+- Live install на disposable VM подтверждает permissions, backups, retry/re-entry и итоговое состояние компонентов.
 
-**PASS:** wiring подтверждено по меню/сценариям; каждый компонент имеет независимый opt-in, preview, apply, status и safe disable. Если wiring отсутствует, фиксировать NOT_IMPLEMENTED/NOT_WIRED, а не PASS.
+Не считать независимое управление каждым Guard через отдельные пункты главного install menu реализованным: сейчас три компонента входят в единый обязательный этап Extended+, а отдельные `APPLY` подтверждения защищают каждую мутацию.
 
+**PASS:** профиль/порядок этапов подтверждены PTY-regression; live acceptance отдельно подтверждает фактический setup, отказ, retry, preview и safe recovery.
 ### INT-03 — Сетевые взаимодействия
 **Уровень:** L4/L5 · **Статус:** NOT_RUN
 
@@ -714,34 +723,35 @@ API-контракт, который следует из текущего код
 
 ## 9. Предлагаемый порядок выполнения
 
-1. **Сначала закрыть API scope gap.** Получить live catalog на disposable Panel и определить granular Subscription Template scopes. До этого Client Whitelist live apply заблокирован.
-2. Запустить существующие local regression tests для whitelist API/renderers, Server Guard и nftables Guard на точном SHA.
-3. Провести disposable Panel acceptance для token scopes и Client Whitelist discovery/preview.
+1. На disposable Panel проверить live scope catalog для Config Profiles, Subscription Templates и Route Inspector; зафиксировать exact endpoint-to-scope mapping.
+2. Запустить существующие local regression tests для token lifecycle, whitelist API/renderers, Server Guard и nftables Guard на точном SHA.
+3. Провести disposable Panel acceptance для трёх изолированных token consumers, включая denied requests вне scope.
 4. Провести whitelist apply/read-back/rollback на пяти тестовых шаблонах.
 5. Провести Server RU Guard preview/apply/rollback и Xray runtime checks на отдельном тестовом профиле.
 6. Провести nftables syntax/apply/read-back/coexistence/reboot/rollback на одноразовой VM с console recovery.
-7. Проверить каждый компонент отдельно через installer/menu и проверить отсутствие непреднамеренного auto-apply.
-8. Провести совместную проверку Xray + nftables + cascade/bridge.
+7. Провести Extended+ installer acceptance: обязательный API setup, отказ/ошибка до Routing & Protection, три previews, отдельные APPLY и retry после частичного сбоя.
+8. Провести совместную проверку Xray + nftables + реального пользовательского трафика; cascade/bridge тестировать отдельно от Foreign Single.
 9. Только после L3–L5 evidence принимать решение о production readiness и включении по умолчанию.
-
 ## 10. Текущий статус и открытые блокеры
 
 | Область | Наличие реализации | Локальные/mock тесты | Disposable Panel/VM | Installer wiring | Итог |
 |---|---|---|---|---|---|
-| Client Whitelist | Есть | Тесты в репозитории; точный CI SHA фиксировать отдельно | NOT_RUN | NOT_VERIFIED | BLOCKED: shared token пока документирован/разрешён только для Config Profiles scopes |
-| Server RU Guard | Есть | Есть локальное тестовое покрытие | NOT_RUN | NOT_VERIFIED | NOT_ACCEPTED |
-| nftables RU Guard | Есть | Есть локальное тестовое покрытие | NOT_RUN | NOT_VERIFIED | NOT_ACCEPTED |
-| Cross-component routing | Частично реализованные primitives | Не доказывает совместную работу | NOT_RUN | NOT_VERIFIED | NOT_ACCEPTED |
+| Client Whitelist | Есть, отдельный token и scopes | API/renderers + exact-scope resolver, preview/apply/rollback mocks | NOT_RUN | Extended+ stage/PTY regression present | NOT_ACCEPTED: live Panel scopes и шаблоны не проверены |
+| Server RU Guard | Есть, Config Profile token | source/DNS/policy/API/rollback mocks | NOT_RUN | Обязательный шаг Routing & Protection | NOT_ACCEPTED: live Profile и Xray traffic не проверены |
+| nftables RU Guard | Есть, host-level IPv4 | generator/ownership/rollback mocks | NOT_RUN | Обязательный шаг Routing & Protection | NOT_ACCEPTED: kernel apply, coexistence и reboot не проверены |
+| Installer wiring | Extended+ пункт меню и профиль подключены | profile declarations + PTY orchestration regression | NOT_RUN | PROFILE/PTY TESTED | NOT_ACCEPTED: fresh install на disposable VM не выполнен |
+| Cross-component routing | Есть routing primitives и preview/apply | локальные mocked tests | NOT_RUN | NOT_VERIFIED end-to-end | NOT_ACCEPTED: нет packet-level и client egress evidence |
 
 ### Обязательные follow-up defects
 
-- **RP-001 — Subscription Template API scopes:** расширить scope resolver по фактическому live catalog либо зафиксировать BLOCKED без broad permissions.
-- **RP-002 — Consumer inventory:** собрать полный список всех вызовов shared token и связать каждый method/path с точным scope.
-- **RP-003 — Disposable Panel acceptance:** проверить scopes, CRUD ограничения, payload contracts, apply/read-back/rollback.
-- **RP-004 — Disposable VM nftables acceptance:** проверить kernel behavior, coexistence, persistence и recovery.
-- **RP-005 — Xray runtime acceptance:** проверить конфигурацию и реальный трафик после apply/reload.
-- **RP-006 — Installer wiring audit:** подтвердить menu/profile wiring, opt-in, preview, apply, status и disable.
-- **RP-007 — Cross-component traffic acceptance:** проверить Xray + nftables + bridge без silent fallback/leak.
+- **RP-001 — Disposable Panel API scopes:** подтвердить реальные endpoint scopes и CRUD boundaries трёх отдельных token consumers на поддерживаемой Panel версии.
+- **RP-002 — Credential isolation:** проверить на live Panel, что Client Whitelist token, Config Profile token и Route Inspector token не дают друг другу лишних прав.
+- **RP-003 — Disposable Panel whitelist acceptance:** проверить scopes, пять template payload contracts, apply/read-back/rollback.
+- **RP-004 — Disposable VM nftables acceptance:** проверить kernel behavior, coexistence с существующим firewall, persistence и console recovery.
+- **RP-005 — Xray runtime acceptance:** проверить Config Profile update, local Node reload и реальный трафик после apply.
+- **RP-006 — Extended+ live installer acceptance:** проверить fresh install, обязательность API этапа, previews, typed APPLY, повторный запуск и восстановление после частичного сбоя.
+- **RP-007 — Cross-component traffic acceptance:** проверить Xray + nftables на реальном трафике без обхода RU policy; cascade/bridge проверять отдельным планом.
+
 
 ## 11. Evidence index
 

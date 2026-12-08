@@ -1,0 +1,1053 @@
+#!/usr/bin/env python3
+"""Opt-in refresh for Extended+ Routing & Protection sources.
+
+The updater promotes validated local source snapshots and then synchronizes
+an already-active Client Whitelist with Remnawave Subscription Templates.
+It never implicitly enables Whitelist, applies Server Guard or changes nftables.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing.server_guard import (  # noqa: E402
+    DEFAULT_IPV6_ZONE_FILE, DEFAULT_ZONE_FILE, load_ru_ipv6_zone, load_ru_zone,
+)
+from routing.source_provider import (  # noqa: E402
+    DEFAULT_PROVIDER_FILE, checkout_path, load_provider_config,
+    resolve_remote_commit, validate_provider_document, write_provider_config,
+)
+from routing.whitelist.dlc import (  # noqa: E402
+    expand_client_whitelist, load_generated_expansion, load_source_manifest,
+    verify_dlc_checkout, write_expansion,
+)
+
+STATE = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
+ZONE = Path(os.environ.get("SD_RU_ZONE_FILE", str(DEFAULT_ZONE_FILE)))
+IPV6_ZONE = Path(os.environ.get("SD_RU_IPV6_ZONE_FILE", str(DEFAULT_IPV6_ZONE_FILE)))
+GENERATED = STATE / "routing" / "generated" / "client-whitelist.txt"
+CONFIG = STATE / "routing" / "auto-update.yaml"
+PENDING = STATE / "routing" / "pending" / "source-update"
+RESULT = STATE / "routing" / "auto-update-result.json"
+REPORT = STATE / "routing" / "auto-update-report.md"
+LOCK = STATE / "routing" / "auto-update.lock"
+BACKUPS = STATE / "routing" / "backups" / "source-auto-update"
+SYSTEMD = Path("/etc/systemd/system")
+SERVICE = "server-deployment-routing-sources.service"
+TIMER = "server-deployment-routing-sources.timer"
+IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
+IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+MINIMUM_IPV6_ZONE_RECORDS = 1000
+MAX_ZONE_BYTES = 32 * 1024 * 1024
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path = path.absolute()
+    if path.is_symlink() or path.parent.is_symlink():
+        raise UpdateError(f"refusing symlink target: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700 if mode == 0o600 else 0o755)
+    if mode == 0o600:
+        os.chmod(path.parent, 0o700)
+    fd, temp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        os.chmod(path, mode)
+    except Exception:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
+
+
+def read_config() -> dict:
+    if CONFIG.is_symlink():
+        raise UpdateError("auto-update config must not be a symlink")
+    if not CONFIG.exists():
+        return {"schema_version": 1, "enabled": False, "schedule": "weekly", "updated_at": None}
+    if not CONFIG.is_file() or stat.S_IMODE(CONFIG.stat().st_mode) != 0o600:
+        raise UpdateError("auto-update config must be a regular 0600 file")
+    try:
+        value = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise UpdateError(f"cannot read auto-update config: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"schema_version", "enabled", "schedule", "updated_at"}:
+        raise UpdateError("invalid auto-update config schema")
+    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        raise UpdateError("unsupported auto-update config version")
+    if type(value["enabled"]) is not bool or value["schedule"] not in {"daily", "weekly"}:
+        raise UpdateError("invalid auto-update config values")
+    return value
+
+
+def systemctl(*args: str, check: bool = True):
+    exe = shutil.which("systemctl")
+    if not exe:
+        raise UpdateError("systemctl is not available")
+    result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=60, check=False)
+    if check and result.returncode:
+        raise UpdateError((result.stderr or result.stdout or "systemctl failed").strip())
+    return result
+
+
+def configure(enabled: bool, schedule: str) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    if schedule not in {"daily", "weekly"}:
+        raise UpdateError("schedule must be daily or weekly")
+
+    disabled_settings = {
+        "schema_version": 1, "enabled": False, "schedule": schedule,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    enabled_settings = {**disabled_settings, "enabled": True}
+    service_path, timer_path = SYSTEMD / SERVICE, SYSTEMD / TIMER
+
+    # Fail closed: scheduled-run must see disabled=true/false before touching
+    # systemd. The enabled state is persisted only after enable --now succeeds.
+    try:
+        atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+        SYSTEMD.mkdir(parents=True, exist_ok=True)
+        if service_path.is_symlink() or timer_path.is_symlink():
+            raise UpdateError("refusing symlinked systemd unit")
+
+        py = shutil.which("python3") or "/usr/bin/python3"
+        service = f"""[Unit]
+Description=Refresh Server Deployment routing source snapshots
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory={ROOT}
+Environment=STATE_DIR={STATE}
+Environment=SD_RU_ZONE_FILE={ZONE}
+Environment=SD_RU_IPV6_ZONE_FILE={IPV6_ZONE}
+ExecStart={py} {Path(__file__).resolve()} scheduled-run
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadOnlyPaths={ROOT}
+ReadWritePaths={STATE} {ZONE.parent} {IPV6_ZONE.parent}
+"""
+        calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
+        timer = f"""[Unit]
+Description=Scheduled routing source refresh
+
+[Timer]
+OnCalendar={calendar}
+RandomizedDelaySec=30m
+Persistent=true
+Unit={SERVICE}
+
+[Install]
+WantedBy=timers.target
+"""
+        atomic(service_path, service.encode(), 0o644)
+        atomic(timer_path, timer.encode(), 0o644)
+        systemctl("daemon-reload")
+        if enabled:
+            systemctl("enable", "--now", TIMER)
+            atomic(CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode())
+        else:
+            disabled = systemctl("disable", "--now", TIMER, check=False)
+            if disabled.returncode:
+                raise UpdateError((disabled.stderr or disabled.stdout or "could not disable timer").strip())
+    except Exception as exc:
+        # A failed enable/reconfigure must never leave the YAML claiming that
+        # scheduling is enabled. Even if systemd cannot stop the timer, the
+        # scheduled-run guard observes enabled=false and exits without updates.
+        try:
+            systemctl("disable", "--now", TIMER, check=False)
+        except Exception:
+            pass
+        try:
+            atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+        except Exception as config_exc:
+            raise UpdateError(
+                f"configuration failed ({exc}); failed to persist disabled state ({config_exc})"
+            ) from exc
+        raise UpdateError(f"configuration failed; auto-update remains disabled: {exc}") from exc
+
+    return {"mode": "AUTO_UPDATE_ENABLED" if enabled else "AUTO_UPDATE_DISABLED",
+            "enabled": enabled, "schedule": schedule,
+            "panel_changed": False, "firewall_changed": False}
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@contextmanager
+def state_lock():
+    LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if LOCK.is_symlink():
+        raise UpdateError("lock file must not be a symlink")
+    with LOCK.open("a+") as lock:
+        os.chmod(LOCK, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def git(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:
+    try:
+        result = subprocess.run(["git", *args], cwd=cwd, check=True,
+                                capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateError(f"git {' '.join(args)} failed: {exc}") from exc
+    return result.stdout.strip()
+
+
+def remote_head(repository: str) -> tuple[str, str]:
+    output = git(["ls-remote", "--symref", repository, "HEAD"], timeout=60)
+    ref, sha = "HEAD", None
+    for line in output.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 2:
+            continue
+        if fields[0].startswith("ref: refs/heads/") and fields[1] == "HEAD":
+            ref = fields[0][5:]
+        elif fields[1] == "HEAD" and len(fields[0]) == 40:
+            sha = fields[0]
+    if not sha or any(ch not in "0123456789abcdef" for ch in sha):
+        raise UpdateError("upstream did not advertise a valid HEAD SHA")
+    return ref, sha
+
+
+def clone(repository: str, sha: str, target: Path) -> Path:
+    git(["clone", "--filter=blob:none", "--no-checkout", "--no-tags", repository, str(target)], timeout=300)
+    git(["fetch", "--quiet", "origin", sha], cwd=target, timeout=300)
+    git(["checkout", "--quiet", "--detach", sha], cwd=target, timeout=120)
+    if git(["rev-parse", "--verify", "HEAD"], cwd=target) != sha:
+        raise UpdateError("checkout commit does not match resolved source SHA")
+    if git(["status", "--porcelain", "--untracked-files=all"], cwd=target):
+        raise UpdateError("fresh source checkout is not clean")
+    data = target / "data"
+    if data.is_symlink() or not data.is_dir():
+        raise UpdateError("source repository has no safe data/ directory")
+    return data
+
+
+def download_zone(target: Path, minimum: int) -> dict:
+    curl = shutil.which("curl")
+    if not curl:
+        raise UpdateError("curl is required for IPdeny refresh")
+    subprocess.run(
+        [curl, "-fsSL", "--retry", "3", "--connect-timeout", "15",
+         "--max-time", "180", "--max-filesize", str(MAX_ZONE_BYTES), IPDENY, "-o", str(target)],
+        check=True, capture_output=True, text=True, timeout=200,
+    )
+    if target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
+        raise UpdateError("downloaded ru.zone is empty or unsafe")
+    zone = load_ru_zone(target)
+    if zone.raw_record_count < minimum or zone.unique_network_count < minimum:
+        raise UpdateError("downloaded ru.zone is below the minimum record threshold")
+    return {"sha256": zone.sha256, "records": zone.raw_record_count,
+            "unique_networks": zone.unique_network_count, "bytes": target.stat().st_size}
+
+
+def download_ipv6_zone(target: Path, minimum: int = MINIMUM_IPV6_ZONE_RECORDS) -> dict:
+    """Download and validate the separate IPv6 RU-prefix snapshot."""
+    curl = shutil.which("curl")
+    if not curl:
+        raise UpdateError("curl is required for IPv6 RU-zone refresh")
+    subprocess.run(
+        [curl, "-fsSL", "--retry", "3", "--connect-timeout", "15",
+         "--max-time", "180", "--max-filesize", str(MAX_ZONE_BYTES),
+         IPVERSE_IPV6, "-o", str(target)],
+        check=True, capture_output=True, text=True, timeout=200,
+    )
+    if target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
+        raise UpdateError("downloaded ru6.zone is empty or unsafe")
+    zone = load_ru_ipv6_zone(target)
+    if zone.raw_record_count < minimum or zone.unique_network_count < minimum:
+        raise UpdateError("downloaded ru6.zone is below the minimum record threshold")
+    return {
+        "source": IPVERSE_IPV6,
+        "sha256": zone.sha256,
+        "records": zone.raw_record_count,
+        "unique_networks": zone.unique_network_count,
+        "bytes": target.stat().st_size,
+    }
+
+
+def expand_verified_source(manifest: dict, checkout: Path, ru_zone: Path):
+    """Expand only a checkout that passes the production pinned-checkout verifier."""
+    data_dir = verify_dlc_checkout(checkout, manifest)
+    return expand_client_whitelist(
+        manifest,
+        data_dir,
+        ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
+    )
+
+
+def rule_sets(expanded):
+    domains = {f"domain:{name}" for name in expanded.suffix_domains}
+    domains.update(f"full:{name}" for name in expanded.exact_domains)
+    return domains, set(expanded.networks)
+
+
+def compare(expanded) -> dict:
+    try:
+        current = load_generated_expansion(GENERATED)
+        old_domains, old_cidrs = rule_sets(current)
+        baseline = True
+    except Exception:
+        old_domains, old_cidrs, baseline = set(), set(), False
+    new_domains, new_cidrs = rule_sets(expanded)
+    added_d, removed_d = sorted(new_domains - old_domains), sorted(old_domains - new_domains)
+    added_c, removed_c = sorted(new_cidrs - old_cidrs), sorted(old_cidrs - new_cidrs)
+    d_limit = max(250, int(max(len(old_domains), 1) * 0.20))
+    c_limit = max(10, int(max(len(old_cidrs), 1) * 0.25))
+    review = (not baseline or len(added_d) + len(removed_d) > d_limit
+              or len(added_c) + len(removed_c) > c_limit)
+    return {
+        "baseline_available": baseline,
+        "added_domains_count": len(added_d), "removed_domains_count": len(removed_d),
+        "added_domains": added_d[:250], "removed_domains": removed_d[:250],
+        "added_cidrs_count": len(added_c), "removed_cidrs_count": len(removed_c),
+        "added_cidrs": added_c[:100], "removed_cidrs": removed_c[:100],
+        "review_required": review, "domain_threshold": d_limit, "cidr_threshold": c_limit,
+    }
+
+
+def copy_private(source: Path, target: Path) -> None:
+    if source.is_symlink() or not source.is_file():
+        raise UpdateError(f"candidate file is missing or unsafe: {source}")
+    atomic(target, source.read_bytes())
+
+
+def make_report(result: dict) -> str:
+    diff = result.get("diff", {})
+    lines = [
+        "# Routing source auto-update report", "",
+        f"- Status: **{result.get('mode')}**",
+        f"- Checked: {result.get('checked_at')}",
+        f"- Provider: {result.get('provider_id')}",
+        f"- Repository: {result.get('repository')}",
+        f"- Previous commit: {result.get('previous_commit')}",
+        f"- Candidate commit: {result.get('candidate_commit')}",
+        f"- Previous ru.zone SHA-256: {result.get('previous_ru_zone_sha256')}",
+        f"- Candidate ru.zone SHA-256: {result.get('candidate_ru_zone_sha256')}",
+        f"- Previous ru6.zone SHA-256: {result.get('previous_ru6_zone_sha256')}",
+        f"- Candidate ru6.zone SHA-256: {result.get('candidate_ru6_zone_sha256')}",
+        f"- IPv6 GeoIP source: {result.get('ru6_zone', {}).get('source')}",
+        "", "## Change summary", "",
+        f"- Domains added/removed: {diff.get('added_domains_count', 0)} / {diff.get('removed_domains_count', 0)}",
+        f"- IPv4 CIDRs added/removed: {diff.get('added_cidrs_count', 0)} / {diff.get('removed_cidrs_count', 0)}",
+        "",
+    ]
+    for title, key in (("Added domains", "added_domains"), ("Removed domains", "removed_domains"),
+                       ("Added CIDRs", "added_cidrs"), ("Removed CIDRs", "removed_cidrs")):
+        values = diff.get(key) or []
+        if values:
+            lines.extend([f"### {title}", ""])
+            lines.extend(f"- {value}" for value in values)
+            lines.append("")
+    if diff.get("review_required"):
+        lines.extend(["## Manual review required", "",
+                      "The diff is unusually large or there is no valid current baseline.",
+                      "The current pin, ru.zone, ru6.zone and generated artifact remain unchanged.",
+                      "Review the candidate and explicitly choose PROMOTE in Manage → Routing.", ""])
+    else:
+        lines.extend(["## Source promotion", "",
+                      "The source pin, ru.zone, ru6.zone and generated artifact were promoted locally.",
+                      "An already-ACTIVE Client Whitelist is synchronized in the Panel; an OFF lifecycle stays OFF. Server Guard and nftables are not changed.", ""])
+    template_sync = result.get("template_sync")
+    if isinstance(template_sync, dict):
+        lines.extend([
+            "## Remnawave Subscription Templates", "",
+            f"- Synchronization: **{template_sync.get('mode')}**",
+            f"- Changed templates: {template_sync.get('changed_templates', 0)}",
+            f"- Panel changed: {template_sync.get('panel_changed')}",
+            "",
+        ])
+        if template_sync.get("error"):
+            lines.extend([f"- Error: {template_sync.get('error')}", ""])
+    if result.get("mode") == "TEMPLATE_SYNC_FAILED":
+        lines.extend([
+            "## Template synchronization failed", "",
+            "The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.",
+            "The Client Whitelist lifecycle status indicates whether the Panel state is known.",
+            "Resolve the issue and run protection_manager.py client-update to reconcile it.", "",
+        ])
+    lines.extend(["## Safety boundary", "",
+                  "Only an already-ACTIVE Client Whitelist is synchronized. An OFF lifecycle is never enabled implicitly.",
+                  "Xray Server Guard and nftables are not changed by this updater.", ""])
+    return "\n".join(lines)
+
+
+def persist(result: dict) -> None:
+    atomic(RESULT, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode())
+    atomic(REPORT, make_report(result).encode())
+
+
+def promote(candidate: Path) -> dict:
+    if candidate.is_symlink() or not candidate.is_dir():
+        raise UpdateError("pending candidate directory is missing or unsafe")
+    provider_file = candidate / "provider.yaml"
+    zone_file = candidate / "ru.zone"
+    ipv6_zone_file = candidate / "ru6.zone"
+    list_file = candidate / "client-whitelist.txt"
+    sidecar = candidate / "client-whitelist.txt.manifest.json"
+    checkout = candidate / "checkout"
+    for path in (provider_file, zone_file, ipv6_zone_file, list_file, sidecar):
+        if path.is_symlink() or not path.is_file():
+            raise UpdateError(f"candidate is incomplete: {path.name}")
+    if checkout.is_symlink() or not (checkout / ".git").is_dir():
+        raise UpdateError("candidate Git checkout is missing or unsafe")
+
+    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    old_id = active_provider["provider_id"] if active_provider else "v2fly"
+    new_manifest = load_source_manifest(provider_config_path=provider_file)
+    old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
+    new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    verify_dlc_checkout(checkout, new_manifest)
+
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if BACKUPS.is_symlink():
+        raise UpdateError("backup directory must not be a symlink")
+    os.chmod(BACKUPS, 0o700)
+    backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup.mkdir(mode=0o700)
+    targets = {
+        "provider.yaml": DEFAULT_PROVIDER_FILE,
+        "ru.zone": ZONE,
+        "ru6.zone": IPV6_ZONE,
+        "client-whitelist.txt": GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
+    }
+    existed = {}
+    for name, source in targets.items():
+        if source.is_symlink() or (source.exists() and not source.is_file()):
+            raise UpdateError(f"active target is not a regular file: {source}")
+        existed[name] = source.is_file()
+        if existed[name]:
+            copy_private(source, backup / name)
+
+    old_moved = False
+    new_installed = False
+    index_path = backup / "backup-index.json"
+    try:
+        if new_checkout.exists() and new_checkout != old_checkout:
+            verify_dlc_checkout(new_checkout, new_manifest)
+        if old_checkout.exists():
+            if old_checkout.is_symlink() or not old_checkout.is_dir():
+                raise UpdateError("active DLC checkout is not a safe directory")
+            shutil.move(str(old_checkout), str(backup / "previous-checkout"))
+            old_moved = True
+        if not new_checkout.exists():
+            new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(checkout, new_checkout)
+            new_installed = True
+        for source, target, mode in (
+            (provider_file, DEFAULT_PROVIDER_FILE, 0o600),
+            (zone_file, ZONE, 0o644),
+            (ipv6_zone_file, IPV6_ZONE, 0o644),
+            (list_file, GENERATED, 0o600),
+            (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
+        ):
+            atomic(target, source.read_bytes(), mode)
+
+        active = load_source_manifest()
+        verify_dlc_checkout(new_checkout, active)
+        load_ru_zone(ZONE)
+        load_ru_ipv6_zone(IPV6_ZONE)
+        load_generated_expansion(GENERATED)
+        promoted_hashes = {
+            name: file_sha256(target) if target.is_file() else None
+            for name, target in targets.items()
+        }
+        index = {
+            "schema_version": 3,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "files_existed": existed,
+            "previous_checkout": str(old_checkout),
+            "new_checkout": str(new_checkout),
+            "previous_checkout_moved": old_moved,
+            "new_checkout_installed": new_installed,
+            "previous_provider_id": old_id,
+            "previous_commit": active_manifest["dlc"]["commit"],
+            "new_provider_id": proposed["provider_id"],
+            "new_commit": new_manifest["dlc"]["commit"],
+            "promoted_sha256": promoted_hashes,
+        }
+        # The index is part of the promotion transaction. Without it this
+        # backup is not advertised as a completed rollback point.
+        atomic(index_path, (json.dumps(index, indent=2) + "\n").encode())
+    except Exception as exc:
+        try:
+            if index_path.exists():
+                index_path.unlink()
+            if new_installed and new_checkout.exists():
+                if new_checkout.is_symlink():
+                    raise UpdateError("unsafe new checkout during rollback")
+                shutil.rmtree(new_checkout)
+            if old_moved:
+                old_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if old_checkout.exists():
+                    raise UpdateError("old checkout destination occupied during rollback")
+                os.replace(backup / "previous-checkout", old_checkout)
+            for name, target in targets.items():
+                if existed.get(name):
+                    atomic(target, (backup / name).read_bytes(),
+                           0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
+                elif target.exists():
+                    target.unlink()
+        except Exception as rollback_exc:
+            raise UpdateError(
+                f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}"
+            ) from exc
+        raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
+
+    return {"backup": str(backup), "checkout": str(new_checkout)}
+
+
+
+def synchronize_active_client_templates() -> dict:
+    """Sync promoted whitelist data when lifecycle is ACTIVE; never enable it."""
+    from routing import client_protection, client_whitelist_lifecycle
+
+    try:
+        return client_protection.sync_active_client_whitelist(GENERATED)
+    except Exception as exc:
+        try:
+            lifecycle_state = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
+        except Exception:
+            lifecycle_state = "UNKNOWN"
+        return {
+            "mode": "FAILED",
+            "status": lifecycle_state,
+            "error": str(exc),
+            # ACTIVE means the lifecycle transaction restored the prior template
+            # payloads; a recovery marker means the Panel result is uncertain.
+            "panel_changed": False if lifecycle_state == "ACTIVE" else None,
+        }
+
+
+def attach_template_sync(result: dict) -> dict:
+    """Add an honest template-sync result to a successful source operation."""
+    sync = synchronize_active_client_templates()
+    result["template_sync"] = sync
+    if sync.get("mode") == "FAILED":
+        result["source_update_mode"] = result.get("mode")
+        result["mode"] = "TEMPLATE_SYNC_FAILED"
+        result["panel_changed"] = sync.get("panel_changed")
+        result["template_sync_required"] = True
+        result["follow_up"] = (
+            "Resolve the reported Client Whitelist/lifecycle issue, then run "
+            "protection_manager.py client-update to reconcile templates."
+        )
+    else:
+        result["panel_changed"] = bool(sync.get("panel_changed"))
+    return result
+def run_update(scheduled: bool = False) -> dict:
+    settings = read_config()
+    if scheduled and not settings["enabled"]:
+        return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if LOCK.is_symlink():
+        raise UpdateError("lock file must not be a symlink")
+    with LOCK.open("a+") as lock:
+        os.chmod(LOCK, 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if PENDING.exists():
+            result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
+                      "panel_changed": False, "firewall_changed": False}
+            persist(result)
+            return result
+        checked = datetime.now(timezone.utc).isoformat()
+        provider, _ = load_provider_config()
+        base = load_source_manifest()
+        pin = provider or {
+            "provider_id": "v2fly", "repository": base["dlc"]["repository"],
+            "ref": "HEAD", "commit": base["dlc"]["commit"], "tags": base["dlc"]["tags"],
+        }
+        if pin["provider_id"] == "v2fly":
+            ref, commit = remote_head(pin["repository"])
+        else:
+            ref, commit = pin["ref"], resolve_remote_commit(pin["repository"], pin["ref"])
+
+        routing_dir = STATE / "routing"
+        routing_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix=".routing-refresh-", dir=routing_dir) as temp:
+            temp = Path(temp)
+            repo = temp / "checkout"
+            data = clone(pin["repository"], commit, repo)
+            zone = temp / "ru.zone"
+            zone_info = download_zone(zone, base["validation"]["minimum_ru_zone_records"])
+            ipv6_zone = temp / "ru6.zone"
+            ipv6_zone_info = download_ipv6_zone(ipv6_zone)
+            provider_doc = {
+                "schema_version": 1, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref, "commit": commit,
+                "tags": list(pin["tags"]),
+            }
+            provider_file = temp / "provider.yaml"
+            write_provider_config(provider_doc, path=provider_file)
+            manifest = load_source_manifest(provider_config_path=provider_file)
+            expanded = expand_verified_source(manifest, repo, zone)
+            output = temp / "client-whitelist.txt"
+            digest = write_expansion(output, expanded, expected_manifest=manifest)
+            diff = compare(expanded)
+            previous_ru_sha = None
+            previous_ru6_sha = None
+            try:
+                previous_ru_sha = load_ru_zone(ZONE).sha256
+            except Exception:
+                pass
+            try:
+                previous_ru6_sha = load_ru_ipv6_zone(IPV6_ZONE).sha256
+            except Exception:
+                pass
+            if (diff["baseline_available"] and base["dlc"]["commit"] == commit
+                    and previous_ru_sha == zone_info["sha256"]
+                    and previous_ru6_sha == ipv6_zone_info["sha256"]):
+                result = {
+                    "mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
+                    "generated_sha256": digest, "ru_zone": zone_info,
+                    "ru6_zone": ipv6_zone_info,
+                    "panel_changed": False, "firewall_changed": False,
+                }
+                result = attach_template_sync(result)
+                persist(result)
+                return result
+
+            candidate = temp / "candidate"
+            candidate.mkdir(mode=0o700)
+            for source, name in (
+                (provider_file, "provider.yaml"), (zone, "ru.zone"),
+                (ipv6_zone, "ru6.zone"),
+                (output, "client-whitelist.txt"),
+                (Path(str(output) + ".manifest.json"), "client-whitelist.txt.manifest.json"),
+            ):
+                copy_private(source, candidate / name)
+            shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            result = {
+                "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
+                "checked_at": checked, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref,
+                "previous_commit": base["dlc"]["commit"], "candidate_commit": commit,
+                "previous_ru_zone_sha256": previous_ru_sha,
+                "candidate_ru_zone_sha256": zone_info["sha256"],
+                "previous_ru6_zone_sha256": previous_ru6_sha,
+                "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
+                "generated_sha256": digest, "ru_zone": zone_info,
+                "ru6_zone": ipv6_zone_info, "diff": diff,
+                "panel_changed": False, "firewall_changed": False,
+            }
+            atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
+            PENDING.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(candidate, PENDING)
+
+        if result["mode"] == "REVIEW_REQUIRED":
+            result["pending_candidate"] = str(PENDING)
+            persist(result)
+            return result
+        promoted = promote(PENDING)
+        result["mode"] = "PREPARED"
+        result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+        result["backup"] = promoted["backup"]
+        shutil.rmtree(PENDING)
+        result = attach_template_sync(result)
+        persist(result)
+        return result
+
+
+def _rollback_targets(include_ipv6: bool = True) -> dict[str, Path]:
+    targets = {
+        "provider.yaml": DEFAULT_PROVIDER_FILE,
+        "ru.zone": ZONE,
+        "client-whitelist.txt": GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
+    }
+    if include_ipv6:
+        targets["ru6.zone"] = IPV6_ZONE
+    return targets
+
+
+def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9-]{1,48}", provider_id):
+        raise UpdateError("backup contains an invalid checkout identity")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise UpdateError("backup contains an invalid checkout commit")
+    expected = checkout_path(provider_id, commit, state_dir=STATE)
+    if value != str(expected) or expected.is_symlink():
+        raise UpdateError("backup checkout path does not match its provider/commit")
+    return expected
+
+
+def rollback_backup(backup: Path, failure_hook=None) -> dict:
+    """Restore one verified promotion backup as a local, transactional rollback."""
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("rollback backup directory is missing or unsafe")
+    index_path = backup / "backup-index.json"
+    if index_path.is_symlink() or not index_path.is_file():
+        raise UpdateError("backup has no safe backup-index.json")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"cannot read backup index: {exc}") from exc
+
+    required = {
+        "schema_version", "created_at", "files_existed", "previous_checkout",
+        "new_checkout", "previous_checkout_moved", "new_checkout_installed",
+        "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
+        "promoted_sha256",
+    }
+    if (
+        not isinstance(index, dict)
+        or set(index) != required
+        or index["schema_version"] not in {2, 3}
+    ):
+        raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
+    targets = _rollback_targets(include_ipv6=index["schema_version"] == 3)
+    existed = index["files_existed"]
+    promoted_hashes = index["promoted_sha256"]
+    if not isinstance(existed, dict) or set(existed) != set(targets):
+        raise UpdateError("backup file-existence map is invalid")
+    if any(type(value) is not bool for value in existed.values()):
+        raise UpdateError("backup file-existence map contains invalid values")
+    if not isinstance(promoted_hashes, dict) or set(promoted_hashes) != set(targets):
+        raise UpdateError("backup promoted-hash map is invalid")
+    if type(index["previous_checkout_moved"]) is not bool or type(index["new_checkout_installed"]) is not bool:
+        raise UpdateError("backup checkout flags are invalid")
+
+    # A rollback that would restore an incomplete Extended+ state is refused.
+    required_previous = {"ru.zone", "client-whitelist.txt",
+                         "client-whitelist.txt.manifest.json"}
+    if not all(existed.get(name) for name in required_previous):
+        raise UpdateError("backup predates a complete Client Whitelist state; refusing partial rollback")
+    for name in required_previous:
+        saved = backup / name
+        if saved.is_symlink() or not saved.is_file():
+            raise UpdateError(f"backup is incomplete: {name}")
+    previous_provider_file = backup / "provider.yaml"
+    if existed["provider.yaml"]:
+        if previous_provider_file.is_symlink() or not previous_provider_file.is_file():
+            raise UpdateError("backup provider config is missing or unsafe")
+    elif previous_provider_file.exists() or previous_provider_file.is_symlink():
+        raise UpdateError("backup provider-config absence marker conflicts with a saved file")
+
+    previous_provider, _ = load_provider_config(previous_provider_file)
+    parsed_previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+    if parsed_previous_id != index["previous_provider_id"]:
+        raise UpdateError("backup previous provider does not match its index")
+    previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+    if previous_manifest["dlc"]["commit"] != index["previous_commit"]:
+        raise UpdateError("backup previous commit does not match its provider manifest")
+    previous_checkout = _checked_backup_path(
+        index["previous_checkout"], parsed_previous_id, previous_manifest["dlc"]["commit"]
+    )
+
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    active_id = active_provider["provider_id"] if active_provider else "v2fly"
+    if active_id != index["new_provider_id"] or active_manifest["dlc"]["commit"] != index["new_commit"]:
+        raise UpdateError("active provider/commit changed since this backup; refusing to overwrite newer state")
+    new_checkout = _checked_backup_path(
+        index["new_checkout"], active_id, active_manifest["dlc"]["commit"]
+    )
+
+    # Do not revert over hand edits or a later source refresh.
+    for name, target in targets.items():
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise UpdateError(f"active target is unsafe: {target}")
+        current_hash = file_sha256(target) if target.is_file() else None
+        if current_hash != promoted_hashes[name]:
+            raise UpdateError(f"active {name} has changed since promotion; refusing rollback")
+    verify_dlc_checkout(new_checkout, active_manifest)
+    if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout) != index["new_commit"]:
+        raise UpdateError("active source checkout does not match the recorded promoted commit")
+    if index["previous_checkout_moved"]:
+        old_snapshot = backup / "previous-checkout"
+        if old_snapshot.is_symlink() or not old_snapshot.is_dir():
+            raise UpdateError("backup previous checkout is missing or unsafe")
+        verify_dlc_checkout(old_snapshot, previous_manifest)
+
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if BACKUPS.is_symlink():
+        raise UpdateError("backup directory must not be a symlink")
+    transaction = Path(tempfile.mkdtemp(prefix=".rollback-", dir=BACKUPS))
+    file_snapshots: dict[str, tuple[Path | None, int]] = {}
+    checkout_moves: list[tuple[Path, Path | None]] = []
+    mutated_checkouts = []
+    if index["new_checkout_installed"]:
+        mutated_checkouts.append(new_checkout)
+    if index["previous_checkout_moved"] and previous_checkout not in mutated_checkouts:
+        mutated_checkouts.append(previous_checkout)
+
+    try:
+        # Snapshot active files and move affected checkouts out of the way.
+        for name, target in targets.items():
+            snapshot = None
+            mode = 0o600
+            if target.is_file():
+                mode = stat.S_IMODE(target.stat().st_mode)
+                snapshot = transaction / ("file-" + name)
+                snapshot.write_bytes(target.read_bytes())
+                os.chmod(snapshot, mode)
+            file_snapshots[name] = (snapshot, mode)
+
+        for number, path in enumerate(mutated_checkouts):
+            if path.is_symlink():
+                raise UpdateError(f"active checkout is symlinked: {path}")
+            saved_path = None
+            if path.exists():
+                if not path.is_dir():
+                    raise UpdateError(f"active checkout is not a directory: {path}")
+                saved_path = transaction / f"checkout-{number}"
+                os.replace(path, saved_path)
+            checkout_moves.append((path, saved_path))
+
+        if index["previous_checkout_moved"]:
+            previous_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if previous_checkout.exists():
+                raise UpdateError("previous checkout destination unexpectedly exists")
+            shutil.copytree(backup / "previous-checkout", previous_checkout, symlinks=True)
+
+        for number, (name, target) in enumerate(targets.items()):
+            if existed[name]:
+                atomic(target, (backup / name).read_bytes(),
+                       0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
+            elif target.exists():
+                target.unlink()
+            if failure_hook is not None:
+                failure_hook(name, number)
+
+        restored_manifest = load_source_manifest()
+        restored_provider, _ = load_provider_config()
+        restored_id = restored_provider["provider_id"] if restored_provider else "v2fly"
+        if restored_id != parsed_previous_id or restored_manifest["dlc"]["commit"] != previous_manifest["dlc"]["commit"]:
+            raise UpdateError("restored provider manifest failed verification")
+        restored_checkout = checkout_path(restored_id, restored_manifest["dlc"]["commit"], state_dir=STATE)
+        if restored_checkout != previous_checkout:
+            raise UpdateError("restored checkout path does not match restored provider manifest")
+        if previous_checkout.exists():
+            verify_dlc_checkout(previous_checkout, restored_manifest)
+        load_ru_zone(ZONE)
+        if IPV6_ZONE.is_file():
+            load_ru_ipv6_zone(IPV6_ZONE)
+        load_generated_expansion(GENERATED)
+    except Exception as exc:
+        try:
+            for path, saved_path in reversed(checkout_moves):
+                if path.exists():
+                    if path.is_symlink():
+                        raise UpdateError(f"unsafe checkout appeared during rollback recovery: {path}")
+                    shutil.rmtree(path)
+                if saved_path is not None and saved_path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    os.replace(saved_path, path)
+            for name, target in targets.items():
+                snapshot, mode = file_snapshots.get(name, (None, 0o600))
+                if snapshot is not None and snapshot.exists():
+                    atomic(target, snapshot.read_bytes(), mode)
+                elif target.exists():
+                    if target.is_symlink() or not target.is_file():
+                        raise UpdateError(f"unsafe target during rollback recovery: {target}")
+                    target.unlink()
+        except Exception as recovery_exc:
+            raise UpdateError(
+                f"manual rollback failed ({exc}); current active state recovery failed ({recovery_exc}); "
+                f"recovery snapshot: {transaction}"
+            ) from exc
+        shutil.rmtree(transaction)
+        raise UpdateError(f"manual rollback failed; current active state was restored: {exc}") from exc
+
+    shutil.rmtree(transaction)
+    return {
+        "mode": "ROLLED_BACK",
+        "backup": str(backup),
+        "previous_provider_id": parsed_previous_id,
+        "previous_commit": previous_manifest["dlc"]["commit"],
+        "new_provider_id": active_id,
+        "new_commit": active_manifest["dlc"]["commit"],
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def rollback_latest() -> dict:
+    if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UpdateError("manual rollback requires root and an interactive terminal")
+    with state_lock():
+        if PENDING.exists() or PENDING.is_symlink():
+            raise UpdateError("a pending source candidate exists; review or discard it before rollback")
+        if BACKUPS.is_symlink() or not BACKUPS.is_dir():
+            raise UpdateError("no safe source-update backup directory exists")
+        candidates = sorted(
+            (path for path in BACKUPS.iterdir()
+             if path.is_dir() and not path.is_symlink() and (path / "backup-index.json").is_file()),
+            key=lambda path: path.name,
+            reverse=True,
+        )
+        if not candidates:
+            raise UpdateError("no completed source-update rollback point is available")
+        backup = candidates[0]
+        index_file = backup / "backup-index.json"
+        if index_file.is_symlink():
+            raise UpdateError("latest backup index is symlinked")
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        print(f"Latest local source promotion: {backup.name}")
+        print(f"Previous commit: {index.get('previous_commit')}")
+        print(f"Promoted commit: {index.get('new_commit')}")
+        print("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.")
+        print("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
+        if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
+            return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        result = rollback_backup(backup)
+        result["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        result = attach_template_sync(result)
+        persist(result)
+        return result
+
+
+def approve_pending() -> dict:
+    if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UpdateError("pending promotion requires root and an interactive terminal")
+    with state_lock():
+        if PENDING.is_symlink() or not PENDING.is_dir():
+            raise UpdateError("no safe pending source candidate exists")
+        report_file = PENDING / "report.json"
+        if report_file.is_symlink() or not report_file.is_file():
+            raise UpdateError("pending report is missing or unsafe")
+        result = json.loads(report_file.read_text(encoding="utf-8"))
+        diff = result.get("diff", {})
+        print(f"Candidate commit: {result.get('candidate_commit')}")
+        print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
+        print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
+        print("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
+        if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
+            return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        promoted = promote(PENDING)
+        result["mode"] = "PREPARED"
+        result["manual_approval"] = True
+        result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+        result["backup"] = promoted["backup"]
+        shutil.rmtree(PENDING)
+        result = attach_template_sync(result)
+        persist(result)
+        return result
+
+
+def status() -> dict:
+    settings = read_config()
+    timer_state = "unknown"
+    if shutil.which("systemctl"):
+        timer_state = "active" if systemctl("is-active", TIMER, check=False).returncode == 0 else "inactive"
+    try:
+        last = json.loads(RESULT.read_text(encoding="utf-8")) if RESULT.is_file() else None
+    except (OSError, json.JSONDecodeError):
+        last = {"mode": "FAILED_TO_READ_RESULT"}
+    try:
+        ipv6 = load_ru_ipv6_zone(IPV6_ZONE)
+        ipv6_status = {
+            "available": True, "path": str(IPV6_ZONE), "sha256": ipv6.sha256,
+            "records": ipv6.raw_record_count,
+            "unique_networks": ipv6.unique_network_count,
+        }
+    except Exception as exc:
+        ipv6_status = {"available": False, "path": str(IPV6_ZONE), "error": str(exc)}
+    return {
+        "mode": "READ_ONLY_AUTO_UPDATE_STATUS", "enabled": settings["enabled"],
+        "schedule": settings["schedule"], "timer": timer_state,
+        "ipv6_ru_zone": ipv6_status,
+        "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
+        "last_result": last,
+        "panel_changed": last.get("panel_changed") if isinstance(last, dict) else False,
+        "firewall_changed": False,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("status")
+    configure_parser = sub.add_parser("configure")
+    toggle = configure_parser.add_mutually_exclusive_group(required=True)
+    toggle.add_argument("--enable", action="store_true")
+    toggle.add_argument("--disable", action="store_true")
+    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
+    sub.add_parser("run-now")
+    sub.add_parser("scheduled-run")
+    sub.add_parser("report")
+    sub.add_parser("approve-pending")
+    sub.add_parser("rollback-latest")
+    args = parser.parse_args()
+    try:
+        if args.action == "status":
+            result = status()
+        elif args.action == "configure":
+            result = configure(args.enable, args.schedule)
+        elif args.action == "run-now":
+            result = run_update()
+        elif args.action == "scheduled-run":
+            result = run_update(scheduled=True)
+        elif args.action == "report":
+            if REPORT.is_file():
+                print(REPORT.read_text(encoding="utf-8"))
+                return 0
+            result = {"mode": "NO_REPORT"}
+        elif args.action == "approve-pending":
+            result = approve_pending()
+        else:
+            result = rollback_latest()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0
+    except Exception as exc:
+        failed = {"mode": "FAILED", "error": str(exc),
+                  "checked_at": datetime.now(timezone.utc).isoformat(),
+                  "panel_changed": False, "firewall_changed": False}
+        try:
+            persist(failed)
+        except Exception:
+            pass
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,7 +7,7 @@ source:
     server_bh.py: 5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb
     gen_ru_guard.py: 6e52f473c4851edf4a6324af618c37a69bb7711e514c9bd9f53e65deb673f6f5
     router_list.py: 4d30c866ab68d7317638af38bbbd47b074dfdbab105e8a96cb24126fcc252122
-    router-curated.txt: 6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96
+    router-curated.txt: d638a2e480b21a1767e9adf3be9d7724d07e103fe97684a5e8d7d30ef9b98608
 archive_baseline:
   dlc_tags: 33
   extra_domains: 35
@@ -15,16 +15,6 @@ archive_baseline:
 guide:
   file: vpn-rebuild-guide.md
   sha256: fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a
-  target_counts:
-    dlc_tags: 34
-    extra_domains: 41
-    extra_cidrs: 18
-  expected_expansion:
-    dlc_suffix_domains: 2921
-    combined_suffix_domains: 2953
-    exact_domains: 282
-    total_domains: 3235
-    cidrs: 18
 dlc:
   repository: https://github.com/v2fly/domain-list-community.git
   release: '20261205032744'
@@ -32,6 +22,7 @@ dlc:
   tags:
   - youtube
   - google
+  - tiktok
   - meta
   - whatsapp
   - telegram
@@ -53,6 +44,7 @@ dlc:
   - docker
   - canva
   - slack
+  - adobe
   - atlassian
   - intel
   - dell
@@ -65,67 +57,10 @@ dlc:
   - hbo
   - supercell
 client_whitelist:
-  extra_domains:
-  - gemini.google.com
-  - aistudio.google.com
-  - googleapis.com
-  - gstatic.com
-  - googleusercontent.com
-  - clients6.google.com
-  - google.com
-  - accounts.google.com
-  - gvt1.com
-  - gvt2.com
-  - gvt3.com
-  - home-connect.com
-  - singlekey-id.com
-  - bosch-home.com
-  - bosch-home.ru
-  - bsh-group.com
-  - spaceship.com
-  - spaceship.dev
-  - spacemail.com
-  - spaceship-cdn.com
-  - api.revved.com
-  - miro.com
-  - miroapp.com
-  - kinogo.ec
-  - kinogo.biz
-  - kinogo.la
-  - kinogo.zone
-  - kinogo.no
-  - kinogo.is
-  - kinogo.ai
-  - kinogo.moi
-  - lordfilm.bar
-  - lordfilm.pics
-  - lordfilm.free
-  - lordfilmx13.ink
-  - lfx.rest
-  - image.tmdb.org
-  - lordserial.fun
-  - lordserial.mobi
-  - lordserial.su
-  - lordserial-2026.click
-  extra_cidrs:
-  - 91.108.4.0/22
-  - 91.108.8.0/22
-  - 91.108.12.0/22
-  - 91.108.16.0/22
-  - 91.108.20.0/22
-  - 91.108.56.0/22
-  - 91.105.192.0/23
-  - 149.154.160.0/20
-  - 185.76.151.0/24
-  - 74.125.0.0/16
-  - 142.250.0.0/15
-  - 172.217.0.0/16
-  - 173.194.0.0/16
-  - 209.85.128.0/17
-  - 216.58.192.0/19
-  - 216.239.32.0/19
-  - 64.233.160.0/19
-  - 108.177.0.0/17
+  manual_lists:
+    suffix_domains: config/routing/lists/custom/client-extra-domains.txt
+    exact_domains: config/routing/lists/custom/client-extra-exact-domains.txt
+    ipv4_cidrs: config/routing/lists/custom/client-extra-cidrs.txt
   geoip_proxy_tags: []
   legacy_geoip_cleanup_tags:
   - telegram

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import pty
 import select
 import shutil
@@ -13,7 +14,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "lib", "config", "modules", "checks"):
@@ -33,7 +34,7 @@ def run_management_menu(language: str = "en"):
             if os.geteuid() != 0:
                 os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
-        os.write(fd, b"0\n")
+        os.write(fd, inputs)
         output = bytearray()
         status = None
         deadline = time.time() + 10
@@ -66,10 +67,148 @@ def run_management_menu(language: str = "en"):
         assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        top_labels = (
+            ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
+             "Shared Remnawave API credentials", "Uninstall"]
+            if language == "en"
+            else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
+                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Удаление"]
+        )
+        positions = [plain.index(label) for label in top_labels]
+        assert positions == sorted(positions), plain
+        if inputs == b"0\n":
+            assert ("Create a backup" if language == "en" else "Создать резервную копию") not in plain, plain
+            assert ("List backups" if language == "en" else "Список резервных копий") not in plain, plain
+            assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+        if inputs.startswith(b"1"):
+            backup_actions = (
+                ["Create a backup", "List backups", "Restore from backup"]
+                if language == "en"
+                else ["Создать резервную копию", "Список резервных копий", "Восстановить из резервной копии"]
+            )
+            assert all(label in plain for label in backup_actions), plain
+            assert "[1/2/3/0]" in plain, plain
+        if inputs.startswith(b"2"):
+            diagnostic_actions = (
+                ["Server / cascade audit", "Configuration and preflight checks"]
+                if language == "en"
+                else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
+            )
+            assert all(label in plain for label in diagnostic_actions), plain
+        if inputs.startswith(b"5"):
+            migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
+            audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
+            assert migration in plain and audit in plain, plain
+        if inputs.startswith(b"3"):
+            route_labels = (
+                ["Component status (read-only)", "Client Whitelist protection", "Server Protection",
+                 "Route Diagnostics and Validation", "Domain Sources & Whitelist", "Source Auto-Update",
+                 "Client Subscriptions & Templates"]
+                if language == "en"
+                else ["Состояние компонентов (только чтение)", "Защита Client Whitelist", "Защита сервера",
+                      "Проверка и диагностика маршрутов", "Источники доменов и Whitelist",
+                      "Автообновление источников", "Клиентские подписки и шаблоны"]
+            )
+            assert all(label in plain for label in route_labels), plain
+        if inputs.startswith(b"3\n4"):
+            diagnostics_labels = (
+                ["Full route diagnostics (read-only)", "Quick route checks",
+                 "Configure read-only Route Inspector API token"]
+                if language == "en"
+                else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
+                      "Настроить read-only API-токен валидатора"]
+            )
+            assert all(label in plain for label in diagnostics_labels), plain
+        if inputs.startswith(b"3\n5"):
+            domain_labels = (
+                ["Source settings", "Prepare pinned domain-list source", "Preview Whitelist source data",
+                 "Update Whitelist and synchronize templates", "Show active Whitelist domain sources"]
+                if language == "en"
+                else ["Настройки источников", "Подготовить закреплённый источник доменов",
+                      "Предпросмотр источников Whitelist", "Обновить Whitelist и синхронизировать шаблоны",
+                      "Просмотреть активные источники доменов Whitelist"]
+            )
+            assert all(label in plain for label in domain_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
+            assert 'ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)"' not in manage_source
+            assert 'ACTIVE:6) manage_run "$(_menu_t manage_client_whitelist_reconcile)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-reconcile-state' in manage_source
+        if inputs.startswith(b"3\n5\n1\n2"):
+            generation_labels = (
+                ["GitHub — current files from the active branch",
+                 "Local copy — files already on this server"]
+                if language == "en"
+                else ["GitHub — актуальные файлы из текущей ветки",
+                      "Локальная копия — файлы на сервере"]
+            )
+            assert all(label in plain for label in generation_labels), plain
+        if inputs.startswith(b"3\n7"):
+            subscription_labels = (
+                ["Manage Response Rules, HWID and subscription delivery settings",
+                 "Inspect Xray JSON Template and outbound tags (read-only)"]
+                if language == "en"
+                else ["Управление Response Rules, HWID и параметрами выдачи подписки",
+                      "Проверить Xray JSON Template и outbound-теги (read-only)"]
+            )
+            assert all(label in plain for label in subscription_labels), plain
+        if inputs.startswith(b"3\n2"):
+            lifecycle_labels = (
+                ["Client Whitelist status", "Configure dedicated Client Whitelist API token"]
+                if language == "en"
+                else ["Состояние Client Whitelist", "Настроить отдельный API-токен Client Whitelist"]
+            )
+            assert all(label in plain for label in lifecycle_labels), plain
+        if inputs.startswith(b"3\n3"):
+            server_labels = ["Xray Server Guard", "nftables Guard"]
+            assert all(label in plain for label in server_labels), plain
+        if inputs.startswith(b"3\n3\n1"):
+            xray_labels = (
+                ["Inspect Config Profile (read-only)", "Preview Xray Server Guard",
+                 "List saved Xray Server Guard backups",
+                 "Manual ALLOW status: rule priority and DNS"]
+                if language == "en"
+                else ["Проверить Config Profile (read-only)", "Предпросмотр Xray Server Guard",
+                      "Список резервных копий Xray Server Guard",
+                      "Статус ручных ALLOW: приоритет правил и DNS"]
+            )
+            assert all(label in plain for label in xray_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
+        if inputs.startswith(b"3\n3\n2"):
+            nft_labels = (
+                ["Preview nftables Guard"]
+                if language == "en"
+                else ["Предпросмотр nftables Guard"]
+            )
+            assert all(label in plain for label in nft_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+        if inputs.startswith(b"4"):
+            network_labels = (
+                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
+                if language == "en"
+                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
+            )
+            assert all(label in plain for label in network_labels), plain
+
 
 def run():
-    run_management_menu("en")
-    run_management_menu("ru")
+    for language in ("en", "ru"):
+        run_management_menu(language, b"0\n")
+        run_management_menu(language, b"1\n0\n0\n")
+        run_management_menu(language, b"2\n0\n0\n")
+        run_management_menu(language, b"3\n0\n0\n")
+        run_management_menu(language, b"5\n0\n0\n")
+        run_management_menu(language, b"4\n0\n0\n")
+        run_management_menu(language, b"3\n4\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n2\n0\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n7\n0\n0\n0\n")
+        run_management_menu(language, b"3\n2\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
 

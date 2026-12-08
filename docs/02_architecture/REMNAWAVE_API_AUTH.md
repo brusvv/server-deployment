@@ -2,43 +2,53 @@
 
 ## Purpose
 
-Server Deployment has multiple integrations that need an authenticated Remnawave Panel API connection. The API token lifecycle belongs in one shared library, not inside an individual feature such as WARP/MASQUE.
+Server Deployment manages Remnawave API credentials in one helper, `lib/remnawave_api.py`, but keeps tokens **separate by consumer and permission boundary**. The fact that token lifecycle code is shared does not mean that consumers share one token.
 
-The shared entry point is `lib/remnawave_api.py`. The current runtime consumer of the shared Config Profile token is WARP/MASQUE. The API setup/manage stage creates and validates the credential; it is not a separate feature consumer. Routing Protection, migration and reconciliation are future consumers only: do not assume they currently use this token or require additional scopes.
+Active token consumers:
 
-The eGamesAPI Subscription Page token is a separate credential for the subscription-page service. It is created during the eGamesAPI install flow and stored in its Compose configuration. Server Deployment does not extract, reuse or overwrite it.
+- **Config Profiles token** — Server Xray RU Guard and WARP/MASQUE. It can list/read/update Config Profiles only.
+- **Client Whitelist token** — Subscription Template list/detail/update only. It does not reuse the Config Profiles token.
+- **Client Host Inspector token** — read-only Host discovery for the Client Whitelist Xray dynamic-outbound preflight. It has only the `hosts:list` scope.
+- **Route Inspector token** — read-only Node and Config Profile discovery. Optional read scopes enrich the display when the deployed Panel advertises them.
+- **eGamesAPI Subscription Page token** — separate credential owned by eGamesAPI; Server Deployment never extracts or reuses it.
+
+Migration/reconciliation are not automatically granted API access. Add a new consumer only after auditing its actual method/path calls and defining an exact least-privilege contract.
 
 ## Lifecycle
 
 1. After eGamesAPI exits, `checks/remnawave-container-audit.sh` verifies that the Panel and supporting services are running and their required health checks are healthy.
 2. Nginx hardening is applied and verified.
-3. The optional `api` stage asks for explicit opt-in. It skips on headless/non-TTY runs or when declined.
+3. The generic `api` stage configures the Config Profiles token. This stage is optional in Standard/Extended profiles, but **mandatory in Extended+** because Xray Server RU Guard needs it.
 4. When accepted, the operator enters a Panel administrator username and hidden password.
 5. The helper posts to `/api/auth/login`, checks that the returned access-token payload carries `role=ADMIN`, then creates a Server Deployment API token through `POST /api/tokens`.
-6. The new token is immediately tested using `GET /api/config-profiles`.
-7. Only after that request succeeds is the credential saved to shared local state.
-8. WARP/MASQUE reuses the validated credential. An explicit 401/403 may trigger re-authentication; timeouts and server errors do not cause unnecessary token minting.
-9. If validation or local persistence fails after the remote token has been minted, the helper attempts `DELETE /api/tokens/{uuid}` with the still-in-memory administrator JWT. If cleanup itself fails, it reports the token UUID without printing the one-time token secret and preserves the original setup error.
+6. The Config Profiles token is validated using `GET /api/config-profiles` before it is saved.
+7. WARP/MASQUE and Xray Server RU Guard use this Config Profiles token; they do not get Subscription Template permissions.
+8. Extended+ Routing & Protection separately creates/validates the dedicated Client Whitelist token and the read-only Client Host Inspector token before template preview/apply.
+9. Route Inspector has its own read-only token setup and state file.
+10. If validation or local persistence fails after a remote token has been minted, the helper attempts `DELETE /api/tokens/{uuid}` with the still-in-memory administrator JWT. If cleanup itself fails, it reports the token UUID without printing the one-time token secret and preserves the original setup error.
 
-This role-claim check is a guard, not JWT signature verification. The Panel validates the issued API token on actual API calls.
+This role-claim check is a guard, not JWT signature verification. The Panel validates each issued API token on actual API calls.
 
 ## Storage and logging
 
-Default shared state:
+Default managed state files:
 
 ```text
 /var/lib/server-deployment/remnawave/api.json
+/var/lib/server-deployment/remnawave/client-whitelist-api.json
+/var/lib/server-deployment/remnawave/client-host-inspector-api.json
+/var/lib/server-deployment/remnawave/route-inspector-api.json
 ```
 
 - Parent directory: `0700`.
-- Credential file: `0600`.
+- Credential files: `0600`.
 - Writes are atomic via a temporary file and `os.replace`.
 - Symlinked state files and files with group/other permissions are rejected.
-- The API token is never printed.
-- The install-time prompt and API setup output are sent directly to `/dev/tty`, outside the installer's `tee` log stream.
-- Override the path with `SD_REMNAWAVE_API_STATE_FILE`.
+- API tokens are never printed.
+- Install-time prompts and API setup output are sent directly to `/dev/tty`, outside the installer's `tee` log stream.
+- The Config Profiles path can be overridden with `SD_REMNAWAVE_API_STATE_FILE`; the other consumer state paths have their own CLI `--state-file` override.
 
-State is kept outside the repository. The default project backup archives application/config paths and does not include the default `STATE_DIR`; keep it that way. Never broaden backup scopes to include this file in archives intended for sharing, and never put it in source control, configuration examples or logs.
+State is kept outside the repository. The default project backup excludes the default `STATE_DIR`; keep it that way. Never put tokens in source control, configuration examples, shared archives or logs.
 
 ## Supported Panel version
 
@@ -46,15 +56,30 @@ The supported baseline for this project is **Remnawave Panel 3.0.0 or newer**. C
 
 ## Token permissions and expiry
 
-The helper now queries the deployed Panel's administrator-only `GET /api/tokens/scopes` catalog before minting a token. It resolves the fine-grained permissions for the operations currently used by WARP/MASQUE:
+Before minting a token, the helper queries the deployed Panel's administrator-only `GET /api/tokens/scopes` catalog. It resolves endpoint permissions by exact resource + HTTP method + path + key, requires a unique catalog entry for every required operation, and fails closed if the catalog is missing, ambiguous or does not advertise the expected granular scope. It never falls back to `*` or resource-wide read/write scopes.
 
-- `GET /api/config-profiles` — list profiles;
-- `GET /api/config-profiles/{uuid}` — read a selected profile;
-- `PATCH /api/config-profiles` — update the profile configuration.
+The current contracts are:
 
-The expected scope keys are `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. The implementation uses the keys advertised by the running Panel, verifies that each required method/path has exactly one catalog entry, and refuses to mint a token if the catalog is missing, ambiguous or does not expose a fine-grained permission. It never falls back to `*` or a resource-wide write permission. The catalog response is grouped by resource and contains endpoint entries with `key`, `method` and `path`; this matches the Panel's scope-catalog contract. The installer checks the exact endpoint-to-scope mapping instead of trusting a hard-coded grant list. It does not attempt to support pre-3.0 Panels.
+| Token | Consumer(s) | Required endpoint scopes |
+|---|---|---|
+| `server-deployment-api` | Server RU Guard, WARP/MASQUE | `config-profiles:list`, `config-profiles:get`, `config-profiles:update` |
+| `sd-client-whitelist` | Client Whitelist | `subscription-template:list`, `subscription-template:get`, `subscription-template:update` |
+| `sd-client-host-inspector` | Client Whitelist Host binding preflight | `hosts:list` |
+| `sd-route-inspector` | Domain Route Inspector | `nodes:list`, `config-profiles:list`; optional exact read-only scopes for profile details/computed config and users only when advertised |
 
-The token lifetime is now 365 days rather than 3650. The current payload is therefore equivalent to:
+Client Whitelist uses these calls:
+
+- `GET /api/subscription-templates` — list templates;
+- `GET /api/subscription-templates/{uuid}` — read a selected template;
+- `PATCH /api/subscription-templates` — update only selected subscription templates.
+
+The separate Client Host Inspector token uses only:
+
+- `GET /api/hosts` — read Host-to-Xray-template assignment, enabled/visible state, Node/inbound binding and subscription-type exclusions.
+
+Its token is stored separately in `client-whitelist-api.json`; the Host Inspector token is stored in `client-host-inspector-api.json`. Both consumers and exact scope lists are checked before reuse. Neither token can be reused as a Config Profiles token, and the Host Inspector token cannot modify Hosts, templates, Config Profiles or users. Config Profile credentials do not inherit Subscription Template or Host scopes. Route Inspector has its own state file and read-only contract.
+
+The token lifetime is 365 days. The Config Profiles token payload is equivalent to:
 
 ```json
 {
@@ -68,7 +93,23 @@ The token lifetime is now 365 days rather than 3650. The current payload is ther
 }
 ```
 
-The shared token currently covers Config Profile operations used by WARP/MASQUE only. A source audit of the current branch found no active Routing Protection consumer of this shared token; its API integration remains future work. When Routing & Protection or another consumer is implemented, its exact API methods and required scopes must be added explicitly with tests; do not broaden this token pre-emptively. The eGamesAPI Subscription Page credential remains separate. If the deployed Panel does not expose the required scope catalog, this optional API setup fails closed and the base installation remains intact. Disposable-Panel acceptance is still required on the Panel 3.x version selected for the supported install path. There is no acceptance requirement for Panel 2.x.
+The dedicated Client Whitelist token payload is equivalent to:
+
+```json
+{
+  "name": "sd-client-whitelist",
+  "expiresInDays": 365,
+  "scopes": [
+    "subscription-template:list",
+    "subscription-template:get",
+    "subscription-template:update"
+  ]
+}
+```
+
+Tests verify exact scope mapping, separate state files, no wildcard/broad grants, rejection of a template-only token for Config Profile calls, token secrecy, secure storage and rollback after validation/persistence failures.
+
+These tests use a mocked scope catalog. **Disposable-Panel acceptance is still required** to prove that the supported live Panel build publishes the expected entries, accepts each token payload, enforces the intended denied operations and preserves correct read-back/rollback behavior. A live result must be attached to the exact source SHA. The project baseline is Panel 3.0.0 or newer; Panel 2.x is out of scope.
 
 ## URL and proxy policy
 
@@ -93,24 +134,23 @@ A transient API error aborts the migration and preserves the legacy file. A reje
 
 ## Install-time behavior
 
-The shared API stage is optional and is placed after the Remnawave container audit and Nginx hardening. Declining it, running without a controlling TTY, or a token-setup failure does not invalidate an otherwise successful base Remnawave installation. It can be configured later through:
+The Config Profiles `api` stage runs after the Remnawave container audit and Nginx hardening. It is optional in Standard/Extended profiles and in the Cascade Exit profile, but Extended+ declares it mandatory. Declining it or running without a controlling TTY stops Extended+ before Routing & Protection; the installer must not report Extended+ as successfully deployed.
 
-```bash
-sudo ./manage.sh
-# Manage server → Shared Remnawave API credentials
-```
+The dedicated Client Whitelist and Client Host Inspector tokens are configured inside the mandatory Extended+ Routing & Protection stage, after the RU-zone/DLC preparation and before template preview/apply. The Host Inspector token is used only when checking a Remnawave-generated Xray `proxy` outbound. If either token setup or validation fails, the stage stops before any template PATCH, Config Profile PATCH or nftables apply.
 
-Check-only and dry-run modes do not create or update credentials.
+Route Inspector credentials are separate and configured from its management/read-only workflow. Check-only and dry-run modes do not mint or update credentials.
+
+The eGamesAPI Subscription Page credential is not modified by any of these flows.
 
 ## Removal
 
-Both Server Deployment removal modes delete the configured `STATE_DIR` (default `/var/lib/server-deployment`), which includes the shared API credential:
+Both Server Deployment removal modes delete the configured `STATE_DIR` (default `/var/lib/server-deployment`), which includes the managed Config Profiles, Client Whitelist, Client Host Inspector and Route Inspector credentials:
 - component removal deletes the Server Deployment state along with local component paths;
 - self-removal deletes the configured project state and logs while preserving the backup directory.
 
 When `SD_REMNAWAVE_API_STATE_FILE` explicitly points outside `STATE_DIR`, that external path is intentionally not part of the automatic removal allowlist and must be removed separately after review.
 
-The removal notices explicitly identify the shared API token as data being deleted. Remote Config Profiles or Node settings are not automatically reverted by local removal; disable or reverse those integrations separately before destroying the Panel.
+The removal notices identify the managed Remnawave API credentials as data being deleted. Remote Config Profiles or Node settings are not automatically reverted by local removal; disable or reverse those integrations separately before destroying the Panel.
 
 ## Test coverage
 

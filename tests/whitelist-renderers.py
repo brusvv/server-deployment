@@ -80,10 +80,74 @@ assert xray_rules[2]["ruleTag"] == "operator-ru-guard"
 assert xray_rules[-1]["outboundTag"] == "direct"
 xray_two = render_xray_template(xray_one, DATA)
 assert xray_two == xray_one
-# A non-direct unowned catch-all must not be silently overwritten.
+# A non-standard single proxy outbound is selected without rewriting its tag.
+custom_xray = copy.deepcopy(xray_template)
+custom_xray["outbounds"][0]["tag"] = "node-egress"
+custom_xray_one = render_xray_template(custom_xray, DATA)
+custom_rules = [rule for rule in custom_xray_one["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert custom_rules and all(rule["outboundTag"] == "node-egress" for rule in custom_rules)
+
+# Ambiguous proxy candidates fail closed and report available tags.
+ambiguous_xray = copy.deepcopy(custom_xray)
+ambiguous_xray["outbounds"].append({"tag": "backup-egress", "protocol": "trojan", "settings": {}})
+try:
+    render_xray_template(ambiguous_xray, DATA)
+except RendererError as exc:
+    assert "node-egress (vless)" in str(exc)
+    assert "backup-egress (trojan)" in str(exc)
+else:
+    raise AssertionError("ambiguous proxy outbounds must not be guessed")
+
+# An explicit operator-selected proxy tag is used exactly; invalid overrides fail closed.
+explicit_xray = render_xray_template(custom_xray, DATA, proxy_tag="node-egress", auto_detect_proxy=False)
+explicit_rules = [rule for rule in explicit_xray["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert explicit_rules and all(rule["outboundTag"] == "node-egress" for rule in explicit_rules)
+raises(RendererError, render_xray_template, custom_xray, DATA, proxy_tag="missing-egress", auto_detect_proxy=False)
+
+# Remnawave can inject the virtual Host as the proxy outbound at subscription time.
+# The stored template has only static direct/block outbounds; the dynamic proxy is not
+# supposed to be inserted into the saved outbounds array by this renderer.
+dynamic_xray = {
+    "routing": {"rules": []},
+    "outbounds": [
+        {"tag": "direct", "protocol": "freedom"},
+        {"tag": "block", "protocol": "blackhole"},
+    ],
+    "remnawave": {"addVirtualHostAsOutbound": True},
+}
+dynamic_xray_rendered = render_xray_template(dynamic_xray, DATA)
+dynamic_rules = [rule for rule in dynamic_xray_rendered["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert dynamic_rules and all(rule["outboundTag"] == "proxy" for rule in dynamic_rules)
+assert [item["tag"] for item in dynamic_xray_rendered["outbounds"]] == ["direct", "block"]
+assert dynamic_xray_rendered["remnawave"]["addVirtualHostAsOutbound"] is True
+
+# An injectHosts group with tagPrefix=proxy also creates the first outbound as proxy.
+injected_xray = copy.deepcopy(dynamic_xray)
+injected_xray["remnawave"] = {
+    "injectHosts": [
+        {"selector": {"type": "tagRegex", "pattern": "^edge-"}, "tagPrefix": "proxy"}
+    ]
+}
+injected_xray_rendered = render_xray_template(injected_xray, DATA)
+injected_rules = [rule for rule in injected_xray_rendered["routing"]["rules"] if rule.get("ruleTag", "").startswith("server-deployment:client-whitelist:")]
+assert injected_rules and all(rule["outboundTag"] == "proxy" for rule in injected_rules)
+
+# Without a static proxy, an explicit Remnawave injection directive is required.
+no_dynamic_proxy = copy.deepcopy(dynamic_xray)
+no_dynamic_proxy.pop("remnawave")
+raises(RendererError, render_xray_template, no_dynamic_proxy, DATA)
+
+# A known Full Tunnel catch-all is explicitly converted to DIRECT for Whitelist-only.
+xray_full_tunnel = copy.deepcopy(xray_template)
+xray_full_tunnel["routing"]["rules"].append({
+    "type": "field", "network": "tcp,udp", "outboundTag": "proxy"
+})
+xray_whitelist = render_xray_template(xray_full_tunnel, DATA)
+assert xray_whitelist["routing"]["rules"][-1]["outboundTag"] == "direct"
+# An unknown catch-all is still rejected.
 xray_bad = copy.deepcopy(xray_template)
 xray_bad["routing"]["rules"].append({
-    "type": "field", "network": "tcp,udp", "outboundTag": "proxy"
+    "type": "field", "network": "tcp,udp", "outboundTag": "unmapped-egress"
 })
 raises(RendererError, render_xray_template, xray_bad, DATA)
 xray_bad_order = copy.deepcopy(xray_template)
@@ -145,8 +209,12 @@ sing_three = render_singbox_template(
     with_duplicate, DATA, previous_managed_rules=sing_one.managed_rules
 )
 assert sing_three.template["route"]["rules"].count(sing_one.managed_rules[0]) == 2
+sing_full_tunnel = copy.deepcopy(sing_template)
+sing_full_tunnel["route"]["final"] = "→ Remnawave"
+sing_whitelist = render_singbox_template(sing_full_tunnel, DATA)
+assert sing_whitelist.template["route"]["final"] == "direct"
 sing_bad = copy.deepcopy(sing_template)
-sing_bad["route"]["final"] = "→ Remnawave"
+sing_bad["route"]["final"] = "missing-outbound"
 raises(RendererError, render_singbox_template, sing_bad, DATA)
 
 # Each YAML-family format gets an independent invocation/validation while the
@@ -216,9 +284,14 @@ yaml_generated_match = render_mihomo_template(yaml_no_match, DATA)
 assert yaml_generated_match.count("MATCH,DIRECT") == 1
 assert yaml.safe_load(yaml_generated_match)["rules"][-1] == "MATCH,DIRECT"
 assert "# rw-whitelist-end" in yaml_generated_match
-# Existing non-direct or non-final catch-all is an explicit conflict.
-yaml_bad = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,→ Remnawave")
-raises(RendererError, render_clash_template, yaml_bad, DATA)
+# The known Remnawave Full Tunnel catch-all is explicitly migrated to DIRECT.
+yaml_full_tunnel = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,→ Remnawave")
+yaml_whitelist = render_clash_template(yaml_full_tunnel, DATA)
+assert yaml_whitelist.count("MATCH,DIRECT") == 1
+assert "MATCH,→ Remnawave" not in yaml_whitelist
+# Unknown catch-all groups remain a hard conflict.
+yaml_unknown = yaml_templates["clash"].replace("MATCH,DIRECT", "MATCH,UnknownGroup")
+raises(RendererError, render_clash_template, yaml_unknown, DATA)
 yaml_bad_order = yaml_templates["clash"].replace(
     "  - MATCH,DIRECT\n", "  - MATCH,DIRECT\n  - DOMAIN,unreachable.example,DIRECT\n"
 )

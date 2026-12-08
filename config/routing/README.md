@@ -53,11 +53,73 @@ Preview is read-only. Apply backs up all five original fields, re-checks each
 template immediately before PATCH, reads each update back, and attempts
 reverse-order compensating rollback on any failure.
 
+### Selectable domain-list providers
+
+The default provider remains the manifest-pinned
+`v2fly/domain-list-community`. The Manage server menu also offers
+`RoscomVPN Geosite` and a custom public GitHub repository.
+
+The selected provider is stored outside the tracked repository at
+`/var/lib/server-deployment/routing/sources/domain-provider.yaml` (0700
+directory / 0600 file). Selection resolves the chosen branch/ref to one full
+40-character commit SHA. Every provider uses its own checkout path; an existing
+checkout is never reset or repurposed for another upstream.
+
+RoscomVPN Client Whitelist exposes only proxy-oriented categories that are
+currently domain/full compatible: `youtube`, `google-play`, `telegram`,
+`twitch` and `twitch-ads`. Direct-only categories such as `category-ru`
+and `whitelist` are intentionally not offered as proxy sources. Categories
+containing `keyword:` or `regexp:` (including some current lists such as
+GitHub and `category-geoblock-ru`) are rejected for alternative providers
+rather than silently losing rules: Client Whitelist renderers currently share
+the suffix/exact/CIDR data model.
+
+A custom repository must be a public GitHub HTTPS repository with a
+`data/` directory. Each selected tag is a file at `data/<tag>`; supported
+entries are `domain:<suffix>`, `full:<hostname>` and `include:<other-tag>`.
+Unsupported `keyword:` and `regexp:` directives fail closed. For the custom
+repository you created, add these tag files to
+`https://github.com/brusvv/routing-sources` before selecting it for list
+generation. Switching provider invalidates the previously generated artifact;
+run **Prepare source → Preview → Build** again before any template preview/apply.
+
+### Runtime source editing
+
+The Manage server menu includes **Routing & Protection → View active Whitelist
+sources** and **Edit Whitelist domain sources**. The editor manages three
+source inputs without modifying the tracked repository:
+- the DLC tag selection (the repository and full commit remain pinned);
+- custom suffix/exact domains for Client Whitelist;
+- additional IPv4 CIDRs for Client Whitelist.
+
+The active override is stored at
+`/var/lib/server-deployment/routing/sources/client-whitelist-overrides.yaml`
+with directory mode `0700` and file mode `0600`. The editor validates domain
+syntax, IPv4 CIDRs, duplicate/covered entries and every DLC tag against the
+already-prepared pinned checkout. It shows a diff and requires the operator to
+type `SAVE`. Replacing an existing override first creates a private backup
+under `/var/lib/server-deployment/routing/backups/domain-sources/`.
+
+The override SHA-256 is included in generated-list provenance. Changing any
+source makes an earlier generated list stale; Client Whitelist preview/apply
+rejects it until a new list is generated and passes the current RU-zone overlap
+check. The editor does not update the Panel, subscription templates, Xray
+Config Profiles or nftables. Server RU Guard's domain rules and its
+outside-RU ALLOW list remain a separate source file.
+
+The management menu separates domain-source lifecycle, client subscription delivery, server protections, and source auto-update. The Client Subscriptions submenu uses the existing Xray template inspector and Client Whitelist preview; Response Rules, HWID limits, and extra-path controls are reserved menu entries only until their API scopes and mock-Panel contracts are implemented. Do not reuse the Client Whitelist template token for subscription settings: the latter requires a separate least-privilege consumer.
+
 The API manager consumes only a generated whitelist accepted by
-`load_generated_expansion()`, and uses the shared Server Deployment token
-store; it does not reuse eGamesAPI's Subscription Page token. It is a standalone
-tool, not yet an installer/management-menu stage. Its tests use a mock Panel
-and do not prove compatibility with the currently deployed Panel version.
+`load_generated_expansion()`. It uses a dedicated Server Deployment token
+stored at `/var/lib/server-deployment/remnawave/client-whitelist-api.json`,
+scoped only to the exact Subscription Template list/detail/update endpoints.
+The Config Profile token remains in `remnawave/api.json`; neither token reuses
+eGamesAPI's Subscription Page token. The Manage server menu now exposes
+read-only status, pinned DLC preparation, local list generation and
+Subscription Template preview. Live Apply remains a separate explicit
+operation and is not part of this first Manage integration increment. Tests
+use a mock Panel and do not prove compatibility with the currently deployed
+Panel version.
 
 Server Xray RU Guard now has a standalone preview/apply CLI with source-owned
 rule generation, DNS/RU-zone validation and compensating Config Profile

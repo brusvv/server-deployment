@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Regression tests for operator-managed Client Whitelist domain sources."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing.domain_sources import (  # noqa: E402
+    DomainSourceError,
+    apply_source_document,
+    load_source_override,
+    parse_domain_source_document_text,
+    validate_domain_source_document,
+    write_source_override,
+)
+from routing.whitelist import dlc  # noqa: E402
+
+spec = importlib.util.spec_from_file_location(
+    "protection_manager", ROOT / "lib" / "routing" / "protection_manager.py"
+)
+pm = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pm
+spec.loader.exec_module(pm)
+
+
+# Stale-artifact errors use localized templates and a menu path supplied by the
+# installer. Renaming a menu item only requires changing its locale entry.
+_rebuild_menu_path = (
+    "Управление сервером → Маршрутизация и защита → Источники доменов и Whitelist "
+    "→ Обновить Whitelist и синхронизировать шаблоны"
+)
+with patch.dict(os.environ, {
+    "SD_CLIENT_WHITELIST_REBUILD_MENU_PATH": _rebuild_menu_path,
+    "SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE": (
+        "DLC-теги устарели. Пересоберите через меню: {path}"
+    ),
+    "SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE": (
+        "Теги маршрутизации устарели. Пересоберите через меню: {path}"
+    ),
+}):
+    assert dlc._stale_generated_whitelist_message("dlc_tags_sha256") == (
+        "DLC-теги устарели. Пересоберите через меню: " + _rebuild_menu_path
+    )
+    assert dlc._stale_generated_whitelist_message("renderer_tags") == (
+        "Теги маршрутизации устарели. Пересоберите через меню: " + _rebuild_menu_path
+    )
+
+with patch.dict(os.environ, {"SD_LANGUAGE": "ru"}, clear=True):
+    assert "Пересоберите локальный список командой client-build." in (
+        dlc._stale_generated_whitelist_message("dlc_tags_sha256")
+    )
+
+
+def write_ru_zone(path: Path, count: int = 1100) -> None:
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, count + 1)
+    ]
+    path.write_text("# test RU-zone fixture\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+BASE = dlc.load_source_manifest(overrides_path=None)
+BASE_DOCUMENT = {
+    "schema_version": 1,
+    "dlc": {"tags": list(BASE["dlc"]["tags"])},
+    "client_whitelist": {
+        "extra_domains": list(BASE["client_whitelist"]["extra_domains"]),
+        "extra_cidrs": list(BASE["client_whitelist"]["extra_cidrs"]),
+    },
+}
+
+# Validates the exact schema and rejects unsafe tags, invalid domains, CIDRs,
+# duplicates, unknown keys and duplicate YAML mapping keys.
+valid_document = validate_domain_source_document(BASE_DOCUMENT)
+assert "tiktok" in valid_document["dlc"]["tags"]
+assert len(valid_document["client_whitelist"]["extra_domains"]) == 99
+assert len(valid_document["client_whitelist"]["extra_cidrs"]) == 18
+
+bad = dict(BASE_DOCUMENT)
+bad["dlc"] = {"tags": ["../outside"]}
+try:
+    validate_domain_source_document(bad)
+except DomainSourceError:
+    pass
+else:
+    raise AssertionError("path traversal DLC tag was accepted")
+
+bad = {
+    "schema_version": 1,
+    "dlc": {"tags": ["youtube"]},
+    "client_whitelist": {
+        "extra_domains": ["https://example.com/path"],
+        "extra_cidrs": ["198.51.100.0/24"],
+    },
+}
+try:
+    validate_domain_source_document(bad)
+except DomainSourceError:
+    pass
+else:
+    raise AssertionError("URL was accepted as a domain source")
+
+bad["client_whitelist"]["extra_domains"] = ["example.com"]
+bad["client_whitelist"]["extra_cidrs"] = ["2001:db8::/32"]
+try:
+    validate_domain_source_document(bad)
+except DomainSourceError:
+    pass
+else:
+    raise AssertionError("IPv6 CIDR was accepted into the IPv4 source list")
+
+try:
+    parse_domain_source_document_text(
+        "schema_version: 1\nschema_version: 1\ndlc: {tags: [youtube]}\n"
+        "client_whitelist: {extra_domains: [], extra_cidrs: [198.51.100.0/24]}\n"
+    )
+except DomainSourceError:
+    pass
+else:
+    raise AssertionError("duplicate YAML keys were accepted")
+
+
+# Source override files are private and produce an immutable manifest overlay.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    override = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube", "google"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:custom.example", "full:login.other.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    digest = write_source_override(override, path=override_path)
+    loaded, loaded_digest = load_source_override(override_path)
+    assert loaded == override
+    assert loaded_digest == digest
+    assert hashlib.sha256(override_path.read_bytes()).hexdigest() == digest
+    assert stat.S_IMODE(override_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(override_path.parent.stat().st_mode) == 0o700
+
+    effective = dlc.load_source_manifest(overrides_path=override_path)
+    assert effective["dlc"]["tags"] == ["youtube", "google"]
+    assert effective["client_whitelist"]["extra_domains"] == [
+        "domain:custom.example", "full:login.other.example"
+    ]
+    assert "target_counts" not in effective["guide"]
+    assert effective["_source_overrides_sha256"] == digest
+    assert BASE["dlc"]["tags"] != effective["dlc"]["tags"]
+    assert BASE["client_whitelist"]["extra_domains"] != effective["client_whitelist"]["extra_domains"]
+
+
+# Runtime overrides allow the operator to alter tags/domain counts while
+# retaining the pinned DLC commit, dynamic output counts, RU-zone overlap
+# validation, and SHA-bound generated-artifact provenance.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "sources" / "overrides.yaml"
+    doc = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:custom.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    write_source_override(doc, path=override_path)
+    manifest = dlc.load_source_manifest(overrides_path=override_path)
+
+    data = root / "dlc" / "data"
+    data.mkdir(parents=True)
+    (data / "youtube").write_text(
+        "include:google\ndomain:youtube.fixture.invalid\nfull:login.youtube.example\n",
+        encoding="utf-8",
+    )
+    (data / "google").write_text("domain:google.fixture.invalid\n", encoding="utf-8")
+    ru_zone = root / "ru.zone"
+    write_ru_zone(ru_zone, 1100)
+
+    expanded = dlc.expand_client_whitelist(
+        manifest,
+        data,
+        ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
+    )
+    assert expanded.suffix_domains == (
+        "custom.example", "google.fixture.invalid", "youtube.fixture.invalid"
+    )
+    assert expanded.exact_domains == ("login.youtube.example",)
+    assert expanded.networks == ("198.51.100.0/24",)
+    assert expanded.source_metadata["source_overrides_sha256"] == manifest["_source_overrides_sha256"]
+    assert expanded.source_metadata["expected_expansion"] == {
+        "dlc_suffix_domains": 2,
+        "combined_suffix_domains": 3,
+        "exact_domains": 1,
+        "total_domains": 4,
+        "cidrs": 1,
+    }
+
+    output = root / "state" / "generated" / "client-whitelist.txt"
+    generated_sha = dlc.write_expansion(
+        output, expanded, overrides_path=override_path
+    )
+    loaded_expansion = dlc.load_generated_expansion(
+        output, overrides_path=override_path
+    )
+    assert loaded_expansion.suffix_domains == expanded.suffix_domains
+    assert loaded_expansion.exact_domains == expanded.exact_domains
+    assert loaded_expansion.networks == expanded.networks
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == generated_sha
+
+    changed = {
+        **doc,
+        "client_whitelist": {
+            "extra_domains": ["domain:changed.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    write_source_override(changed, path=override_path)
+    try:
+        dlc.load_generated_expansion(output, overrides_path=override_path)
+    except dlc.DLCExpansionError as exc:
+        assert "sources changed" in str(exc)
+    else:
+        raise AssertionError("old generated artifact survived a domain source edit")
+
+
+# The user-facing save transaction verifies the exact pinned repository and
+# tag files, makes a private backup before replacement, and invalid input
+# cannot alter a previously saved override.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    first = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:first.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        saved = pm.save_domain_source_overrides(
+            first,
+            confirmed=True,
+            override_file=override_path,
+            backup_dir=backup_dir,
+        )
+    assert saved["mode"] == "DOMAIN_SOURCE_OVERRIDES_SAVED"
+    assert saved["panel_changed"] is False and saved["firewall_changed"] is False
+    assert saved["generated_artifact_must_be_rebuilt"] is True
+    assert saved["backup"] is None
+    original_bytes = override_path.read_bytes()
+
+    second = {
+        **first,
+        "client_whitelist": {
+            "extra_domains": ["domain:second.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        updated = pm.save_domain_source_overrides(
+            second,
+            confirmed=True,
+            override_file=override_path,
+            backup_dir=backup_dir,
+        )
+    backup = Path(updated["backup"])
+    assert backup.is_file() and backup.read_bytes() == original_bytes
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backup.parent.stat().st_mode) == 0o700
+    assert load_source_override(override_path)[0] == second
+
+    invalid = {
+        **second,
+        "client_whitelist": {
+            "extra_domains": ["https://invalid.example/path"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    new_bytes = override_path.read_bytes()
+    try:
+        pm.save_domain_source_overrides(
+            invalid,
+            confirmed=True,
+            override_file=override_path,
+            backup_dir=backup_dir,
+        )
+    except pm.ProtectionManagerError:
+        pass
+    else:
+        raise AssertionError("invalid source edit was persisted")
+    assert override_path.read_bytes() == new_bytes
+
+print("Runtime Client Whitelist domain source tests passed.")

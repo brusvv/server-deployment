@@ -114,6 +114,7 @@ def render_xray_template(
     proxy_tag: str = "proxy",
     direct_tag: str = "direct",
     block_tag: str = "block",
+    auto_detect_proxy: bool = True,
 ) -> dict[str, Any]:
     """Render a managed Xray rule block without replacing user rules/outbounds.
 
@@ -129,8 +130,37 @@ def render_xray_template(
     if len({proxy_tag, direct_tag, block_tag}) != 3:
         raise RendererError("Xray proxy/direct/block outbound tags must be distinct")
 
-    if proxy_tag not in existing:
-        raise RendererError(f"Xray template has no proxy outbound tagged {proxy_tag!r}")
+    remnawave_directives = result.get("remnawave")
+    dynamic_proxy = False
+    if proxy_tag == "proxy" and isinstance(remnawave_directives, dict):
+        dynamic_proxy = remnawave_directives.get("addVirtualHostAsOutbound") is True
+        inject_hosts = remnawave_directives.get("injectHosts")
+        if isinstance(inject_hosts, list):
+            dynamic_proxy = dynamic_proxy or any(
+                isinstance(group, dict) and group.get("tagPrefix") == "proxy"
+                for group in inject_hosts
+            )
+    if proxy_tag not in existing and not dynamic_proxy:
+        candidates = [
+            (tag, outbound.get("protocol"))
+            for tag, outbound in existing.items()
+            if tag not in {direct_tag, block_tag}
+            and isinstance(outbound.get("protocol"), str)
+            and outbound.get("protocol") not in {"freedom", "blackhole", "dns", "dokodemo-door"}
+        ]
+        if auto_detect_proxy and len(candidates) == 1:
+            proxy_tag = candidates[0][0]
+        else:
+            available = ", ".join(f"{tag} ({protocol})" for tag, protocol in candidates) or "none"
+            hint = (
+                ' Add root-level `remnawave: {"addVirtualHostAsOutbound": true}` and assign this template to an enabled, visible Host.'
+                if not candidates else
+                " Set the exact xray_proxy_tag in the private template-selectors.json file."
+            )
+            raise RendererError(
+                f"Xray template has no proxy outbound tagged {proxy_tag!r}. "
+                f"Available proxy candidates: {available}.{hint}"
+            )
     if direct_tag in existing and existing[direct_tag].get("protocol") not in {"freedom", None}:
         raise RendererError(f"Xray outbound {direct_tag!r} exists but is not freedom")
     if direct_tag not in existing:
@@ -195,9 +225,16 @@ def render_xray_template(
             )
         catchall = kept[catchall_positions[0]]
         if catchall.get("outboundTag") != direct_tag:
-            raise RendererError(
-                "Xray template has an unowned non-direct catch-all rule"
-            )
+            if catchall.get("outboundTag") != proxy_tag:
+                raise RendererError(
+                    "Xray template has a catch-all targeting an outbound other than the "
+                    "selected proxy or DIRECT; refusing to change an unknown routing policy"
+                )
+            # Whitelist-only is an explicit proxy-to-DIRECT policy transition.
+            # The lifecycle manager snapshots the original template before apply.
+            direct_catchall = deepcopy(catchall)
+            direct_catchall["outboundTag"] = direct_tag
+            kept[catchall_positions[0]] = direct_catchall
     else:
         kept.append({
             "type": "field",
@@ -289,9 +326,14 @@ def render_singbox_template(
 
     final = route.get("final", direct_tag)
     if final != direct_tag:
-        raise RendererError(
-            "sing-box route.final is not direct; refusing to change an existing default route"
-        )
+        final_outbound = outbound_map.get(final) if isinstance(final, str) else None
+        if not isinstance(final_outbound, dict) or final_outbound.get("type") in {"direct", "block", "dns"}:
+            raise RendererError(
+                "sing-box route.final targets an unknown or non-proxy outbound; "
+                "refusing to change an existing default route"
+            )
+        # Whitelist-only explicitly changes an existing proxy default to DIRECT.
+        # The lifecycle manager keeps the full pre-enable template for restoration.
     route["final"] = direct_tag
     route.setdefault("auto_detect_interface", True)
     route.setdefault("default_domain_resolver", "local")
@@ -427,13 +469,28 @@ def render_yaml_template(
             )
         catchall = rules[catchalls[0]]
         fields = [part.strip() for part in catchall.split(",")]
-        if len(fields) < 2 or fields[1].upper() != direct_group.upper():
-            raise RendererError(
-                f"{kind} template has a non-direct MATCH/FINAL catch-all"
-            )
+        target = fields[1] if len(fields) >= 2 else "<missing>"
+        if target.upper() != direct_group.upper():
+            if target != proxy_group:
+                raise RendererError(
+                    f"{kind} template catch-all {catchall!r} targets {target!r}, not the "
+                    f"known Remnawave proxy group {proxy_group!r}; refusing to change an unknown policy"
+                )
         if len(match_line_indices) != 1:
             raise RendererError("could not identify the exact raw catch-all rule line")
         insertion_index = match_line_indices[0]
+        if target.upper() != direct_group.upper():
+            # Convert only the known Full Tunnel catch-all. The lifecycle state
+            # stores the original YAML for exact restoration when Whitelist is disabled.
+            raw_line = unowned_lines[insertion_index]
+            match = re.match(r"^(\s*-\s*(?:MATCH|FINAL)\s*,)(.*)$", raw_line, re.IGNORECASE)
+            if not match:
+                raise RendererError("could not rewrite the exact YAML catch-all line")
+            parts = [part.strip() for part in match.group(2).split(",")]
+            if not parts or parts[0] != proxy_group:
+                raise RendererError("YAML catch-all target changed during policy conversion")
+            parts[0] = direct_group
+            unowned_lines[insertion_index] = match.group(1) + ",".join(parts)
     elif match_line_indices:
         raise RendererError("raw YAML catch-all line does not match the parsed rules array")
 

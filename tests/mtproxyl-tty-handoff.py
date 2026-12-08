@@ -99,8 +99,10 @@ def main():
         result_file.unlink()
         env["HANDOFF_EXIT_CODE"] = "0"
 
+        # Captured pipes do not detach the child from an interactive SSH
+        # session. Start a new session so /dev/tty is genuinely unavailable.
         no_tty = subprocess.run(["bash", str(module)], env=env, text=True,
-                                capture_output=True, check=False)
+                                capture_output=True, check=False, start_new_session=True)
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
         assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr
         assert not result_file.exists(), "installer ran without a controlling TTY"

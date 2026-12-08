@@ -84,7 +84,7 @@ printf '%s\\n' '{command}' >> "$COMMAND_LOG"
 
         rendered = bytes(output).decode(errors="replace")
         assert os.waitstatus_to_exitcode(status) == 1, rendered
-        assert "Required system preparation was declined" in rendered, rendered
+        assert ("Required system preparation was declined" in rendered or "Обязательная подготовка системы отклонена" in rendered), rendered
         assert not command_log.exists(), (
             "declining mandatory preparation must not run apt-get or create directories",
             command_log.read_text(encoding="utf-8") if command_log.exists() else "",

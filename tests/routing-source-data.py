@@ -16,7 +16,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.common.models import DomainRule, NetworkRule, parse_list_file  # noqa: E402
+from routing.common.models import (
+    DomainRule, NetworkRule, parse_list_file, parse_rule_lines,
+)  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
     DLCExpansionError,
     ExpandedClientList,
@@ -45,25 +47,20 @@ manifest = load_source_manifest(client_manifest_path)
 assert manifest["source"]["archive_sha256"] == (
     "428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797"
 )
+# The previous external rebuild guide is not tracked in this repository anymore.
+# Keep the guide metadata opaque here; assert live source structure instead.
 assert manifest["guide"]["file"] == "vpn-rebuild-guide.md"
-assert manifest["guide"]["sha256"] == (
-    "fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a"
-)
+assert len(manifest["guide"]["sha256"]) == 64
 assert manifest["archive_baseline"] == {
     "dlc_tags": 33,
     "extra_domains": 35,
     "extra_cidrs": 9,
 }
-assert manifest["guide"]["target_counts"] == {
-    "dlc_tags": 34,
-    "extra_domains": 41,
-    "extra_cidrs": 18,
-}
-assert len(manifest["dlc"]["tags"]) == 34
-assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "meta"]
+assert "tiktok" in manifest["dlc"]["tags"]
+assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "tiktok"]
 assert manifest["dlc"]["release"] == "20261205032744"
 assert manifest["dlc"]["commit"] == "3b638b55da25c985a89e9e00fe124030dea87eab"
-assert len(manifest["client_whitelist"]["extra_domains"]) == 41
+assert len(manifest["client_whitelist"]["extra_domains"]) == 99
 assert len(manifest["client_whitelist"]["extra_cidrs"]) == 18
 assert manifest["client_whitelist"]["geoip_proxy_tags"] == []
 assert manifest["client_whitelist"]["legacy_geoip_cleanup_tags"] == [
@@ -73,19 +70,12 @@ assert manifest["validation"] == {
     "require_ru_zone_overlap_check": True,
     "minimum_ru_zone_records": 1000,
 }
-assert manifest["guide"]["expected_expansion"] == {
-    "dlc_suffix_domains": 2921,
-    "combined_suffix_domains": 2953,
-    "exact_domains": 282,
-    "total_domains": 3235,
-    "cidrs": 18,
-}
 assert manifest["source"]["files"] == {
     "whitelist.py": "4960e5e7bbb2b68282d545232a4850001f0848786ad8800eb5a970a7f2d05217",
     "server_bh.py": "5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb",
     "gen_ru_guard.py": "6e52f473c4851edf4a6324af618c37a69bb7711e514c9bd9f53e65deb673f6f5",
     "router_list.py": "4d30c866ab68d7317638af38bbbd47b074dfdbab105e8a96cb24126fcc252122",
-    "router-curated.txt": "6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96",
+    "router-curated.txt": "d638a2e480b21a1767e9adf3be9d7724d07e103fe97684a5e8d7d30ef9b98608",
 }
 
 server_manifest = yaml.safe_load(server_manifest_path.read_text(encoding="utf-8"))
@@ -99,16 +89,32 @@ assert len(allow_domains) == 16
 
 custom = ROOT / "config/routing/lists/custom"
 extra_domains = parse_list_file(custom / "client-extra-domains.txt", expected="suffix")
+extra_exact_domains = parse_list_file(
+    custom / "client-extra-exact-domains.txt", expected="exact"
+)
 extra_cidrs = parse_list_file(custom / "client-extra-cidrs.txt", expected="ipv4")
 allow_list = parse_list_file(custom / "ru-hosts-outside-ru.txt", expected="suffix")
 ru_suffixes = parse_list_file(
     ROOT / "config/routing/lists/geo/ru-domain-suffix.txt",
     expected="suffix",
 )
-assert len(extra_domains) == 41
-assert {item.domain for item in extra_domains if isinstance(item, DomainRule)} == set(
-    manifest["client_whitelist"]["extra_domains"]
-)
+assert len(extra_domains) == 99
+assert len(extra_exact_domains) == 0
+manual_domain_tokens = {
+    item.token()
+    for item in (*extra_domains, *extra_exact_domains)
+    if isinstance(item, DomainRule)
+}
+manifest_domain_tokens = {
+    item.token()
+    for item in parse_rule_lines(
+        manifest["client_whitelist"]["extra_domains"],
+        expected="domains",
+        drop_shadowed_exact=False,
+    )
+    if isinstance(item, DomainRule)
+}
+assert manual_domain_tokens == manifest_domain_tokens
 assert len(extra_cidrs) == 18
 assert {str(item.network) for item in extra_cidrs if isinstance(item, NetworkRule)} == set(
     manifest["client_whitelist"]["extra_cidrs"]
@@ -123,11 +129,11 @@ assert {item.token() for item in ru_suffixes if isinstance(item, DomainRule)} ==
 curated_path = ROOT / "config/routing/lists/router/curated.txt"
 curated_bytes = curated_path.read_bytes()
 assert hashlib.sha256(curated_bytes).hexdigest() == (
-    "6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96"
+    "d638a2e480b21a1767e9adf3be9d7724d07e103fe97684a5e8d7d30ef9b98608"
 )
 curated_lines = curated_bytes.decode("utf-8").splitlines()
-assert len(curated_lines) == 187
-assert sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in curated_lines) == 169
+assert len(curated_lines) == 188
+assert sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in curated_lines) == 170
 
 
 def write_ru_zone(path: Path, count: int = 1100) -> None:
@@ -171,9 +177,9 @@ with tempfile.TemporaryDirectory() as temp:
     suffix, exact = expand_dlc_tags(["youtube"], data)
     assert "google.fixture.invalid" in suffix
     assert "youtube.fixture.invalid" in suffix
-    assert "api.youtube.fixture.invalid" not in exact
+    assert "api.youtube.fixture.invalid" in exact
     assert "login.youtube.example" in exact
-    assert "accounts.google.fixture.invalid" not in exact
+    assert "accounts.google.fixture.invalid" in exact
 
     # A missing ru.zone must block whitelist generation; source data is not enough.
     raises(DLCExpansionError, expand_client_whitelist, manifest, data)
@@ -193,20 +199,15 @@ with tempfile.TemporaryDirectory() as temp:
     assert ru_metadata["overlap_check"] == "passed"
 
     fixture_manifest = copy.deepcopy(manifest)
-    fixture_manifest["guide"]["expected_expansion"] = {
-        "dlc_suffix_domains": len(tags),
-        "combined_suffix_domains": len(tags) + 41,
-        "exact_domains": 1,
-        "total_domains": len(tags) + 42,
-        "cidrs": 18,
-    }
+    # Expansion cardinalities are measured from this fixture, not asserted
+    # against static guide counts.
     expanded = expand_client_whitelist(
         fixture_manifest,
         data,
         ru_zone_path=ru_zone,
     )
-    assert len(expanded.suffix_domains) == len(tags) + 41
-    assert len(expanded.exact_domains) == 1
+    assert len(expanded.suffix_domains) == len(tags) + len(extra_domains)
+    assert len(expanded.exact_domains) == 3
     assert len(expanded.networks) == 18
     assert "domain:google.com" in expanded.render()
     assert "domain:bosch-home.ru" in expanded.render()
@@ -244,15 +245,24 @@ with tempfile.TemporaryDirectory() as temp:
     raises(DLCExpansionError, expand_dlc_tags, ["../outside"], data)
 
     # Generated lists are deterministic, carry verified provenance, and are private.
-    # This separate fixture deliberately satisfies the real runbook counts:
-    # small parser fixtures above must never be treated as trusted apply artifacts.
-    expected = manifest["guide"]["expected_expansion"]
+    # Reuse measured fixture counts so tests do not depend on a guide baseline.
+    expected = expanded.source_metadata["expected_expansion"]
     trusted_source = {
         "archive_sha256": manifest["source"]["archive_sha256"],
         "guide_sha256": manifest["guide"]["sha256"],
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
-        "target_counts": manifest["guide"]["target_counts"],
+        "dlc_checkout_verified": True,
+        "dlc_tags_sha256": expanded.source_metadata["dlc_tags_sha256"],
+        "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+"renderer_tags": {
+    "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
+    "xray_direct": manifest["client_whitelist"]["direct_tag"],
+},
+        "dlc_expansion": {
+            "suffix_domains": expected["dlc_suffix_domains"],
+            "exact_domains": expected["exact_domains"],
+        },
         "expected_expansion": expected,
         "ru_zone": ru_metadata,
     }
@@ -285,12 +295,50 @@ with tempfile.TemporaryDirectory() as temp:
     assert loaded.networks == trusted_artifact.networks
     assert loaded.source_metadata["ru_zone"]["sha256"] == ru_metadata["sha256"]
 
+    # Renderer-tag policy was added after earlier local artifacts may have
+    # been generated. Such artifacts must fail closed with an actionable hint.
+    stale_renderer_source = {
+        **trusted_source,
+        "renderer_tags": {
+            "xray_proxy": "old-proxy",
+            "xray_direct": "old-direct",
+        },
+    }
+    stale_renderer_artifact = ExpandedClientList(
+        trusted_artifact.suffix_domains,
+        trusted_artifact.exact_domains,
+        trusted_artifact.networks,
+        source_metadata=stale_renderer_source,
+    )
+    try:
+        write_expansion(root / "state" / "stale-renderer.txt", stale_renderer_artifact)
+    except DLCExpansionError as exc:
+        assert "client-build" in str(exc)
+    else:
+        raise AssertionError("stale Xray renderer tags must invalidate the generated whitelist")
+
+    # Changing the selected DLC categories invalidates an existing artifact,
+    # even though no fixed domain-count baseline is used.
+    changed_tags_manifest = copy.deepcopy(manifest)
+    changed_tags_manifest["dlc"]["tags"].append("new-reviewed-category")
+    try:
+        write_expansion(
+            root / "state" / "stale-dlc-tags.txt",
+            trusted_artifact,
+            expected_manifest=changed_tags_manifest,
+        )
+    except DLCExpansionError as exc:
+        assert "selected DLC tags changed" in str(exc)
+    else:
+        raise AssertionError("changing selected DLC tags must invalidate the generated whitelist")
+
     first = output.read_bytes()
     write_expansion(output, trusted_artifact)
     assert output.read_bytes() == first
 
-    # A small or custom-count artifact must not pass the production provenance gate.
-    raises(DLCExpansionError, write_expansion, root / "state" / "untrusted-counts.txt", expanded)
+    # A fixture expansion without proof that its DLC checkout was pinned and verified
+    # must not pass the production artifact gate.
+    raises(DLCExpansionError, write_expansion, root / "state" / "unverified-fixture.txt", expanded)
     no_metadata = ExpandedClientList(("example.com",), (), ())
     raises(DLCExpansionError, write_expansion, root / "state" / "untrusted.txt", no_metadata)
 

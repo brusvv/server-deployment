@@ -213,32 +213,57 @@ Core build доказывает, что соответствующий блок 
 
 DNS для route decision должен выполняться тем DNS-механизмом и в том контексте, которые соответствуют проверяемому Xray Node. Нельзя подменять его DNS-разрешением в браузере пользователя или на произвольном management host.
 
-#### MVP: точка входа в Manage
+#### MVP: текущая CLI-реализация
 
-В первой реализации отдельный веб-интерфейс не требуется. Предлагаемая точка входа:
+Точка входа:
 
 `Manage → Validate → Domain Route Inspector`
 
-Сейчас `installer/manage.sh` уже содержит пункт `Validate` (опция 8), который запускает общую проверку через `install.sh --check`. При интеграции его нельзя молча заменить: нужно превратить пункт в submenu и сохранить существующую проверку как отдельное действие, например:
+Интерактивный сценарий в `lib/domain_route_inspector.py`:
 
-1. Full configuration check — существующий `install.sh --check`;
-2. Domain Route Inspector — новый интерактивный read-only сценарий;
-3. Back.
+1. Оператор вводит домен/IP.
+2. Выбирает TLS, HTTP или отсутствие sniffed protocol (для TLS/HTTP формируется соответствующий атрибут).
+3. Получает каталог Nodes из Panel API и выбирает Node по номеру.
+4. Явно подтверждает, что выбранная Node установлена на **текущем сервере**.
+5. Видит активный Config Profile выбранной Node и выбирает один Inbound либо `0 — все активные Inbound`.
+6. При доступности пользовательского каталога может выбрать User; отсутствие доступа к `/users` не блокирует проверку.
+7. Для каждого выбранного Inbound запускается отдельный локальный `RoutingService.TestRoute`, а результаты выводятся независимо.
 
-После выбора Domain Route Inspector терминал последовательно запрашивает:
+**Ограничение идентификации Node:** RemnaNode запускает локальный Xray Core внутри контейнера. Выбор Node в Panel не переключает RPC на другую VPS. На текущем MVP имя/UUID Node и активный Config Profile берутся из Panel, а соответствие Node текущему серверу подтверждает оператор. Поле отчёта `nodeVerification=OPERATOR_CONFIRMED` — это именно подтверждение оператора, а не машинно доказанное соответствие. Если выбрана удалённая Node, локальный TestRoute всё равно проверит локальный контейнер. Автоматический Node-to-host identity binding остаётся отдельной задачей; нельзя выдавать выбор из Panel за доказательство удалённого выполнения.
 
-1. **Mode:** Active или Preview/Candidate.
-2. **Node:** для topology `single` по умолчанию выбран единственный подтверждённый Node; его ID/имя показывается оператору. Если найдено больше одного подходящего Node, требуется явный выбор.
-3. **Domain / IP:** оператор вводит `ozon.ru` или IP. Не требуется редактировать файл или запускать отдельную SSH-команду.
-4. **Network:** TCP или UDP. Для данного сценария — TCP.
-5. **Port:** default 443 для HTTPS; оператор может изменить его.
-6. **Inbound:** по умолчанию проверить каждый обнаруженный inbound отдельно. Не выбирать случайный inbound.
-7. **User:** необязательный контекст. Если правила зависят от пользователя, отсутствие user может привести к Partial/Indeterminate.
-8. **Run check:** запустить диагностику без применения изменений.
+**API credentials:** Route Inspector использует отдельное хранилище
+`/var/lib/server-deployment/remnawave/route-inspector-api.json` с каталогом `0700` и файлом `0600`. Точный read-only scope set:
 
-Таким образом, для базового сценария пользователь просто выбирает Domain Route Inspector, вводит `ozon.ru`, оставляет TCP/443 и запускает проверку. Если inbound не выбран, отчёт показывает результаты по каждому обнаруженному inbound отдельно.
+- `nodes:list` — `GET /api/nodes`;
+- `config-profiles:list` — `GET /config-profiles`.
 
-**Текущий статус:** этого пункта и поля ввода в репозитории пока нет. Это предлагаемое изменение UX и точка интеграции, а не описание уже работающей функции.
+`config-profiles:get` не запрашивается: каталог использует только список
+Config Profiles для сопоставления `activeConfigProfileUuid` с именем.
+Предыдущие токены с точным старым набором read-only scopes
+(`nodes:list`, `config-profiles:list`, `config-profiles:get`, `users:list`)
+принимаются для совместимости; любые дополнительные scopes, включая write
+или wildcard, отклоняются. Новые токены получают два обязательных scope. Дополнительно
+`users:list` запрашивается только если Panel явно объявляет точную пару
+`GET /api/users` → `users:list`; без неё токен остаётся Node/Profile-only, а
+User context пропускается. Для проверки маршрута доступ к User directory не
+требуется.
+
+Этот токен отделён от общих Config Profile credentials и Client Whitelist token. Запрос `GET /api/users` — необязательная попытка получить User context; для неё не запрашивается scope, и отказ Panel не мешает Node/Profile/Inbound selection. Wildcard и write scopes не запрашиваются.
+
+**Core adapter:** текущий MVP вызывает SDK внутри существующего контейнера `remnanode`, используя локальный abstract Unix socket RemnaNode. В RPC передаётся `PublishResult=false`. Успешный ответ подтверждает только то, что локальный Xray RoutingService обработал переданный RoutingContext и выбрал outbound. Это не connectivity test и не проверка фактического сетевого выхода/каскада.
+
+**Статусы:**
+- `CORE_CONFIRMED` — Xray вернул outbound для явно совпавшего правила.
+- `DEFAULT_OUTBOUND` — RPC ответил ошибкой `common.ErrNoClue` / `not enough information`: явное правило не совпало, поэтому обычный Xray Dispatcher использует первый настроенный outbound. Это штатный fallback, а не BLOCK и не ошибка проверки.
+- `BLOCKED` — RPC или обязательная локальная зависимость недоступны; при такой ошибке нельзя предполагать DIRECT или любой другой fallback.
+
+Поведение `DEFAULT_OUTBOUND` намеренно повторяет UX 3x-ui: `matched=false` показывается как «ни одно правило не совпало — используется исходящий по умолчанию (первый)». Сам `RoutingService.TestRoute` не возвращает tag этого fallback, поэтому `decision.outboundTag` остаётся null, а `decision.fallback.strategy` имеет значение `FIRST_OUTBOUND`. Если найден локальный config snapshot, Inspector может показать первый outbound как `firstOutboundCandidate`, но обязательно с `runtimeVerified=false`: файл может не соответствовать активному runtime config. Если RemnaNode генерирует конфигурацию динамически и snapshot отсутствует, конкретный tag не выводится.
+
+Для `DEFAULT_OUTBOUND` confidence остаётся `PARTIAL`: Core подтвердил отсутствие совпавшего явного правила, но не вернул tag первого outbound. Отсутствующие поля RoutingContext перечисляются отдельно как ограничения и сами по себе не доказывают причину отсутствия совпадения. `matchedRuleTag` остаётся null: TestRoute не возвращает идентификатор совпавшего правила. DNS A/AAAA берутся из system resolver как контекст и передаются в TargetIPs; это не доказывает совпадение system resolver с DNS-механизмом Xray.
+
+Upstream UX reference: [3x-ui RouteTester](https://github.com/MHSanaei/3x-ui/blob/0fcf0486303e24618612ce2e203705090332c90a/frontend/src/pages/xray/routing/RouteTester.tsx) and [3x-ui TestRoute adapter](https://github.com/MHSanaei/3x-ui/blob/0fcf0486303e24618612ce2e203705090332c90a/internal/xray/api.go).
+
+MVP реализует только **Active / read-only**. Preview/Candidate, автоматическая идентификация локальной Node, matched-rule trace, per-IP mixed-path analysis и A→B multi-hop verification не объявляются реализованными.
 
 #### Будущий web UI
 
@@ -317,7 +342,7 @@ Warnings:
 - `BALANCER / balancer tag` с выбранным target, если его можно подтвердить;
 - `BRIDGE A → B → outbound`;
 - `BLOCK`;
-- `DEFAULT OUTBOUND`, если ни одно правило не совпало;
+- `DEFAULT OUTBOUND`, если ни одно явное правило не совпало: Xray использует первый настроенный outbound; конкретный tag показывать только как runtime-confirmed при наличии подтверждённого runtime-порядка, иначе оставить неизвестным;
 - `UNKNOWN / BLOCKED`, если не хватает состояния для достоверного вывода.
 
 ### 5.5 DNS и CDN caveats
@@ -347,6 +372,21 @@ Warnings:
 - **Blocked** — отсутствует обязательный config, Node, geodata или DNS.
 
 Нельзя показывать просто «будет proxy», если известен только outbound tag, но не подтверждён следующий сетевой hop.
+
+### Дополнение: проверка контракта Xray gRPC по материалам server-manager-1
+
+Проверена ветка `brusvv/server-manager-1:feat/users-only-backup-restore` на commit `5118aac5178fe1e2bc0dfdcd51cc7cb82c96ba46`.
+
+Подтверждённые сведения:
+- Remnawave Panel API обслуживает `127.0.0.1:3000`; это REST API панели, не Xray Router API.
+- RemnaNode работает как контейнер `remnanode`, `network_mode: host`; его Xray — rw-core внутри контейнера.
+- В `docs/ENGINEER.md` указано, что статистика RAM берётся через Xray gRPC `GetSysStats` на `:61000`.
+- Порт `2222` в настройках Node — management/control связи ноды с Panel; он не подтверждён как публичный Route Test API.
+- В указанной ветке не найден вызов `RoutingService.TestRoute`, его protobuf контракт, клиент или forwarding endpoint.
+
+Следствие: цифра `:61000` подтверждает только наличие gRPC Stats endpoint в описанной архитектуре. Она НЕ доказывает, что на том же listener зарегистрирован `RoutingService`, что сервис доступен локальному CLI, что включён reflection или что его auth/security policy допускает диагностический вызов. Поэтому нельзя просто отправить туда `TestRoute` и объявить маршрут.
+
+Для следующего шага требуются точный образ/tag/digest `remnawave/node` и соответствующий rw-core commit/build, затем проверка зарегистрированных gRPC services/proto в этом релизе. Только после этого добавлять адаптер. Не сканировать порты и не экспериментировать с production gRPC endpoint в обычном режиме Inspector.
 
 ## 6. Режимы работы и единый Apply workflow
 
@@ -399,18 +439,31 @@ Routing Protection должна быть доступна:
 - в read-only check и preview;
 - как отдельные операции статуса, preview, apply и disable для каждого компонента.
 
+Первый этап интеграции в Manage предоставляет только проверку состояния,
+подготовку закреплённого DLC-источника, локальную сборку Whitelist и три
+предварительных просмотра. Действия Apply/Disable пока не предлагаются.
+Они будут добавлены после проверки API scopes на живой Panel и предварительных
+проверок хоста/firewall, с подтверждённым восстановлением после ошибки.
+
 Cascade A нельзя считать готовым только потому, что YAML profile описывает bridge. До включения трафика необходима завершённая Entry Node lifecycle и L5 A→B acceptance.
 
 ## 8. API scopes и блокеры
 
-Текущий shared API token contract в `lib/remnawave_api.py` запрашивает Config Profile scopes. Client Whitelist также использует Subscription Templates API. До live применения Whitelist:
-- прочитать фактический `GET /api/tokens/scopes` каталог поддерживаемой Panel;
-- получить точные granular scopes для GET list/detail и PATCH Subscription Templates;
-- включить только реально объявленные точные permissions;
-- fail closed при отсутствии, неоднозначности или слишком широком scope;
-- не использовать wildcard/resource-wide grants.
+В `lib/remnawave_api.py` реализованы два отдельных managed token stores:
+- Config Profiles: `/var/lib/server-deployment/remnawave/api.json`;
+- Client Whitelist: `/var/lib/server-deployment/remnawave/client-whitelist-api.json`.
 
-API scope discovery должен быть конфигурационно осведомлённым: выдавать только права активных consumers, не добавлять права неиспользуемых функций.
+Второй token запрашивает только точные `subscription-template:list`,
+`subscription-template:get` и `subscription-template:update` scopes.
+Ресурс и method/path/key сверяются с фактическим `GET /api/tokens/scopes`
+самой Panel; неизвестная, неоднозначная или более широкая permission приводит
+к fail-closed. Token первого consumer не мигрируется и не повышается до прав
+второго consumer. Оба managed stores хранятся отдельно с каталогом `0700` и
+файлом `0600`; eGamesAPI Subscription Page token не переиспользуется.
+
+Runtime проверки прав на живой Panel всё ещё обязательны: mock tests не
+подтверждают, что конкретная установленная версия Panel объявляет эти exact
+scopes.
 
 ## 9. Тестирование и acceptance
 
@@ -478,3 +531,119 @@ Apply safety:
 - [Архитектура установщика](02_architecture/INSTALLER_ARCHITECTURE.md).
 - [Контракт конфигурации](02_architecture/CONFIGURATION_CONTRACT.md).
 
+
+
+## 13. Реализация Domain Route Inspector: Xray TestRoute
+
+В ветке feature/domain-route-inspector-mvp реализован read-only адаптер к штатному **RoutingService.TestRoute** для актуального RemnaNode.
+
+### 13.1 Транспорт и обнаружение
+
+В текущем RemnaNode Xray API не следует вызывать через Panel REST API, Node management port или предположительный TCP :61000.
+
+Node формирует Xray API config с сервисами **HandlerService**, **StatsService** и **RoutingService**, а API inbound слушает абстрактный Unix socket. Имя сокета динамически генерируется при старте и сохраняется в **/run/s6/container_environment/XTLS_API_SOCKET_PATH**. Node подключает SDK к этому адресу через **unix-abstract** resolver.
+
+Inspector использует read-only **docker inspect** для обнаружения работающего **remnanode**, а затем запускает короткий Node.js helper через **docker exec -i --workdir /opt/app**. Helper:
+- загружает те же **@grpc/grpc-js**, **nice-grpc** и **@remnawave/xtls-sdk**, которые находятся в runtime image (entrypoint для module resolution — **/opt/app/dist/main.js**);
+- читает динамическое имя abstract socket;
+- повторяет совместимый с RemnaNode **AbstractUdsResolver**;
+- вызывает **api.router.rawClient.testRoute()** с deadline 7 секунд;
+- выставляет **PublishResult: false** и закрывает gRPC channel.
+
+Если используется нестандартный образ/расположение приложения, допустимы только явные локальные overrides:
+- **SD_XRAY_CONTAINER** — имя контейнера (по умолчанию remnanode);
+- **SD_XRAY_NODE_WORKDIR** — рабочий каталог в контейнере (по умолчанию /opt/app);
+- **SD_XRAY_NODE_ENTRY** — JS entrypoint для createRequire (по умолчанию /opt/app/dist/main.js).
+
+Никакой TCP-порт не открывается и не сканируется. Panel API token не используется. Если сокет, SDK, routing service или Core недоступны, результат — **BLOCKED**, не предположительный outbound.
+
+Upstream contracts:
+- [RemnaNode app module and abstract-socket SDK connection](https://github.com/remnawave/node/blob/main/src/app.module.ts)
+- [RemnaNode abstract Unix resolver](https://github.com/remnawave/node/blob/main/src/common/utils/unix-abstract.resolver.ts)
+- [RemnaNode-generated Xray API inbound and registered services](https://github.com/remnawave/node/blob/main/libs/contract/constants/xray/stats.ts)
+- [Remnawave XTLS SDK RouterService](https://github.com/remnawave/xtls-sdk/blob/main/src/router/router.service.ts)
+- [Xray RoutingService protobuf contract](https://github.com/XTLS/Xray-core/blob/main/app/router/command/command.proto)
+
+### 13.2 RoutingContext
+
+Inspector передаёт поля, которые реально поддерживаются Xray **RoutingContext**:
+- destination: **TargetDomain** либо **TargetIPs**;
+- **Network**: TCP = 2, UDP = 3;
+- **TargetPort**;
+- optional **InboundTag**, **SourceIPs**, **SourcePort**, **User**, **Protocol**, **Attributes**.
+
+CLI flags:
+- **--inbound-tag**
+- **--target-ip** (repeatable, для нескольких A/AAAA адресов или IP/CIDR/GeoIP условий)
+- **--source-ip**, **--source-port**
+- **--user**, **--protocol**
+- **--attribute key=value** (repeatable)
+
+Для интерактивного запуска Manage сначала запрашивается домен/IP, затем протокол. Для домена системные A/AAAA ответы, если разрешение успешно, автоматически передаются в **TargetIPs**. Это именно синтетический routing context для **TestRoute**, а не DNS-запрос, выполненный самим Core в ходе реального соединения. Системный resolver может вернуть другой адрес, чем DNS resolver Xray во время реального трафика; оператор может переопределить список через **--target-ip**.
+
+Если context-поле не задано, Inspector явно перечисляет связанные ограничения в отчёте. Например, без **InboundTag** нельзя считать проверенными правила с фильтром по inbound; для IP/CIDR/GeoIP matcher'ов важны адреса в **TargetIPs**.
+
+Меню протокола задаёт только поле **Protocol** в передаваемом **RoutingContext** и повторяет набор Route Tester из 3x-ui: **HTTP** → `http`, **TLS** → `tls`, **QUIC** → `quic`, **BitTorrent** → `bittorrent`, **Do not specify protocol** → пустое значение. Inspector не выполняет TLS handshake или HTTP request и не извлекает SNI/Host. Он также не создаёт автоматически псевдо-атрибуты `tls.server_name` или `http.host`; дополнительные **Attributes** передаются только явно через **--attribute key=value**.
+
+
+
+### 13.2.1 Быстрая проверка маршрута
+
+В Manage добавлен отдельный раздел **Quick route checks**:
+- **Check domain/IP** — одна проверка с выбором Inbound или без inbound-фильтра;
+- **Check every active Inbound** — серия отдельных TestRoute-вызовов по всем активным Inbound выбранной Node.
+
+Форма и краткий итог ориентированы на текущий Route Tester из 3x-ui (`frontend/src/pages/xray/routing/RouteTester.tsx`): destination, port (по умолчанию 443), TCP/UDP, inbound, protocol; при совпадении показываются outbound и balancer chain, при отсутствии совпадения — default first outbound. Наш CLI дополнительно предлагает выбрать Remnawave Node и автоматически связывает её с активным Config Profile, а также позволяет выбрать User. См. upstream [3x-ui Route Tester component](https://github.com/MHSanaei/3x-ui/blob/main/frontend/src/pages/xray/routing/RouteTester.tsx), [RoutingTab](https://github.com/MHSanaei/3x-ui/blob/main/frontend/src/pages/xray/routing/RoutingTab.tsx) и [Xray TestRoute adapter](https://github.com/MHSanaei/3x-ui/blob/main/internal/xray/api.go).
+
+Node selector показывает пару **Node → active Config Profile**. Это намеренно не произвольный выбор любого профиля из каталога: локальный `RoutingService.TestRoute` выполняется на работающем Core текущего сервера и не принимает Config Profile UUID. Можно выбрать только активный на выбранной Node профиль; для другого профиля нужен Node, на котором он активен, либо отдельный snapshot-only preview без утверждения о live-маршруте.
+
+Краткий результат разделяет три состояния:
+- **MATCHED** — Core вернул выбранный outbound; при наличии показывается balancer chain;
+- **DEFAULT OUTBOUND** — явное правило не совпало; первый outbound из конфигурационного snapshot показывается только как кандидат и помечается `not runtime-confirmed`, поскольку TestRoute не возвращает fallback tag;
+- **NOT CONFIRMED** — RPC/Core недоступен или проверка завершилась ошибкой.
+
+После краткого результата оператор может запросить полный диагностический отчёт. JSON output и существующий подробный режим не сокращаются и остаются пригодны для автоматизации/разбора. CLI equivalent: `python3 lib/domain_route_inspector.py --quick`; добавить `--all-inbounds`, чтобы проверить каждый активный inbound отдельно.
+
+### 13.2.2 Выбор контекста из Remnawave Panel
+
+Интерактивный Route Inspector использует числовой выбор из read-only каталога:
+1. **Node** — оператор подтверждает, что выбрал Node, установленную на этом сервере.
+2. **Config Profile** — автоматически берётся профиль, активный на выбранной Node.
+3. **Inbound** — можно выбрать один активный inbound или проверить все активные inbounds отдельными TestRoute-вызовами.
+4. **User** — необязательный контекст из каталога пользователей, если доступен `users:list`.
+
+Произвольный/неактивный профиль не предлагается как выбор для локального TestRoute: запрос выполняется внутри локального `remnanode` и отражает состояние его работающего Core, а выбор неактивного профиля создал бы ложное впечатление, что тест выполняется именно на его конфигурации.
+
+Дополнительные детали выбранного профиля загружаются только при наличии точного read-only scope:
+- `config-profiles:get-computed` — предпочтительный `GET /api/config-profiles/{uuid}/computed-config`;
+- `config-profiles:get` — fallback на `GET /api/config-profiles/{uuid}`.
+
+Оба scope необязательны. Текущий токен только с `nodes:list`, `config-profiles:list` и `users:list` остаётся пригоден для выбора и TestRoute; в таком случае сводка профиля пропускается. При повторной настройке существующего list-only токена Manage предлагает явно подтвердить его замену. При согласии создаётся новый токен с дополнительными scopes только для точных GET endpoints, объявленных каталогом Panel; новый токен проходит проверку и сохраняется до попытки отозвать старый. При отказе текущий токен остаётся без изменений. Write scopes не запрашиваются.
+
+Из профиля в отчёт переносится только безопасная routing-сводка: правила и их условия, outbound tags/protocols, balancers, inbound tags и domain strategy. Сырые outbound settings, Reality private keys, UUID клиентов и credentials не включаются. Любой outbound, полученный из Panel Config Profile, обозначается как **PANEL_PROFILE_SNAPSHOT** с `runtimeVerified=false`. Это кандидат из профиля, а не доказательство, что именно этот outbound первым стоит в активной runtime-конфигурации Core. Приоритет для локального persisted config snapshot сохраняется выше Panel snapshot.
+
+### 13.3 Что означает Core-confirmed
+
+**CORE_CONFIRMED** означает, что запущенный Xray Core выполнил **RoutingService.TestRoute** и вернул выбранный **OutboundTag** и, когда применимо, **OutboundGroupTags** для переданного контекста.
+
+Это **не** означает:
+- что был открыт TCP/UDP connection к destination;
+- что outbound endpoint доступен или успешно установил туннель;
+- что был проверен DNS lookup, TLS handshake или реальная клиентская сессия;
+- что проверен следующий узел A→B или конечный маршрут каскада.
+
+**TestRoute** возвращает routing context с выбранным outbound, но не предоставляет идентификатор совпавшего **ruleTag**. Поэтому **matchedRuleTag** намеренно остаётся null; Inspector не пытается угадать правило по одному outbound tag.
+
+**PublishResult=false** исключает публикацию тестового результата в routing statistics stream. Сам запрос read-only и не меняет активный config.
+
+### 13.4 Acceptance границы
+
+CI покрывает:
+- построение protobuf RoutingContext и enum TCP/UDP;
+- IPv4/IPv6 byte encoding;
+- передачу контекста адаптеру и разбор ответа;
+- обработку gRPC error / недоступности;
+- запуск Route Test при отсутствии persisted JSON config;
+- запрет выдавать DIRECT при отсутствии контейнера или ошибки RPC.
+
+Эти тесты используют mock границы Docker/gRPC. Они не доказывают live runtime совместимость с каждым образом Node. Перед production acceptance нужно запустить Inspector на тестовом/целевом VPS с точным Node image и подтвердить, что XRAY_ROUTE_TEST = PASS. Cascade A→B остаётся отдельной двухузловой проверкой.

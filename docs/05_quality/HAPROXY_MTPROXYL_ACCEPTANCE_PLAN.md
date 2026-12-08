@@ -27,6 +27,17 @@ MTProxyL backend нельзя угадывать по предполагаемо
 
 ### 1. Remnawave Panel + Node
 - Установить базовый стек Standard/Extended.
+
+#### Чистый baseline eGamesAPI 3.8.4 (Panel + Node на одном VPS)
+Закреплённый в `modules/02-remnawave.sh` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` создаёт Compose с `network_mode: host` у `remnanode` и `remnawave-nginx`. В этой схеме:
+- `rw-core` внутри `remnanode` занимает host `*:443` после включения Node/Xray;
+- `rw-node` внутри `remnanode` слушает Node control port `*:2222` (`NODE_PORT=2222`);
+- `remnawave-nginx` использует `/dev/shm/nginx.sock` с `ssl proxy_protocol`, а не публичный TCP/443;
+- `docker ps` обычно не показывает `PORTS` для двух host-network контейнеров. Это ожидаемо и не означает, что listener отсутствует;
+- eGamesAPI добавляет UFW правило для TCP/2222 от `172.30.0.0/16`; действующее firewall состояние всё равно проверяется на самом VPS.
+
+До переноса входящего TCP/443 зафиксируйте `docker inspect` network modes, `ss -lntp`, процессы внутри `remnanode`, UFW/nftables и Node online status. `XRAY_LOOPBACK_HOST=127.0.0.1` / `XRAY_LOOPBACK_PORT=1443` в проектных defaults — только ожидаемая цель будущего HAProxy backend: это **не** означает, что чистый eGamesAPI уже слушает `127.0.0.1:1443`. Сначала нужен отдельный поддерживаемый Xray/Remnawave listener и protocol-level probe на loopback, при этом Node должна оставаться online.
+
 - Проверить контейнеры Panel, DB, Redis/Valkey, reverse proxy, subscription, Node и health.
 - Проверить HTTPS Panel, subscription endpoint, регистрацию и online-состояние Node.
 - Проверить Xray и применение конфигурации, затем restart/reboot.
@@ -50,6 +61,8 @@ MTProxyL backend нельзя угадывать по предполагаемо
 - **Gate:** не конфигурировать HAProxy на предполагаемый порт; сначала подтвердить реальный backend.
 
 ### 4. HAProxy discovery и конфигурация
+- Важно: текущая `modules/05-haproxy.sh` — guarded adapter для уже активной MTProxyL-managed custom HAProxy config/systemd service. Она не устанавливает самостоятельный HAProxy daemon и не создаёт базовый frontend с нуля. Без активной MTProxyL конфигурации optional stage должен быть skipped; не считать это установленным HAProxy.
+- Для отдельного, независимо управляемого HAProxy нужен отдельный installer/service/config lifecycle и отдельная интеграция. Не использовать MTProxyL как неявного владельца центрального Remnawave ingress.
 - Сохранить исходный HAProxy config.
 - Найти все frontend/backend, bind lines, default_backend, server targets, health checks, redirect/ACME rules и неуправляемые правила.
 - Проверить intended public ports и реальные backend endpoints.
