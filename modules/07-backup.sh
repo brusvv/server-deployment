@@ -13,6 +13,7 @@ case "$action" in
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   archive="$BACKUP_DIR/server-deployment-$stamp.tar.gz"
   paths=()
+  # shellcheck disable=SC2154
   for path in "$REMNAWAVE_DIR" "$MTProxyL_DIR" "$HAPROXY_CONFIG" "$SD_ROOT/config"; do [[ -e "$path" ]] && paths+=("$path"); done
   (("${#paths[@]}")) || die "No configured paths exist to back up"
   tar --numeric-owner -czf "$archive" "${paths[@]}"
