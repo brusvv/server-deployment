@@ -14,7 +14,7 @@ if [[ "${SD_INSTALL_PROFILE:-}" == "remnawave-cascade-entry" ]]; then
   info "Entry host preflight: application-domain checks are not applicable to host preparation."
 else
   require_domains
-  validate_domain_list "Remnawave SNI/WEB" "$REMNAWAVE_SNI_DOMAINS $WEB_DOMAIN"
+  validate_domain_list "Remnawave SNI/WEB/Selfmask" "$REMNAWAVE_SNI_DOMAINS $WEB_DOMAIN ${SELFMASK_DOMAIN:-}"
   validate_domain_list "HTTP redirect allowlist" "$HTTP_REDIRECT_DOMAINS" 1
   bash "$SD_ROOT/checks/domains.sh"
 fi
