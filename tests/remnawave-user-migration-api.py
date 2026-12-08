@@ -567,6 +567,71 @@ def main() -> None:
             "CREATED", "CREATED"
         ]
 
+        # Reproduce the stale-preflight race: both processes complete
+        # their read-only target reconciliation before either confirms Apply.
+        # The first process migrates and releases the lock; only then does the
+        # second confirm. It must refresh target_matches under the lock and
+        # reconcile both users instead of issuing duplicate POST requests.
+        stale_root = tmp / "stale-preflight-after-lock-wait"
+        stale_root.mkdir()
+        stale_fx = prepare(stale_root)
+        stale_env = dict(stale_fx["env"])
+        stale_env["MIGRATION_FAIL_USERNAME"] = ""
+        stale_steps = apply_steps[:3]
+        stale_first_pid, stale_first_fd, stale_first_output = start_pty(
+            stale_fx["wrapper"], stale_env
+        )
+        for prompt, response in stale_steps:
+            send_pty_step(
+                stale_first_pid, stale_first_fd, stale_first_output, prompt, response
+            )
+        send_pty_step(
+            stale_first_pid, stale_first_fd, stale_first_output,
+            "Для запуска введите yes", ""
+        )
+
+        stale_second_pid, stale_second_fd, stale_second_output = start_pty(
+            stale_fx["wrapper"], stale_env
+        )
+        for prompt, response in stale_steps:
+            send_pty_step(
+                stale_second_pid, stale_second_fd, stale_second_output, prompt, response
+            )
+        send_pty_step(
+            stale_second_pid, stale_second_fd, stale_second_output,
+            "Для запуска введите yes", ""
+        )
+
+        os.write(stale_first_fd, b"yes\\n")
+        stale_first_status, stale_first_result = finish_pty(
+            stale_first_pid, stale_first_fd, stale_first_output
+        )
+        assert stale_first_status == 0, stale_first_result
+
+        os.write(stale_second_fd, b"yes\\n")
+        stale_second_status, stale_second_result = finish_pty(
+            stale_second_pid, stale_second_fd, stale_second_output
+        )
+        os.close(stale_first_fd)
+        os.close(stale_second_fd)
+        assert stale_second_status == 0, stale_second_result
+        stale_state = json.loads(stale_fx["state"].read_text(encoding="utf-8"))
+        assert set(stale_state["users"]) == {"alice", "bob"}, stale_state
+        stale_posts = [
+            json.loads(line)
+            for line in stale_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in stale_posts] == [
+            "alice", "bob"
+        ], stale_posts
+        stale_journal = (
+            stale_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert [record["status"] for record in journal_records(stale_journal)] == [
+            "CREATED", "CREATED", "RECONCILED", "RECONCILED"
+        ]
+
         # Kill the lock owner and its child process group while the fake
         # POST is paused. The kernel must release flock; a fresh process must
         # continue without deleting or replacing the persistent lock file.
