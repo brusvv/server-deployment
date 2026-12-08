@@ -14,7 +14,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN", mtproxyl_state: str = "OFF"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN", xray_state: str = "UNKNOWN", mtproxyl_state: str = "OFF"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks", "bin", "mtproxyl"):
@@ -51,13 +51,25 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n",
             encoding="utf-8",
         )
+        (fixture / "lib" / "routing" / "server_guard.py").write_text(
+            "import json, os, sys\\n"
+            "action = sys.argv[1] if len(sys.argv) > 1 else ''\\n"
+            "state = os.environ.get('SD_TEST_XRAY_GUARD_STATE', 'UNKNOWN')\\n"
+            "if action == 'list-backups':\\n"
+            "    print(json.dumps({'backups': [{'name': 'fixture.bak'}] if state in ('ACTIVE', 'DRIFT') else []}))\\n"
+            "elif action == 'rollback-preview':\\n"
+            "    print(json.dumps({'state': 'READY_TO_ROLLBACK' if state == 'ACTIVE' else 'ALREADY_RESTORED' if state == 'OFF' else 'UNKNOWN'}))\\n"
+            "elif action == 'preview':\\n"
+            "    print(json.dumps({'changed': state == 'OFF'}))\\n",
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env["SD_TEST_NFT_GUARD_STATE"] = nft_state
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", f"SD_TEST_XRAY_GUARD_STATE={xray_state}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         os.write(fd, inputs)
         output = bytearray()
@@ -199,6 +211,21 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             )
             assert all(label in plain for label in xray_labels), plain
             assert "CONFIG PROFILES" in plain and "1. StealConfig" in plain, plain
+            if xray_state == "ACTIVE":
+                lifecycle = (
+                    ["Update Xray Server Guard", "Preview Xray Server Guard rollback",
+                     "Disable Xray Server Guard (restore Config Profile backup)"]
+                    if language == "en"
+                    else ["Обновить Xray Server Guard", "Предпросмотр отката Xray Server Guard",
+                          "Выключить Xray Server Guard (восстановить Config Profile)"]
+                )
+                assert all(label in plain for label in lifecycle), plain
+                assert ("Enable Xray Server Guard" if language == "en" else "Включить Xray Server Guard") not in plain, plain
+            elif xray_state == "OFF":
+                enable = "Enable Xray Server Guard" if language == "en" else "Включить Xray Server Guard"
+                assert enable in plain, plain
+                assert ("Update Xray Server Guard" if language == "en" else "Обновить Xray Server Guard") not in plain, plain
+                assert ("Disable Xray Server Guard" if language == "en" else "Выключить Xray Server Guard") not in plain, plain
             assert ("Select the Config Profile used by the local RemnaNode" if language == "en" else "Выберите Config Profile локальной RemnaNode") in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
@@ -262,6 +289,8 @@ def run():
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n", xray_state="ACTIVE")
+        run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n", xray_state="OFF")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
