@@ -10,9 +10,10 @@ cat > "$fixture/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 require_root(){ :; }
+have(){ command -v "$1" >/dev/null 2>&1; }
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-warn(){ :; }
-info(){ :; }
+warn(){ printf 'WARN: %s\n' "$*" >&2; }
+info(){ printf 'INFO: %s\n' "$*" >&2; }
 err(){ printf 'ERROR: %s\n' "$*" >&2; }
 confirm(){ return 1; }
 EOF
