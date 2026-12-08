@@ -687,19 +687,83 @@ manage_data_transfer_menu() {
   done
 }
 
+
+manage_mtproxyl_menu() {
+  local choice version_file installed_version
+  local mtproxyl_bin="${MTPROXYL_BIN:-/usr/local/bin/mtproxyl}"
+  local mtproxyl_dir="${MTProxyL_DIR:-/opt/mtproxyl}"
+  version_file="$mtproxyl_dir/version"
+  while true; do
+    if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
+      installed_version="$(tr -d '[:space:]' < "$version_file")"
+      _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
+      _menu_option '1.' "$(_menu_t manage_mtproxyl_status)"
+      printf '  %s: %s\\n' "$(_menu_t manage_mtproxyl_version)" "$installed_version"
+      if [[ -f "$mtproxyl_dir/settings.conf" ]]; then
+        printf '  %s\\n' "$(_menu_t manage_mtproxyl_settings_found)"
+      else
+        printf '  %s\\n' "$(_menu_t manage_mtproxyl_settings_missing)"
+      fi
+      _menu_option '2.' "$(_menu_t manage_mtproxyl_update)"
+      _menu_option '3.' "$(_menu_t manage_mtproxyl_rollback)"
+    else
+      _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
+      _menu_option '1.' "$(_menu_t manage_mtproxyl_install)"
+    fi
+    printf '\\n  ──────────────────────────────────────────────────────\\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\\n'
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    case "$choice" in
+      0) return 0 ;;
+      1)
+        if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
+          manage_run "$(_menu_t manage_mtproxyl_status)" bash -c '
+            printf "MTProxyL version: %s\\n" "$(tr -d "[:space:]" < "$1")"
+            [[ ! -f "$2/settings.conf" ]] || printf "MTProxyL settings: present\\n"
+          ' _ "$version_file" "$mtproxyl_dir"
+        else
+          manage_run "$(_menu_t manage_mtproxyl_install)" bash "$ROOT_DIR/install.sh" --run --stage mtproxyl
+        fi
+        ;;
+      2)
+        if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
+          manage_run "$(_menu_t manage_mtproxyl_update)" "$mtproxyl_bin" update
+        else
+          _menu_warn "$(_menu_t manage_mtproxyl_not_installed)"
+        fi
+        ;;
+      3)
+        if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
+          manage_run "$(_menu_t manage_mtproxyl_rollback)" "$mtproxyl_bin" update --rollback
+        else
+          _menu_warn "$(_menu_t manage_mtproxyl_not_installed)"
+        fi
+        ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_network_services_menu() {
   local choice
   while true; do
     _menu_title "$(_menu_t manage_network_services)" "$(_menu_t manage_network_services_notice)"
     _menu_option '1.' "$(_menu_t manage_warp)"
     _menu_option '2.' "$(_menu_t manage_bridge)"
+    if [[ -x "${MTPROXYL_BIN:-/usr/local/bin/mtproxyl}" && -s "${MTProxyL_DIR:-/opt/mtproxyl}/version" ]]; then
+      _menu_option '3.' "$(_menu_t manage_mtproxyl)"
+    else
+      _menu_option '3.' "$(_menu_t manage_mtproxyl_install)"
+    fi
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
       2) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      3) manage_mtproxyl_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
