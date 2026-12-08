@@ -52,15 +52,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             encoding="utf-8",
         )
         (fixture / "lib" / "routing" / "server_guard.py").write_text(
-            "import json, os, sys\\n"
-            "action = sys.argv[1] if len(sys.argv) > 1 else ''\\n"
-            "state = os.environ.get('SD_TEST_XRAY_GUARD_STATE', 'UNKNOWN')\\n"
-            "if action == 'list-backups':\\n"
-            "    print(json.dumps({'backups': [{'name': 'fixture.bak'}] if state in ('ACTIVE', 'DRIFT') else []}))\\n"
-            "elif action == 'rollback-preview':\\n"
-            "    print(json.dumps({'state': 'READY_TO_ROLLBACK' if state == 'ACTIVE' else 'ALREADY_RESTORED' if state == 'OFF' else 'UNKNOWN'}))\\n"
-            "elif action == 'preview':\\n"
-            "    print(json.dumps({'changed': state == 'OFF'}))\\n",
+            "import json, os, sys\n"
+            "action = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+            "state = os.environ.get('SD_TEST_XRAY_GUARD_STATE', 'UNKNOWN')\n"
+            "if action == 'list-backups':\n"
+            "    print(json.dumps({'backups': [{'name': 'fixture.bak'}] if state in ('ACTIVE', 'DRIFT') else []}))\n"
+            "elif action == 'rollback-preview':\n"
+            "    print(json.dumps({'state': 'READY_TO_ROLLBACK' if state == 'ACTIVE' else 'ALREADY_RESTORED' if state == 'OFF' else 'UNKNOWN'}))\n"
+            "elif action == 'preview':\n"
+            "    print(json.dumps({'changed': state == 'OFF'}))\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
