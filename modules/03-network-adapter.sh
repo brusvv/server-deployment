@@ -20,13 +20,23 @@ else
 fi
 cat <<'EOF'
 HAProxy must own public TCP/443. Do not leave the Xray inbound bound to 0.0.0.0:443.
-In the selected Remnawave Config Profile, set the Xray inbound to 127.0.0.1:1443
-(or the configured XRAY_LOOPBACK_HOST:XRAY_LOOPBACK_PORT) and preserve the fallback.
-The HAProxy stage now requires a live listener on that exact loopback endpoint.
+In the selected Remnawave Config Profile, prepare the Xray inbound on
+127.0.0.1:1443 (or XRAY_LOOPBACK_HOST:XRAY_LOOPBACK_PORT), preserving REALITY,
+dest=/dev/shm/nginx.sock and xver=1. Add streamSettings.sockopt.acceptProxyProtocol=true
+to this loopback inbound so it accepts the PROXY header sent by HAProxy.
 
-No Remnawave profile was changed.
+Do not enable acceptProxyProtocol on the current public inbound while direct
+clients still connect to it: those clients do not send a PROXY header. Perform
+the profile change as part of the coordinated 443 cutover, then restart/redeploy
+the Node and prove that the loopback listener is active before enabling HAProxy.
+
+In config/services.env, keep XRAY_SEND_PROXY=0 until the loopback inbound is
+confirmed to have acceptProxyProtocol=true and Node has loaded the updated
+profile. Then set XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 and XRAY_SEND_PROXY=1.
+The HAProxy stage refuses to add send-proxy unless the listener requirement
+and this explicit operator confirmation are enabled.
+
+No Remnawave profile was changed by this helper.
 Automatic mutation remains disabled until the installed panel's OpenAPI schema,
 profile selection, inbound identifier and update payload are pinned and tested.
-Configure the selected listen address/port in the Remnawave profile, preserve
-the fallback, then rerun the HAProxy stage to verify the live listener.
 EOF
