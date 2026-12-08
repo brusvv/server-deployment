@@ -40,12 +40,8 @@ counts = {
 }
 manifest_text = """schema_version: 1
 guide:
-  expected_expansion:
-    dlc_suffix_domains: 1
-    combined_suffix_domains: 2
-    exact_domains: 3
-    total_domains: 4
-    cidrs: 18
+  file: vpn-rebuild-guide.md
+  sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 dlc:
   repository: https://github.com/v2fly/domain-list-community.git
   release: '20261205032744'
@@ -55,15 +51,16 @@ updated = module.update_manifest_text(
     manifest_text,
     commit="2222222222222222222222222222222222222222",
     release="20261207040506",
-    counts=counts,
-    tag_count=35,
 )
 parsed = yaml.safe_load(updated)
 assert parsed["dlc"]["commit"] == "2222222222222222222222222222222222222222"
 assert parsed["dlc"]["release"] == "20261207040506"
-assert parsed["guide"]["target_counts"]["dlc_tags"] == 35
-assert len(parsed["dlc"]["tags"]) == 35
-assert parsed["guide"]["expected_expansion"] == counts
+assert parsed["guide"] == {
+    "file": "vpn-rebuild-guide.md",
+    "sha256": "f" * 64,
+}
+assert "target_counts" not in parsed["guide"]
+assert "expected_expansion" not in parsed["guide"]
 
 report = module.render_report(
     old_commit="1111111111111111111111111111111111111111",
