@@ -146,7 +146,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Runs the real HAProxy stage with a valid config fixture, fake systemctl/ss/haproxy, and unready backends; verifies pending plan save, no active config change/reload, and headless fail-closed behavior."
+      "notes": "PTY fixture runs the real HAProxy stage with mocked systemctl/ss/haproxy; verifies unready backends and an occupied explicit public HTTPS cutover target both save a pending plan without modifying active config or reloading the service."
     },
     {
       "id": "egamesapi-bridge-adapters",
