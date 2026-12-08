@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01, MIG-FI-02, MIG-FI-05 and MIG-FI-07 remain unimplemented. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01, MIG-FI-05 and MIG-FI-07 remain unimplemented. MIG-FI-02 now has a fixture that fails the local journal append after a successful remote creation, verifies a non-zero result and explicit warning, then verifies exact reconciliation on the next run without a duplicate POST. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -154,6 +154,18 @@ The migration implementation and baseline API fixture test already had identical
 - The runtime records `CREATED_UNMAPPED`, emits a warning, and stops the current batch rather than treating the response as confirmed or continuing with more POSTs.
 - On the next run, the existing preflight checks the target user by username, compares all fields sent to CreateUser and Internal Squad membership, and records `RECONCILED` without issuing a duplicate POST.
 
-**Coverage added:** all three malformed-response modes are asserted independently, including no duplicate POST and successful continuation for the next source user after reconciliation. CI result is pending for the current PR head.
+**Coverage added:** all three malformed-response modes are asserted independently, including no duplicate POST and successful continuation for the next source user after reconciliation. The dedicated fixture workflow passed on commit `7073c7949c7a22b58c3aae3175da24a04464bd06`.
 
 **Safety note:** `CREATED_UNMAPPED` means the API claimed success but did not provide a usable ID. It is not a success state and must remain visible in the journal until exact target reconciliation succeeds.
+
+
+## 12. MIG-FI-02 — journal append failure after remote creation
+
+- Added a fixture-only `jq` wrapper that fails the journal-record generation command after the API fixture has already persisted the remote user and returned a valid 2xx response.
+- The runtime exits non-zero, stops the batch, and explicitly reports that the remote user was created but local journal confirmation failed.
+- The next run performs exact target reconciliation before any POST. The fixture asserts that the previously created user is not posted again and that remaining users can continue after the journal append recovers.
+- The test asserts the first failed append leaves the journal bytes unchanged (empty in this isolated case), and the subsequent run records `RECONCILED` followed by the next `CREATED` record.
+
+**Coverage added:** deterministic append-command failure and recovery fixture. Dedicated fixture workflow passed on commit `e2381d62cbb22c791dfc50d94fe43ef9fd112dfa`.
+
+**Limitations:** this simulates failure of the local record-generation/write process before bytes are emitted. Short writes, fsync failure and malformed trailing JSONL remain part of MIG-FI-07 and are not covered by this test.
