@@ -291,6 +291,7 @@ def inspect_nft_state(
     rules_file: str | Path = DEFAULT_RULES_FILE,
     hook_file: str | Path = DEFAULT_HOOK_FILE,
     runner: Callable[..., Any] = subprocess.run,
+    allow_foreign_table: bool = False,
 ) -> NftState:
     tables = _list_tables(nft_bin, runner=runner)
     exists = (TABLE_FAMILY, TABLE_NAME) in tables
@@ -303,7 +304,7 @@ def inspect_nft_state(
         )
         table_text = result.stdout
         owned = _is_owned_table(table_text)
-        if not owned:
+        if not owned and not allow_foreign_table:
             raise NftGuardError(
                 f"table {TABLE_KEY} already exists but is not owned by server-deployment; refusing to replace it"
             )
@@ -1131,9 +1132,16 @@ def preview_nft_guard_restore(
     runner: Callable[..., Any] = subprocess.run,
 ) -> dict[str, Any]:
     target = _load_disable_backup(backup)
-    current = inspect_nft_state(nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner)
+    # Preview must be able to report a foreign same-name table as a conflict.
+    # Mutating paths keep the default fail-closed inspection behavior.
+    current = inspect_nft_state(
+        nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file,
+        runner=runner, allow_foreign_table=True,
+    )
     conflicts: list[str] = []
-    if target.table_exists:
+    if current.table_exists and not current.table_owned:
+        conflicts.append("inet rw-guard is currently owned by an external component")
+    elif target.table_exists:
         if current.table_exists and current.table_text != target.table_text:
             conflicts.append("a different inet rw-guard table currently exists")
     elif current.table_exists:
@@ -1149,7 +1157,12 @@ def preview_nft_guard_restore(
                 conflicts.append(f"{label} differs from the recovery snapshot")
     return {
         "backup": str(backup), "table": TABLE_KEY,
-        "current_status": status_nft_guard(nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner)["status"],
+        "current_status": (
+            "UNKNOWN" if current.table_exists and not current.table_owned
+            else status_nft_guard(
+                nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner
+            )["status"]
+        ),
         "restore_table": target.table_exists, "restore_rules_file": target.rules_file_exists,
         "restore_hook_file": target.hook_file_exists,
         "can_restore_without_overwriting_external_state": not conflicts,
