@@ -121,7 +121,7 @@ fi
 SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE
 
-have git || die "git is required to retrieve the pinned eGamesAPI source."
+have git || die "git is required to retrieve the latest eGamesAPI source."
 
 work_dir="$(mktemp -d /tmp/egamesapi-installer.XXXXXX)"
 cleanup() { rm -rf -- "$work_dir"; }
@@ -129,36 +129,130 @@ trap cleanup EXIT
 
 git -C "$work_dir" init -q
 git -C "$work_dir" remote add origin "$EGAMES_REPO"
-git -C "$work_dir" fetch --quiet --depth 1 origin "$EGAMES_COMMIT" ||
-  die "Could not fetch pinned eGamesAPI commit $EGAMES_COMMIT."
+git -C "$work_dir" fetch --quiet --depth 1 origin "refs/heads/$EGAMES_BRANCH" ||
+  die "Could not fetch the latest eGamesAPI upstream branch $EGAMES_BRANCH."
 git -C "$work_dir" checkout --quiet --detach FETCH_HEAD
 actual_commit="$(git -C "$work_dir" rev-parse HEAD)"
-[[ "$actual_commit" == "$EGAMES_COMMIT" ]] ||
-  die "eGamesAPI source commit mismatch: expected $EGAMES_COMMIT, got $actual_commit."
+[[ "$actual_commit" =~ ^[0-9a-f]{40,64}$ ]] ||
+  die "Could not resolve a valid eGamesAPI upstream commit."
 
 installer="$work_dir/install_remnawave.sh"
 [[ -s "$installer" && -d "$work_dir/src" ]] ||
-  die "Pinned eGamesAPI checkout is missing the installer or bundled src directory."
-grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
-  die "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION."
+  die "Latest eGamesAPI checkout is missing the installer or bundled src directory."
 head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
   die "Downloaded eGamesAPI installer has an unexpected file header."
-python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
-  die "Could not safely prepare eGamesAPI language/domain prefill."
-bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
+EGAMES_VERSION="$(python3 - "$installer" <<'PY'
+import pathlib
+import re
+import sys
+source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+match = re.search(r"""(?m)^SCRIPT_VERSION\s*=\s*["']([^"']+)["']\s*$""", source)
+if not match:
+    raise SystemExit("SCRIPT_VERSION is missing or malformed")
+print(match.group(1))
+PY
+)" || die "Could not determine the latest eGamesAPI installer version."
+upstream_installer_sha256="$(sha256sum "$installer" | awk '{print $1}')"
 
-info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
+python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
+  die "Could not safely prepare the latest eGamesAPI language/domain prefill."
+bash -n "$installer" || die "Patched latest eGamesAPI installer failed Bash syntax validation."
+patched_installer_sha256="$(sha256sum "$installer" | awk '{print $1}')"
+
+write_component_state() {
+  local stage_status="$1"
+  local state_file="${STATE_DIR:-/var/lib/server-deployment}/components/egamesapi.json"
+  install -d -m 0700 "$(dirname -- "$state_file")"
+  python3 - "$state_file" "$EGAMES_VERSION" "$EGAMES_BRANCH" "$actual_commit" \
+    "$upstream_installer_sha256" "$patched_installer_sha256" "$stage_status" <<'PY'
+import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+path = Path(sys.argv[1])
+for component in (path, *path.parents):
+    if component.is_symlink():
+        raise SystemExit(f"Refusing to write eGamesAPI state through symlink: {component}")
+data = {
+    "schema_version": 1,
+    "component": "eGamesAPI",
+    "source_url": "https://github.com/eGamesAPI/remnawave-reverse-proxy",
+    "source_branch": sys.argv[3],
+    "source_commit": sys.argv[4],
+    "installer_version": sys.argv[2],
+    "upstream_installer_sha256": sys.argv[5],
+    "patched_installer_sha256": sys.argv[6],
+    "stage_status": sys.argv[7],
+    "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+}
+containers = {}
+for name in (
+    "remnawave-db", "remnawave-redis", "remnawave",
+    "remnawave-nginx", "remnawave-subscription-page", "remnanode",
+):
+    result = subprocess.run(
+        ["docker", "inspect", "--format", "{{.Config.Image}}|{{.Image}}", name],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode == 0:
+        image_ref, _, image_id = result.stdout.strip().partition("|")
+        digest = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{join .RepoDigests \",\\"}}", image_id],
+            capture_output=True, text=True, check=False,
+        )
+        containers[name] = {
+            "image_ref": image_ref,
+            "image_id": image_id,
+            "repo_digests": digest.stdout.strip().split(",") if digest.returncode == 0 and digest.stdout.strip() else [],
+        }
+if containers:
+    data["containers"] = containers
+fd, temporary = tempfile.mkstemp(prefix=".egamesapi.", dir=str(path.parent))
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, ensure_ascii=False, indent=2)
+        stream.write("\\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    os.chmod(path, 0o600)
+    directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+except Exception:
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+    raise
+PY
+}
+
+info "Resolved eGamesAPI latest upstream: branch=$EGAMES_BRANCH version=$EGAMES_VERSION commit=$actual_commit."
+info "Upstream installer SHA-256: $upstream_installer_sha256."
+info "Patched installer SHA-256: $patched_installer_sha256."
 info "$ui_choice_hint"
+confirm "$ui_confirm" || die "$ui_declined"
+write_component_state "resolved"
+
 if ! ( : > /dev/tty ) 2>/dev/null; then die "The eGamesAPI installer requires a controlling TTY; refusing to run where its generated admin credentials could be captured in logs."; fi
 info "eGamesAPI interactive output is sent directly to the terminal and is not written to the run log because its completion banner contains admin credentials."
 if bash "$installer" > /dev/tty 2>&1; then
   info "eGamesAPI installer completed; sensitive interactive output was not persisted."
+  write_component_state "installer_completed"
 else
   status=$?
+  write_component_state "failed"
   err "eGamesAPI installer failed with exit code $status; review the terminal output (not stored in the run log)."
   exit "$status"
 fi
-
 have docker || die "eGamesAPI returned without making the Docker CLI available."
 bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 
@@ -166,3 +260,5 @@ bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 # The helper backs up the host config, validates it inside the container and reloads
 # only remnawave-nginx; it is idempotent and restores the backup on failure.
 bash "$SD_ROOT/checks/remnawave-nginx-hardening.sh" --apply
+write_component_state "verified"
+info "eGamesAPI version and image provenance saved to ${STATE_DIR:-/var/lib/server-deployment}/components/egamesapi.json."
