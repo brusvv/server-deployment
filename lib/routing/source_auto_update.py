@@ -308,6 +308,17 @@ def download_ipv6_zone(target: Path, minimum: int = MINIMUM_IPV6_ZONE_RECORDS) -
     }
 
 
+def expand_verified_source(manifest: dict, checkout: Path, ru_zone: Path):
+    """Expand only a checkout that passes the production pinned-checkout verifier."""
+    data_dir = verify_dlc_checkout(checkout, manifest)
+    return expand_client_whitelist(
+        manifest,
+        data_dir,
+        ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
+    )
+
+
 def rule_sets(expanded):
     domains = {f"domain:{name}" for name in expanded.suffix_domains}
     domains.update(f"full:{name}" for name in expanded.exact_domains)
@@ -617,7 +628,7 @@ def run_update(scheduled: bool = False) -> dict:
             provider_file = temp / "provider.yaml"
             write_provider_config(provider_doc, path=provider_file)
             manifest = load_source_manifest(provider_config_path=provider_file)
-            expanded = expand_client_whitelist(manifest, data, ru_zone_path=zone)
+            expanded = expand_verified_source(manifest, repo, zone)
             output = temp / "client-whitelist.txt"
             digest = write_expansion(output, expanded, expected_manifest=manifest)
             diff = compare(expanded)
