@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$ROOT"
+
+echo "== Installer orchestration =="
+python3 tests/installer-orchestration.py
+python3 tests/installer-system-guard.py
+
+echo "== HAProxy backend readiness =="
+bash tests/haproxy-backend-readiness.sh
+python3 tests/haproxy-stage-readiness.py
+
+echo "== eGamesAPI integration adapters =="
+bash tests/egamesapi-local-exit-compat.sh
+bash tests/egamesapi-bridge-integration.sh
+bash tests/egamesapi-bridge-adapters.sh
+
+echo "== Remnawave container and Nginx checks =="
+bash tests/remnawave-nginx-hardening.sh
+bash tests/remnawave-container-audit.sh
+
+echo "== Logging and installer hand-off =="
+bash tests/common-logging.sh
+bash tests/stage-logging.sh
+bash tests/mtproxyl-installer-guard.sh
+python3 tests/mtproxyl-tty-handoff.py
+python3 tests/egamesapi-tty-handoff.py
+
+echo "== Backup/Restore and bootstrap =="
+bash tests/backup-dry-run.sh
+timeout 120s bash tests/backup-restore-safety.sh
+timeout 120s bash tests/bootstrap-refresh.sh
+
+echo "Integration/local regression suite passed."

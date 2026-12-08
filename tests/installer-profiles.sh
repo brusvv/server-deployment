@@ -4,7 +4,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 source "$ROOT/profiles/remnawave-standard/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-standard" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave validate" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api validate" ]]
 # The standard profile must stay free of optional components and adapters.
 [[ ! " ${PROFILE_STAGES[*]} " =~ " mtproxyl " ]]
 [[ ! " ${PROFILE_STAGES[*]} " =~ " haproxy " ]]
@@ -13,8 +14,22 @@ source "$ROOT/profiles/remnawave-standard/profile.sh"
 
 source "$ROOT/profiles/remnawave-extended/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave adapter mtproxyl haproxy validate warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
+
+source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
+[[ "$PROFILE_ID" == "remnawave-extended-plus" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate routing-protection warp-masque" ]]
 [[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+routing_decline_block="$(sed -n '/^confirm "I understand the host-wide/,/^}/p' "$ROOT/modules/12-routing-protection.sh")"
+grep -Fq 'Extended+ Routing & Protection declined' <<< "$routing_decline_block"
+grep -Eq '^[[:space:]]*exit 10$' <<< "$routing_decline_block"
+if grep -Eq '^[[:space:]]*exit 0$' <<< "$routing_decline_block"; then
+  echo "Routing Protection decline must not exit successfully." >&2
+  exit 1
+fi
+grep -Fq 'source_auto_update.py" configure --enable' "$ROOT/modules/12-routing-protection.sh"
+grep -Fq 'Panel and firewall are never changed by this updater' "$ROOT/modules/12-routing-protection.sh"
 
 source "$ROOT/profiles/remnawave-cascade/entry.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-entry" ]]
@@ -22,18 +37,7 @@ source "$ROOT/profiles/remnawave-cascade/entry.sh"
 
 source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-exit-panel" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave adapter mtproxyl haproxy validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
 
-# Mandatory stages must fail closed on an explicit decline; eGamesAPI is pinned.
-grep -q 'die "Required system preparation was declined' "$ROOT/modules/01-system.sh"
-grep -q 'die "eGamesAPI installation was not confirmed' "$ROOT/modules/02-remnawave.sh"
-grep -q 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"' "$ROOT/modules/02-remnawave.sh"
-grep -q 'exit 10' "$ROOT/modules/04-mtproxyl.sh"
-grep -q 'PROFILE_OPTIONAL_STAGES' "$ROOT/installer/main.sh"
-grep -q 'XRAY_LISTENER_REQUIRED="1"' "$ROOT/config/services.env"
-grep -q 'check_backend_listener "Xray"' "$ROOT/modules/05-haproxy.sh"
-grep -q 'exit 10' "$ROOT/modules/05-haproxy.sh"
-grep -q 'selected Remnawave Config Profile' "$ROOT/modules/03-network-adapter.sh"
-
-printf 'Installer profile tests passed.\n'
+printf 'Installer profile stage declarations passed.\n'

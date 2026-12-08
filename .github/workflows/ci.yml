@@ -7,12 +7,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: shell-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  shell-and-haproxy-tests:
+  fast-static:
+    name: Fast and static regressions
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +32,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes shellcheck
+          python3 -m pip install --disable-pip-version-check PyYAML
 
-      - name: Run shell, Python and HAProxy regression tests
-        run: bash tests/shellcheck.sh
+      - name: Run fast/static suite
+        run: bash tests/ci-fast.sh
+
+  integration-regression:
+    name: Integration and filesystem regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Run integration/local regression suite
+        run: bash tests/ci-integration.sh

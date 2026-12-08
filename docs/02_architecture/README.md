@@ -1,0 +1,9 @@
+# Архитектура
+
+- [INSTALLER_ARCHITECTURE.md](INSTALLER_ARCHITECTURE.md) — компоненты, поток управления, профили и контракты стадий.
+- [SOURCE_MODULE_INDEX.md](SOURCE_MODULE_INDEX.md) — карта исходных модулей и тестовых entry points.
+- [CONFIGURATION_CONTRACT.md](CONFIGURATION_CONTRACT.md) — конфигурационные файлы, значения по умолчанию и чувствительные данные.
+- [REMNAWAVE_API_AUTH.md](REMNAWAVE_API_AUTH.md) — общий API token Remnawave, безопасное хранение, жизненный цикл, интеграция WARP и отличие от Subscription Page token.
+- [ROUTING_PROTECTION_ARCHITECTURE.md](ROUTING_PROTECTION_ARCHITECTURE.md) — Client Whitelist, Server RU Guard, nftables RU Guard, Router Export, Routing Profiles и вариант Extended+.
+
+Архитектурные документы описывают фактическое устройство ветки-основания. Предложения по будущей архитектуре должны быть явно помечены как план.

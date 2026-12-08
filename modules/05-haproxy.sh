@@ -81,7 +81,7 @@ if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
  exit 0
 fi
 
-[[ -r /dev/tty && -w /dev/tty ]] || die "Interactive HAProxy setup requires a terminal (/dev/tty). Run this stage from an interactive shell."
+if ! ( : > /dev/tty ) 2>/dev/null; then die "Interactive HAProxy setup requires a terminal (/dev/tty). Run this stage from an interactive shell."; fi
 prompt_value() {
  local name="$1" current="$2" answer
  read -r -p "$name [$current]: " answer </dev/tty
@@ -220,11 +220,12 @@ if (( READY == 0 )); then
  save_port_plan
  warn "Services are not ready for the selected ports. The active HAProxy config was NOT changed and was NOT reloaded."
  warn "Configure the backend services, then rerun: sudo ./install.sh --run --stage haproxy"
- exit 0
+ exit 10
 fi
 
 tmp="$(mktemp "${config}.server-deployment.XXXXXX")"
-# shellcheck disable=SC2329 # Invoked by EXIT trap.
+# shellcheck disable=SC2317 # Invoked by EXIT trap.
+# shellcheck disable=SC2329
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
@@ -252,10 +253,10 @@ fi
 
 confirm_tty "Apply the selected port layout and Remnawave SNI routing to $config, then reload $service?" || {
  info "HAProxy integration cancelled; active config was not changed."
- exit 0
+ exit 10
 }
 
-backup="${config}.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ)"
+backup="${config}.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}"
 cp -a -- "$config" "$backup"
 chmod go-rwx "$backup" 2>/dev/null || true
 new_file="${config}.server-deployment-new.$$"

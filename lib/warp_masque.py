@@ -5,19 +5,194 @@ import base64, datetime as dt, getpass, ipaddress, json, os, re, secrets
 import shutil, socket, ssl, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
+# The script is also loaded by tests via importlib from outside lib/.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import remnawave_api as remnawave_api
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {
     "WARP_MASQUE_TRANSPORT": "h2", "WARP_MASQUE_TAG": "warp-masque",
     "WARP_MASQUE_ENDPOINT_PORT": "443", "WARP_MASQUE_SERVER_NAME": "consumer-masque.cloudflareclient.com",
     "WARP_MASQUE_API_URL": "https://api.cloudflareclient.com/v0a4471/reg",
+    "WARP_MASQUE_PANEL_API_URL": "http://127.0.0.1:3000",
     "WARP_MASQUE_CLIENT_VERSION": "a-6.35-4471", "WARP_MASQUE_MIN_XRAY_VERSION": "26.10.31",
     "WARP_MASQUE_STATE_DIR": "/var/lib/server-deployment/warp-masque",
     "WARP_MASQUE_BACKUP_DIR": "/var/backups/server-deployment/warp-masque",
+    "REMNAWAVE_API_STATE_FILE": "",
 }
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$")
 
-class WarpError(RuntimeError):
-    pass
+WarpError = remnawave_api.RemnawaveAPIError
+PanelAuthError = remnawave_api.RemnawaveAuthError
+
+def resolve_language(environ=None):
+    """Reuse the installer's saved language, including direct sudo launches."""
+    env = os.environ if environ is None else environ
+    selected = str(env.get("SD_LANGUAGE", "")).strip().lower()
+    if selected in ("ru", "en"):
+        return selected
+    home = Path(env.get("HOME") or Path.home())
+    sudo_user = str(env.get("SUDO_USER", "")).strip()
+    if sudo_user:
+        try:
+            import pwd
+            home = Path(pwd.getpwnam(sudo_user).pw_dir)
+        except (ImportError, KeyError, OSError):
+            pass
+        config_home = home / ".config"
+    else:
+        config_home = Path(env.get("XDG_CONFIG_HOME") or (home / ".config"))
+    language_file = config_home / "server-deployment" / "selected_language"
+    try:
+        selected = language_file.read_text(encoding="utf-8").strip().lower()
+    except (OSError, UnicodeError):
+        selected = ""
+    return selected if selected in ("ru", "en") else "en"
+
+
+_RU = {
+    "Cloudflare WARP / MASQUE manager": "Управление Cloudflare WARP / MASQUE",
+    "Configure Remnawave API": "Настроить API Remnawave",
+    "Register / re-register WARP device": "Зарегистрировать / перерегистрировать WARP",
+    "Enable / update WARP in Config Profile": "Включить / обновить WARP в Config Profile",
+    "Register WARP device": "Зарегистрировать устройство WARP",
+    "Replace WARP device registration": "Заменить регистрацию устройства WARP",
+    "Add WARP to Config Profile": "Добавить WARP в Config Profile",
+    "Manage active WARP profiles": "Управление активными профилями WARP",
+    "WARP profile: {name}": "Профиль WARP: {name}",
+    "State: {state}": "Состояние: {state}",
+    "Enabled": "Включён",
+    "Changed outside this manager": "Изменён вне этого менеджера",
+    "Inspect selected Config Profile": "Проверить выбранный Config Profile",
+    "Change routing policy": "Изменить политику маршрутизации",
+    "Switch transport (HTTP/2 / HTTP/3)": "Переключить транспорт (HTTP/2 / HTTP/3)",
+    "Disable WARP in Config Profile": "Отключить WARP в Config Profile",
+    "Status / endpoint probe": "Состояние / проверка endpoint",
+    "Inspect Config Profile (read-only)": "Просмотреть Config Profile (только чтение)",
+    "Back": "Назад",
+    "Select: ": "Выбор: ",
+    "Remnawave Config Profiles": "Профили конфигурации Remnawave",
+    "Managed WARP profiles": "Профили WARP под управлением",
+    "Config Profile — read-only inspection": "Config Profile — просмотр без изменений",
+    "Name: {value}": "Имя: {value}",
+    "UUID: {value}": "UUID: {value}",
+    "Attached Nodes: {count}": "Подключено Node: {count}",
+    "Inbounds: {count}": "Входящие подключения: {count}",
+    "Outbounds: {count}": "Исходящие подключения: {count}",
+    "Routing rules: {count}": "Правила маршрутизации: {count}",
+    "Secrets and raw config values were not displayed; no changes were made.": "Секреты и исходные значения конфигурации не показывались; изменений не внесено.",
+    "The consumer registration endpoint is undocumented and may change.": "Пользовательский endpoint регистрации не документирован и может измениться.",
+    "Review Cloudflare WARP Terms: https://www.cloudflare.com/application/terms/": "Ознакомьтесь с условиями Cloudflare WARP: https://www.cloudflare.com/application/terms/",
+    "A new device is created; old registrations are not revoked automatically.": "Будет создано новое устройство; старые регистрации автоматически не отзываются.",
+    "Registration unchanged.": "Регистрация не изменена.",
+    "WARP credentials saved securely (0600); private key was not displayed.": "Данные WARP сохранены с правами 0600; закрытый ключ не выводился.",
+    "No WARP registration": "Регистрация WARP не найдена.",
+    "No WARP credentials available": "Учётные данные WARP недоступны.",
+    "Registration: present": "Регистрация: есть",
+    "Registration: not registered": "Регистрация: отсутствует",
+    "Select [{first}-{last}]: ": "Выбор [{first}-{last}]: ",
+    "Selected Config Profile: {name} ({uuid})": "Выбран Config Profile: {name} ({uuid})",
+    "Attached Node: {name} ({uuid})": "Подключённая Node: {name} ({uuid})",
+    "The manager cannot independently prove this Node is the VPS where it is running.": "Менеджер не может самостоятельно подтвердить, что эта Node запущена именно на данном VPS.",
+    "Confirm this is the local VPS Node. Type LOCAL: ": "Подтвердите, что это локальная Node данного VPS. Введите LOCAL: ",
+    "Local Node confirmation failed; no profile changes were made.": "Локальная Node не подтверждена; профиль не изменён.",
+    "Create a NEW WARP device registration? Type REGISTER: ": "Создать НОВУЮ регистрацию устройства WARP? Введите REGISTER: ",
+    "Routing policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains": "Политика маршрутизации: 0=только outbound, 1=не совпавший трафик, 2=выбранные домены",
+    "Select [0/1/2]: ": "Выбор [0/1/2]: ",
+    "Domains: ": "Домены: ",
+    "Transport h2/h3 [{transport}]: ": "Транспорт h2/h3 [{transport}]: ",
+    "Routing: 0=outbound only, 1=unmatched traffic, 2=domains: ": "Маршрутизация: 0=только outbound, 1=не совпавший трафик, 2=домены: ",
+    "Transport h2/h3 [{value}]: ": "Транспорт h2/h3 [{value}]: ",
+    "Remove WARP outbound and managed route? Type DISABLE: ": "Удалить WARP outbound и управляемое правило? Введите DISABLE: ",
+    "Cancelled.": "Отменено.",
+    "Unknown selection.": "Неизвестный пункт меню.",
+    "Xray version OK: {label}": "Версия Xray подходит: {label}",
+    "Endpoint: {endpoint}:{port}; addresses: {addresses}": "Endpoint: {endpoint}:{port}; адреса: {addresses}",
+    "UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test.": "UDP-дейтаграмма отправлена. Это только косвенная проверка доступности, не проверка рукопожатия QUIC/MASQUE.",
+    "TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified.": "TLS + ALPN h2 и закреплённый публичный ключ MASQUE endpoint проверены; выход в интернет через WARP ещё не подтверждён.",
+    "WARP outbound removed. Registration credentials retained for later re-enable.": "WARP outbound удалён. Учётные данные регистрации сохранены для повторного включения.",
+    "WARP MASQUE updated in Config Profile {name}; verify Node rollout in Panel.": "WARP MASQUE обновлён в Config Profile {name}; проверьте применение конфигурации Node в панели.",
+    "Profile backup: {path}": "Резервная копия профиля: {path}",
+    "Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ": "Настроить необязательный Cloudflare WARP через Xray MASQUE? [y/N] ",
+    "Non-interactive run: WARP MASQUE remains disabled by default.": "Неинтерактивный запуск: WARP MASQUE по умолчанию остаётся выключенным.",
+    "Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh.": "Не удалось прочитать ввод терминала; WARP/MASQUE безопасно пропущен. Настроить позже можно через ./manage.sh.",
+    "Skipped; configure later with ./manage.sh.": "Пропущено. Настроить позже можно через ./manage.sh.",
+    "Please answer y/yes or n/no (also accepts Russian layout: д/т).": "Ответьте y/yes или n/no (также поддерживается русская раскладка: д/т).",
+    "Cancelled by Ctrl+C. Returning to the shell.": "Отменено сочетанием Ctrl+C. Возврат в терминал.",
+    "Remnawave API URL [{value}]: ": "Адрес API Remnawave [{value}]: ",
+    "Using local Remnawave Backend; trusted reverse-proxy headers enabled.": "Используется локальный Remnawave Backend; доверенные заголовки reverse proxy включены.",
+    "Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.": "Используется HTTPS reverse proxy; необходимые forwarded-заголовки добавляет прокси.",
+    "Saved Remnawave API token was rejected; re-authentication is required.": "Сохранённый API-токен Remnawave отклонён; требуется повторная авторизация.",
+    "No Config Profiles found": "Config Profiles не найдены.",
+    "Select [{first}-{last}]: ": "Выбор [{first}-{last}]: ",
+    "Invalid profile selection": "Неверно выбран профиль.",
+    "Read and accept Cloudflare's Terms of Service? Type ACCEPT: ": "Ознакомьтесь с условиями Cloudflare и примите их. Введите ACCEPT: ",
+    "Registration cancelled": "Регистрация отменена.",
+    "Selected Config Profile: {name} ({uuid})": "Выбран Config Profile: {name} ({uuid})",
+    "Attached Node: {name} ({uuid})": "Подключённая Node: {name} ({uuid})",
+    "Confirm this is the local VPS Node. Type LOCAL: ": "Подтвердите, что это локальная Node данного VPS. Введите LOCAL: ",
+    "Local Node confirmation failed; no profile changes were made.": "Локальная Node не подтверждена; профиль не изменён.",
+    "Create a NEW WARP device registration? Type REGISTER: ": "Создать НОВУЮ регистрацию устройства WARP? Введите REGISTER: ",
+    "No WARP credentials available": "Учётные данные WARP недоступны.",
+    "Routing policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains": "Политика маршрутизации: 0=только outbound, 1=не совпавший трафик, 2=выбранные домены",
+    "Select [0/1/2]: ": "Выбор [0/1/2]: ",
+    "Domains: ": "Домены: ",
+    "Transport h2/h3 [{transport}]: ": "Транспорт h2/h3 [{transport}]: ",
+    "Routing: 0=outbound only, 1=unmatched traffic, 2=domains: ": "Маршрутизация: 0=только outbound, 1=не совпавший трафик, 2=домены: ",
+    "Transport h2/h3 [{value}]: ": "Транспорт h2/h3 [{value}]: ",
+    "Remove WARP outbound and managed route? Type DISABLE: ": "Удалить WARP outbound и управляемое правило? Введите DISABLE: ",
+    "Endpoint: {endpoint}:{port}; addresses: {addresses}": "Endpoint: {endpoint}:{port}; адреса: {addresses}",
+    "Registration: {state}": "Регистрация: {state}",
+    "Managed Config Profiles: {count}": "Профилей Config Profile под управлением: {count}",
+    "Profile backup: {path}": "Резервная копия профиля: {path}",
+    "Xray version OK: {label}": "Версия Xray подходит: {label}",
+    "Panel did not confirm the new config; rollback was attempted": "Панель не подтвердила новую конфигурацию; выполнена попытка отката.",
+    "Routing policy": "Политика маршрутизации",
+    "Invalid routing choice": "Неверно выбрана политика маршрутизации.",
+    "Invalid profile selection": "Неверно выбран профиль.",
+    "Endpoint did not negotiate h2": "Endpoint не согласовал протокол h2.",
+    "OpenSSL is required to verify the MASQUE endpoint certificate pin": "Для проверки закреплённого сертификата MASQUE endpoint необходим OpenSSL.",
+    "MASQUE endpoint public-key pin does not match the registered device": "Публичный ключ MASQUE endpoint не совпадает с зарегистрированным устройством.",
+    "No managed WARP profiles": "Нет профилей WARP под управлением.",
+    "Cloudflare WARP / MASQUE registration": "Регистрация Cloudflare WARP / MASQUE",
+    "present": "есть",
+    "not registered": "не зарегистрирована",
+    "Managed profiles: {count}": "Профилей под управлением: {count}"
+}
+
+
+def tr(message, **values):
+    rendered = _RU.get(message, message) if resolve_language() == "ru" else message
+    return rendered.format(**values) if values else rendered
+
+
+def color(code, text):
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR"):
+        return "\033[" + code + "m" + str(text) + "\033[0m"
+    return str(text)
+
+def heading(text):
+    print()
+    print(color("1;36", "╭─ " + text))
+    print(color("1;36", "╰" + "─" * max(8, len(text) + 2)))
+
+def section(text):
+    print()
+    print(color("1;37", text))
+    print(color("1;36", "─" * max(12, len(text))))
+
+def menu_option(number, label, tone="1;37"):
+    """Render a consistent menu row with a cyan index and a styled label."""
+    print(" " + color("1;36", f"{number}.") + " " + color(tone, label))
+
+def menu_prompt(prompt):
+    return input(color("1;36", prompt))
+
+def status(kind, text):
+    styles = {"ok": ("32", "✓"), "info": ("36", "·"), "warn": ("33", "⚠"), "error": ("31", "✗")}
+    code, symbol = styles[kind]
+    print(color(code, symbol + " " + str(text)))
 
 def load_settings():
     cfg = dict(DEFAULTS)
@@ -34,8 +209,11 @@ def load_settings():
 
 def paths(cfg):
     state, backup = Path(cfg["WARP_MASQUE_STATE_DIR"]), Path(cfg["WARP_MASQUE_BACKUP_DIR"])
+    shared_override = cfg.get("REMNAWAVE_API_STATE_FILE") or os.environ.get("SD_REMNAWAVE_API_STATE_FILE")
+    shared_panel = Path(shared_override) if shared_override else remnawave_api.DEFAULT_STATE_FILE
     return {"state":state, "backup":backup, "creds":state/"credentials.json",
-            "panel":state/"panel-api.json", "managed":state/"managed-profiles.json"}
+            "panel":state/"panel-api.json", "shared_panel":shared_panel,
+            "managed":state/"managed-profiles.json"}
 
 def write_secure(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(path.parent, 0o700)
@@ -60,40 +238,65 @@ def unwrap(data):
     return data.get("response", data) if isinstance(data, dict) else data
 
 def http_json(url, method, headers, body=None):
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=25) as res: raw = res.read()
-    except urllib.error.HTTPError as e:
-        detail = e.read(1024).decode("utf-8","replace")
-        raise WarpError(f"HTTP {e.code} from API: {detail[:400]}") from None
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
-        raise WarpError(f"API request failed: {e}") from None
-    try: return json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError): raise WarpError("API returned invalid JSON") from None
+    return remnawave_api.http_json(url, method, headers, body)
+
+def normalize_panel_url(value):
+    return remnawave_api.normalize_api_url(value)
+
+def panel_headers(panel):
+    return remnawave_api.api_headers(panel["url"], panel.get("token"))
 
 def panel_call(panel, method, path, body=None):
-    return unwrap(http_json(panel["url"].rstrip("/") + path, method, {
-        "Authorization":"Bearer "+panel["token"], "Accept":"application/json", "Content-Type":"application/json"
-    }, body))
+    return remnawave_api.api_call(panel, method, path, body, http_json_fn=http_json)
+
+def jwt_role(token):
+    return remnawave_api.jwt_role(token)
+
+def create_panel_api_token(url, local):
+    return remnawave_api.create_api_token(
+        url, local, http_json_fn=http_json, input_fn=input,
+        password_fn=getpass.getpass
+    )
 
 def configure_panel(cfg):
-    p, old = paths(cfg), read_json(paths(cfg)["panel"], {})
-    url = (input(f"Remnawave Panel HTTPS URL [{old.get('url','')}]: ").strip() or old.get("url","")).rstrip("/")
-    if not url.startswith("https://"): raise WarpError("Panel URL must use HTTPS")
-    token = getpass.getpass("Remnawave API token (hidden; blank keeps saved token): ").strip() or old.get("token","")
-    if not token: raise WarpError("API token is required")
-    panel = {"url":url,"token":token}
-    result = panel_call(panel,"GET","/api/config-profiles")
-    if not isinstance(result,dict) or not isinstance(result.get("configProfiles"),list):
-        raise WarpError("Panel API response is incompatible; expected response.configProfiles")
-    save_json(p["panel"],panel)
-    print(f"Panel API connected; {len(result['configProfiles'])} profiles found.")
+    p = paths(cfg)
+    old = read_json(p["panel"], {})
+    shared = remnawave_api.read_config(p["shared_panel"])
+    default_url = (
+        shared.get("url") or old.get("url")
+        or cfg.get("WARP_MASQUE_PANEL_API_URL", DEFAULTS["WARP_MASQUE_PANEL_API_URL"])
+    )
+    entered_url = input(tr("Remnawave API URL [{value}]: ", value=default_url)).strip() or default_url
+    url, local = normalize_panel_url(entered_url)
+    panel = remnawave_api.configure_api(
+        url=url,
+        state_file=p["shared_panel"],
+        legacy_paths=[p["panel"]],
+        http_json_fn=http_json,
+        api_call_fn=panel_call,
+        input_fn=input,
+        password_fn=getpass.getpass,
+    )
+    if local:
+        print(tr("Using local Remnawave Backend; trusted reverse-proxy headers enabled."))
+    else:
+        print(tr("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy."))
     return panel
 
 def get_panel(cfg):
-    panel = read_json(paths(cfg)["panel"],{})
-    if panel.get("url") and panel.get("token"): return panel
+    p = paths(cfg)
+    try:
+        panel = remnawave_api.get_managed_config(
+            p["shared_panel"],
+            legacy_paths=[p["panel"]],
+            api_call_fn=panel_call,
+            http_json_fn=http_json,
+        )
+    except PanelAuthError:
+        status("warn", tr("Saved Remnawave API token was rejected; re-authentication is required."))
+        return configure_panel(cfg)
+    if panel:
+        return panel
     return configure_panel(cfg)
 
 def profiles(panel):
@@ -104,13 +307,13 @@ def profiles(panel):
 
 def select_profile(panel):
     rows = profiles(panel)
-    if not rows: raise WarpError("No Config Profiles found")
-    print("\nRemnawave Config Profiles:")
+    if not rows: raise WarpError(tr("No Config Profiles found"))
+    section(tr("Remnawave Config Profiles"))
     for i,row in enumerate(rows,1):
         nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or "no attached nodes"
         print(f"  {i}. {row.get('name')} | {row.get('uuid')} | {nodes}")
-    value = input(f"Select [1-{len(rows)}]: ").strip()
-    if not value.isdigit() or not 1 <= int(value) <= len(rows): raise WarpError("Invalid profile selection")
+    value = input(tr("Select [{first}-{last}]: ", first=1, last=len(rows))).strip()
+    if not value.isdigit() or not 1 <= int(value) <= len(rows): raise WarpError(tr("Invalid profile selection"))
     return rows[int(value)-1]
 
 def xray_version(cfg):
@@ -135,7 +338,7 @@ def require_xray(cfg):
     version,label=xray_version(cfg)
     minimum=tuple(map(int,cfg["WARP_MASQUE_MIN_XRAY_VERSION"].split(".")))
     if version < minimum: raise WarpError(f"{label}: MASQUE requires Xray-core >= {cfg['WARP_MASQUE_MIN_XRAY_VERSION']}")
-    print(f"Xray version OK: {label}")
+    print(tr("Xray version OK: {label}", label=label))
 
 def gen_p256():
     openssl=shutil.which("openssl")
@@ -156,12 +359,12 @@ def endpoint_host(value):
     except ValueError: return ""
 
 def register(cfg):
-    print("\nCloudflare WARP MASQUE registration")
-    print("The consumer registration endpoint is undocumented and may change.")
-    print("Review Cloudflare WARP Terms: https://www.cloudflare.com/application/terms/")
-    print("A new device is created; old registrations are not revoked automatically.")
-    if input("Read and accept Cloudflare's Terms of Service? Type ACCEPT: ").strip()!="ACCEPT":
-        raise WarpError("Registration cancelled")
+    heading(tr("Cloudflare WARP / MASQUE registration"))
+    print(tr("The consumer registration endpoint is undocumented and may change."))
+    print(tr("Review Cloudflare WARP Terms: https://www.cloudflare.com/application/terms/"))
+    print(tr("A new device is created; old registrations are not revoked automatically."))
+    if input(tr("Read and accept Cloudflare's Terms of Service? Type ACCEPT: ")).strip()!="ACCEPT":
+        raise WarpError(tr("Registration cancelled"))
     private,public=gen_p256()
     base=cfg["WARP_MASQUE_API_URL"].rstrip("/")
     headers={"User-Agent":"WARP for Android","CF-Client-Version":cfg["WARP_MASQUE_CLIENT_VERSION"],
@@ -231,10 +434,57 @@ def get_profile(panel,uuid):
         raise WarpError("Unexpected Config Profile response or UUID mismatch")
     return result
 
+def inspect_profile(panel, uuid):
+    """Read a Config Profile and print a secret-safe structural summary only."""
+    profile = get_profile(panel, uuid)
+    config = profile["config"]
+    inbounds = config.get("inbounds", [])
+    outbounds = config.get("outbounds", [])
+    routing = config.get("routing", {})
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    if not isinstance(inbounds, list) or not isinstance(outbounds, list) or not isinstance(rules, list):
+        raise WarpError("Config Profile contains an unexpected inbound/outbound/routing structure")
+    nodes = profile.get("nodes") or []
+    heading(tr("Config Profile — read-only inspection"))
+    print(tr("Name: {value}", value=profile.get("name", "unnamed")))
+    print(tr("UUID: {value}", value=profile["uuid"]))
+    print(tr("Attached Nodes: {count}", count=len(nodes)))
+    for node in nodes:
+        print(f"  - {node.get('name', 'unnamed')} ({node.get('uuid', 'unknown UUID')})")
+    print(tr("Inbounds: {count}", count=len(inbounds)))
+    for item in inbounds:
+        if isinstance(item, dict):
+            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')} | port {item.get('port', 'unknown')}")
+    print(tr("Outbounds: {count}", count=len(outbounds)))
+    for item in outbounds:
+        if isinstance(item, dict):
+            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')}")
+    print(tr("Routing rules: {count}", count=len(rules)))
+    safe_rule_fields = ("type", "inboundTag", "domain", "ip", "port", "network", "protocol", "outboundTag")
+    for index, rule in enumerate(rules, 1):
+        if not isinstance(rule, dict):
+            print(f"  {index}. [non-object rule]")
+            continue
+        parts = []
+        for key in safe_rule_fields:
+            value = rule.get(key)
+            if value is None:
+                continue
+            if isinstance(value, list):
+                rendered = ", ".join(str(item) for item in value)
+            else:
+                rendered = str(value)
+            if len(rendered) > 180:
+                rendered = rendered[:177] + "..."
+            parts.append(f"{key}={rendered}")
+        print(f"  {index}. " + ("; ".join(parts) if parts else "[no standard match fields]"))
+    print(tr("Secrets and raw config values were not displayed; no changes were made."))
+    return profile
+
 def backup_profile(profile,cfg):
     stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path=paths(cfg)["backup"]/str(profile["uuid"])/f"profile-{stamp}.json"
-    save_json(path,profile); print(f"Profile backup: {path}")
+    save_json(path,profile); status("info", f"Profile backup: {path}")
 
 def confirm_single_node_scope(profile):
     nodes=profile.get("nodes") or []
@@ -243,11 +493,11 @@ def confirm_single_node_scope(profile):
     node=nodes[0]
     node_name=node.get("name") or node.get("uuid") or "unnamed Node"
     node_uuid=node.get("uuid","unknown UUID")
-    print(f"Selected Config Profile: {profile.get('name')} ({profile.get('uuid')})")
-    print(f"Attached Node: {node_name} ({node_uuid})")
-    print("The manager cannot independently prove this Node is the VPS where it is running.")
+    print(tr("Selected Config Profile: {name} ({uuid})", name=profile.get("name"), uuid=profile.get("uuid")))
+    print(tr("Attached Node: {name} ({uuid})", name=node_name, uuid=node_uuid))
+    print(tr("The manager cannot independently prove this Node is the VPS where it is running."))
     if input("Confirm this is the local VPS Node? Type LOCAL: ").strip()!="LOCAL":
-        raise WarpError("Local Node confirmation failed; no profile changes were made.")
+        raise WarpError(tr("Local Node confirmation failed; no profile changes were made."))
 
 def patch_profile(panel,profile,config,cfg):
     backup_profile(profile,cfg)
@@ -292,7 +542,7 @@ def update_profile(panel,uuid,creds,cfg,mode,domains=None):
     managed[uuid]={"profileName":profile.get("name",""),"outbound":outbound,"rule":rule,
                    "transport":cfg["WARP_MASQUE_TRANSPORT"],"routeMode":mode,"domains":domains or []}
     save_json(p["managed"],managed)
-    print(f"WARP MASQUE updated in Config Profile {profile.get('name')}; verify Node rollout in Panel.")
+    print(tr("WARP MASQUE updated in Config Profile {name}; verify Node rollout in Panel.", name=profile.get("name")))
 
 def disable_profile(panel,uuid,cfg):
     p=paths(cfg); managed=read_json(p["managed"],{}); record=managed.get(uuid)
@@ -312,33 +562,33 @@ def disable_profile(panel,uuid,cfg):
     if any(isinstance(x,dict) and x.get("outboundTag")==tag for x in rules):
         raise WarpError("Other routing rules still reference WARP; remove them manually first")
     patch_profile(panel,profile,config,cfg); managed.pop(uuid,None); save_json(p["managed"],managed)
-    print("WARP outbound removed. Registration credentials retained for later re-enable.")
+    print(tr("WARP outbound removed. Registration credentials retained for later re-enable."))
 
 def register_or_replace(cfg):
     p=paths(cfg); current=read_json(p["creds"],{})
-    if current and input("Create a NEW WARP device registration? Type REGISTER: ").strip()!="REGISTER":
-        print("Registration unchanged."); return
+    if current and input(tr("Create a NEW WARP device registration? Type REGISTER: ")).strip()!="REGISTER":
+        print(tr("Registration unchanged.")); return
     creds=register(cfg)
     if current:
         stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         save_json(p["backup"]/"credentials"/f"credentials-{stamp}.json",current)
     save_json(p["creds"],creds)
-    print("WARP credentials saved securely (0600); private key was not displayed.")
+    print(tr("WARP credentials saved securely (0600); private key was not displayed."))
 
 def enable_flow(cfg):
     p=paths(cfg); creds=read_json(p["creds"],{})
     if not creds: register_or_replace(cfg); creds=read_json(p["creds"],{})
-    if not creds: raise WarpError("No WARP credentials available")
+    if not creds: raise WarpError(tr("No WARP credentials available"))
     panel=get_panel(cfg); profile=select_profile(panel)
     previous=read_json(p["managed"],{}).get(profile["uuid"],{})
     cfg["WARP_MASQUE_TRANSPORT"]=previous.get("transport",cfg["WARP_MASQUE_TRANSPORT"])
-    print("\nRouting policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains")
-    choice=input("Select [0/1/2]: ").strip() or "0"
+    print("\n" + tr("Routing policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains"))
+    choice=input(tr("Select [0/1/2]: ")).strip() or "0"
     if choice=="0": mode,domains="none",[]
     elif choice=="1": mode,domains="all",[]
-    elif choice=="2": mode,domains="domains",validate_domains(input("Domains: "))
-    else: raise WarpError("Invalid routing choice")
-    transport=input(f"Transport h2/h3 [{cfg['WARP_MASQUE_TRANSPORT']}]: ").strip().lower()
+    elif choice=="2": mode,domains="domains",validate_domains(input(tr("Domains: ")))
+    else: raise WarpError(tr("Invalid routing choice"))
+    transport=input(tr("Transport h2/h3 [{transport}]: ", transport=cfg["WARP_MASQUE_TRANSPORT"])).strip().lower()
     if transport:
         if transport not in ("h2","h3"): raise WarpError("Transport must be h2 or h3")
         cfg["WARP_MASQUE_TRANSPORT"]=transport
@@ -347,16 +597,110 @@ def enable_flow(cfg):
 def managed_profile(panel,cfg):
     managed=read_json(paths(cfg)["managed"],{})
     rows=[(uuid,item) for uuid,item in managed.items()]
-    if not rows: raise WarpError("No managed WARP profiles")
-    print("\nManaged profiles:")
+    if not rows: raise WarpError(tr("No managed WARP profiles"))
+    section(tr("Managed WARP profiles"))
     for i,(uuid,item) in enumerate(rows,1): print(f"  {i}. {item.get('profileName')} | {uuid} | {item.get('transport')} | {item.get('routeMode')}")
-    value=input(f"Select [1-{len(rows)}]: ").strip()
+    value=input(tr("Select [{first}-{last}]: ", first=1, last=len(rows))).strip()
     if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError("Invalid selection")
     return rows[int(value)-1][0]
 
+def managed_profile_state(panel, uuid, cfg):
+    """Return ACTIVE only while the live Config Profile still matches our saved WARP ownership record."""
+    managed = read_json(paths(cfg)["managed"], {})
+    record = managed.get(uuid)
+    if not isinstance(record, dict):
+        raise WarpError("Profile is not managed by this tool")
+    profile = get_profile(panel, uuid)
+    config = profile.get("config") if isinstance(profile, dict) else None
+    if not isinstance(config, dict):
+        raise WarpError("Unexpected Config Profile response")
+    tag = cfg["WARP_MASQUE_TAG"]
+    outbounds = config.get("outbounds", [])
+    routing = config.get("routing", {})
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    if not isinstance(outbounds, list) or not isinstance(rules, list):
+        return "DRIFT", profile
+    found = [item for item in outbounds if isinstance(item, dict) and item.get("tag") == tag]
+    expected_rule = record.get("rule")
+    references = [
+        item for item in rules
+        if isinstance(item, dict) and item.get("outboundTag") == tag
+    ]
+    outbound_ok = len(found) == 1 and found[0] == record.get("outbound")
+    if expected_rule is None:
+        rule_ok = not references
+    else:
+        rule_ok = expected_rule in rules and references == [expected_rule]
+    return ("ACTIVE" if outbound_ok and rule_ok else "DRIFT"), profile
+
+
+def manage_active_warp_profiles(cfg):
+    """Manage a selected WARP profile; destructive actions stay inside this profile-specific submenu."""
+    panel = get_panel(cfg)
+    uuid = managed_profile(panel, cfg)
+    managed = read_json(paths(cfg)["managed"], {})
+    record = managed.get(uuid) or {}
+    while True:
+        state, profile = managed_profile_state(panel, uuid, cfg)
+        heading(tr("Managed WARP profiles"))
+        print(tr("WARP profile: {name}", name=profile.get("name") or record.get("profileName") or uuid))
+        state_label = tr("Enabled") if state == "ACTIVE" else tr("Changed outside this manager")
+        print(tr("State: {state}", state=state_label))
+        if state == "ACTIVE":
+            menu_option(1, tr("Change routing policy"))
+            menu_option(2, tr("Switch transport (HTTP/2 / HTTP/3)"))
+            menu_option(3, tr("Disable WARP in Config Profile"), "1;31")
+            menu_option(4, tr("Inspect selected Config Profile"), "1;36")
+        else:
+            menu_option(1, tr("Inspect selected Config Profile"), "1;36")
+        menu_option(0, tr("Back"))
+        choice = menu_prompt(tr("Select: ")).strip()
+        if choice == "0":
+            return
+        if state != "ACTIVE":
+            if choice == "1":
+                inspect_profile(panel, uuid)
+            else:
+                print(tr("Unknown selection."))
+            continue
+        if choice == "4":
+            inspect_profile(panel, uuid)
+            continue
+        if choice == "3":
+            if input(tr("Remove WARP outbound and managed route? Type DISABLE: ")).strip() == "DISABLE":
+                disable_profile(panel, uuid, cfg)
+                return
+            print(tr("Cancelled."))
+            continue
+        if choice not in ("1", "2"):
+            print(tr("Unknown selection."))
+            continue
+        creds = read_json(paths(cfg)["creds"], {})
+        current = read_json(paths(cfg)["managed"], {}).get(uuid, {})
+        mode, domains = current.get("routeMode", "none"), current.get("domains", [])
+        cfg["WARP_MASQUE_TRANSPORT"] = current.get("transport", "h2")
+        if choice == "1":
+            pick = input(tr("Routing: 0=outbound only, 1=unmatched traffic, 2=selected domains: ")).strip()
+            if pick == "0":
+                mode, domains = "none", []
+            elif pick == "1":
+                mode, domains = "all", []
+            elif pick == "2":
+                mode, domains = "domains", validate_domains(input(tr("Domains: ")))
+            else:
+                raise WarpError(tr("Invalid routing choice"))
+        else:
+            pick = input(tr("Transport h2/h3 [{value}]: ", value=current.get("transport", "h2"))).strip().lower()
+            if pick and pick not in ("h2", "h3"):
+                raise WarpError("Transport must be h2 or h3")
+            if pick:
+                cfg["WARP_MASQUE_TRANSPORT"] = pick
+        update_profile(panel, uuid, creds, cfg, mode, domains)
+
+
 def probe(cfg):
     creds=read_json(paths(cfg)["creds"],{})
-    if not creds: raise WarpError("No WARP registration")
+    if not creds: raise WarpError(tr("No WARP registration"))
     host,port=creds["endpoint"],int(cfg["WARP_MASQUE_ENDPOINT_PORT"])
     if cfg["WARP_MASQUE_TRANSPORT"]=="h3":
         infos=socket.getaddrinfo(host,port,type=socket.SOCK_DGRAM)
@@ -366,7 +710,7 @@ def probe(cfg):
                 with socket.socket(family,socktype,proto) as sock:
                     sock.settimeout(3)
                     sock.sendto(b"",sockaddr)
-                print("UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test.")
+                print(tr("UDP datagram sent; this is only a reachability hint, not a QUIC/MASQUE handshake test."))
                 return
             except OSError as exc:
                 last_error=exc
@@ -375,10 +719,10 @@ def probe(cfg):
     context.verify_mode=ssl.CERT_NONE; context.set_alpn_protocols(["h2"])
     with socket.create_connection((host,port),timeout=7) as raw:
         with context.wrap_socket(raw,server_hostname=cfg["WARP_MASQUE_SERVER_NAME"]) as tls:
-            if tls.selected_alpn_protocol()!="h2": raise WarpError("Endpoint did not negotiate h2")
+            if tls.selected_alpn_protocol()!="h2": raise WarpError(tr("Endpoint did not negotiate h2"))
             cert_pem=ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True))
     openssl=shutil.which("openssl")
-    if not openssl: raise WarpError("OpenSSL is required to verify the MASQUE endpoint certificate pin")
+    if not openssl: raise WarpError(tr("OpenSSL is required to verify the MASQUE endpoint certificate pin"))
     with tempfile.TemporaryDirectory(prefix="warp-masque-probe-") as temp:
         cert_file=Path(temp)/"peer.pem"; cert_file.write_text(cert_pem)
         peer_pem=subprocess.check_output([openssl,"x509","-in",str(cert_file),"-pubkey","-noout"])
@@ -389,74 +733,96 @@ def probe(cfg):
         expected_der=base64.b64decode(encoded)
     else:
         expected_der=base64.b64decode(expected)
-    if peer_der!=expected_der: raise WarpError("MASQUE endpoint public-key pin does not match the registered device")
-    print("TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified.")
+    if peer_der!=expected_der: raise WarpError(tr("MASQUE endpoint public-key pin does not match the registered device"))
+    print(tr("TLS + ALPN h2 and MASQUE endpoint public-key pin verified; WARP egress is not yet verified."))
 
 def menu(cfg):
     while True:
-        print("\n=== Cloudflare WARP / MASQUE ===")
-        print("1. Configure Remnawave API")
-        print("2. Register / re-register WARP device")
-        print("3. Enable / update WARP in Config Profile")
-        print("4. Change routing policy")
-        print("5. Switch transport (HTTP/2 / HTTP/3)")
-        print("6. Disable WARP in Config Profile")
-        print("7. Status / endpoint probe")
-        print("0. Back")
-        choice=input("Select: ").strip()
         try:
-            if choice=="0": return
-            if choice=="1": configure_panel(cfg)
-            elif choice=="2": register_or_replace(cfg)
-            elif choice=="3": enable_flow(cfg)
-            elif choice in ("4","5"):
-                panel=get_panel(cfg); uuid=managed_profile(panel,cfg)
-                creds=read_json(paths(cfg)["creds"],{}); record=read_json(paths(cfg)["managed"],{})[uuid]
-                mode,domains=record.get("routeMode","none"),record.get("domains",[])
-                cfg["WARP_MASQUE_TRANSPORT"]=record.get("transport","h2")
-                if choice=="4":
-                    pick=input("Routing: 0=outbound only, 1=unmatched traffic, 2=domains: ").strip()
-                    if pick=="0": mode,domains="none",[]
-                    elif pick=="1": mode,domains="all",[]
-                    elif pick=="2": mode,domains="domains",validate_domains(input("Domains: "))
-                    else: raise WarpError("Invalid routing choice")
-                else:
-                    pick=input(f"Transport h2/h3 [{record.get('transport','h2')}]: ").strip().lower()
-                    if pick:
-                        if pick not in ("h2","h3"): raise WarpError("Transport must be h2 or h3")
-                        cfg["WARP_MASQUE_TRANSPORT"]=pick
-                update_profile(panel,uuid,creds,cfg,mode,domains)
-            elif choice=="6":
-                panel=get_panel(cfg); uuid=managed_profile(panel,cfg)
-                if input("Remove WARP outbound and managed route? Type DISABLE: ").strip()=="DISABLE":
-                    disable_profile(panel,uuid,cfg)
-                else: print("Cancelled.")
-            elif choice=="7":
-                creds=read_json(paths(cfg)["creds"],{}); managed=read_json(paths(cfg)["managed"],{})
-                print(f"Registration: {'present' if creds else 'not registered'}")
-                print(f"Managed Config Profiles: {len(managed)}")
-                if creds: print(f"Endpoint: {creds.get('endpoint')}:{cfg['WARP_MASQUE_ENDPOINT_PORT']}; addresses: {', '.join(creds.get('address',[]))}")
-                if creds: probe(cfg)
-            else: print("Unknown selection.")
-        except (WarpError,OSError,ValueError,KeyError) as exc: print(f"ERROR: {exc}",file=sys.stderr)
+            p = paths(cfg)
+            creds = read_json(p["creds"], {})
+            managed = read_json(p["managed"], {})
+            has_managed_profiles = bool(managed)
+            heading(tr("Cloudflare WARP / MASQUE manager"))
+            menu_option(1, tr("Configure Remnawave API"))
+            registration_action = "Replace WARP device registration" if creds else "Register WARP device"
+            menu_option(2, tr(registration_action))
+            menu_option(3, tr("Add WARP to Config Profile"))
+            if has_managed_profiles:
+                menu_option(4, tr("Manage active WARP profiles"))
+            status_choice = 5 if has_managed_profiles else 4
+            inspect_choice = status_choice + 1
+            menu_option(status_choice, tr("Status / endpoint probe"), "1;32")
+            menu_option(inspect_choice, tr("Inspect Config Profile (read-only)"), "1;36")
+            menu_option(0, tr("Back"))
+            choice = menu_prompt(tr("Select: ")).strip()
+            if choice == "0":
+                return
+            if choice == "1":
+                configure_panel(cfg)
+            elif choice == "2":
+                register_or_replace(cfg)
+            elif choice == "3":
+                enable_flow(cfg)
+            elif has_managed_profiles and choice == "4":
+                manage_active_warp_profiles(cfg)
+            elif choice == str(status_choice):
+                creds = read_json(p["creds"], {})
+                managed = read_json(p["managed"], {})
+                registration = color("1;32", tr("present")) if creds else color("1;33", tr("not registered"))
+                print(tr("Registration: {state}", state=registration))
+                print(tr("Managed Config Profiles: {count}", count=color("1;36", str(len(managed)))))
+                if creds:
+                    print(tr("Endpoint: {endpoint}:{port}; addresses: {addresses}",
+                             endpoint=creds.get("endpoint"), port=cfg["WARP_MASQUE_ENDPOINT_PORT"],
+                             addresses=", ".join(creds.get("address", []))))
+                    probe(cfg)
+            elif choice == str(inspect_choice):
+                panel = get_panel(cfg)
+                profile = select_profile(panel)
+                inspect_profile(panel, profile["uuid"])
+            else:
+                print(tr("Unknown selection."))
+        except (WarpError, OSError, ValueError, KeyError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+
 
 def initial(cfg):
     if not sys.stdin.isatty():
-        print("Non-interactive run: WARP MASQUE remains disabled by default."); return 10
-    if input("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ").strip().lower() not in ("y","yes"):
-        print("Skipped; configure later with ./manage.sh."); return 10
-    enable_flow(cfg)
+        print(tr("Non-interactive run: WARP MASQUE remains disabled by default.")); return 10
+    while True:
+        try:
+            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ")).strip().casefold()
+        except (UnicodeDecodeError, EOFError):
+            print(tr("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh."))
+            return 10
+        if answer in ("", "n", "no", "т", "нет"):
+            print(tr("Skipped; configure later with ./manage.sh.")); return 10
+        if answer in ("y", "yes", "д", "да"):
+            enable_flow(cfg)
+            return 0
+        print(tr("Please answer y/yes or n/no (also accepts Russian layout: д/т)."))
 
 def main():
     cfg=load_settings(); command=sys.argv[1] if len(sys.argv)>1 else "menu"
     if command=="menu": menu(cfg)
     elif command=="initial": sys.exit(initial(cfg) or 0)
     elif command=="status":
-        p=paths(cfg); print(f"Registration: {'present' if read_json(p['creds'],{}) else 'not registered'}")
-        print(f"Managed profiles: {len(read_json(p['managed'],{}))}")
+        p=paths(cfg); print(tr("Registration: present" if read_json(p["creds"], {}) else "Registration: not registered"))
+        print(tr("Managed profiles: {count}", count=len(read_json(p["managed"], {}))))
     else: raise WarpError("Usage: warp_masque.py [menu|initial|status]")
 
-if __name__=="__main__":
-    try: main()
+def cli() -> int:
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n" + color("1;33", tr("Cancelled by Ctrl+C. Returning to the shell.")))
+        return 130
     except (WarpError,OSError,ValueError,KeyError) as exc:
-        print(f"ERROR: {exc}",file=sys.stderr); sys.exit(1)
+        print(f"ERROR: {exc}",file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(cli())

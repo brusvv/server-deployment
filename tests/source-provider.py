@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Offline tests for pinned Client Whitelist source providers."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing.source_provider import (  # noqa: E402
+    ROSCOMVPN_PROXY_TAGS,
+    SourceProviderError,
+    checkout_path,
+    clear_provider_config,
+    load_provider_config,
+    normalize_github_repository,
+    normalize_ref,
+    resolve_remote_commit,
+    validate_provider_document,
+    write_provider_config,
+)
+
+assert normalize_github_repository("https://github.com/brusvv/routing-sources") == (
+    "https://github.com/brusvv/routing-sources.git"
+)
+assert normalize_github_repository("https://github.com/org/repo.git") == (
+    "https://github.com/org/repo.git"
+)
+for bad in (
+    "http://github.com/org/repo",
+    "https://github.com.evil.example/org/repo",
+    "https://github.com/org/repo/tree/main",
+    "https://user:pass@github.com/org/repo",
+    "git@github.com:org/repo.git",
+):
+    try:
+        normalize_github_repository(bad)
+    except SourceProviderError:
+        pass
+    else:
+        raise AssertionError(f"unsafe repository URL accepted: {bad}")
+
+assert normalize_ref("main") == "main"
+for bad in ("../main", "/main", "main//evil", "main..evil", ""):
+    try:
+        normalize_ref(bad)
+    except SourceProviderError:
+        pass
+    else:
+        raise AssertionError(f"unsafe ref accepted: {bad!r}")
+
+commit = "a" * 40
+def fake_ls_remote(command, **kwargs):
+    assert command == [
+        "git", "ls-remote", "--exit-code", "--refs",
+        "https://github.com/brusvv/routing-sources.git", "refs/heads/main",
+    ]
+    return subprocess.CompletedProcess(command, 0, f"{commit}\trefs/heads/main\n", "")
+
+assert resolve_remote_commit(
+    "https://github.com/brusvv/routing-sources",
+    "main",
+    run_fn=fake_ls_remote,
+) == commit
+
+with tempfile.TemporaryDirectory() as temp:
+    provider_path = Path(temp) / "state" / "domain-provider.yaml"
+    os_state = provider_path.parent
+    doc = {
+        "schema_version": 1,
+        "provider_id": "custom",
+        "repository": "https://github.com/brusvv/routing-sources.git",
+        "ref": "main",
+        "commit": commit,
+        "tags": ["proxy", "direct"],
+    }
+    digest = write_provider_config(doc, path=provider_path)
+    loaded, stored_digest = load_provider_config(provider_path)
+    assert loaded == doc
+    assert stored_digest == digest
+    assert hashlib.sha256(provider_path.read_bytes()).hexdigest() == digest
+    assert provider_path.stat().st_mode & 0o777 == 0o600
+    assert os_state.stat().st_mode & 0o777 == 0o700
+    expected_checkout = checkout_path("custom", commit, state_dir=os_state.parent)
+    assert expected_checkout.name == "custom-" + commit[:12]
+    assert clear_provider_config(provider_path) is True
+    assert load_provider_config(provider_path) == (None, None)
+
+roscom = {
+    "schema_version": 1,
+    "provider_id": "roscomvpn-geosite",
+    "repository": "https://github.com/hydraponique/roscomvpn-geosite.git",
+    "ref": "master",
+    "commit": commit,
+    "tags": ["youtube", "google-play", "telegram"],
+}
+assert validate_provider_document(roscom)["tags"] == ["youtube", "google-play", "telegram"]
+for bad_tag in ("category-ru", "category-geoblock-ru", "github"):
+    invalid = dict(roscom, tags=[bad_tag])
+    try:
+        validate_provider_document(invalid)
+    except SourceProviderError:
+        pass
+    else:
+        raise AssertionError(f"unsafe/incompatible RoscomVPN category accepted: {bad_tag}")
+
+invalid = dict(roscom, repository="https://github.com/someone/else.git")
+try:
+    validate_provider_document(invalid)
+except SourceProviderError:
+    pass
+else:
+    raise AssertionError("RoscomVPN provider accepted a substituted repository")
+
+
+# Runtime pins can also represent the reviewed v2fly repository.
+v2fly = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": "https://github.com/v2fly/domain-list-community.git",
+    "ref": "refs/heads/master",
+    "commit": commit,
+    "tags": ["youtube", "google"],
+}
+assert validate_provider_document(v2fly)["provider_id"] == "v2fly"
+try:
+    validate_provider_document(dict(v2fly, repository="https://github.com/attacker/repo.git"))
+except SourceProviderError:
+    pass
+else:
+    raise AssertionError("v2fly pin accepted a substituted repository")
+
+
+def fake_annotated_tag(command, **kwargs):
+    if command[-1] == "refs/heads/v1":
+        return subprocess.CompletedProcess(command, 0, "", "")
+    assert command == [
+        "git", "ls-remote", "--exit-code",
+        "https://github.com/example/repo.git", "refs/tags/v1",
+    ]
+    return subprocess.CompletedProcess(
+        command, 0, f"{'d' * 40}\trefs/tags/v1\n{'e' * 40}\trefs/tags/v1^{{}}\n", ""
+    )
+
+
+assert resolve_remote_commit(
+    "https://github.com/example/repo", "v1", run_fn=fake_annotated_tag
+) == "e" * 40
+
+# Server-side updater configuration is typed and private; large diffs require review.
+import importlib.util
+import yaml
+auto_spec = importlib.util.spec_from_file_location(
+    "source_auto_update", ROOT / "lib" / "routing" / "source_auto_update.py"
+)
+assert auto_spec is not None and auto_spec.loader is not None
+auto = importlib.util.module_from_spec(auto_spec)
+sys.modules[auto_spec.name] = auto
+auto_spec.loader.exec_module(auto)
+
+with tempfile.TemporaryDirectory() as temp:
+    config = Path(temp) / "state" / "routing" / "auto-update.yaml"
+    auto.CONFIG = config
+    config_doc = {
+        "schema_version": 1,
+        "enabled": True,
+        "schedule": "weekly",
+        "updated_at": "2026-12-07T04:23:00+00:00",
+    }
+    auto.atomic(config, yaml.safe_dump(config_doc, sort_keys=False).encode())
+    assert auto.read_config()["enabled"] is True
+    assert config.stat().st_mode & 0o777 == 0o600
+    assert config.parent.stat().st_mode & 0o777 == 0o700
+
+class ChangedRules:
+    suffix_domains = tuple(f"new-{i}.example" for i in range(300))
+    exact_domains = ("login.example",)
+    networks = ("198.51.100.0/24",)
+
+assert auto.compare(ChangedRules())["review_required"] is True
+
+
+
+# Enabling the timer is fail-closed: a systemd failure leaves config disabled.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    auto.CONFIG = root / "state" / "routing" / "auto-update.yaml"
+    auto.SYSTEMD = root / "systemd"
+    real_geteuid = auto.os.geteuid
+    real_systemctl = auto.systemctl
+    calls = []
+
+    def fail_enable(*args, check=True):
+        calls.append(args)
+        if args and args[0] == "enable" and check:
+            raise auto.UpdateError("injected systemd enable failure")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    try:
+        auto.os.geteuid = lambda: 0
+        auto.systemctl = fail_enable
+        try:
+            auto.configure(True, "weekly")
+        except auto.UpdateError as exc:
+            assert "remains disabled" in str(exc)
+        else:
+            raise AssertionError("systemd enable failure was not reported")
+        assert auto.read_config()["enabled"] is False
+        assert ("disable", "--now", auto.TIMER) in calls
+    finally:
+        auto.os.geteuid = real_geteuid
+        auto.systemctl = real_systemctl
+
+
+def prepare_rollback_fixture(root: Path, *, previous_provider_present=True):
+    state = root / "state"
+    routing = state / "routing"
+    auto.STATE = state
+    auto.DEFAULT_PROVIDER_FILE = routing / "domain-provider.yaml"
+    auto.ZONE = root / "etc" / "nftables.d" / "ru.zone"
+    auto.GENERATED = routing / "generated" / "client-whitelist.txt"
+    auto.PENDING = routing / "pending" / "source-update"
+    auto.LOCK = routing / "auto-update.lock"
+    auto.BACKUPS = routing / "backups" / "source-auto-update"
+    auto.BACKUPS.mkdir(parents=True)
+    auto.DEFAULT_PROVIDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    auto.ZONE.parent.mkdir(parents=True, exist_ok=True)
+    auto.GENERATED.parent.mkdir(parents=True, exist_ok=True)
+
+    old_commit = "1" * 40
+    new_commit = "2" * 40
+    auto.DEFAULT_PROVIDER_FILE.write_text("new-provider", encoding="utf-8")
+    auto.ZONE.write_text("new-zone", encoding="utf-8")
+    auto.GENERATED.write_text("new-generated", encoding="utf-8")
+    Path(str(auto.GENERATED) + ".manifest.json").write_text("new-sidecar", encoding="utf-8")
+
+    backup = auto.BACKUPS / "20261207T090000.000001Z"
+    backup.mkdir()
+    if previous_provider_present:
+        (backup / "provider.yaml").write_text("old-provider", encoding="utf-8")
+    (backup / "ru.zone").write_text("old-zone", encoding="utf-8")
+    (backup / "client-whitelist.txt").write_text("old-generated", encoding="utf-8")
+    (backup / "client-whitelist.txt.manifest.json").write_text("old-sidecar", encoding="utf-8")
+
+    def checkout_path(provider_id, commit, *, state_dir):
+        return Path(state_dir) / "routing" / "sources" / "providers" / f"{provider_id}-{commit[:12]}"
+
+    auto.checkout_path = checkout_path
+    previous_provider_id = "custom" if previous_provider_present else "v2fly"
+    old_checkout = checkout_path(previous_provider_id, old_commit, state_dir=state)
+    new_checkout = checkout_path("custom", new_commit, state_dir=state)
+    old_checkout.parent.mkdir(parents=True)
+    new_checkout.mkdir(parents=True)
+    (new_checkout / ".git").write_text(new_commit, encoding="utf-8")
+    previous_checkout = backup / "previous-checkout"
+    previous_checkout.mkdir()
+    (previous_checkout / ".git").write_text(old_commit, encoding="utf-8")
+
+    active_provider = auto.DEFAULT_PROVIDER_FILE
+    backup_provider = backup / "provider.yaml"
+
+    def fake_load_provider_config(path=None):
+        target = Path(path) if path is not None else active_provider
+        if not target.is_file():
+            return None, None
+        return {"provider_id": "custom"}, "test-digest"
+
+    def fake_load_source_manifest(path=None, *, overrides_path=None, provider_config_path=None):
+        target = Path(provider_config_path) if provider_config_path is not None else active_provider
+        is_previous = (
+            target == backup_provider
+            or (target == active_provider and
+                (not target.is_file() or target.read_text(encoding="utf-8") == "old-provider"))
+        )
+        return {"dlc": {"commit": old_commit if is_previous else new_commit}}
+
+    def fake_verify_dlc_checkout(path, manifest):
+        assert Path(path).is_dir() and (Path(path) / ".git").is_file()
+        assert (Path(path) / ".git").read_text(encoding="utf-8") == manifest["dlc"]["commit"]
+
+    def fake_load_ru_zone(path):
+        assert Path(path).is_file()
+        return object()
+
+    def fake_load_generated(path):
+        assert Path(path).is_file()
+        return object()
+
+    auto.load_provider_config = fake_load_provider_config
+    auto.load_source_manifest = fake_load_source_manifest
+    auto.verify_dlc_checkout = fake_verify_dlc_checkout
+    auto.load_ru_zone = fake_load_ru_zone
+    auto.load_generated_expansion = fake_load_generated
+    auto.git = lambda args, cwd=None, timeout=300: new_commit
+
+    targets = {
+        "provider.yaml": auto.DEFAULT_PROVIDER_FILE,
+        "ru.zone": auto.ZONE,
+        "client-whitelist.txt": auto.GENERATED,
+        "client-whitelist.txt.manifest.json": Path(str(auto.GENERATED) + ".manifest.json"),
+    }
+    promoted_hashes = {name: auto.file_sha256(path) for name, path in targets.items()}
+    index = {
+        "schema_version": 2,
+        "created_at": "2026-12-07T09:00:00+00:00",
+        "files_existed": {name: (previous_provider_present if name == "provider.yaml" else True)
+                          for name in targets},
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_moved": True,
+        "new_checkout_installed": True,
+        "previous_provider_id": previous_provider_id,
+        "previous_commit": old_commit,
+        "new_provider_id": "custom",
+        "new_commit": new_commit,
+        "promoted_sha256": promoted_hashes,
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    return backup, targets, old_checkout, new_checkout, previous_checkout
+
+
+# Successful manual rollback restores source files and the previous DLC checkout.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(Path(temp))
+    result = auto.rollback_backup(backup)
+    assert result["mode"] == "ROLLED_BACK"
+    assert targets["provider.yaml"].read_text(encoding="utf-8") == "old-provider"
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "old-zone"
+    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "old-generated"
+    assert Path(str(targets["client-whitelist.txt"]) + ".manifest.json").read_text(encoding="utf-8") == "old-sidecar"
+    assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
+    assert not new_checkout.exists()
+    assert previous_checkout.is_dir()  # the backup remains reusable
+
+
+# A default v2fly deployment may legitimately have no provider override file.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(
+        Path(temp), previous_provider_present=False
+    )
+    result = auto.rollback_backup(backup)
+    assert result["mode"] == "ROLLED_BACK"
+    assert result["previous_provider_id"] == "v2fly"
+    assert not targets["provider.yaml"].exists()
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "old-zone"
+    assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
+    assert not new_checkout.exists()
+
+
+# Fault injection after the first restored file must put the promoted state back.
+with tempfile.TemporaryDirectory() as temp:
+    backup, targets, old_checkout, new_checkout, previous_checkout = prepare_rollback_fixture(Path(temp))
+
+    def inject_rollback_failure(name, number):
+        if number == 0:
+            raise RuntimeError("injected mid-rollback failure")
+
+    try:
+        auto.rollback_backup(backup, failure_hook=inject_rollback_failure)
+    except auto.UpdateError as exc:
+        assert "current active state was restored" in str(exc)
+    else:
+        raise AssertionError("fault-injected rollback unexpectedly succeeded")
+    assert targets["provider.yaml"].read_text(encoding="utf-8") == "new-provider"
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "new-zone"
+    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "new-generated"
+    assert new_checkout.is_dir() and (new_checkout / ".git").read_text(encoding="utf-8") == "2" * 40
+    assert not old_checkout.exists()
+    assert previous_checkout.is_dir()
+    assert not list(auto.BACKUPS.glob(".rollback-*"))
+
+print("Source auto-update rollback and fail-closed tests passed.")
+
+
+
+# Generation source defaults to Local and stores its choice in a private file.
+from routing import generation_source as generation
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = root / "state"
+    config_path = state / "routing" / "generation-source.yaml"
+    assert generation.read_source_config(config_path)["source"] == "local"
+    generation.write_source_selection("github", config_path)
+    assert generation.read_source_config(config_path)["source"] == "github"
+    assert config_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.parent.stat().st_mode & 0o777 == 0o700
+    try:
+        generation.write_source_selection("invalid", config_path)
+    except generation.GenerationSourceError:
+        pass
+    else:
+        raise AssertionError("invalid generation source was accepted")
+
+# GitHub mode syncs an isolated snapshot at the active deployment branch.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    remote = root / "origin.git"
+    working = root / "installed"
+    state = root / "state"
+    config_path = state / "routing" / "generation-source.yaml"
+
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "feature/test-source", str(working)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(working), "config", "user.email", "test@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(working), "remote", "add", "origin", str(remote)], check=True)
+    source_file = working / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("generation: first\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(working), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(working), "commit", "-m", "first source"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "push", "-u", "origin", "feature/test-source"], check=True, capture_output=True)
+
+    generation.write_source_selection("github", config_path)
+    first = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert first["source"] == "github" and first["branch"] == "feature/test-source"
+    snapshot_file = Path(first["repository_root"]) / "config/routing/sources/client-whitelist.yaml"
+    assert snapshot_file.read_text(encoding="utf-8") == "generation: first\n"
+
+    source_file.write_text("generation: second\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(working), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(working), "commit", "-m", "second source"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "push"], check=True, capture_output=True)
+    second = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert second["commit"] != first["commit"]
+    assert snapshot_file.read_text(encoding="utf-8") == "generation: second\n"
+
+    snapshot_file.write_text("operator edit\n", encoding="utf-8")
+    try:
+        generation.prepare_generation_source(
+            config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+        )
+    except generation.GenerationSourceError as exc:
+        assert "local changes" in str(exc)
+    else:
+        raise AssertionError("dirty GitHub snapshot was overwritten")
+
+    generation.write_source_selection("local", config_path)
+    local = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert local["source"] == "local" and Path(local["repository_root"]) == working.resolve()
+    assert snapshot_file.read_text(encoding="utf-8") == "operator edit\n"
+
+print("Generation source selection and isolated snapshot tests passed.")

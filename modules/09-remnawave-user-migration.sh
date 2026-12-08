@@ -19,10 +19,18 @@ ok() {
 }
 
 require_root
-for command_name in docker jq curl; do
+for command_name in docker jq curl date; do
   have "$command_name" || die "Required command not found: $command_name"
 done
 docker compose version >/dev/null 2>&1 || die "Docker Compose plugin is required"
+
+action="${1:-menu}"
+case "$action" in
+  migrate) remnawave_users_migrate; exit $? ;;
+  audit) remnawave_users_related_audit; exit $? ;;
+  menu) ;;
+  *) die "Usage: $0 [menu|migrate|audit]" ;;
+esac
 
 while true; do
   printf '\n=== Server Deployment — Remnawave ===\n'

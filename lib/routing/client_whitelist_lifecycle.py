@@ -1,0 +1,1200 @@
+#!/usr/bin/env python3
+"""Reversible lifecycle manager for Remnawave Client Whitelist templates."""
+from __future__ import annotations
+
+from collections import Counter
+from copy import deepcopy
+from datetime import datetime, timezone
+import base64
+import hashlib
+from pathlib import Path
+import re
+from typing import Any, Callable
+
+import yaml
+
+import remnawave_api
+from routing import subscription_settings
+from routing.whitelist import api as whitelist_api
+from routing.whitelist import renderers as whitelist_renderers
+
+DEFAULT_STATE_FILE = (
+    remnawave_api.DEFAULT_STATE_DIR / "routing" / "client-whitelist-lifecycle.json"
+)
+STATE_SCHEMA = 1
+STATE_KIND = "server-deployment-client-whitelist-lifecycle"
+
+
+class ClientWhitelistLifecycleError(RuntimeError):
+    """Client Whitelist lifecycle operation cannot proceed safely."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _artifact_sha256(path: str | Path) -> str:
+    target = Path(path)
+    try:
+        if target.is_symlink() or not target.is_file():
+            raise ClientWhitelistLifecycleError(
+                f"generated Client Whitelist artifact is not a regular file: {target}"
+            )
+        return hashlib.sha256(target.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot read generated Client Whitelist artifact {target}: {exc}"
+        ) from exc
+
+
+def _load_state(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any] | None:
+    target = Path(path)
+    if not target.exists():
+        whitelist_api._reject_symlink_components(target)
+        return None
+    document = whitelist_api._read_private_json(target, "Client Whitelist lifecycle state")
+    checksum = document.get("state_sha256")
+    unsigned = {key: value for key, value in document.items() if key != "state_sha256"}
+    if (
+        document.get("schema_version") != STATE_SCHEMA
+        or document.get("kind") != STATE_KIND
+        or not isinstance(checksum, str)
+        or checksum != whitelist_api._sha256(unsigned)
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist lifecycle state has an unsupported schema or checksum mismatch"
+        )
+    status = document.get("status")
+    if status not in {"OFF", "APPLYING", "ACTIVE", "DISABLING", "RECOVERY_REQUIRED"}:
+        raise ClientWhitelistLifecycleError("Client Whitelist lifecycle state has an invalid status")
+    return document
+
+
+def _write_state(path: str | Path, state: dict[str, Any]) -> None:
+    unsigned = {key: value for key, value in state.items() if key != "state_sha256"}
+    document = deepcopy(unsigned)
+    document["state_sha256"] = whitelist_api._sha256(unsigned)
+    whitelist_api._atomic_private_json(Path(path), document)
+
+
+def _remove_state(path: str | Path) -> None:
+    target = Path(path)
+    whitelist_api._reject_symlink_components(target)
+    try:
+        if target.exists():
+            if target.is_symlink() or not target.is_file():
+                raise ClientWhitelistLifecycleError(
+                    "Client Whitelist lifecycle state destination is not a regular file"
+                )
+            target.unlink()
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot remove Client Whitelist lifecycle state: {exc}"
+        ) from exc
+
+
+def status(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any]:
+    state = _load_state(path)
+    if state is None:
+        return {
+            "mode": "CLIENT_WHITELIST_LIFECYCLE_STATUS",
+            "status": "OFF",
+            "state_file": str(path),
+            "managed_template_count": 0,
+        }
+    templates = state.get("templates", [])
+    return {
+        "mode": "CLIENT_WHITELIST_LIFECYCLE_STATUS",
+        "status": state["status"],
+        "state_file": str(path),
+        "managed_template_count": len(templates) if isinstance(templates, list) else 0,
+        "formats": state.get("formats", []),
+        "scope_mode": state.get("scope_mode"),
+        "artifact_sha256": state.get("artifact_sha256"),
+        "delivery_fingerprint": state.get("delivery_fingerprint"),
+        "updated_at": state.get("updated_at"),
+        "recovery_required": state["status"] == "RECOVERY_REQUIRED",
+        "last_reconciliation": state.get("last_reconciliation"),
+        "panel_changed": False,
+    }
+
+
+def _panel_and_plan(
+    expanded_list_path: str | Path,
+    formats: list[str],
+    *,
+    client_whitelist_state_file: str | Path,
+    host_inspector_state_file: str | Path,
+    selectors_file: str | Path,
+    sidecar_file: str | Path,
+    template_api_call_fn: Callable | None,
+) -> tuple[dict[str, Any], whitelist_api.WhitelistPlan]:
+    data = whitelist_api.load_generated_expansion(expanded_list_path)
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file,
+        api_call_fn=template_api_call_fn,
+    )
+    selectors = whitelist_api.load_template_selectors(selectors_file)
+    discovered = whitelist_api.discover_templates(
+        panel,
+        selectors=selectors,
+        formats=formats,
+        api_call_fn=template_api_call_fn,
+    )
+    plan = whitelist_api.build_plan(
+        panel,
+        data,
+        discovered,
+        formats=formats,
+        sidecar_file=sidecar_file,
+        host_state_file=host_inspector_state_file,
+        xray_proxy_tag=whitelist_api.load_xray_proxy_tag(selectors_file),
+        api_call_fn=template_api_call_fn,
+    )
+    return panel, plan
+
+
+def _target(record: dict[str, Any]) -> whitelist_api.DiscoveredTemplate:
+    return whitelist_api.DiscoveredTemplate(
+        format=record["format"],
+        uuid=record["uuid"],
+        name=record["name"],
+        template_type=record["template_type"],
+    )
+
+
+def _read_payload(
+    panel: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    api_call_fn: Callable | None,
+) -> dict[str, Any]:
+    template = whitelist_api._get_template(
+        panel, _target(record), api_call_fn=api_call_fn
+    )
+    field = record["field"]
+    if field not in template:
+        raise ClientWhitelistLifecycleError(
+            f"{record['format']} template {record['uuid']} no longer contains {field}"
+        )
+    return {field: deepcopy(template[field])}
+
+
+def _verify_records(
+    panel: dict[str, Any],
+    records: list[dict[str, Any]],
+    *,
+    sidecar_file: str | Path,
+    managed_sidecar: dict[str, Any],
+    managed_sidecar_existed: bool,
+    api_call_fn: Callable | None,
+) -> list[str]:
+    conflicts: list[str] = []
+    for record in records:
+        try:
+            current = _read_payload(panel, record, api_call_fn=api_call_fn)
+            if current != record.get("managed_payload"):
+                conflicts.append(
+                    f"{record.get('format')}/{record.get('name')}: template content changed outside Client Whitelist"
+                )
+        except Exception as exc:
+            conflicts.append(f"{record.get('format')}/{record.get('name')}: {exc}")
+    sidecar_path = Path(sidecar_file)
+    try:
+        current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
+        current_exists = sidecar_path.exists()
+        if current_sidecar != managed_sidecar or current_exists != managed_sidecar_existed:
+            conflicts.append("Sing-box ownership sidecar changed outside Client Whitelist")
+    except Exception as exc:
+        conflicts.append(f"Sing-box ownership sidecar cannot be verified: {exc}")
+    return conflicts
+
+
+def _new_record(
+    operation: whitelist_api.TemplateOperation,
+    original_payload: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "format": operation.target.format,
+        "template_type": operation.target.template_type,
+        "name": operation.target.name,
+        "uuid": operation.target.uuid,
+        "field": operation.field,
+        "original_payload": deepcopy(original_payload),
+        "original_sha256": whitelist_api._sha256(original_payload),
+        "managed_payload": deepcopy(operation.after_payload),
+        "managed_sha256": whitelist_api._sha256(operation.after_payload),
+    }
+
+
+
+def _without_sidecar_templates(
+    sidecar: dict[str, Any],
+    excluded_uuids: set[str],
+) -> dict[str, Any]:
+    if not isinstance(sidecar, dict) or not isinstance(sidecar.get("templates"), dict):
+        raise ClientWhitelistLifecycleError("Sing-box sidecar has an invalid structure")
+    result = deepcopy(sidecar)
+    for template_uuid in excluded_uuids:
+        result["templates"].pop(template_uuid, None)
+    return result
+
+
+def _unmanaged_template_view(
+    record: dict[str, Any],
+    payload: dict[str, Any],
+    sidecar: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Remove only provably Whitelist-owned rules, retaining all other settings."""
+    fmt = record.get("format")
+    field = record.get("field")
+    template = payload.get(field)
+    if not isinstance(template, dict) and fmt in {"xray", "singbox"}:
+        raise ClientWhitelistLifecycleError(f"{fmt} template payload is not an object")
+    if fmt == "xray":
+        result = deepcopy(template)
+        routing = result.get("routing")
+        if not isinstance(routing, dict) or not isinstance(routing.get("rules"), list):
+            raise ClientWhitelistLifecycleError("Xray routing.rules is missing or invalid")
+        rules = routing["rules"]
+        owned = [
+            rule for rule in rules
+            if isinstance(rule, dict)
+            and isinstance(rule.get("ruleTag"), str)
+            and rule["ruleTag"].startswith("server-deployment:client-whitelist:v1:")
+        ]
+        if not owned:
+            raise ClientWhitelistLifecycleError("Xray has no identifiable Client Whitelist rules")
+        routing["rules"] = [
+            rule for rule in rules
+            if not (
+                isinstance(rule, dict)
+                and isinstance(rule.get("ruleTag"), str)
+                and rule["ruleTag"].startswith("server-deployment:client-whitelist:v1:")
+            )
+        ]
+        return result, {"managed_rules": len(owned)}
+
+    if fmt == "singbox":
+        result = deepcopy(template)
+        route = result.get("route")
+        if not isinstance(route, dict) or not isinstance(route.get("rules"), list):
+            raise ClientWhitelistLifecycleError("sing-box route.rules is missing or invalid")
+        templates = sidecar.get("templates")
+        owned = templates.get(record.get("uuid")) if isinstance(templates, dict) else None
+        if not isinstance(owned, list) or not owned:
+            raise ClientWhitelistLifecycleError(
+                "Sing-box sidecar has no owned rules for the managed template"
+            )
+        if any(not isinstance(rule, dict) for rule in owned):
+            raise ClientWhitelistLifecycleError("Sing-box sidecar contains an invalid owned rule")
+        ownership = Counter(whitelist_api._canonical_json(rule) for rule in owned)
+        kept: list[dict[str, Any]] = []
+        for index, rule in enumerate(route["rules"]):
+            if not isinstance(rule, dict):
+                raise ClientWhitelistLifecycleError(
+                    f"sing-box route.rules[{index}] is not an object"
+                )
+            if rule.get("rw-whitelist") is True:
+                continue
+            signature = whitelist_api._canonical_json(rule)
+            if ownership[signature] > 0:
+                ownership[signature] -= 1
+            else:
+                kept.append(deepcopy(rule))
+        missing = sum(ownership.values())
+        if missing:
+            raise ClientWhitelistLifecycleError(
+                f"Sing-box sidecar references {missing} rules missing from its template"
+            )
+        route["rules"] = kept
+        return result, {"managed_rules": len(owned)}
+
+    if fmt not in {"mihomo", "stash", "clash"}:
+        raise ClientWhitelistLifecycleError(f"unsupported managed template format: {fmt!r}")
+    if not isinstance(template, str) or not template:
+        raise ClientWhitelistLifecycleError(f"{fmt} encoded YAML payload is empty")
+    try:
+        raw = base64.b64decode(template, validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ClientWhitelistLifecycleError(
+            f"{fmt} encoded YAML payload is not valid base64 UTF-8"
+        ) from exc
+
+    lines = raw.splitlines()
+    rules_indices = [
+        index for index, line in enumerate(lines)
+        if re.match(r"^rules\s*:\s*(?:#.*)?$", line)
+    ]
+    if len(rules_indices) != 1:
+        raise ClientWhitelistLifecycleError(
+            f"{fmt} template must contain exactly one top-level block-style rules key"
+        )
+    rules_start = rules_indices[0]
+    rules_end = len(lines)
+    for index in range(rules_start + 1, len(lines)):
+        line = lines[index]
+        if (
+            line
+            and not line[0].isspace()
+            and not line.lstrip().startswith("#")
+            and re.match(r"^[A-Za-z_][A-Za-z0-9_-]*\s*:", line)
+        ):
+            rules_end = index
+            break
+
+    for start_marker, end_marker in whitelist_renderers._YAML_MARKERS.items():
+        starts = [i for i, line in enumerate(lines) if line.strip() == start_marker]
+        ends = [i for i, line in enumerate(lines) if line.strip() == end_marker]
+        if len(starts) != len(ends) or len(starts) > 1:
+            raise ClientWhitelistLifecycleError(
+                f"{fmt} template contains unbalanced or duplicate reserved renderer markers"
+            )
+        if starts and not (rules_start < starts[0] < ends[0] < rules_end):
+            raise ClientWhitelistLifecycleError(
+                f"{fmt} reserved renderer marker block is outside the top-level rules array"
+            )
+    whitelist_starts = [
+        i for i, line in enumerate(lines)
+        if line.strip() == "# rw-whitelist-start"
+    ]
+    whitelist_ends = [
+        i for i, line in enumerate(lines)
+        if line.strip() == "# rw-whitelist-end"
+    ]
+    if len(whitelist_starts) != 1 or len(whitelist_ends) != 1:
+        raise ClientWhitelistLifecycleError(
+            f"{fmt} template must contain exactly one Client Whitelist marker block"
+        )
+
+    # Match the renderer's ownership contract: remove the Client Whitelist
+    # block and the reserved legacy rw-ru-direct cleanup block, but retain all
+    # ordinary user rules outside those explicit marker ranges.
+    unowned_rules = whitelist_renderers._strip_managed_yaml_blocks(
+        lines[rules_start + 1:rules_end]
+    )
+    unowned_lines = lines[:rules_start] + ["rules:"] + unowned_rules + lines[rules_end:]
+    unowned_yaml = "\n".join(unowned_lines) + "\n"
+    try:
+        document = whitelist_renderers._load_yaml_mapping(unowned_yaml, fmt)
+    except Exception as exc:
+        raise ClientWhitelistLifecycleError(
+            f"{fmt} template is invalid after removing the Client Whitelist block: {exc}"
+        ) from exc
+    return document, {"managed_rules": whitelist_ends[0] - whitelist_starts[0] - 1}
+
+
+def _reconcile_snapshot(
+    *,
+    client_whitelist_state_file: str | Path,
+    sidecar_file: str | Path,
+    state_file: str | Path,
+    template_api_call_fn: Callable | None,
+) -> dict[str, Any]:
+    state = _load_state(state_file)
+    if state is None or state.get("status") != "ACTIVE":
+        raise ClientWhitelistLifecycleError(
+            "managed-state reconciliation requires an ACTIVE Client Whitelist lifecycle"
+        )
+
+    records = state.get("templates")
+    formats = state.get("formats")
+    if (
+        not isinstance(records, list)
+        or not records
+        or not isinstance(formats, list)
+        or len(formats) != len(records)
+        or len(set(formats)) != len(formats)
+        or set(formats) != {item.get("format") for item in records if isinstance(item, dict)}
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Lifecycle template records do not match its managed format scope"
+        )
+    if any(
+        not isinstance(record, dict)
+        or record.get("format") not in whitelist_api.FORMATS
+        or record.get("template_type") != whitelist_api.TEMPLATE_TYPES[record["format"]]
+        or record.get("field") != whitelist_api.TEMPLATE_FIELDS[record["format"]]
+        or not isinstance(record.get("uuid"), str)
+        for record in records
+    ):
+        raise ClientWhitelistLifecycleError("Lifecycle contains an invalid managed template record")
+    if len({record["uuid"] for record in records}) != len(records):
+        raise ClientWhitelistLifecycleError("Lifecycle contains duplicate template UUIDs")
+
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file, api_call_fn=template_api_call_fn
+    )
+    old_sidecar = state.get("managed_sidecar")
+    if not isinstance(old_sidecar, dict):
+        raise ClientWhitelistLifecycleError("Lifecycle Sing-box managed sidecar is invalid")
+    current_sidecar_path = Path(sidecar_file)
+    current_sidecar = whitelist_api.load_singbox_sidecar(current_sidecar_path)
+    current_sidecar_existed = current_sidecar_path.exists()
+    singbox_records = [item for item in records if item["format"] == "singbox"]
+    singbox_uuids = {item["uuid"] for item in singbox_records}
+
+    conflicts: list[str] = []
+    sidecar_other_match = False
+    try:
+        old_other_sidecar = _without_sidecar_templates(old_sidecar, singbox_uuids)
+        current_other_sidecar = _without_sidecar_templates(current_sidecar, singbox_uuids)
+        sidecar_other_match = old_other_sidecar == current_other_sidecar
+        if not sidecar_other_match:
+            conflicts.append("Sing-box sidecar entries outside the managed template changed")
+    except Exception as exc:
+        conflicts.append(f"Sing-box sidecar cannot be safely reconciled: {exc}")
+    if not singbox_records and (
+        current_sidecar != old_sidecar
+        or current_sidecar_existed != state.get("managed_sidecar_existed")
+    ):
+        conflicts.append("Sing-box sidecar changed although Sing-box is not in the managed format scope")
+
+    current_payloads: dict[str, dict[str, Any]] = {}
+    template_report: list[dict[str, Any]] = []
+    for record in records:
+        try:
+            current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+            current_payloads[record["uuid"]] = current
+            managed = record.get("managed_payload")
+            if not isinstance(managed, dict):
+                raise ClientWhitelistLifecycleError("Lifecycle managed payload is invalid")
+
+            old_view, old_stats = _unmanaged_template_view(record, managed, old_sidecar)
+            current_view, current_stats = _unmanaged_template_view(
+                record, current, current_sidecar
+            )
+            unmanaged_match = current_view == old_view
+            if not unmanaged_match:
+                conflicts.append(
+                    f"{record['format']}/{record['name']}: non-Whitelist template settings changed"
+                )
+            template_report.append({
+                "format": record["format"],
+                "name": record["name"],
+                "uuid": record["uuid"],
+                "unmanaged_match": unmanaged_match,
+                "current_payload_sha256": whitelist_api._sha256(current),
+                "previous_managed_payload_sha256": whitelist_api._sha256(managed),
+                "current_owned_rule_count": current_stats["managed_rules"],
+                "previous_owned_rule_count": old_stats["managed_rules"],
+            })
+        except Exception as exc:
+            conflicts.append(f"{record.get('format')}/{record.get('name')}: {exc}")
+
+    state_sidecar_existed = state.get("managed_sidecar_existed")
+    sidecar_changed = (
+        current_sidecar != old_sidecar
+        or current_sidecar_existed != state_sidecar_existed
+    )
+    templates_changed = any(
+        item.get("current_payload_sha256") != item.get("previous_managed_payload_sha256")
+        for item in template_report
+    )
+    changed = templates_changed or sidecar_changed
+
+    reconcile_fingerprint = whitelist_api._sha256({
+        "state_sha256": state["state_sha256"],
+        "templates": [
+            {
+                "uuid": item["uuid"],
+                "current_payload_sha256": item["current_payload_sha256"],
+            }
+            for item in template_report
+        ],
+        "sidecar_sha256": whitelist_api._sha256(current_sidecar),
+        "sidecar_existed": current_sidecar_existed,
+    })
+    return {
+        "state": state,
+        "panel": panel,
+        "current_payloads": current_payloads,
+        "current_sidecar": current_sidecar,
+        "current_sidecar_existed": current_sidecar_existed,
+        "report": {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_RECONCILE_PREVIEW",
+            "status": "CONFLICT" if conflicts else "READY" if changed else "NO_CHANGE",
+            "can_reconcile": not conflicts and changed,
+            "state_sha256": state["state_sha256"],
+            "reconcile_sha256": reconcile_fingerprint,
+            "templates": template_report,
+            "sidecar": {
+                "changed": sidecar_changed,
+                "current_sha256": whitelist_api._sha256(current_sidecar),
+                "previous_managed_sha256": whitelist_api._sha256(old_sidecar),
+                "current_file_exists": current_sidecar_existed,
+                "previous_managed_file_exists": state_sidecar_existed,
+                "other_entries_match": sidecar_other_match,
+            },
+            "conflicts": conflicts,
+            "panel_changed": False,
+            "firewall_changed": False,
+        },
+    }
+
+
+def preview_managed_state_reconcile(
+    *,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only proof that current drift is confined to Client Whitelist-owned rules."""
+    return _reconcile_snapshot(
+        client_whitelist_state_file=client_whitelist_state_file,
+        sidecar_file=sidecar_file,
+        state_file=state_file,
+        template_api_call_fn=template_api_call_fn,
+    )["report"]
+
+
+def reconcile_managed_state(
+    *,
+    confirmed: bool = False,
+    expected_state_sha256: str | None = None,
+    expected_reconcile_sha256: str | None = None,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Adopt only verified current Whitelist-owned changes as the new managed checkpoint.
+
+    The first pre-enable payloads and baseline sidecar are immutable so Disable
+    can still restore the original client templates.
+    """
+    if confirmed is not True:
+        raise ClientWhitelistLifecycleError(
+            "managed-state reconciliation requires explicit operator confirmation"
+        )
+    snapshot = _reconcile_snapshot(
+        client_whitelist_state_file=client_whitelist_state_file,
+        sidecar_file=sidecar_file,
+        state_file=state_file,
+        template_api_call_fn=template_api_call_fn,
+    )
+    report = snapshot["report"]
+    if report["status"] == "CONFLICT":
+        raise ClientWhitelistLifecycleError(
+            "managed-state reconciliation is blocked: " + "; ".join(report["conflicts"])
+        )
+    if report["status"] == "NO_CHANGE":
+        return {
+            "mode": "NO_CHANGE",
+            "status": "ACTIVE",
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    if expected_state_sha256 != report["state_sha256"]:
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist lifecycle state changed after reconciliation preview; preview again"
+        )
+    if expected_reconcile_sha256 != report["reconcile_sha256"]:
+        raise ClientWhitelistLifecycleError(
+            "current templates or Sing-box sidecar changed after reconciliation preview"
+        )
+
+    state = snapshot["state"]
+    current_payloads = snapshot["current_payloads"]
+    current_sidecar = snapshot["current_sidecar"]
+    current_sidecar_existed = snapshot["current_sidecar_existed"]
+
+    # Re-read all managed resources immediately before committing the new local checkpoint.
+    latest_state = _load_state(state_file)
+    if latest_state is None or latest_state.get("state_sha256") != report["state_sha256"]:
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist lifecycle state changed while reconciliation was prepared"
+        )
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file, api_call_fn=template_api_call_fn
+    )
+    for record in state["templates"]:
+        latest_payload = _read_payload(
+            panel, record, api_call_fn=template_api_call_fn
+        )
+        if latest_payload != current_payloads[record["uuid"]]:
+            raise ClientWhitelistLifecycleError(
+                f"{record['format']} template changed during reconciliation; no state was adopted"
+            )
+    latest_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+    latest_sidecar_existed = Path(sidecar_file).exists()
+    if (
+        latest_sidecar != current_sidecar
+        or latest_sidecar_existed != current_sidecar_existed
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Sing-box sidecar changed during reconciliation; no state was adopted"
+        )
+
+    backup = whitelist_api._backup_path(backup_dir)
+    whitelist_api._atomic_private_json(
+        backup,
+        {
+            "schema_version": 1,
+            "kind": "server-deployment-client-whitelist-reconcile-backup",
+            "created_at": _now(),
+            "previous_lifecycle_state": state,
+            "adopted_template_payloads": [
+                {
+                    "format": record["format"],
+                    "name": record["name"],
+                    "uuid": record["uuid"],
+                    "field": record["field"],
+                    "payload": current_payloads[record["uuid"]],
+                }
+                for record in state["templates"]
+            ],
+            "adopted_sidecar": current_sidecar,
+            "adopted_sidecar_existed": current_sidecar_existed,
+            "reconcile_sha256": report["reconcile_sha256"],
+        },
+    )
+
+    reconciled = deepcopy(state)
+    for record in reconciled["templates"]:
+        payload = current_payloads[record["uuid"]]
+        record["managed_payload"] = deepcopy(payload)
+        record["managed_sha256"] = whitelist_api._sha256(payload)
+    reconciled["managed_sidecar"] = deepcopy(current_sidecar)
+    reconciled["managed_sidecar_existed"] = current_sidecar_existed
+    reconciled["updated_at"] = _now()
+    reconciled["last_reconciliation"] = {
+        "at": reconciled["updated_at"],
+        "previous_state_sha256": state["state_sha256"],
+        "reconcile_sha256": report["reconcile_sha256"],
+        "backup": str(backup),
+        "formats": list(reconciled["formats"]),
+        "panel_changed": False,
+    }
+    _write_state(state_file, reconciled)
+    written = _load_state(state_file)
+    if written is None or written.get("last_reconciliation", {}).get("reconcile_sha256") != report["reconcile_sha256"]:
+        raise ClientWhitelistLifecycleError(
+            f"reconciled Lifecycle state could not be verified; backup: {backup}"
+        )
+    return {
+        "mode": "CLIENT_WHITELIST_LIFECYCLE_RECONCILED",
+        "status": "ACTIVE",
+        "formats": list(reconciled["formats"]),
+        "backup": str(backup),
+        "previous_state_sha256": state["state_sha256"],
+        "state_sha256": written["state_sha256"],
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def enable_or_update(
+    expanded_list_path: str | Path,
+    *,
+    confirmed: bool = False,
+    expected_delivery_fingerprint: str | None = None,
+    expected_plan_fingerprint: str | None = None,
+    formats_override: list[str] | None = None,
+    scope_mode_override: str = "EXPLICIT_ALL_FIVE_FORMATS",
+    subscription_settings_state_file: str | Path = subscription_settings.DEFAULT_STATE_FILE,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    host_inspector_state_file: str | Path = whitelist_api.DEFAULT_HOST_INSPECTOR_STATE_FILE,
+    selectors_file: str | Path = whitelist_api.DEFAULT_SELECTORS_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    subscription_api_call_fn: Callable | None = None,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Enable or update Client Whitelist while retaining the first pre-enable state."""
+    if confirmed is not True:
+        raise ClientWhitelistLifecycleError("enabling Client Whitelist requires explicit confirmation")
+    client_protection = None
+    if formats_override is not None:
+        formats = list(formats_override)
+        if (
+            not formats
+            or any(item not in whitelist_api.FORMATS for item in formats)
+            or len(set(formats)) != len(formats)
+        ):
+            raise ClientWhitelistLifecycleError(
+                "formats_override must be a unique supported format subset"
+            )
+        if expected_delivery_fingerprint not in (None, "EXPLICIT_ALL_FIVE_FORMATS"):
+            raise ClientWhitelistLifecycleError(
+                "explicit format mode does not accept a Response Rules fingerprint"
+            )
+        expected_delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
+        scope_mode = scope_mode_override
+    else:
+        if not isinstance(expected_delivery_fingerprint, str) or len(expected_delivery_fingerprint) != 64:
+            raise ClientWhitelistLifecycleError(
+                "enable requires the delivery fingerprint from a displayed read-only preview"
+            )
+        # Imported here to avoid a module-level cycle with client_protection.py.
+        from routing import client_protection as protection_module
+
+        client_protection = protection_module
+        _settings_panel, settings = client_protection._load_settings_snapshot(
+            subscription_settings_state_file,
+            api_call_fn=subscription_api_call_fn,
+        )
+        scope = client_protection.resolve_protection_scope(settings)
+        if client_protection._fingerprint(settings) != expected_delivery_fingerprint:
+            raise ClientWhitelistLifecycleError(
+                "Subscription Settings changed after preview; run preview again"
+            )
+        if not scope["apply_allowed"]:
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist is blocked pending Response Rules mapping: "
+                + "; ".join(scope["manual_review_reasons"])
+            )
+        formats = scope["formats_to_protect"]
+        scope_mode = scope["scope_mode"]
+        if not formats:
+            raise ClientWhitelistLifecycleError(
+                "no format-specific client templates are reachable; no template will be patched"
+            )
+
+    previous_state = _load_state(state_file)
+    if previous_state and previous_state["status"] not in {"OFF", "ACTIVE"}:
+        raise ClientWhitelistLifecycleError(
+            f"cannot enable while lifecycle state is {previous_state['status']}; inspect recovery first"
+        )
+    active_state = previous_state if previous_state and previous_state["status"] == "ACTIVE" else None
+
+    panel, plan = _panel_and_plan(
+        expanded_list_path,
+        formats,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        template_api_call_fn=template_api_call_fn,
+    )
+    if (
+        not isinstance(expected_plan_fingerprint, str)
+        or len(expected_plan_fingerprint) != 64
+    ):
+        raise ClientWhitelistLifecycleError(
+            "enable requires the exact template plan fingerprint from the displayed preview"
+        )
+    actual_plan_fingerprint = plan.summary()["plan_sha256"]
+    if actual_plan_fingerprint != expected_plan_fingerprint:
+        raise ClientWhitelistLifecycleError(
+            "Subscription Templates or Sing-box ownership state changed after preview; run preview again"
+        )
+    sidecar_path = Path(sidecar_file)
+    current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
+    current_sidecar_exists = sidecar_path.exists()
+
+    old_records = active_state.get("templates", []) if active_state else []
+    old_by_format = {
+        record["format"]: record for record in old_records
+        if isinstance(record, dict) and isinstance(record.get("format"), str)
+    }
+    if active_state:
+        conflicts = _verify_records(
+            panel,
+            old_records,
+            sidecar_file=sidecar_file,
+            managed_sidecar=active_state["managed_sidecar"],
+            managed_sidecar_existed=active_state["managed_sidecar_existed"],
+            api_call_fn=template_api_call_fn,
+        )
+        if conflicts:
+            raise ClientWhitelistLifecycleError(
+                "cannot update Client Whitelist because managed state diverged: "
+                + "; ".join(conflicts)
+            )
+        if current_sidecar != active_state["managed_sidecar"] or current_sidecar_exists != active_state["managed_sidecar_existed"]:
+            raise ClientWhitelistLifecycleError("Sing-box ownership state changed; refusing update")
+
+    records_by_uuid = {
+        record["uuid"]: deepcopy(record) for record in old_records
+        if isinstance(record, dict) and isinstance(record.get("uuid"), str)
+    }
+    for operation in plan.operations:
+        previous = old_by_format.get(operation.target.format)
+        if previous and previous["uuid"] != operation.target.uuid:
+            raise ClientWhitelistLifecycleError(
+                f"{operation.target.format} template selection changed while Whitelist is active; disable first"
+            )
+        original = previous["original_payload"] if previous else operation.before_payload
+        records_by_uuid[operation.target.uuid] = _new_record(operation, original)
+
+    records = sorted(records_by_uuid.values(), key=lambda item: whitelist_api.FORMATS.index(item["format"]))
+    if active_state:
+        baseline_sidecar = deepcopy(active_state["baseline_sidecar"])
+        baseline_sidecar_existed = active_state["baseline_sidecar_existed"]
+        created_at = active_state["created_at"]
+    else:
+        baseline_sidecar = deepcopy(plan.previous_sidecar)
+        baseline_sidecar_existed = current_sidecar_exists
+        created_at = _now()
+
+    intended = {
+        "schema_version": STATE_SCHEMA,
+        "kind": STATE_KIND,
+        "status": "APPLYING",
+        "created_at": created_at,
+        "updated_at": _now(),
+        "artifact_sha256": _artifact_sha256(expanded_list_path),
+        "delivery_fingerprint": expected_delivery_fingerprint,
+        "plan_sha256": actual_plan_fingerprint,
+        "scope_mode": scope_mode,
+        "formats": [record["format"] for record in records],
+        "templates": records,
+        "baseline_sidecar": baseline_sidecar,
+        "baseline_sidecar_existed": baseline_sidecar_existed,
+        "managed_sidecar": deepcopy(plan.next_sidecar),
+        "managed_sidecar_existed": current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
+    }
+    _write_state(state_file, intended)
+
+    def verify_before_patch() -> None:
+        if client_protection is not None:
+            _latest_panel, latest_settings = client_protection._load_settings_snapshot(
+                subscription_settings_state_file,
+                api_call_fn=subscription_api_call_fn,
+            )
+            if client_protection._fingerprint(latest_settings) != expected_delivery_fingerprint:
+                raise ClientWhitelistLifecycleError(
+                    "Subscription Settings changed while the plan was being prepared; no template PATCH was attempted"
+                )
+        if whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar or sidecar_path.exists() != current_sidecar_exists:
+            raise ClientWhitelistLifecycleError(
+                "Sing-box ownership sidecar changed while the plan was being prepared"
+            )
+        if active_state:
+            conflicts = _verify_records(
+                panel,
+                old_records,
+                sidecar_file=sidecar_file,
+                managed_sidecar=active_state["managed_sidecar"],
+                managed_sidecar_existed=active_state["managed_sidecar_existed"],
+                api_call_fn=template_api_call_fn,
+            )
+            if conflicts:
+                raise ClientWhitelistLifecycleError("; ".join(conflicts))
+
+    try:
+        result = whitelist_api._apply_plan(
+            panel,
+            plan,
+            sidecar_file=sidecar_file,
+            sidecar_existed=current_sidecar_exists,
+            backup_dir=backup_dir,
+            api_call_fn=template_api_call_fn,
+            before_apply_check=verify_before_patch,
+        )
+        conflicts = _verify_records(
+            panel,
+            records,
+            sidecar_file=sidecar_file,
+            managed_sidecar=plan.next_sidecar,
+            managed_sidecar_existed=sidecar_path.exists(),
+            api_call_fn=template_api_call_fn,
+        )
+        if conflicts:
+            raise ClientWhitelistLifecycleError(
+                "post-apply verification failed: " + "; ".join(conflicts)
+            )
+        intended["status"] = "ACTIVE"
+        intended["updated_at"] = _now()
+        intended["managed_sidecar_existed"] = sidecar_path.exists()
+        _write_state(state_file, intended)
+    except BaseException as exc:
+        # Keep the prior lifecycle checkpoint only when every template is back
+        # at its expected pre-operation state. Otherwise preserve a recovery marker.
+        if active_state:
+            conflicts = _verify_records(
+                panel,
+                old_records,
+                sidecar_file=sidecar_file,
+                managed_sidecar=active_state["managed_sidecar"],
+                managed_sidecar_existed=active_state["managed_sidecar_existed"],
+                api_call_fn=template_api_call_fn,
+            )
+        else:
+            conflicts = []
+            for operation in plan.operations:
+                temporary_record = {
+                    "format": operation.target.format,
+                    "template_type": operation.target.template_type,
+                    "name": operation.target.name,
+                    "uuid": operation.target.uuid,
+                    "field": operation.field,
+                }
+                try:
+                    if _read_payload(panel, temporary_record, api_call_fn=template_api_call_fn) != operation.before_payload:
+                        conflicts.append(f"{operation.target.format}: rollback state differs from original")
+                except Exception as read_exc:
+                    conflicts.append(f"{operation.target.format}: {read_exc}")
+            if whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar or sidecar_path.exists() != current_sidecar_exists:
+                conflicts.append("Sing-box ownership sidecar rollback differs from original")
+        if not conflicts:
+            if active_state:
+                _write_state(state_file, active_state)
+            else:
+                _remove_state(state_file)
+        else:
+            intended["status"] = "RECOVERY_REQUIRED"
+            intended["updated_at"] = _now()
+            intended["recovery_details"] = conflicts
+            _write_state(state_file, intended)
+        raise ClientWhitelistLifecycleError(str(exc)) from exc
+
+    return {
+        "mode": "CLIENT_WHITELIST_ENABLED" if not active_state else "CLIENT_WHITELIST_UPDATED",
+        "status": "ACTIVE",
+        "formats": [record["format"] for record in records],
+        "scope_mode": scope_mode,
+        "template_apply": result,
+        "state_file": str(state_file),
+        "panel_changed": bool(result.get("applied")),
+    }
+
+
+def enable_all_formats(
+    expanded_list_path: str | Path,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Install-time Extended+ entrypoint: protect all five supported formats."""
+    kwargs["formats_override"] = list(whitelist_api.FORMATS)
+    kwargs["scope_mode_override"] = "ALL_FIVE_FORMATS_INSTALL_PROFILE"
+    kwargs["expected_delivery_fingerprint"] = "EXPLICIT_ALL_FIVE_FORMATS"
+    return enable_or_update(expanded_list_path, **kwargs)
+
+
+def preview_disable(
+    *,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    state = _load_state(state_file)
+    if state is None or state["status"] == "OFF":
+        return {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_DISABLE_PREVIEW",
+            "status": "ALREADY_OFF",
+            "can_disable": False,
+            "templates": [],
+            "panel_changed": False,
+        }
+    if state["status"] != "ACTIVE":
+        return {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_DISABLE_PREVIEW",
+            "status": state["status"],
+            "can_disable": False,
+            "conflicts": [f"lifecycle state is {state['status']}; recovery is required"],
+            "templates": [],
+            "panel_changed": False,
+        }
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file,
+        api_call_fn=template_api_call_fn,
+    )
+    conflicts = _verify_records(
+        panel,
+        state["templates"],
+        sidecar_file=sidecar_file,
+        managed_sidecar=state["managed_sidecar"],
+        managed_sidecar_existed=state["managed_sidecar_existed"],
+        api_call_fn=template_api_call_fn,
+    )
+    return {
+        "mode": "READ_ONLY_CLIENT_WHITELIST_DISABLE_PREVIEW",
+        "status": "READY" if not conflicts else "CONFLICT",
+        "can_disable": not conflicts,
+        "formats": state["formats"],
+        "templates": [
+            {
+                "format": item["format"],
+                "name": item["name"],
+                "uuid": item["uuid"],
+                "restore_sha256": item["original_sha256"],
+                "current_expected_sha256": item["managed_sha256"],
+            }
+            for item in state["templates"]
+        ],
+        "conflicts": conflicts,
+        "state_sha256": state["state_sha256"],
+        "panel_changed": False,
+    }
+
+
+def disable(
+    *,
+    confirmed: bool = False,
+    expected_state_sha256: str | None = None,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    if confirmed is not True:
+        raise ClientWhitelistLifecycleError("disabling Client Whitelist requires explicit confirmation")
+    state = _load_state(state_file)
+    if state is None or state["status"] != "ACTIVE":
+        raise ClientWhitelistLifecycleError("Client Whitelist is not in an ACTIVE state")
+    if expected_state_sha256 != state.get("state_sha256"):
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist state changed after disable preview; run preview again"
+        )
+
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file,
+        api_call_fn=template_api_call_fn,
+    )
+    conflicts = _verify_records(
+        panel,
+        state["templates"],
+        sidecar_file=sidecar_file,
+        managed_sidecar=state["managed_sidecar"],
+        managed_sidecar_existed=state["managed_sidecar_existed"],
+        api_call_fn=template_api_call_fn,
+    )
+    if conflicts:
+        raise ClientWhitelistLifecycleError(
+            "disable blocked to protect manual changes: " + "; ".join(conflicts)
+        )
+
+    backup = whitelist_api._backup_path(backup_dir)
+    whitelist_api._atomic_private_json(
+        backup,
+        {
+            "schema_version": 1,
+            "kind": "server-deployment-client-whitelist-disable",
+            "created_at": _now(),
+            "templates": [
+                {
+                    "format": item["format"],
+                    "template_type": item["template_type"],
+                    "name": item["name"],
+                    "uuid": item["uuid"],
+                    "current_managed_payload": item["managed_payload"],
+                    "restore_payload": item["original_payload"],
+                }
+                for item in state["templates"]
+            ],
+            "managed_sidecar": state["managed_sidecar"],
+            "baseline_sidecar": state["baseline_sidecar"],
+        },
+    )
+
+    disabling = deepcopy(state)
+    disabling["status"] = "DISABLING"
+    disabling["updated_at"] = _now()
+    _write_state(state_file, disabling)
+
+    attempted: list[dict[str, Any]] = []
+    try:
+        for record in state["templates"]:
+            current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+            if current != record["managed_payload"]:
+                raise ClientWhitelistLifecycleError(
+                    f"{record['format']} template changed immediately before restore"
+                )
+            attempted.append(record)
+            body = {"uuid": record["uuid"], **record["original_payload"]}
+            whitelist_api._api_call(
+                panel,
+                "PATCH",
+                whitelist_api.TEMPLATE_LIST_PATH,
+                body,
+                api_call_fn=template_api_call_fn,
+            )
+            restored = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+            if restored != record["original_payload"]:
+                raise ClientWhitelistLifecycleError(
+                    f"{record['format']} template restore read-back mismatch"
+                )
+
+        whitelist_api._restore_sidecar(
+            Path(sidecar_file),
+            state["baseline_sidecar"],
+            existed_before=state["baseline_sidecar_existed"],
+        )
+        current_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+        if current_sidecar != state["baseline_sidecar"] or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]:
+            raise ClientWhitelistLifecycleError("Sing-box ownership sidecar restore read-back mismatch")
+    except BaseException as exc:
+        rollback_errors: list[str] = []
+        for record in reversed(attempted):
+            try:
+                current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+                if current != record["managed_payload"]:
+                    whitelist_api._api_call(
+                        panel,
+                        "PATCH",
+                        whitelist_api.TEMPLATE_LIST_PATH,
+                        {"uuid": record["uuid"], **record["managed_payload"]},
+                        api_call_fn=template_api_call_fn,
+                    )
+                    verified = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+                    if verified != record["managed_payload"]:
+                        raise ClientWhitelistLifecycleError("managed template rollback read-back mismatch")
+            except Exception as rollback_exc:
+                rollback_errors.append(f"{record['format']}: {rollback_exc}")
+        try:
+            whitelist_api._restore_sidecar(
+                Path(sidecar_file),
+                state["managed_sidecar"],
+                existed_before=state["managed_sidecar_existed"],
+            )
+        except Exception as sidecar_exc:
+            rollback_errors.append(f"sidecar: {sidecar_exc}")
+        if rollback_errors:
+            disabling["status"] = "RECOVERY_REQUIRED"
+            disabling["recovery_details"] = rollback_errors
+        else:
+            disabling["status"] = "ACTIVE"
+        disabling["updated_at"] = _now()
+        _write_state(state_file, disabling)
+        raise ClientWhitelistLifecycleError(
+            f"Client Whitelist disable failed; recovery backup: {backup}; "
+            f"rollback errors: {rollback_errors or 'none'}; cause: {exc}"
+        ) from exc
+
+    off_state = {
+        "schema_version": STATE_SCHEMA,
+        "kind": STATE_KIND,
+        "status": "OFF",
+        "created_at": state["created_at"],
+        "updated_at": _now(),
+        "last_disabled_at": _now(),
+        "last_formats": state["formats"],
+        "last_backup": str(backup),
+        "formats": [],
+        "templates": [],
+        "artifact_sha256": None,
+        "delivery_fingerprint": None,
+        "scope_mode": None,
+        "baseline_sidecar": {},
+        "baseline_sidecar_existed": False,
+        "managed_sidecar": {},
+        "managed_sidecar_existed": False,
+    }
+    _write_state(state_file, off_state)
+    return {
+        "mode": "CLIENT_WHITELIST_DISABLED",
+        "status": "OFF",
+        "restored_formats": state["formats"],
+        "backup": str(backup),
+        "state_file": str(state_file),
+        "panel_changed": bool(state["templates"]),
+    }
+
+
+__all__ = [
+    "ClientWhitelistLifecycleError",
+    "DEFAULT_STATE_FILE",
+    "status",
+    "preview_managed_state_reconcile",
+    "reconcile_managed_state",
+    "enable_or_update",
+    "enable_all_formats",
+    "preview_disable",
+    "disable",
+]

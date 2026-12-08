@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$ROOT"
+
+echo "== Static checks =="
+if command -v shellcheck >/dev/null 2>&1; then
+  find . -type f -name '*.sh' -print0 | xargs -0 shellcheck
+else
+  echo "ShellCheck is required for CI-fast" >&2
+  exit 1
+fi
+
+find . -type f -name '*.sh' -print0 | while IFS= read -r -d '' file; do
+  bash -n "$file"
+done
+
+python3 -m py_compile \
+  lib/backup_archive.py \
+  lib/haproxy_config.py \
+  lib/warp_masque.py \
+  lib/remnawave_api.py \
+  lib/domain_route_inspector.py \
+  lib/routing/inspector_catalog.py \
+  lib/routing/source_provider.py \
+  lib/routing/generation_source.py \
+  lib/routing/common/models.py \
+  lib/routing/profiles/__init__.py \
+  lib/routing/whitelist/dlc.py \
+  lib/routing/whitelist/renderers.py \
+  lib/routing/whitelist/api.py \
+  lib/routing/subscription_settings.py \
+  lib/routing/client_protection.py \
+  lib/routing/client_whitelist_lifecycle.py \
+  lib/routing/server_guard.py \
+  lib/routing/nft_guard.py \
+  lib/routing/protection_manager.py \
+  lib/routing/domain_sources.py \
+  lib/routing/source_auto_update.py \
+  scripts/update-dlc-pin.py \
+  checks/egamesapi-local-exit-compat.py \
+  checks/egamesapi-bridge-integration.py \
+  checks/backup-archive-tests.py \
+  tests/backup-archive-validation.py \
+  tests/validate-test-manifest.py \
+  tests/installer-contracts.py \
+  tests/installer-system-guard.py \
+  tests/egamesapi-prefill.py \
+  tests/haproxy-optional-sni.py \
+  tests/installer-confirmation-ux.py \
+  tests/installer-orchestration.py \
+  tests/orchestration/profiles.py \
+  tests/orchestration/language_selector.py \
+  tests/orchestration/management_menu.py \
+  tests/orchestration/bridge_wizard.py \
+  tests/warp-masque.py \
+  tests/remnawave-api.py \
+  tests/domain-route-inspector.py \
+  tests/routing-inspector-catalog.py \
+  tests/source-provider.py \
+  tests/routing-core.py \
+  tests/routing-source-data.py \
+  tests/whitelist-renderers.py \
+  tests/whitelist-api.py \
+  tests/server-guard.py \
+  tests/nft-guard.py \
+  tests/routing-protection-manager.py \
+  tests/domain-sources.py \
+  tests/domain-sources.py \
+  tests/uninstall-contracts.py
+
+echo "== Test manifest integrity =="
+python3 tests/validate-test-manifest.py
+
+echo "== Fast unit and configuration regressions =="
+python3 tests/backup-archive-validation.py
+bash tests/port-discovery.sh
+bash tests/ports-validation.sh
+bash tests/domain-validation.sh
+bash tests/entry-preflight.sh
+bash tests/cascade-config.sh
+bash tests/installer-profiles.sh
+python3 tests/installer-contracts.py
+python3 tests/egamesapi-prefill.py
+python3 tests/haproxy-optional-sni.py
+python3 tests/installer-confirmation-ux.py
+python3 tests/uninstall-contracts.py
+python3 tests/warp-masque.py
+python3 tests/remnawave-user-migration-api.py
+python3 tests/remnawave-api.py
+python3 tests/domain-route-inspector.py
+python3 tests/routing-inspector-catalog.py
+python3 tests/source-provider.py
+python3 tests/routing-core.py
+# Run domain-source regressions before the known legacy ordering assertion in
+# routing-source-data.py so failures in that older test cannot mask this suite.
+python3 tests/domain-sources.py
+# Run lifecycle/protection regressions before the legacy curated-list checksum gate.
+python3 tests/client-protection.py
+python3 tests/whitelist-renderers.py
+python3 tests/whitelist-api.py
+python3 tests/subscription-settings.py
+python3 tests/routing-source-data.py
+python3 tests/server-guard.py
+python3 tests/nft-guard.py
+python3 tests/routing-protection-manager.py
+python3 tests/dlc-update-pin.py
+
+echo "Fast/static suite passed."

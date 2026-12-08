@@ -1,0 +1,26 @@
+schema_version: 1
+id: ru-entry
+compatible_install_profiles:
+  - remnawave-cascade-entry
+
+client_whitelist:
+  enabled: false
+  proxy_lists: []
+
+server_ru_guard:
+  xray:
+    enabled: false
+  nftables:
+    enabled: false
+
+router_export:
+  enabled: false
+  include: []
+
+geographic_routing:
+  ru: direct
+  foreign: bridge
+
+bridge:
+  enabled: true
+  type: shadowsocks

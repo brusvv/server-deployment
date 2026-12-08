@@ -70,8 +70,12 @@ def replace_server(lines: list[str], section, name: str, server_name: str, host:
     lines[i] = f"{match.group(1)}{formatted_host}:{port}{match.group(4)}{newline}"
 
 
-def parse_domain_list(raw: str, label: str, allow_empty: bool = False) -> list[str]:
+def parse_domain_list(raw: str, label: str, allow_empty: bool = False, allow_all: bool = False) -> list[str]:
     domains = [item for item in re.split(r"[\s,]+", raw.strip()) if item]
+    if allow_all and len(domains) == 1 and domains[0].lower() == "all":
+        return ["all"]
+    if allow_all and any(item.lower() == "all" for item in domains):
+        raise ValueError("'all' must be used alone in HTTP redirect settings")
     domain_re = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$")
     seen = set()
     for domain in domains:
@@ -142,6 +146,7 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
     if not redirect_domains:
         return
 
+    redirect_all = redirect_domains == ["all"]
     section = parse_sections(lines)
     start, end = section("frontend", "mtproxyl_http")
     block = lines[start:end]
@@ -174,13 +179,17 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
 
     default_index = next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line))
     nl = newline_for(block)
-    rules = [
-        f"    acl acme path_beg /.well-known/acme-challenge/{nl}",
-        f"    acl sd_http_redirect_hosts hdr(host),field(1,:) -i {' '.join(redirect_domains)}{nl}",
-        f"    http-request deny deny_status 404 unless sd_http_redirect_hosts{nl}",
-        f"    http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme{nl}",
-        f"    use_backend mtproxyl_acme if acme{nl}",
-    ]
+    rules = [f"    acl acme path_beg /.well-known/acme-challenge/{nl}"]
+    if redirect_all:
+        # Catch every HTTP Host handled by this frontend; keep ACME HTTP-01 reachable.
+        rules.append(f"    http-request redirect scheme https code 301 if !acme{nl}")
+    else:
+        rules.extend([
+            f"    acl sd_http_redirect_hosts hdr(host),field(1,:) -i {' '.join(redirect_domains)}{nl}",
+            f"    http-request deny deny_status 404 unless sd_http_redirect_hosts{nl}",
+            f"    http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme{nl}",
+        ])
+    rules.append(f"    use_backend mtproxyl_acme if acme{nl}")
     block = kept[:default_index] + rules + kept[default_index:]
     lines[start:end] = block
 
@@ -210,8 +219,8 @@ def patch(args):
         text = handle.read()
     lines = text.splitlines(keepends=True)
 
-    domains = parse_domain_list(args.domains, "Remnawave SNI")
-    redirect_domains = parse_domain_list(args.redirect_domains, "HTTP redirect", allow_empty=True)
+    domains = parse_domain_list(args.domains, "Remnawave SNI", allow_empty=True)
+    redirect_domains = parse_domain_list(args.redirect_domains, "HTTP redirect", allow_empty=True, allow_all=True)
     if args.web_domain.lower() in {domain.lower() for domain in domains}:
         raise ValueError("WEB_DOMAIN must not also appear in REMNAWAVE_SNI_DOMAINS")
 
@@ -224,19 +233,24 @@ def patch(args):
     default = [i for i, line in enumerate(block) if re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)]
     if len(acl) > 1 or len(route) > 1:
         raise ValueError("duplicate Remnawave ACL or route in frontend mtproxyl_public")
-    if len(web_route) != 1 or len(default) != 1:
-        raise ValueError("expected exactly one WEB SNI route and MTProto default backend")
-    if acl:
-        i = acl[0]
-        indent = re.match(r"^\s*", block[i]).group(0)
-        nl = "\r\n" if block[i].endswith("\r\n") else "\n"
-        block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
+
+    # Empty means no extra Xray SNI routing. Remove stale managed rules
+    # rather than emitting an invalid ACL with an empty match list.
+    if not domains:
+        for index in sorted(acl + route, reverse=True):
+            block.pop(index)
     else:
-        insert_at = route[0] if route else default[0]
-        block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
-    if not route:
-        acl_i = next(i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line))
-        block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
+        if acl:
+            i = acl[0]
+            indent = re.match(r"^\s*", block[i]).group(0)
+            nl = "\r\n" if block[i].endswith("\r\n") else "\n"
+            block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
+        else:
+            insert_at = route[0] if route else default[0]
+            block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
+        if not route:
+            acl_i = next(i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line))
+            block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
     lines[start:end] = block
 
     section = parse_sections(lines)
