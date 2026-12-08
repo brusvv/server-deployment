@@ -123,13 +123,16 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"3\n5"):
             domain_labels = (
                 ["Source settings", "Prepare pinned domain-list source", "Preview Whitelist source data",
-                 "Build local Whitelist artifact", "Show active Whitelist domain sources"]
+                 "Update Whitelist and synchronize templates", "Show active Whitelist domain sources"]
                 if language == "en"
                 else ["Настройки источников", "Подготовить закреплённый источник доменов",
-                      "Предпросмотр источников Whitelist", "Собрать локальный список Whitelist",
+                      "Предпросмотр источников Whitelist", "Обновить Whitelist и синхронизировать шаблоны",
                       "Просмотреть активные источники доменов Whitelist"]
             )
             assert all(label in plain for label in domain_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/client_protection.py" apply' not in manage_source
         if inputs.startswith(b"3\n5\n1\n2"):
             generation_labels = (
                 ["GitHub — current files from the active branch",
