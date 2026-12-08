@@ -9,6 +9,7 @@ run_layout_check() {
   --config "${HAPROXY_CONFIG:-/opt/mtproxyl/haproxy-custom.cfg}" \
   --web-domain "${WEB_DOMAIN:-}" \
   --selfmask-domain "${SELFMASK_DOMAIN:-}" \
+  --selfmask-port "${SELFSTEAL_PORT:-8444}" \
   --remnawave-sni-domains "${REMNAWAVE_SNI_DOMAINS:-}" \
   --panel-domain "${PANEL_DOMAIN:-}" \
   --subscription-domain "${SUBSCRIPTION_DOMAIN:-}" \
