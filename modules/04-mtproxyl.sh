@@ -57,34 +57,32 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "Read-only MTProxyL check complete; no installer or service was started."
  exit 0
 fi
-assert_bootstrap_ports_safe
+bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
+if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
+ warn "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off."; exit 10
+fi
+[[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
+[[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
+bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
 
+assert_bootstrap_ports_safe
 cat <<EOF
 MTProxyL hand-off. Pin and review its installer before execution.
 Use temporary public PROXY_PORT=$bootstrap_port during initial setup; do not choose 443 while another service owns it.
 MTProxyL's WEB + Selfmask setup activates its managed HAProxy frontend; Server Deployment will move that listener to 443 only through the explicit cutover gate.
 EOF
-if [[ -n "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
- [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
- [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
- bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
- assert_bootstrap_ports_safe
- if confirm "Run reviewed local MTProxyL installer?"; then
-  if ! ( : > /dev/tty ) 2>/dev/null; then die "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs."; fi
-  info "MTProxyL installer output is sent directly to the terminal and is not written to the run log."
-  if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
-   info "MTProxyL installer completed; interactive output was not persisted."
-  else
-   status=$?
-   err "MTProxyL installer failed with exit code $status; review terminal output (not stored in the run log)."
-   # Exit 10 is reserved by the parent installer for an intentional optional-stage skip.
-   # Do not let an external installer failure masquerade as a user-declined setup.
-   if (( status == 10 )); then exit 11; fi
-   exit "$status"
-  fi
+
+if confirm "Run reviewed local MTProxyL installer?"; then
+ if ! ( : > /dev/tty ) 2>/dev/null; then die "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs."; fi
+ info "MTProxyL installer output is sent directly to the terminal and is not written to the run log."
+ if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
+  info "MTProxyL installer completed; interactive output was not persisted."
  else
-  exit 10
+  status=$?
+  err "MTProxyL installer failed with exit code $status; review terminal output (not stored in the run log)."
+  if (( status == 10 )); then exit 11; fi
+  exit "$status"
  fi
 else
- warn "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off."; exit 10
+ exit 10
 fi
