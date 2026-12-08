@@ -1,0 +1,37 @@
+schema_version: 1
+source:
+  file: server_bh.py
+  sha256: 5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb
+xray_ru_guard:
+  ru_domain_rules:
+  - geosite:category-ru
+  - domain:ru
+  - domain:su
+  - domain:xn--p1ai
+  - domain:moscow
+  - domain:xn--80adxhks
+  - domain:tatar
+  - domain:xn--p1acf
+  - domain:xn--d1acj3b
+  allow_domains:
+  - google.ru
+  - youtube.ru
+  - blogspot.ru
+  - googlevideo.ru
+  - googleusercontent.ru
+  - gstatic.ru
+  - ggpht.ru
+  - googleapis.ru
+  - ytimg.ru
+  - lordserial.su
+  - bosch-home.ru
+  - dell.ru
+  - dell.com.ru
+  - disney.ru
+  - intel.ru
+  - jetbrains.ru
+  block_ip_tags:
+  - geoip:ru
+  legacy_runbook_only_rules:
+  - geoip:private
+  - bittorrent

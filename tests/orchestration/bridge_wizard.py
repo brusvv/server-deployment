@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import pty
+import select
 import shutil
 import subprocess
 import tempfile
@@ -42,6 +43,9 @@ def run_bridge_wizard(dry_run: bool = False):
         deadline = time.time() + 10
         while time.time() < deadline:
             try:
+                readable, _, _ = select.select([fd], [], [], 0.1)
+                if not readable:
+                    continue
                 chunk = os.read(fd, 4096)
                 if not chunk:
                     break

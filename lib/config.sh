@@ -12,10 +12,10 @@ load_config(){
  # Backup archives can be written and browsed independently. Existing setups
  # retain the historical single-directory behavior unless overridden.
  BACKUP_SOURCE_DIR="${BACKUP_SOURCE_DIR:-${BACKUP_DIR:-/var/backups/server-deployment}}"
- # Backward compatibility for existing domains.env files.
- if [[ -z "${REMNAWAVE_SNI_DOMAINS:-}" ]]; then
-  REMNAWAVE_SNI_DOMAINS="${PANEL_DOMAIN:-} ${SUBSCRIPTION_DOMAIN:-} ${SELFSTEAL_DOMAIN:-} ${REMNAWAVE_EXTRA_DOMAINS:-}"
- fi
+
+ # Additional Xray SNI names are independent from Panel, subscription,
+ # Selfsteal and WEB hostnames. Empty is a supported configuration.
+ REMNAWAVE_SNI_DOMAINS="${REMNAWAVE_SNI_DOMAINS:-}"
  # HTTP redirects are opt-in to preserve the existing strict behavior.
  HTTP_REDIRECT_DOMAINS="${HTTP_REDIRECT_DOMAINS:-}"
  ACME_WEBROOT_HOST="${ACME_WEBROOT_HOST:-127.0.0.1}"
@@ -39,6 +39,5 @@ load_config(){
  if (( allexport_was_enabled == 0 )); then set +a; fi
 }
 require_domains(){
- [[ -n "${REMNAWAVE_SNI_DOMAINS//[[:space:]]/}" ]] || die "Set REMNAWAVE_SNI_DOMAINS in config/domains.env"
  : "${WEB_DOMAIN:?Set WEB_DOMAIN in config/domains.env}"
 }

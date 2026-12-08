@@ -1,0 +1,319 @@
+# Installer and integration acceptance backlog
+
+> **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
+> **Documentation/CI baseline:** `b9d5e6ed4aff952daff0269bddbc821400c04f78` (2026-12-06)
+> **Latest source-code CI baseline:** `bf40557e25afa85ede4451a65eea77ebfa052cb8` (2026-12-06)  
+> **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md). The detailed Routing Protection test matrix is maintained in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
+
+## Evidence policy
+
+A result belongs to an exact source SHA, environment, command and evidence artifact. Keep these levels separate:
+
+1. Static source/syntax checks.
+2. Local regression tests with temporary files and fixtures.
+3. Mocked integration tests (Docker, API, external commands).
+4. Pseudo-terminal installer/menu tests.
+5. Disposable-VM installation and recovery.
+6. Two-node transport/routing acceptance.
+7. Live public endpoint, Panel and client acceptance.
+
+Passing a lower level does not prove a higher one. Do not mark a feature PASS because its source code or a mock test exists.
+
+Do not use production VPSs for fault injection. Do not modify `main`, existing live Panel profiles, firewall rules or active routing as part of this backlog.
+
+## Current implementation boundary at the reviewed SHA
+
+The active branch is substantially newer than the earlier fingerprint-hardening audit baseline. The older audit backlog must not be used as a statement of current source state.
+
+### Installer profiles
+
+The profile definitions currently declare:
+
+| Profile | Required stage order | Optional stages | Actual boundary |
+|---|---|---|---|
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; API authentication can be configured later |
+| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Single-host Panel + Node and optional integrations |
+| Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or A→B routing |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit and optional integrations; live bridge is not automatically provisioned |
+
+The eGamesAPI combined Panel + Node path remains explicitly documented as not recommended by upstream for production. A production-safe Panel-only / Node-only flow still requires a separately demonstrated implementation or a clearly documented operator-managed alternative.
+
+### Remnawave API authentication and Routing Protection
+
+The active branch contains shared Remnawave API code and Routing Protection components: Client Whitelist (five subscription-template formats), Server RU Guard for Xray Config Profiles, and nftables RU Guard. Their detailed test matrix, expected behavior, fault injection, rollback, runtime checks and acceptance gates are specified in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
+
+**Important API permission gap:** the current shared token resolver requests only `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. However, Client Whitelist uses the same shared token for `GET /api/subscription-templates`, `GET /api/subscription-templates/{uuid}` and `PATCH /api/subscription-templates`. Therefore the current token contract does not yet demonstrate that Client Whitelist can authenticate these operations. Do not mark Client Whitelist live-ready until the exact Subscription Template endpoint scopes have been read from the supported Panel's `GET /api/tokens/scopes` catalog and resolved fail-closed. Do not guess scope names or fall back to wildcard/resource-wide grants.
+
+Source presence and local tests do not establish:
+- that the live Panel exposes exact fine-grained scopes for every actual shared-token consumer (Subscription Templates and Config Profiles);
+- that the created token contains only the minimum endpoint scopes required by enabled consumers, with a 365-day lifetime and no wildcard/resource-wide grants;
+- that token creation, persistence, revocation and failure recovery work against the exact supported live Panel version;
+- that API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
+- that whitelist provenance, five-format rendering, Panel apply/read-back and compensation rollback work against real templates and clients;
+- that Xray RU Guard policy, DNS preflight, apply/reload and rollback behave correctly against a real Panel and Xray runtime;
+- that nftables RU Guard applies safely in the kernel, coexists with existing firewall managers, preserves SSH/control-plane access and survives reboot;
+- that all three components are wired into the intended installer/menu workflow with independent opt-in, preview, confirmation, status and safe disable.
+
+These points need explicit acceptance evidence before being described as production-ready.
+
+### CI and PTY test harness
+
+The current workflow is split into two jobs:
+- `fast-static` runs `tests/ci-fast.sh`;
+- `integration-regression` runs `tests/ci-integration.sh`.
+
+The orchestration suite is modular under `tests/orchestration/`. At the reviewed SHA, its four PTY loops use `select.select()` before `os.read()`, so the test deadlines can interrupt waiting for terminal input. This addresses the blocking-read defect found in the older test harness. It does **not** by itself prove the scenarios pass.
+
+GitHub Actions run [#997](https://github.com/brusvv/server-deployment/actions/runs/47615421206) completed successfully for exact SHA `329c418569d4d5115234e5181b0d7b1bf4b278e8`: both `Fast and static regressions` and `Integration and filesystem regressions` passed. This is CI-only evidence; it does not establish disposable-VM, live Panel, firewall-runtime or two-node acceptance.
+
+## Remaining acceptance work
+
+### P0 — Disposable-VM installation matrix
+
+Run clean supported Debian/Ubuntu VMs for:
+- Standard fresh install, including accept/refuse paths for the optional API-auth stage;
+- Extended with each optional integration declined;
+- Extended with MTProxyL and HAProxy prerequisites present;
+- Cascade A preparation-only;
+- Cascade B Panel + local Exit;
+- required-stage failure and optional-stage failure/skip injection;
+- rerun on an already provisioned disposable VM;
+- reboot persistence and clean uninstall/reinstall where supported.
+
+Record the OS image, VM snapshot ID, exact repository SHA, commands, stage logs, container image IDs/digests, active listeners, firewall state and final service health. Never substitute a production VPS for this matrix.
+
+### P0 — Production Panel-only / Node-only path
+
+The current Standard and Cascade B profiles use eGamesAPI combined Panel + local Node mode. Upstream does not recommend this combined mode for production.
+
+Before production use:
+- implement explicit Panel-only and Node-only workflows with tested prerequisites and ownership boundaries; or
+- document a deliberate operator-managed production path, including exact steps and checks.
+- prove that attaching/reusing the local Exit does not create duplicate Node containers, replace a Config Profile or lose existing inbounds.
+- retain the combined path only as a clearly labelled development/test option unless its production suitability is independently demonstrated.
+
+### P0 — Complete Cascade A Entry Node lifecycle
+
+The A profile is host preparation only. A separate Entry Node capability must be designed and gated behind explicit confirmation.
+
+Acceptance must prove:
+- registration against the intended B Panel and a healthy Node heartbeat;
+- VLESS + XHTTP inbound creation and read-back;
+- reviewed port and control-plane access restrictions;
+- no accidental replacement of existing Config Profiles or inbounds;
+- Xray config validation, service health and reboot persistence;
+- idempotent rerun, failure injection and rollback.
+
+Do not enable user traffic until B, the bridge and routing have independently passed acceptance.
+
+### P0 — API authentication against a disposable Panel
+
+The local API tests do not replace a live compatibility check. Against a disposable supported Remnawave Panel, verify:
+- administrator login and API token issuance;
+- retrieve the administrator-only `GET /api/tokens/scopes` catalog and verify the actual `wildcard` / `resources[]` / `endpoints[]` response contract;
+- confirm the created token contains exactly `config-profiles:list`, `config-profiles:get` and `config-profiles:update`, and expires after 365 days;
+- verify that missing/ambiguous catalog data or unavailable fine-grained scopes causes setup to fail closed before token creation (no wildcard or resource-wide fallback);
+- secure on-disk permissions and ownership;
+- API request authentication and response parsing;
+- reconnect/replacement behavior and explicit revocation/rotation procedure;
+- interruption after remote token creation but before local persistence;
+- automated DELETE rollback after Config Profile validation or local persistence failure, using the short-lived admin JWT; verify the token UUID returned by POST /api/tokens and confirm the DELETE request is accepted;
+- remote HTTPS token-management requests include X-Remnawave-Client-Type: browser without spoofing forwarded-IP/proto headers;
+- malformed responses, expired credentials, TLS failures and Panel version incompatibility;
+- no token or login credential in terminal logs, CI logs, backups or error messages.
+
+Record Panel version, exact source SHA and sanitized evidence. Never use a production API token in tests.
+
+### P0 — Routing Protection runtime and rollback acceptance
+
+The branch contains local test coverage for routing primitives and guards. Add disposable-host acceptance for:
+- whitelist import, normalization, provenance and deterministic rendering;
+- malformed, empty, stale and partially unavailable source data;
+- fail-closed behavior for RU CIDR data and explicit operator override rules;
+- Xray RU Guard generation, syntax validation, apply and read-back;
+- nftables RU Guard apply, persistence and coexistence with pre-existing rules;
+- SSH/control-plane preservation and prevention of accidental lockout;
+- failure after each mutation boundary and complete rollback;
+- disable/uninstall behavior that removes only project-owned rules;
+- reboot persistence and idempotent re-application.
+
+Run with a console/snapshot recovery path available. Do not test firewall lockout behavior on a remotely managed production VPS.
+
+### P1 — eGamesAPI upstream compatibility and rollback
+
+Existing synthetic fixtures are useful for deterministic patch tests but do not alone prove compatibility with the pinned upstream module.
+
+Use a license-compatible fixture derived from the exact pinned upstream commit, or fetch that exact commit in CI and extract the required source into a temporary fixture. Record provenance and SHA-256.
+
+Test exact-source check/apply, repeated apply, source drift refusal, missing/disconnected Node refusal, enable/disable, direct Geo Bridge policy, port mismatch, teardown while disabled, preservation of unrelated upstream code and rollback when the second patch fails.
+
+### P1 — HAProxy ownership, rollback and HTTP-01
+
+Use the dedicated [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md) as the detailed test specification. At minimum, disposable-host acceptance must verify:
+- systemd unit, binary and config ownership match;
+- no public 80/443 listener is stolen from an existing frontend;
+- candidate config failure leaves active config byte-for-byte unchanged;
+- reload failure restores and re-applies the original config;
+- backend readiness is checked for each required service;
+- HTTP redirect and ACME HTTP-01 challenge behavior work against a local HTTP fixture;
+- pending plans are not reported as completed installation.
+
+A successful `haproxy -c` alone is not integration PASS.
+
+### P1 — Public Nginx and Remnawave fingerprint acceptance
+
+The Nginx helper and mocked tests do not establish public response behavior. On a disposable public test deployment, verify:
+- Panel and subscription endpoint response headers;
+- `server_tokens off` on the effective active Nginx configuration;
+- dummy `support-url` removal and expected `profile-title` value where configured;
+- error responses, alternate vhosts and redirect behavior;
+- persistence after upstream update and container recreation.
+
+Use disposable accounts and redact UUIDs/tokens from evidence.
+
+### P1 — Backup/Restore as application recovery
+
+Archive safety and filesystem restore tests are not PostgreSQL/Valkey or full Remnawave recovery. On a disposable environment:
+- create a project archive;
+- corrupt/remove selected fixture files;
+- restore and verify hashes, ownership and modes;
+- inject extraction/rename failures and document partial-restore behavior;
+- separately back up and restore database/volume state if application recovery is claimed;
+- document exclusions and verify service health after recovery.
+
+Do not describe the project tar archive as a database-consistent backup or provider-level VPS snapshot.
+
+### P1 — Full two-VM A → B bridge acceptance
+
+Only after A and B independently pass:
+- create B's dedicated Shadowsocks inbound and A's outbound through the documented eGamesAPI workflow;
+- restrict B TCP and UDP access to A's observed source address;
+- test TCP and UDP independently;
+- verify RU destinations exit A and non-RU destinations exit B;
+- verify DNS, IPv4/IPv6, MTU and long-lived flows;
+- stop B/bridge and prove traffic does not silently leak directly from A;
+- reboot both VMs and verify persistence;
+- teardown in documented order and prove unrelated B inbounds survive.
+
+A single-host loopback simulation is not evidence for this test.
+
+
+### P1 — Remnawave API token least-privilege acceptance
+
+On a disposable **Remnawave Panel 3.0.0+** matching the version selected by the supported eGamesAPI installation path:
+- authenticate as administrator and read `GET /api/tokens/scopes`;
+- verify the installer resolves the exact list, get and update scopes for Config Profiles from the live catalog;
+- create the token and confirm the returned `scopes` contain only those required permissions and the expiry is 365 days;
+- verify `GET /api/config-profiles`, `GET /api/config-profiles/{uuid}` and `PATCH /api/config-profiles` work;
+- verify unrelated resources and destructive Config Profile operations are denied;
+- verify token reuse, expiry handling, revocation rollback and secret-safe logs;
+- confirm the eGamesAPI Subscription Page token remains unchanged.
+
+Panel 2.x is explicitly out of scope and does not need to be tested. For the supported 3.0.0+ target, if the Panel does not expose the documented scope catalog (`wildcard` plus grouped `resources`/`endpoints`) or does not advertise the exact fine-grained permissions, setup must stop before minting a token; do not restore wildcard permissions as a compatibility workaround.
+
+## Acceptance record
+
+Use [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) for each run. Record at least:
+- branch and exact commit SHA;
+- workflow URL or VM snapshot identifier;
+- command and test scope;
+- OS/runtime versions;
+- PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN;
+- sanitized logs and observed state;
+- limitations and follow-up defects.
+
+## Execution order
+
+1. Obtain completed fast/static and integration CI for the exact current SHA.
+2. Complete disposable-VM Standard, Extended, Cascade B and fresh-install tests.
+3. Validate API authentication against a disposable Panel.
+4. Run Routing Protection apply/rollback/reboot acceptance on disposable hosts.
+5. Close eGamesAPI upstream fixture and HAProxy rollback/ownership gaps.
+6. Implement and accept the Entry Node lifecycle.
+7. Complete the two-VM bridge acceptance.
+8. Complete public fingerprint and application recovery acceptance.
+9. Reassess production readiness only after the relevant evidence is attached to the exact release SHA.
+
+
+## CI evidence — 06.12.2026
+
+GitHub Actions run [#1009](https://github.com/brusvv/server-deployment/actions/runs/47619116942) completed with conclusion `success` on exact SHA `d6398e7d90c44aadc89d026739ed01fb0fb48864`.
+
+- `Fast and static regressions`: success — ShellCheck, Bash syntax, Python compilation, manifest validation (37 tests / 18 required coverage items), and fast regression suite including Cascade Entry's no-domain preflight fixture.
+- `Integration and filesystem regressions`: success — PTY orchestration, system-stage consent guard, HAProxy readiness, eGamesAPI adapters, Nginx/container checks, logging and TTY hand-off, Backup/Restore safety, and bootstrap refresh.
+- Run #1008 on the preceding SHA failed because the new Entry preflight test fixture omitted exported port variables; #1009 passes after the fixture was corrected. Port validation itself was not relaxed.
+- The run verifies CI only. No disposable VM, real Remnawave Panel, live nftables apply, public endpoint, or two-VM bridge was exercised.
+- CI output warns that `actions/checkout@v4` and `actions/setup-python@v5` target Node.js 20, which GitHub is forcing onto Node.js 24. This is a maintenance warning, not a failed check.
+
+
+## CI evidence — 06.12.2026 (API token lifecycle hardening)
+
+GitHub Actions run [#1024](https://github.com/brusvv/server-deployment/actions/runs/47626396988) completed successfully on exact SHA `1b40a02c8c56e521260bbe0a9253c1e1811e84a0`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Local tests cover token UUID parsing, admin-JWT DELETE rollback after Config Profile validation failure, rollback after local persistence failure, cleanup-failure warning without leaking the token secret, and the required browser client-type header on remote HTTPS admin token calls.
+- This remains automated/mock evidence. The helper now queries the Panel's administrator-only `GET /api/tokens/scopes` catalog and requests only the advertised fine-grained Config Profile list/get/update permissions; it refuses wildcard fallback and sets a 365-day lifetime. Unit fixtures cover scope extraction and fail-closed behavior.
+- Disposable Panel acceptance for the real scope catalog, successful list/get/PATCH with the issued token, denial of unrelated API operations, actual expiry value, POST/GET/DELETE token management, interrupted-process recovery, and supported Panel-version compatibility remains NOT_RUN.
+
+
+## CI evidence — 06.12.2026 (least-privilege API token)
+
+GitHub Actions run [#1037](https://github.com/brusvv/server-deployment/actions/runs/47627296125) completed successfully on exact SHA `4ffa60c43282553cfda06d1e61a341137d454ec6`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Tests cover administrator-JWT retrieval of the scope catalog, exact Config Profile list/get/update scope selection, rejection of resource-wide read/write scopes in place of fine-grained endpoint scopes, fail-closed behavior when required permissions are missing, 365-day expiry, WARP integration fixtures and the existing token rollback contract.
+- This is mock/CI evidence. Live Panel scope-catalog compatibility and permission-denial checks remain NOT_RUN.
+
+
+## Supported Remnawave Panel baseline
+
+- Minimum supported version: **3.0.0**.
+- Panel 2.x compatibility is not a project goal; no 2.x test matrix is required.
+- API token scope catalog contract: administrator-only `GET /api/tokens/scopes`, response envelope `response`, `wildcard`, grouped `resources`, and per-resource `endpoints` entries containing `key`, `method`, and `path`.
+- Automated tests reject missing catalog fields, duplicate Config Profiles resource groups, missing/ambiguous endpoint mappings, resource-wide scope substitutions and wildcard fallback.
+- Live acceptance should target the Panel 3.x version actually selected by the pinned eGamesAPI install path. Do not claim compatibility with every historical 3.x release unless each is tested.
+
+
+## CI evidence — Panel 3.0+ scope-catalog contract — 06.12.2026
+
+GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/runs/47627742454) passed both jobs on exact SHA `bf40557e25afa85ede4451a65eea77ebfa052cb8`:
+
+- Fast and static regressions — success.
+- Integration and filesystem regressions — success.
+- Tests validate the real catalog envelope (`wildcard`, grouped `resources`, endpoint `key/method/path`), reject a missing wildcard field and duplicate Config Profiles resource groups, and reject broad resource scopes in place of exact endpoint scopes.
+- Documentation now sets Remnawave Panel 3.0.0+ as the minimum supported baseline. Panel 2.x is out of scope.
+- Live disposable Panel acceptance remains NOT_RUN; the CI suite uses fixtures and does not prove live Panel behavior.
+
+
+## API token least-privilege implementation record — 06.12.2026
+
+The current branch implementation in `lib/remnawave_api.py`:
+- obtains the Panel's administrator-only `GET /api/tokens/scopes` catalog before minting;
+- validates the catalog envelope and requires one unambiguous Config Profiles resource group;
+- maps the exact operations `GET /config-profiles`, `GET /config-profiles/{uuid}` and `PATCH /config-profiles` to the fine-grained keys `config-profiles:list`, `config-profiles:get` and `config-profiles:update`;
+- rejects missing/duplicate endpoint mappings, missing catalog fields, broad resource-level scopes and wildcard fallback;
+- requests a 365-day token lifetime (reduced from 3650 days);
+- uses the short-lived administrator JWT for token management and rollback, with `X-Remnawave-Client-Type: browser`; forwarded headers remain loopback-only;
+- attempts token deletion if post-mint validation or local persistence fails, without logging the one-time secret;
+- keeps the eGamesAPI Subscription Page credential separate.
+
+The current shared-token consumer audit identifies WARP/MASQUE as the active Config Profile consumer. Routing Protection and other possible integrations are not to be treated as current consumers until implemented and explicitly added to the scope contract.
+
+### Automated evidence
+
+GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/runs/47627742454) passed both jobs on source SHA `bf40557e25afa85ede4451a65eea77ebfa052cb8`. The tests cover the actual catalog fixture shape, exact endpoint scopes, missing/duplicate catalog data, rejection of broad scopes and wildcard fallback, expiry and WARP integration fixtures.
+
+The documentation-only follow-up run [#1049](https://github.com/brusvv/server-deployment/actions/runs/47627806883) passed both jobs on SHA `b9d5e6ed4aff952daff0269bddbc821400c04f78`.
+
+### Still NOT_RUN
+
+- disposable Panel 3.x compatibility against the exact release selected by the pinned eGamesAPI path;
+- live token creation and read-back of actual scopes/expiry;
+- successful list/get/PATCH using the least-privilege token;
+- denial of unrelated and destructive API operations;
+- live DELETE rollback and orphan-token behavior after injected failure;
+- process interruption/crash recovery between remote token creation and local persistence.
+
+Panel 2.x is out of scope. Do not mark the API integration fully accepted until the disposable Panel checks above are recorded against an exact source SHA.

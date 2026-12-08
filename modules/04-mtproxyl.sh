@@ -18,6 +18,9 @@ if [[ -n "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
   else
    status=$?
    err "MTProxyL installer failed with exit code $status; review terminal output (not stored in the run log)."
+   # Exit 10 is reserved by the parent installer for an intentional optional-stage skip.
+   # Do not let an external installer failure masquerade as a user-declined setup.
+   if (( status == 10 )); then exit 11; fi
    exit "$status"
   fi
  else
