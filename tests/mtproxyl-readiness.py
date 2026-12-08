@@ -12,6 +12,8 @@ CHECKER = ROOT / "checks" / "mtproxyl-readiness.py"
 
 CONFIG = """global
     daemon
+frontend mtproxyl_http
+    bind :80
 frontend mtproxyl_public
     bind :443
     use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }
