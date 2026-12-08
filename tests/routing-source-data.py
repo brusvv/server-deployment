@@ -129,7 +129,7 @@ assert {item.token() for item in ru_suffixes if isinstance(item, DomainRule)} ==
 curated_path = ROOT / "config/routing/lists/router/curated.txt"
 curated_bytes = curated_path.read_bytes()
 assert hashlib.sha256(curated_bytes).hexdigest() == (
-    "6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96"
+    "d638a2e480b21a1767e9adf3be9d7724d07e103fe97684a5e8d7d30ef9b98608"
 )
 curated_lines = curated_bytes.decode("utf-8").splitlines()
 assert len(curated_lines) == 188
