@@ -70,6 +70,46 @@ def replace_server(lines: list[str], section, name: str, server_name: str, host:
     lines[i] = f"{match.group(1)}{formatted_host}:{port}{match.group(4)}{newline}"
 
 
+
+def set_server_proxy_protocol(lines: list[str], section, backend: str, server_name: str, enabled: bool):
+    """Manage the PROXY protocol option on the Remnawave backend only."""
+    start, end = section("backend", backend)
+    found = []
+    for i in range(start + 1, end):
+        raw = lines[i].rstrip("\r\n")
+        match = re.match(
+            rf"^(\s*server\s+{re.escape(server_name)}\s+)(\[[^]]+\]|[^\s:]+):(\d+)(.*)$",
+            raw,
+        )
+        if match:
+            found.append((i, match))
+    if len(found) != 1:
+        raise ValueError(
+            f"expected exactly one server {server_name} in backend {backend}, found {len(found)}"
+        )
+
+    i, match = found[0]
+    newline = "\r\n" if lines[i].endswith("\r\n") else ("\n" if lines[i].endswith("\n") else "")
+    options = match.group(4)
+    comment = ""
+    comment_match = re.search(r"(?:^|[ \t])(#.*)$", options)
+    if comment_match:
+        comment = comment_match.group(1).lstrip()
+        options = options[:comment_match.start()].rstrip()
+
+    # This backend is managed by Server Deployment. Normalize only the two
+    # PROXY protocol tokens; all other MTProxyL/operator options are retained.
+    options = re.sub(r"(?<!\S)send-proxy(?:-v2)?(?=\s|$)", "", options).strip()
+    if enabled:
+        options = f"{options} send-proxy".strip()
+
+    endpoint = f"{match.group(1)}{match.group(2)}:{match.group(3)}"
+    if options:
+        endpoint += f" {options}"
+    if comment:
+        endpoint += f" {comment}"
+    lines[i] = endpoint + newline
+
 def parse_domain_list(raw: str, label: str, allow_empty: bool = False, allow_all: bool = False) -> list[str]:
     domains = [item for item in re.split(r"[\s,]+", raw.strip()) if item]
     if allow_all and len(domains) == 1 and domains[0].lower() == "all":
@@ -213,6 +253,8 @@ def ensure_acme_backend(lines: list[str], host: str, port: str):
 
 
 def patch(args):
+    if args.xray_send_proxy not in {"0", "1"}:
+        raise ValueError("xray-send-proxy must be 0 or 1")
     validate(args)
     path = Path(args.source)
     with path.open("r", newline="") as handle:
@@ -269,6 +311,11 @@ def patch(args):
             "    mode tcp\n",
             f"    server remnawave {args.xray_host}:{args.xray_port}\n",
         ])
+    section = parse_sections(lines)
+    set_server_proxy_protocol(
+        lines, section, "remnawave_xray", "remnawave", args.xray_send_proxy == "1"
+    )
+    section = parse_sections(lines)
     replace_server(lines, section, "mtproxyl_mtproto", "mtproto", args.mtproto_host, args.mtproto_port)
     replace_server(lines, section, "mtproxyl_web_tls", "web_tls", args.web_tls_host, args.web_tls_port)
     replace_server(lines, section, "mtproxyl_site", "site", args.selfsteal_backend_host, args.selfsteal_backend_port)
@@ -294,6 +341,12 @@ def main():
     parser.add_argument("--redirect-domains", default="")
     parser.add_argument("--acme-host", default="127.0.0.1")
     parser.add_argument("--acme-port", default="18080")
+    parser.add_argument(
+        "--xray-send-proxy",
+        choices=("0", "1"),
+        default="0",
+        help="send a PROXY protocol v1 header to the Xray backend (requires Xray acceptProxyProtocol)",
+    )
     for key in ("http-port", "https-port", "xray-port", "mtproto-port", "web-tls-port", "web-http-port", "static-port", "selfsteal-backend-port", "selfsteal-port"):
         parser.add_argument(f"--{key}", required=True)
     for key in ("xray-host", "mtproto-host", "web-tls-host", "web-http-host", "static-host", "selfsteal-backend-host"):
