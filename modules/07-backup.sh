@@ -49,7 +49,8 @@ create_backup() {
       warn "No configured application paths exist yet; a backup will become available after components are installed."
       return 0
     fi
-    die "No configured paths exist to back up"
+    warn "No configured application paths exist yet; skipping the optional pre-install backup on this clean host."
+    return 10
   fi
   warn "This backup covers configured application/config files only; Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are not included."
 
