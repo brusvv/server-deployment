@@ -104,7 +104,7 @@ def run_check_only() -> None:
         for command in ("apt-get", "install"):
             executable = fake_bin / command
             executable.write_text(
-                f"#!/usr/bin/env bash\\nprintf '%s\\\\n' '{command}' >> \"$COMMAND_LOG\"\\n",
+                f"#!/usr/bin/env bash\nprintf '%s\\n' '{command}' >> \"$COMMAND_LOG\"\n",
                 encoding="utf-8",
             )
             executable.chmod(0o755)
