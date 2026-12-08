@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def prepare(tmp: pathlib.Path):
     root = tmp / "repo"
-    for directory in ("lib", "modules", "config", "bin"):
+    for directory in ("lib", "modules", "config", "bin", "checks"):
         (root / directory).mkdir(parents=True, exist_ok=True)
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -27,6 +27,7 @@ require_root() { :; }
 """, encoding="utf-8")
     (root / "lib" / "config.sh").write_bytes((ROOT / "lib" / "config.sh").read_bytes())
     (root / "lib" / "port-discovery.sh").write_bytes((ROOT / "lib" / "port-discovery.sh").read_bytes())
+    (root / "checks" / "mtproxyl-readiness.py").write_bytes((ROOT / "checks" / "mtproxyl-readiness.py").read_bytes())
     module = root / "modules" / "05-haproxy.sh"
     module.write_bytes((ROOT / "modules" / "05-haproxy.sh").read_bytes())
 
@@ -53,7 +54,16 @@ backend mtproxyl_web_backend
     original = haproxy_config.read_bytes()
 
     settings = tmp / "settings.conf"
-    settings.write_text("FRONT_SERVER='haproxy'\nNGINX_CUSTOM_ENABLED='true'\n", encoding="utf-8")
+    settings.write_text(
+        "FRONT_SERVER='haproxy'\n"
+        "NGINX_CUSTOM_ENABLED='true'\n"
+        "SELFMASK_ENABLED='true'\n"
+        "SELFMASK_DOMAIN='mask.example.com'\n"
+        "WEB_ENABLED='true'\n"
+        "WEB_LAYOUT='shared'\n"
+        "WEB_DOMAIN='cdn.example.com'\n",
+        encoding="utf-8",
+    )
     binary = root / "bin" / "haproxy"
     binary.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
@@ -73,7 +83,12 @@ esac
 
     (root / "config" / "ports.env").write_text("", encoding="utf-8")
     (root / "config" / "domains.env").write_text(
-        'REMNAWAVE_SNI_DOMAINS="panel.example.com"\nWEB_DOMAIN="web.example.net"\n',
+        'PANEL_DOMAIN="panel.example.com"\n'
+        'SUBSCRIPTION_DOMAIN="sub.example.com"\n'
+        'SELFSTEAL_DOMAIN="node.example.com"\n'
+        'SELFMASK_DOMAIN="mask.example.com"\n'
+        'REMNAWAVE_SNI_DOMAINS="panel.example.com sub.example.com node.example.com"\n'
+        'WEB_DOMAIN="cdn.example.com"\n',
         encoding="utf-8",
     )
     (root / "config" / "services.env").write_text(
