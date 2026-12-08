@@ -432,10 +432,10 @@ def main() -> None:
         lost_env["MIGRATION_FAIL_USERNAME"] = ""
         lost_env["MIGRATION_LOST_RESPONSE_USERNAME"] = "alice"
         lost_apply_steps = [
-            ("URL целевой панели", "https://panel.example.test\\n"),
-            ("API token", "fixture-token\\n"),
-            ("Выберите режим", "2\\n"),
-            ("Для запуска введите yes", "yes\\n"),
+            ("URL целевой панели", "https://panel.example.test\n"),
+            ("API token", "fixture-token\n"),
+            ("Выберите режим", "2\n"),
+            ("Для запуска введите yes", "yes\n"),
         ]
         lost_status, lost_output = run_pty(lost_fx["wrapper"], lost_env, lost_apply_steps)
         assert lost_status == 1, lost_output
