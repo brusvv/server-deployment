@@ -11,7 +11,7 @@ cat > "$fixture/lib/common.sh" <<'EOF'
 set -Eeuo pipefail
 require_root(){ :; }
 die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-warn(){ :; }
+warn(){ printf 'WARN: %s\n' "$*" >&2; }
 info(){ :; }
 err(){ printf 'ERROR: %s\n' "$*" >&2; }
 confirm(){ return 1; }
