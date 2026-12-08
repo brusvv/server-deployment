@@ -965,6 +965,7 @@ def main(argv: list[str] | None = None) -> int:
             "client-source-preview",
             "client-build",
             "client-update",
+            "client-reconcile-state",
             "client-templates-preview",
             "server-guard-preview",
             "nftables-guard-preview",
@@ -1043,6 +1044,45 @@ def main(argv: list[str] | None = None) -> int:
             print_json(result)
             if result.get("template_sync", {}).get("mode") == "FAILED":
                 return 1
+            return 0
+        elif args.action == "client-reconcile-state":
+            preview = client_whitelist_lifecycle.preview_managed_state_reconcile(
+                client_whitelist_state_file=args.whitelist_api_state,
+                state_file=args.lifecycle_state,
+            )
+            print_json(preview)
+            if preview.get("status") == "NO_CHANGE":
+                return 0
+            if preview.get("status") != "READY":
+                return 1
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ProtectionManagerError(
+                    "client-reconcile-state requires an interactive TTY for explicit confirmation"
+                )
+            print(
+                "\\nThis operation updates only the local Lifecycle checkpoint. "
+                "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
+                "or change nftables. The original pre-enable template baseline is preserved."
+            )
+            answer = input(
+                "Type RECONCILE to adopt the verified current Client Whitelist rules: "
+            ).strip()
+            if answer != "RECONCILE":
+                print_json({
+                    "mode": "CANCELLED",
+                    "status": "ACTIVE",
+                    "panel_changed": False,
+                    "firewall_changed": False,
+                })
+                return 130
+            result = client_whitelist_lifecycle.reconcile_managed_state(
+                confirmed=True,
+                expected_state_sha256=preview["state_sha256"],
+                expected_reconcile_sha256=preview["reconcile_sha256"],
+                client_whitelist_state_file=args.whitelist_api_state,
+                state_file=args.lifecycle_state,
+            )
+            print_json(result)
             return 0
         elif args.action == "client-templates-preview":
             result = preview_client_whitelist(
