@@ -14,8 +14,10 @@ CONFIG = """global
     daemon
 frontend mtproxyl_public
     bind :443
+    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }
+    default_backend mtproxyl_mtproto
 frontend mtproxyl_web
-    bind 127.0.0.1:15444
+    bind 127.0.0.1:15444 accept-proxy
 frontend mtproxyl_selfmask
     bind 127.0.0.1:8444
 backend mtproxyl_mtproto
@@ -103,6 +105,26 @@ def main() -> None:
         assert "Selfmask SNI separation" in result.stdout
 
         settings.write_text(SETTINGS, encoding="utf-8")
+        # Selfmask must remain loopback-only; never expose its internal TLS port.
+        config.write_text(
+            CONFIG.replace("bind 127.0.0.1:8444", "bind 0.0.0.0:8444"),
+            encoding="utf-8",
+        )
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "Selfmask loopback-only bind" in result.stdout
+        config.write_text(CONFIG, encoding="utf-8")
+
+        # WEB's shared TLS listener must accept the PROXY header sent by HAProxy.
+        config.write_text(
+            CONFIG.replace("127.0.0.1:15444 accept-proxy", "127.0.0.1:15444"),
+            encoding="utf-8",
+        )
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "WEB TLS PROXY receiver" in result.stdout
+        config.write_text(CONFIG, encoding="utf-8")
+
         # The Node Selfsteal hostname must be in the Xray SNI route list.
         result = run(settings, config, "--remnawave-sni-domains",
                      "panel.example.org sub.example.org")
