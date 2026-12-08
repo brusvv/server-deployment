@@ -38,7 +38,7 @@ ROOT_DIR="$SCRIPT_DIR"
 export SD_ROOT="$ROOT_DIR"
 source "$SD_ROOT/lib/common.sh"
 source "$SD_ROOT/lib/config.sh"
-MODE=check STAGE=all DRY_RUN=0
+MODE=check STAGE=all DRY_RUN=0 MENU=0 ORIGINAL_ARGC=$#
 usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--menu] [--dry-run] [--stage preflight|system|remnawave|adapter|mtproxyl|haproxy|validate|backup]"; }
 while (($#)); do
  case "$1" in
@@ -47,14 +47,14 @@ while (($#)); do
   -h|--help) usage; exit 0;; *) die "Unknown argument: $1";;
  esac; shift
 done
-if [[ "$MENU" == 1 || ( "$ORIGINAL_ARGC" == 0 && -t 0 ) ]]; then
- [[ -t 0 ]] || die "Interactive menu requires a terminal."
- exec bash "$ROOT_DIR/installer/menu.sh"
-fi
 export SD_MODE="$MODE" SD_DRY_RUN="$DRY_RUN"
 set -a
 load_config
 set +a
+if [[ "$MENU" == 1 || ( "$ORIGINAL_ARGC" == 0 && -t 0 ) ]]; then
+ [[ -t 0 ]] || die "Interactive menu requires a terminal."
+ exec bash "$ROOT_DIR/installer/menu.sh"
+fi
 init_logging
 run_stage(){ local name="$1" file="$2"; info "===== $name ====="; bash "$ROOT_DIR/modules/$file"; }
 if [[ "$STAGE" == all ]]; then
