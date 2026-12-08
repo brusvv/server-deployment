@@ -47,7 +47,7 @@ def main() -> None:
                 f'set -Eeuo pipefail\n'
                 f'printf \'%s|%s\\n\' \'{stage}\' "$SD_MODE" >> "$CHECK_LOG"\n'
                 f'[[ "$SD_MODE" == "check" ]] || exit 90\n'
-                f'[[ "${CHECK_FAIL_STAGE:-}" != "{stage}" ]] || exit 42\n',
+                f'[[ "${{CHECK_FAIL_STAGE:-}}" != "{stage}" ]] || exit 42\n',
                 encoding="utf-8",
             )
         (fixture / "install.sh").write_bytes((ROOT / "install.sh").read_bytes())
