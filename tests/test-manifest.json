@@ -596,7 +596,7 @@
       "area": "mtproxyl",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "unit_and_local_config_fixture",
+      "evidence_level": "local_config_fixture",
       "requires": [
         "python3"
       ],
