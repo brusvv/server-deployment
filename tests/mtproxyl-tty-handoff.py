@@ -16,6 +16,11 @@ def fixture(tmp: pathlib.Path):
     root = tmp / "repo"
     (root / "lib").mkdir(parents=True)
     (root / "modules").mkdir()
+    (root / "bin").mkdir()
+    (root / "bin" / "ss").write_text(
+        "#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8"
+    )
+    (root / "bin" / "ss").chmod(0o700)
     (root / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -74,7 +79,9 @@ def main():
         result_file = tmp / "handoff-result"
         env = os.environ.copy()
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
-                   MTPROXYL_INSTALLER_LOCAL=str(installer), HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
+                   MTPROXYL_BOOTSTRAP_PORT="24443", PUBLIC_HTTP_PORT="80",
+                   MTPROXYL_INSTALLER_LOCAL=str(installer), HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0",
+                   PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""))
         status, output = run_in_pty(module, env)
         assert status == 0, output
         assert "MTProxyL_HANDOFF_TTY_MARKER" in output, output
