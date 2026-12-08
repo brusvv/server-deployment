@@ -176,6 +176,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             )
             assert all(label in plain for label in domain_labels), plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert 'checks/mtproxyl-status.py' in manage_source, manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
             assert 'ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)"' not in manage_source
             assert 'ACTIVE:6) manage_run "$(_menu_t manage_client_whitelist_reconcile)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-reconcile-state' in manage_source
