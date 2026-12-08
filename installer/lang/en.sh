@@ -104,6 +104,7 @@ declare -gA MENU_TEXT=(
   [manage_mtproxyl_update]="Update MTProxyL to the latest stable release"
   [manage_mtproxyl_rollback]="Roll back MTProxyL to the previous release"
   [manage_mtproxyl_version]="Installed version"
+  [manage_mtproxyl_engine_version]="Telemt engine version"
   [manage_mtproxyl_settings_found]="Settings file found"
   [manage_mtproxyl_settings_missing]="Settings file not found"
   [manage_mtproxyl_not_installed]="MTProxyL is not installed"
