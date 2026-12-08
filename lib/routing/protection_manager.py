@@ -29,6 +29,7 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import remnawave_api  # noqa: E402
+from routing import client_protection, client_whitelist_lifecycle  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
@@ -733,6 +734,40 @@ def build_whitelist_artifact(
     }
 
 
+
+def update_whitelist_and_templates(
+    *,
+    repo_dir: str | Path | None = None,
+    ru_zone: str | Path = DEFAULT_RU_ZONE,
+    output: str | Path = DEFAULT_WHITELIST_OUTPUT,
+    whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    confirm_fn: Any = None,
+) -> dict[str, Any]:
+    """Build the current source artifact and synchronize templates when Whitelist is ACTIVE."""
+    artifact = build_whitelist_artifact(
+        repo_dir=repo_dir,
+        ru_zone=ru_zone,
+        output=output,
+    )
+    template_sync = client_protection.sync_active_client_whitelist(
+        output,
+        client_whitelist_state_file=whitelist_api_state,
+        lifecycle_state_file=lifecycle_state_file,
+        confirm_fn=confirm_fn,
+    )
+    return {
+        "mode": (
+            "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
+            if template_sync.get("mode") == "SYNCHRONIZED"
+            else "CLIENT_WHITELIST_BUILT"
+        ),
+        "artifact": artifact,
+        "template_sync": template_sync,
+        "panel_changed": bool(template_sync.get("panel_changed")),
+        "firewall_changed": False,
+    }
+
 def status_report(
     *,
     repo_dir: str | Path | None = None,
@@ -909,6 +944,7 @@ def main(argv: list[str] | None = None) -> int:
             "prepare-dlc",
             "client-source-preview",
             "client-build",
+            "client-update",
             "client-templates-preview",
             "server-guard-preview",
             "nftables-guard-preview",
@@ -919,6 +955,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-dir", default=None)
     parser.add_argument("--output", default=str(DEFAULT_WHITELIST_OUTPUT))
     parser.add_argument("--whitelist-api-state", default=str(DEFAULT_WHITELIST_API_STATE))
+    parser.add_argument("--lifecycle-state", default=str(client_whitelist_lifecycle.DEFAULT_STATE_FILE))
     parser.add_argument("--profile-name")
     parser.add_argument("--nft-bin", default=DEFAULT_NFT_BIN)
     args = parser.parse_args(argv)
@@ -972,6 +1009,36 @@ def main(argv: list[str] | None = None) -> int:
                 ru_zone=args.ru_zone,
                 output=args.output,
             )
+        elif args.action == "client-update":
+            def confirm_template_sync(preview: dict[str, Any]) -> bool:
+                plan = preview.get("client_whitelist_preview", {})
+                print_json({
+                    "mode": "READ_ONLY_CLIENT_TEMPLATE_UPDATE_PREVIEW",
+                    "status": preview.get("status"),
+                    "protection_scope": preview.get("protection_scope"),
+                    "templates": preview.get("templates"),
+                    "changed_templates": plan.get("changed_templates"),
+                    "total_templates": plan.get("total_templates"),
+                })
+                if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                    raise ProtectionManagerError(
+                        "updating active Subscription Templates requires an interactive TTY"
+                    )
+                print("A private backup, read-back verification and rollback are enabled.")
+                return input("Type APPLY to synchronize the active templates: ").strip() == "APPLY"
+
+            result = update_whitelist_and_templates(
+                repo_dir=args.repo_dir,
+                ru_zone=args.ru_zone,
+                output=args.output,
+                whitelist_api_state=args.whitelist_api_state,
+                lifecycle_state_file=args.lifecycle_state,
+                confirm_fn=confirm_template_sync,
+            )
+            print_json(result)
+            if result.get("template_sync", {}).get("mode") == "CANCELLED":
+                return 10
+            return 0
         elif args.action == "client-templates-preview":
             result = preview_client_whitelist(
                 args.output,
