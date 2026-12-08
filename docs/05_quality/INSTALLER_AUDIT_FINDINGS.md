@@ -24,11 +24,11 @@ The installation paths under review are:
 | AUD-03 | P1 | Backup/restore | Project archive is a configuration/file archive, not a full VPS backup. It excludes Docker volumes/database data, Let's Encrypt state and firewall state. Restore extracts files and does not restore application data or prove service recovery; extraction failure may leave a partial restore. | Name and document the scope accurately. Add fault-injection tests and recovery/rollback strategy; never imply DB/volume restoration. |
 | AUD-04 | P2 | Cascade A | Cascade A currently performs host preparation only; it does not install/register an Entry Node or create A→B bridge routing. | Keep menu and documentation explicit that this is preparation, not a completed Entry deployment. |
 | AUD-05 | P2 | HAProxy | Optional prerequisite/check paths can skip without representing the distinction between SKIPPED and PASS clearly enough. | Make result classification explicit in stage summary and tests. |
-| AUD-06 | P1 | Dependency versions | The eGamesAPI source checkout is pinned, but upstream runtime dependencies and image references may still be mutable/dynamically fetched. The installed stack is therefore not fully reproducible. | Add selectable Latest/Pinned/Custom policy, resolve and record concrete versions/digests before execution. Details below. |
+| AUD-06 | P1 / provenance | Dependency versions | Normal install now resolves current eGamesAPI and MTProxyL upstream versions instead of pinning releases. Runtime image tags/dependencies remain upstream-controlled and are not made immutable by this project. | Keep the resolved version/commit/script hashes and actual Docker image IDs/digests in protected component state; validate live version reporting on a disposable host. Details below. |
 | AUD-07 | P2 / review | Backup archive extraction | Archive validation checks paths, entry types and link safety before extraction. A possible check/use race between validation and extraction remains a review question; this audit has not demonstrated an exploitable race. | Inspect extraction implementation and filesystem assumptions; add adversarial race/fault tests if the threat model requires it. Do not label as confirmed vulnerability without reproduction. |
 | AUD-08 | P2 | HAProxy config editor | The editor assumes a constrained structure (one managed bind/server entry in expected sections). Non-standard or ambiguous configs may be rejected rather than edited. | Test against actual supported MTProxyL templates, IPv4/IPv6, comments, multiple bind lines and repeated runs. Document supported grammar. |
-| AUD-09 | P2 | MTProxyL | The stage is a hand-off to an operator-supplied local installer, not a versioned downloader/installer managed by this repository. | Make provenance/version explicit; consider optional verified download flow with checksum/signature policy. |
-| AUD-10 | P1 / review | Nginx hardening | The helper prepends `server_tokens off;` to the managed config file and relies on in-container `nginx -t`. Validity depends on where this file is included in the effective Nginx context. Rollback is attempted on validation/reload failure. | Inspect the exact generated Nginx include graph for the pinned eGamesAPI version and test against a real container config. |
+| AUD-09 | P2 / integration | MTProxyL | The stage now resolves the latest official MTProxyL installer and leaves the upstream latest-stable release selection enabled; actual version/source are recorded after installation. | Validate the current upstream installer contract on a disposable host and keep the public-port/TTY gates. |
+| AUD-10 | P1 / review | Nginx hardening | The helper prepends `server_tokens off;` to the managed config file and relies on in-container `nginx -t`. Validity depends on where this file is included in the effective Nginx context. Rollback is attempted on validation/reload failure. | Inspect the exact generated Nginx include graph for the resolved eGamesAPI version and test against a real container config. |
 | AUD-11 | P1 / acceptance | WARP Panel API token | The manager logs in as an administrator, checks JWT role, creates a full-scope token and stores it mode 0600. Unit tests mock this API sequence; live compatibility of endpoint, request schema, scopes and expiry has not been established. | Validate against disposable Panel versions; minimize scopes if API supports it; verify token lifecycle and revocation. |
 | AUD-12 | P1 | WARP profile transaction | If PATCH succeeds but the subsequent GET/read-back fails due to a transient API error, the current path can exit before attempting rollback. | Treat the update as a transaction with a pre-recorded recovery state; attempt bounded read-back/reconciliation and rollback on ambiguous outcome. |
 | AUD-13 | P1 | WARP local state | Panel mutation occurs before the local managed-profile record is saved. A local write failure can leave a Panel change that the manager cannot recognize as managed on the next run. | Persist a pending operation/journal before PATCH; commit local state only after read-back; add recovery for interrupted operations. |
@@ -42,56 +42,47 @@ Priority labels indicate audit urgency, not proof of exploitability. “Review�
 
 ## AUD-06 — dependency version policy
 
-### User requirement
+### Updated user requirement (2026-12-08)
 
-During installation, the operator should be able to choose the latest available version rather than being forced to use only the repository's pinned revision.
+The normal installation path must **not pin component releases or commits**. Installers should resolve the current upstream version/latest stable release when the operator chooses Install or Update. A resolved commit SHA is recorded as provenance for that one execution; it is not a configured version constraint and does not prevent the next explicit update from resolving a newer upstream version.
 
-### Proposed user-facing choices
+### Component-specific latest resolution
 
-- **Latest** — resolve the newest version available from the component's authoritative source at install time.
-- **Pinned / Stable** — use a reviewed version, commit SHA or immutable image digest.
-- **Custom** — allow an explicit version/ref where the upstream source supports it.
-
-The default policy should be **Pinned / Stable** for repeatable production installs. Latest must be an explicit operator choice and must not silently replace pinned values.
-
-### Resolution must be component-specific
-
-| Component | Latest resolution | Pinned representation | Notes |
-|---|---|---|---|
-| eGamesAPI | Latest upstream release/tag or reviewed default branch HEAD, according to upstream release model | Exact Git commit SHA | Verify expected installer version and source layout after checkout. |
-| Remnawave Panel / Node images | Resolve the upstream-supported image tag, then record immutable image digest actually pulled | Image digest, optionally paired with release tag | Do not assume a Git commit controls Docker image versions. |
-| MTProxyL | Latest upstream release or verified installer artifact | Release/tag plus checksum or commit | Current integration is local-installer hand-off; source/version ownership must be made explicit. |
-| Xray-core | Latest upstream release compatible with selected feature set | Exact version and preferably artifact checksum | WARP/MASQUE must enforce its minimum supported version after resolution. |
-| HAProxy | Latest supported package from configured OS repository, or explicitly selected upstream release | Package version/repository snapshot | OS package manager owns dependency resolution; record actual installed package version. |
-| Docker / Compose / OS packages | Supported vendor repository channel | Exact package version where practical, otherwise repository snapshot/channel | Avoid a misleading single global “latest” switch for the host OS. |
+| Component | Latest resolution | Provenance to record |
+|---|---|---|
+| eGamesAPI | Fetch current upstream `main` HEAD; parse `SCRIPT_VERSION` from that checkout and run the verified installer | Upstream commit, installer version, upstream/patched script SHA-256, actual Docker image references, image IDs and available repo digests |
+| Remnawave Panel / Node images | Let the upstream eGamesAPI installer resolve its supported image references | Actual image references, immutable image IDs and repo digests observed after installation |
+| MTProxyL | Fetch the current official `Liafanx/MTProxyL` `main` installer; leave its version override empty so it selects the latest stable release and verifies the published archive checksum (or its latest branch snapshot fallback) | Installer commit and SHA-256, installed `/opt/mtproxyl/version` value |
+| Telemt engine | Let MTProxyL resolve its latest compatible engine release according to its own installer/defaults | Actual engine version/backend where the upstream CLI exposes it |
+| Xray-core | Let the selected Remnawave/eGamesAPI installation resolve its supported version | Actual installed Xray version; verify WARP/MASQUE minimums after resolution |
+| HAProxy / Docker / OS packages | Use the selected upstream installer or configured OS repository defaults | Actual installed package versions and repository/channel |
 
 ### Required installer behavior
 
-1. Show the selected policy before any mutating installation step.
-2. Resolve all selected components first; fail closed if a requested Latest artifact cannot be resolved or verified.
-3. Display a pre-install summary containing component, selected channel, resolved release/version, Git SHA, image tag and digest, package version, and source URL as applicable.
-4. Ask for confirmation after resolution and before installation.
-5. Install the resolved artifacts, not a floating reference that can change between resolution and pull/checkout.
-6. Persist a machine-readable version manifest in the protected project state and include a redacted copy in the installation report.
-7. On failure, report the exact component and resolved version; do not silently fall back from Latest to an older pinned version.
-8. Keep security-sensitive minimums and compatibility constraints enforced regardless of channel. Latest does not mean bypassing compatibility checks.
-9. Re-running an installation with the same manifest should reproduce the same component versions unless the operator explicitly chooses to resolve Latest again.
+1. Resolve latest upstream code/release only when the operator selects Install or Update. Status and check-only operations must not download or execute installers.
+2. Display the resolved upstream source, commit and semantic version before the final confirmation.
+3. Fetch the resolved source into a temporary location and validate shell syntax and expected upstream identity before execution.
+4. Execute the upstream installer's latest defaults; do not set a release/commit override in the normal path.
+5. Record the actual resolved/installed version and source provenance in protected state. Provenance is an audit record, not a pin for future installations.
+6. Do not silently upgrade an already installed component when the user opens its menu or runs a status/check operation. Expose an explicit Update action; MTProxyL also exposes its upstream rollback action.
+7. Keep security and compatibility checks enforced regardless of version. Latest does not mean bypassing checks.
+8. If an upstream contract changes and a required safe patch can no longer be applied, fail closed before running the installer and explain which expected structure changed.
+9. On failure, report the exact resolved source/version; do not silently fall back to an older release.
 
-### Version manifest (proposed)
+### Version/provenance manifest
 
-Record at least:
+The protected component state records at least:
 
-- install timestamp and installer repository commit;
-- component name and source URL;
-- requested channel (`latest`, `pinned`, `custom`);
-- resolved semantic version/tag and Git commit SHA, if applicable;
-- container image reference and immutable digest, if applicable;
-- OS package name, repository and installed version, if applicable;
-- checksum/signature verification result;
-- compatibility constraints and resolver result.
+- install/update timestamp and component name;
+- source URL and resolved upstream branch/commit;
+- upstream installer semantic version where available;
+- upstream and locally patched installer SHA-256 values;
+- actual container image references, image IDs and available repository digests;
+- actual installed component version and stage result.
 
 Never store credentials, API tokens, private keys or secret environment values in this manifest.
 
+Historical references below to the earlier eGamesAPI 3.8.4 / pinned-commit audit describe the source snapshot reviewed at that time; they are not active installation constraints.
 ## Required next audit work
 
 1. Finish the backup archive extraction review and distinguish confirmed defects from threat-model questions.
