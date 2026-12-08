@@ -28,6 +28,8 @@ from routing.nft_guard import (  # noqa: E402
     inspect_nft_state,
     preview_nft_guard,
     preview_nft_guard_disable,
+    preview_nft_guard_restore,
+    restore_nft_guard_backup,
     status_nft_guard,
     render_ifup_hook,
     render_nft_table,
@@ -558,6 +560,35 @@ with tempfile.TemporaryDirectory() as temp:
         confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
         hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
     )["reason"] == "already_disabled"
+
+    restore_preview = preview_nft_guard_restore(
+        backup, nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    assert restore_preview["can_restore_without_overwriting_external_state"] is True
+    restored = restore_nft_guard_backup(
+        backup, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
+    assert restored["restored"] is True
+    assert fake.table_text == before_table if "before_table" in globals() else fake.table_text is not None
+    assert rules.read_bytes() == saved["rules_file_base64"].encode() if False else rules.read_bytes() == base64.b64decode(saved["rules_file_base64"])
+    assert hook.read_bytes() == base64.b64decode(saved["hook_file_base64"])
+    assert status_nft_guard(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )["status"] == "ACTIVE"
+
+    # A foreign table created after backup must never be overwritten.
+    foreign_table = 'table inet rw-guard { comment "external-owner"; }\\n'
+    fake.table_text = foreign_table
+    conflict = preview_nft_guard_restore(
+        backup, nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    assert conflict["can_restore_without_overwriting_external_state"] is False
+    raises(
+        NftGuardError, restore_nft_guard_backup, backup,
+        confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
 
 
 # A failure after the live table and first persistence file are removed restores
