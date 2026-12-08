@@ -37,6 +37,33 @@ esac
 EOF
 chmod 0700 "$fixture/bin/ss"
 
+fake_official="$tmp/official-installer.sh"
+cat > "$fake_official" <<'EOF'
+#!/bin/bash
+REPO="Liafanx/MTProxyL"
+INSTALL_DIR="/opt/mtproxyl"
+WANT_VERSION="${MTPROXYL_VERSION:-}"
+touch "${MTPROXYL_INSTALLER_RAN:-/tmp/mtproxyl-installer-should-not-run}"
+EOF
+cat > "$fixture/bin/git" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GIT_LOG"
+if [[ "$1" == ls-remote ]]; then
+  printf '%s\n' '0123456789abcdef0123456789abcdef01234567 refs/heads/main'
+fi
+EOF
+cat > "$fixture/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CURL_LOG"
+output=""
+while (($#)); do
+  if [[ "$1" == "-o" ]]; then output="$2"; shift 2; else shift; fi
+done
+[[ -n "$output" ]] || exit 2
+cp "$FAKE_INSTALLER_SOURCE" "$output"
+EOF
+chmod 0700 "$fixture/bin/git" "$fixture/bin/curl"
+
 valid="$tmp/valid-installer.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
