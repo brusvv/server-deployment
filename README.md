@@ -23,6 +23,8 @@ The target topology is:
 
 The Panel and Exit Node intentionally share VPS B. The A → B transport is a separate, optional Shadowsocks bridge. The client-facing VLESS + XHTTP transport and the inter-node Shadowsocks transport are different layers.
 
+For the separate one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the pinned eGamesAPI 3.8.4 Compose, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
+
 ### Traffic model
 
 When the bridge is enabled, the intended eGamesAPI Geo Bridge policy is **`direct`**:
@@ -455,6 +457,8 @@ CI runs shell checks, Python compilation, local regression tests and a pseudo-te
 - `docs/` — [structured documentation index](docs/README.md), architecture (including [shared Remnawave API auth](docs/02_architecture/REMNAWAVE_API_AUTH.md)), workstreams, validation plans and historical baselines.
 - [Client Whitelist manual sources and DLC update process](docs/client-whitelist-sources.md).
 - [Extended+ Foreign Single install profile and protection scope](docs/extended-plus.md).
+- [Remnawave runtime, host-networked containers and port ownership](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md).
+- [HAProxy + MTProxyL acceptance and safe 443 migration plan](docs/05_quality/HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md).
 - `.github/workflows/` — CI workflows.
 
 This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cloudflare.
