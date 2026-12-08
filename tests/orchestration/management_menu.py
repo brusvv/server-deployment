@@ -69,11 +69,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         top_labels = (
-            ["Backups", "Diagnostics & Audit", "Routing & Protection", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "Network Services", "Uninstall"]
+            ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
+             "Shared Remnawave API credentials", "Uninstall"]
             if language == "en"
-            else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Перенос и миграция данных",
-                  "Общие учётные данные Remnawave API", "Сетевые компоненты", "Удаление"]
+            else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
+                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
@@ -96,21 +96,22 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
             )
             assert all(label in plain for label in diagnostic_actions), plain
-        if inputs.startswith(b"4"):
+        if inputs.startswith(b"5"):
             migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
             audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
             assert migration in plain and audit in plain, plain
         if inputs.startswith(b"3"):
             route_labels = (
-                ["Component status (read-only)", "Route Diagnostics and Validation", "Domain Sources & Whitelist",
-                 "Client Subscriptions & Templates", "Server Protection", "Source Auto-Update"]
+                ["Component status (read-only)", "Client Whitelist protection", "Server Protection",
+                 "Route Diagnostics and Validation", "Domain Sources & Whitelist", "Source Auto-Update",
+                 "Client Subscriptions & Templates"]
                 if language == "en"
-                else ["Состояние компонентов (только чтение)", "Проверка и диагностика маршрутов",
-                      "Источники доменов и Whitelist", "Клиентские подписки и шаблоны",
-                      "Защита сервера", "Автообновление источников"]
+                else ["Состояние компонентов (только чтение)", "Защита Client Whitelist", "Защита сервера",
+                      "Проверка и диагностика маршрутов", "Источники доменов и Whitelist",
+                      "Автообновление источников", "Клиентские подписки и шаблоны"]
             )
             assert all(label in plain for label in route_labels), plain
-        if inputs.startswith(b"3\n2"):
+        if inputs.startswith(b"3\n4"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
                  "Configure read-only Route Inspector API token"]
@@ -119,19 +120,17 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Настроить read-only API-токен валидатора"]
             )
             assert all(label in plain for label in diagnostics_labels), plain
-        if inputs.startswith(b"3\n3"):
+        if inputs.startswith(b"3\n5"):
             domain_labels = (
-                ["Prepare pinned domain-list source", "Preview Whitelist source data",
-                 "Build local Whitelist artifact", "Show active Whitelist domain sources",
-                 "Edit Whitelist domain sources (editor)", "Choose domain-list provider (v2fly / RoscomVPN / Custom)"]
+                ["Source settings", "Prepare pinned domain-list source", "Preview Whitelist source data",
+                 "Build local Whitelist artifact", "Show active Whitelist domain sources"]
                 if language == "en"
-                else ["Подготовить закреплённый источник доменов", "Предпросмотр источников Whitelist",
-                      "Собрать локальный список Whitelist", "Просмотреть активные источники доменов Whitelist",
-                      "Изменить источники доменов Whitelist (редактор)",
-                      "Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"]
+                else ["Настройки источников", "Подготовить закреплённый источник доменов",
+                      "Предпросмотр источников Whitelist", "Собрать локальный список Whitelist",
+                      "Просмотреть активные источники доменов Whitelist"]
             )
             assert all(label in plain for label in domain_labels), plain
-        if inputs.startswith(b"3\n3\n7"):
+        if inputs.startswith(b"3\n5\n1\n2"):
             generation_labels = (
                 ["GitHub — current files from the active branch",
                  "Local copy — files already on this server"]
@@ -140,64 +139,48 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Локальная копия — файлы на сервере"]
             )
             assert all(label in plain for label in generation_labels), plain
-        if inputs.startswith(b"3\n4"):
+        if inputs.startswith(b"3\n7"):
             subscription_labels = (
                 ["Manage Response Rules, HWID and subscription delivery settings",
-                 "Inspect Xray JSON Template and outbound tags (read-only)", "Client Whitelist protection"]
+                 "Inspect Xray JSON Template and outbound tags (read-only)"]
                 if language == "en"
                 else ["Управление Response Rules, HWID и параметрами выдачи подписки",
-                      "Проверить Xray JSON Template и outbound-теги (read-only)", "Защита Client Whitelist"]
+                      "Проверить Xray JSON Template и outbound-теги (read-only)"]
             )
             assert all(label in plain for label in subscription_labels), plain
-        if inputs.startswith(b"3\n4\n3"):
+        if inputs.startswith(b"3\n2"):
             lifecycle_labels = (
-                ["Configure dedicated Client Whitelist API token",
-                 "Preview protection compatibility for active client formats",
-                 "Enable / update Client Whitelist",
-                 "Client Whitelist status",
-                 "Preview disable and template restore",
-                 "Disable Whitelist and restore original templates"]
+                ["Client Whitelist status", "Configure dedicated Client Whitelist API token"]
                 if language == "en"
-                else ["Настроить отдельный API-токен Client Whitelist",
-                      "Проверить совместимость защиты с активными форматами (только чтение)",
-                      "Включить / обновить Client Whitelist",
-                      "Состояние Client Whitelist",
-                      "Предпросмотр отключения и восстановления шаблонов",
-                      "Отключить Whitelist и восстановить исходные шаблоны"]
+                else ["Состояние Client Whitelist", "Настроить отдельный API-токен Client Whitelist"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
-        if inputs.startswith(b"3\n5"):
+        if inputs.startswith(b"3\n3"):
             server_labels = ["Xray Server Guard", "nftables Guard"]
             assert all(label in plain for label in server_labels), plain
-        if inputs.startswith(b"3\n5\n1"):
+        if inputs.startswith(b"3\n3\n1"):
             xray_labels = (
-                ["Preview Xray Server Guard",
-                 "Enable Xray Server Guard (apply to Config Profile)",
+                ["Inspect Config Profile (read-only)", "Preview Xray Server Guard",
                  "List saved Xray Server Guard backups",
-                 "Preview Xray Server Guard rollback",
-                 "Disable Xray Server Guard (restore Config Profile backup)",
                  "Manual ALLOW status: rule priority and DNS"]
                 if language == "en"
-                else ["Предпросмотр Xray Server Guard",
-                      "Включить Xray Server Guard (применить к Config Profile)",
+                else ["Проверить Config Profile (read-only)", "Предпросмотр Xray Server Guard",
                       "Список резервных копий Xray Server Guard",
-                      "Предпросмотр отката Xray Server Guard",
-                      "Выключить Xray Server Guard (восстановить Config Profile)",
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
-        if inputs.startswith(b"3\n5\n2"):
+        if inputs.startswith(b"3\n3\n2"):
             nft_labels = (
-                ["Preview nftables Guard", "Enable nftables Guard (apply host-wide IPv4 policy)"]
+                ["Preview nftables Guard"]
                 if language == "en"
-                else ["Предпросмотр nftables Guard", "Включить nftables Guard (применить host-wide IPv4-политику)"]
+                else ["Предпросмотр nftables Guard"]
             )
             assert all(label in plain for label in nft_labels), plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
-            assert '2) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;' in manage_source
-        if inputs.startswith(b"6"):
+            assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+        if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
                 if language == "en"
@@ -212,19 +195,16 @@ def run():
         run_management_menu(language, b"1\n0\n0\n")
         run_management_menu(language, b"2\n0\n0\n")
         run_management_menu(language, b"3\n0\n0\n")
+        run_management_menu(language, b"5\n0\n0\n")
         run_management_menu(language, b"4\n0\n0\n")
-        run_management_menu(language, b"6\n0\n0\n")
+        run_management_menu(language, b"3\n4\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n7\n0\n0\n0\n")
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
-        run_management_menu(language, b"3\n3\n7\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n4\n0\n0\n0\n")
-        run_management_menu(language, b"3\n4\n3\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n3\nStealConfig\n0\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n4\nStealConfig\n\n0\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n5\nStealConfig\n\n0\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
 
