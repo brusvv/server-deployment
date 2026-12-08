@@ -570,8 +570,8 @@ with tempfile.TemporaryDirectory() as temp:
         hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
     )
     assert restored["restored"] is True
-    assert fake.table_text == before_table if "before_table" in globals() else fake.table_text is not None
-    assert rules.read_bytes() == saved["rules_file_base64"].encode() if False else rules.read_bytes() == base64.b64decode(saved["rules_file_base64"])
+    assert fake.table_text is not None and OWNER_PREFIX in fake.table_text
+    assert rules.read_bytes() == base64.b64decode(saved["rules_file_base64"])
     assert hook.read_bytes() == base64.b64decode(saved["hook_file_base64"])
     assert status_nft_guard(
         nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
