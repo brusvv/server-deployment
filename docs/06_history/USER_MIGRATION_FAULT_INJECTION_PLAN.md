@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01 through MIG-FI-05 and MIG-FI-07 remain unimplemented. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01, MIG-FI-02, MIG-FI-04, MIG-FI-05 and MIG-FI-07 remain unimplemented. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior, but this does not complete the broader ambiguous-outcome matrix. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -133,3 +133,15 @@ The migration implementation and baseline API fixture test already had identical
 **Coverage added:** the API fixture holds the lock from a separate process, invokes Apply, and asserts non-zero exit, the contention message, and an unchanged POST count.
 
 **Still required:** deterministic two-migration-process race coverage, kill/restart lifecycle coverage, journal-write failure injection, lost-response recovery, malformed 2xx handling and journal-tail integrity tests.
+
+
+## 10. MIG-FI-03 — lost POST response
+
+- The API fixture now persists the created user, records the POST, and then exits with a simulated transport failure before returning an HTTP response.
+- The migration records the result as `AMBIGUOUS`, reports that remote creation may have succeeded, and stops issuing further POST requests in that run.
+- A subsequent Apply performs the existing full preflight reconciliation. It verifies all CreateUser fields and Internal Squad membership before treating the remote user as migrated.
+- The fixture asserts that the retry does not POST the ambiguous user again, while a different not-yet-created user can proceed after reconciliation.
+
+**Coverage:** deterministic fixture test passed in GitHub Actions on commit `475423329a831ce85019caaf21a92dd3d9ea4141`.
+
+**Limitations:** this covers a lost response after fixture-side persistence. It does not simulate all real network failure modes, API version differences, or concurrent requests against a live Panel.
