@@ -409,7 +409,7 @@ Optional overrides can be placed in `config/warp-masque.env`; start from `config
 | `config/ports.env` | Public/internal ports, optional A/B bridge settings and the opt-in `HAPROXY_TARGET_PUBLIC_HTTPS_PORT` cutover target |
 
 For a coordinated MTProxyL HAProxy migration, `HAPROXY_TARGET_PUBLIC_HTTPS_PORT` is empty by default, so normal adapter runs preserve the active public bind. Set it explicitly to `443` only after Xray has stopped listening on public TCP/443; the adapter refuses to apply the move while any process still occupies the target port and saves a pending plan instead.
-| `config/services.env` | Service paths, systemd unit, binary and process-name hints |
+| `config/services.env` | Service paths, systemd unit, binary/process hints and temporary MTProxyL bootstrap port (`MTPROXYL_BOOTSTRAP_PORT`) |
 | `config/warp-masque.env` | Optional WARP overrides; create locally from the example |
 
 Do not commit live `.env` files, domain inventories that reveal infrastructure, public IPs, credentials, UUIDs, Shadowsocks passwords, Telegram secrets, API tokens, private keys or certificates.
