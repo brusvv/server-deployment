@@ -556,6 +556,17 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved["kind"] == "server-deployment-nft-ru-guard-disable"
     assert saved["table_existed"] is True
     assert saved["rules_file_existed"] is True and saved["hook_file_existed"] is True
+
+    # A modified backup containing an extra top-level nft command is rejected.
+    malicious = dict(saved)
+    original_table = base64.b64decode(saved["table_text_base64"])
+    malicious["table_text_base64"] = base64.b64encode(b"flush ruleset\\n" + original_table).decode("ascii")
+    malicious_backup = backups / "nft-ru-guard-disable-malicious.json"
+    malicious_backup.write_text(json.dumps(malicious), encoding="utf-8")
+    raises(
+        NftGuardError, preview_nft_guard_restore, malicious_backup,
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
     assert apply_nft_guard_disable(
         confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
         hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
