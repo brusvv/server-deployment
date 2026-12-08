@@ -42,6 +42,7 @@ from routing.nft_guard import (  # noqa: E402
     inspect_nft_state,
     preview_nft_guard,
 )
+from routing import extended_plus_journal  # noqa: E402
 from routing.whitelist.api import (  # noqa: E402
     DEFAULT_BACKUP_DIR as WHITELIST_BACKUP_DIR,
     DEFAULT_SELECTORS_FILE as WHITELIST_SELECTORS_FILE,
@@ -96,6 +97,10 @@ DEFAULT_WHITELIST_OUTPUT = (
     remnawave_api.DEFAULT_STATE_DIR / "routing" / "generated" / "client-whitelist.txt"
 )
 DEFAULT_WHITELIST_API_STATE = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE
+DEFAULT_EXTENDED_PLUS_JOURNAL = (
+    Path(os.environ.get("STATE_DIR", str(remnawave_api.DEFAULT_STATE_DIR)))
+    / "routing" / "extended-plus-journal.json"
+)
 ALLOWED_DLC_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
 
 
@@ -810,6 +815,42 @@ def status_report(
         "server_xray_guard": {"source": "BLOCKED", "panel_api_token": "NOT_CONFIGURED"},
         "nftables_guard": {"nft_binary": shutil.which(nft_bin) or "NOT_FOUND"},
     }
+    journal_path = DEFAULT_EXTENDED_PLUS_JOURNAL
+    if journal_path.is_symlink():
+        report["extended_plus_journal"] = {
+            "status": "BLOCKED",
+            "message": "journal path is a symlink",
+        }
+    elif not journal_path.exists():
+        report["extended_plus_journal"] = {
+            "status": "NOT_RECORDED",
+            "path": str(journal_path),
+        }
+    else:
+        try:
+            journal_data = extended_plus_journal.status(journal_path)
+            latest = journal_data["runs"][-1] if journal_data["runs"] else None
+            report["extended_plus_journal"] = {
+                "status": latest["status"] if latest else "EMPTY",
+                "path": str(journal_path),
+                "latest_run": (
+                    {
+                        "run_id": latest["run_id"],
+                        "profile": latest["profile"],
+                        "started_at": latest["started_at"],
+                        "updated_at": latest["updated_at"],
+                        "components": latest["components"],
+                    } if latest else None
+                ),
+                "retained_runs": len(journal_data["runs"]),
+            }
+        except (extended_plus_journal.JournalError, OSError) as exc:
+            report["extended_plus_journal"] = {
+                "status": "ERROR",
+                "path": str(journal_path),
+                "message": str(exc),
+            }
+
     try:
         zone = load_ru_zone(ru_zone)
         report["ru_zone"] = {
