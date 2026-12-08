@@ -69,7 +69,13 @@ backend mtproxyl_web_backend
     binary = root / "bin" / "haproxy"
     binary.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
-    (root / "bin" / "ss").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (root / "bin" / "ss").write_text("""#!/usr/bin/env bash
+case "$*" in
+  *"sport = :443"*)
+    printf 'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=123,fd=3))\\n'
+    ;;
+esac
+""", encoding="utf-8")
     (root / "bin" / "ss").chmod(0o755)
     systemctl = root / "bin" / "systemctl"
     systemctl.write_text("""#!/usr/bin/env bash
@@ -159,6 +165,22 @@ def main():
         assert plan.is_file(), "pending port plan was not saved"
         assert (plan.stat().st_mode & 0o777) == 0o600, "pending port plan is not mode 0600"
         assert not reload_log.exists(), "HAProxy service was reloaded while a backend was unready"
+
+        # Explicit public-port cutover must fail closed while Xray still owns :443.
+        plan.unlink()
+        bootstrap_config = original.replace(b"bind *:443", b"bind *:24443")
+        config.write_bytes(bootstrap_config)
+        (config.parents[1] / "config" / "ports.env").write_text(
+            'HAPROXY_TARGET_PUBLIC_HTTPS_PORT="443"\\n', encoding="utf-8"
+        )
+        before_cutover = config.read_bytes()
+        status, output = run_pty(module, env)
+        assert status == 10, output
+        assert "Requested public HTTPS port 443 is already occupied" in output, output
+        assert config.read_bytes() == before_cutover, "busy public target was applied"
+        assert plan.is_file(), "busy public cutover did not save a pending plan"
+        assert "PUBLIC_HTTPS_PORT=443" in plan.read_text(encoding="utf-8")
+        assert not reload_log.exists(), "HAProxy reloaded while Xray still owned :443"
 
         # Headless invocation must fail before prompting or writing a plan.
         plan.unlink()
