@@ -41,10 +41,12 @@ python3 -m py_compile \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
+  checks/mtproxyl-status.py \
   checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
   tests/installer-contracts.py \
+  tests/mtproxyl-status.py \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
@@ -85,6 +87,7 @@ python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/mtproxyl-readiness.py
+python3 tests/mtproxyl-status.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
