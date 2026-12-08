@@ -170,6 +170,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 
@@ -190,25 +191,30 @@ data = {
     "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }
 containers = {}
-for name in (
-    "remnawave-db", "remnawave-redis", "remnawave",
-    "remnawave-nginx", "remnawave-subscription-page", "remnanode",
-):
-    result = subprocess.run(
-        ["docker", "inspect", "--format", "{{.Config.Image}}|{{.Image}}", name],
-        capture_output=True, text=True, check=False,
-    )
-    if result.returncode == 0:
-        image_ref, _, image_id = result.stdout.strip().partition("|")
-        digest = subprocess.run(
-            ["docker", "image", "inspect", "--format", "{{join .RepoDigests \",\\"}}", image_id],
+if shutil.which("docker"):
+    for name in (
+        "remnawave-db", "remnawave-redis", "remnawave",
+        "remnawave-nginx", "remnawave-subscription-page", "remnanode",
+    ):
+        result = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Config.Image}}|{{.Image}}", name],
             capture_output=True, text=True, check=False,
         )
-        containers[name] = {
-            "image_ref": image_ref,
-            "image_id": image_id,
-            "repo_digests": digest.stdout.strip().split(",") if digest.returncode == 0 and digest.stdout.strip() else [],
-        }
+        if result.returncode == 0:
+            image_ref, _, image_id = result.stdout.strip().partition("|")
+            digest = subprocess.run(
+                ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image_id],
+                capture_output=True, text=True, check=False,
+            )
+            try:
+                repo_digests = json.loads(digest.stdout) if digest.returncode == 0 else []
+            except json.JSONDecodeError:
+                repo_digests = []
+            containers[name] = {
+                "image_ref": image_ref,
+                "image_id": image_id,
+                "repo_digests": repo_digests if isinstance(repo_digests, list) else [],
+            }
 if containers:
     data["containers"] = containers
 fd, temporary = tempfile.mkstemp(prefix=".egamesapi.", dir=str(path.parent))
