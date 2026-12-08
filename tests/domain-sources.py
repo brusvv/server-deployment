@@ -34,6 +34,34 @@ sys.modules[spec.name] = pm
 spec.loader.exec_module(pm)
 
 
+# Stale-artifact errors use localized templates and a menu path supplied by the
+# installer. Renaming a menu item only requires changing its locale entry.
+_rebuild_menu_path = (
+    "Управление сервером → Маршрутизация и защита → Источники доменов и Whitelist "
+    "→ Обновить Whitelist и синхронизировать шаблоны"
+)
+with patch.dict(os.environ, {
+    "SD_CLIENT_WHITELIST_REBUILD_MENU_PATH": _rebuild_menu_path,
+    "SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE": (
+        "DLC-теги устарели. Пересоберите через меню: {path}"
+    ),
+    "SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE": (
+        "Теги маршрутизации устарели. Пересоберите через меню: {path}"
+    ),
+}):
+    assert dlc._stale_generated_whitelist_message("dlc_tags_sha256") == (
+        "DLC-теги устарели. Пересоберите через меню: " + _rebuild_menu_path
+    )
+    assert dlc._stale_generated_whitelist_message("renderer_tags") == (
+        "Теги маршрутизации устарели. Пересоберите через меню: " + _rebuild_menu_path
+    )
+
+with patch.dict(os.environ, {"SD_LANGUAGE": "ru"}, clear=True):
+    assert "Пересоберите локальный список командой client-build." in (
+        dlc._stale_generated_whitelist_message("dlc_tags_sha256")
+    )
+
+
 def write_ru_zone(path: Path, count: int = 1100) -> None:
     rows = [
         f"100.64.{index // 256}.{index % 256}/32"
