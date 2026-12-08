@@ -42,6 +42,15 @@ grep -Eq "^[[:space:]]*FRONT_SERVER=['\"]haproxy['\"]" "$settings" ||
 grep -Eq "^[[:space:]]*NGINX_CUSTOM_ENABLED=['\"]true['\"]" "$settings" ||
  die "MTProxyL custom config mode is not enabled; refusing to modify a non-active config."
 
+python3 "$SD_ROOT/checks/mtproxyl-readiness.py" \
+ --settings "$settings" --config "$config" \
+ --web-domain "$WEB_DOMAIN" --selfmask-domain "${SELFMASK_DOMAIN:-}" \
+ --remnawave-sni-domains "$REMNAWAVE_SNI_DOMAINS" \
+ --panel-domain "${PANEL_DOMAIN:-}" \
+ --subscription-domain "${SUBSCRIPTION_DOMAIN:-}" \
+ --selfsteal-domain "${SELFSTEAL_DOMAIN:-}" ||
+ die "MTProxyL WEB + Selfmask layout is not ready; refusing to patch or reload HAProxy."
+
 unit_definition="$(systemctl cat "$service" 2>/dev/null)" || die "Cannot read systemd unit $service."
 grep -Fq -- "$config" <<< "$unit_definition" ||
  die "Systemd unit $service does not reference $config; refusing to reload a different config."
