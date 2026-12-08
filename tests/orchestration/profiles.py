@@ -324,7 +324,7 @@ def run():
         "1\n3\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
-        optional="mtproxyl haproxy warp-masque",
+        optional="backup mtproxyl haproxy warp-masque",
         output_contains=("Extended+ — защита и whitelist", "╭─ 04/11", "Установка Remnawave", "routing-protection", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
