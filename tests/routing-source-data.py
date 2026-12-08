@@ -75,7 +75,7 @@ assert manifest["source"]["files"] == {
     "server_bh.py": "5ec811db7fd41203969c970672f21267a947dba7fcbe266a930c48c24ada0ecb",
     "gen_ru_guard.py": "6e52f473c4851edf4a6324af618c37a69bb7711e514c9bd9f53e65deb673f6f5",
     "router_list.py": "4d30c866ab68d7317638af38bbbd47b074dfdbab105e8a96cb24126fcc252122",
-    "router-curated.txt": "6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96",
+    "router-curated.txt": "d638a2e480b21a1767e9adf3be9d7724d07e103fe97684a5e8d7d30ef9b98608",
 }
 
 server_manifest = yaml.safe_load(server_manifest_path.read_text(encoding="utf-8"))
@@ -132,8 +132,8 @@ assert hashlib.sha256(curated_bytes).hexdigest() == (
     "6e4a059f8d39a40d94e20088c41a4b726f5b071ae29876714e061fdba745dc96"
 )
 curated_lines = curated_bytes.decode("utf-8").splitlines()
-assert len(curated_lines) == 187
-assert sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in curated_lines) == 169
+assert len(curated_lines) == 188
+assert sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in curated_lines) == 170
 
 
 def write_ru_zone(path: Path, count: int = 1100) -> None:
