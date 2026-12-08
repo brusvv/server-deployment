@@ -3,17 +3,37 @@ set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
 require_root
 
-assert_public_ports_free() {
+assert_bootstrap_ports_safe() {
  local port output
- command -v ss >/dev/null 2>&1 || die "ss (iproute2) is required to verify public port ownership before MTProxyL installer hand-off."
- for port in "${PUBLIC_HTTP_PORT:-80}" "${PUBLIC_HTTPS_PORT:-443}"; do
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Invalid configured public TCP port: $port"
-  (( port >= 1 && port <= 65535 )) || die "Configured public TCP port is out of range: $port"
-  output="$(ss -H -lnt "( sport = :$port )" 2>/dev/null)" ||
-   die "Could not inspect TCP port $port; refusing MTProxyL installer hand-off."
-  [[ -z "$output" ]] ||
-   die "Public TCP port $port is already occupied. MTProxyL may activate its frontend during Selfmask/WEB setup; stop here and use the coordinated cutover plan. Existing listeners are never stopped by this stage."
- done
+ command -v ss >/dev/null 2>&1 || die "ss (iproute2) is required to verify port ownership before MTProxyL installer hand-off."
+ # HTTP-01 and the generated MTProxyL HTTP frontend need a free public :80.
+ port="${PUBLIC_HTTP_PORT:-80}"
+ [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Invalid configured public HTTP port: $port"
+ (( 10#$port >= 1 && 10#$port <= 65535 )) || die "Configured public HTTP port is out of range: $port"
+ output="$(ss -H -lnt "( sport = :$port )" 2>/dev/null)" ||
+  die "Could not inspect TCP port $port; refusing MTProxyL installer hand-off."
+ [[ -z "$output" ]] ||
+  die "Public HTTP port $port is already occupied. MTProxyL may activate its HTTP-01 frontend; stop here and resolve the conflict. Existing listeners are never stopped by this stage."
+
+ port="${MTPROXYL_BOOTSTRAP_PORT:-}"
+ [[ "$port" =~ ^[0-9]{1,5}$ ]] ||
+  die "Set MTPROXYL_BOOTSTRAP_PORT to an unused temporary TCP port (for example 24443) before running the MTProxyL installer."
+ (( 10#$port >= 1024 && 10#$port <= 65535 )) ||
+  die "MTPROXYL_BOOTSTRAP_PORT must be between 1024 and 65535."
+ [[ "$port" != "443" && "$port" != "80" ]] ||
+  die "The MTProxyL bootstrap port must not be public HTTP/HTTPS port 80 or 443."
+ output="$(ss -H -lnt "( sport = :$port )" 2>/dev/null)" ||
+  die "Could not inspect bootstrap TCP port $port; refusing MTProxyL installer hand-off."
+ [[ -z "$output" ]] ||
+  die "MTProxyL bootstrap port $port is already occupied. Choose another port; refusing to start the third-party installer."
+
+ # Xray is expected to continue owning public :443 while the MTProxyL frontend
+ # is first prepared on the separate bootstrap port.
+ output="$(ss -H -lntp "( sport = :443 )" 2>/dev/null || true)"
+ if [[ -n "$output" ]]; then
+  warn "Public TCP/443 is occupied; this is allowed during bootstrap. Keep its current owner running."
+  while IFS= read -r listener; do [[ -n "$listener" ]] && warn "  $listener"; done <<< "$output"
+ fi
 }
 
 run_layout_check() {
@@ -37,25 +57,7 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "Read-only MTProxyL check complete; no installer or service was started."
  exit 0
 fi
-bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
-[[ "$bootstrap_port" =~ ^[0-9]{1,5}$ ]] ||
- die "Set MTPROXYL_BOOTSTRAP_PORT to an unused temporary TCP port (for example 24443) before running the MTProxyL installer."
-(( 10#$bootstrap_port >= 1024 && 10#$bootstrap_port <= 65535 )) ||
- die "MTPROXYL_BOOTSTRAP_PORT must be between 1024 and 65535."
-[[ "$bootstrap_port" != "443" && "$bootstrap_port" != "80" ]] ||
- die "The MTProxyL bootstrap port must not be public HTTP/HTTPS port 80 or 443."
-
-command -v ss >/dev/null 2>&1 || die "ss (iproute2) is required to verify the MTProxyL bootstrap port."
-bootstrap_listeners="$(ss -H -lnt "( sport = :$bootstrap_port )" 2>/dev/null || true)"
-[[ -z "$bootstrap_listeners" ]] || {
- die "MTProxyL bootstrap port $bootstrap_port is already occupied. Choose another port; refusing to start the third-party installer."
-}
-
-public_443_listeners="$(ss -H -lntp "( sport = :443 )" 2>/dev/null || true)"
-if [[ -n "$public_443_listeners" ]]; then
- warn "Public TCP/443 is currently occupied. Keep that service running and choose $bootstrap_port in the MTProxyL 'Порт прокси' prompt."
- while IFS= read -r listener; do [[ -n "$listener" ]] && warn "  $listener"; done <<< "$public_443_listeners"
-fi
+assert_bootstrap_ports_safe
 
 cat <<EOF
 MTProxyL hand-off. Pin and review its installer before execution.
@@ -66,7 +68,7 @@ if [[ -n "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
  [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
  bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
- assert_public_ports_free
+ assert_bootstrap_ports_safe
  if confirm "Run reviewed local MTProxyL installer?"; then
   if ! ( : > /dev/tty ) 2>/dev/null; then die "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs."; fi
   info "MTProxyL installer output is sent directly to the terminal and is not written to the run log."
