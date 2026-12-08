@@ -1,6 +1,6 @@
 # Installer validation plan
 
-Branch: `feature/remnawave-fingerprint-hardening`
+Branch: `feature/installer-menu-routing-protection`
 
 This plan separates automated repository tests from real host integration tests. A green CI run proves the mocked menu/dispatcher and local regression tests; it does not prove that eGamesAPI, Docker, Panel, Xray, MTProxyL or HAProxy can be deployed successfully on a live VPS.
 
@@ -8,10 +8,11 @@ This plan separates automated repository tests from real host integration tests.
 
 | Menu path | Required stages | Optional stages | What the path actually delivers |
 |---|---|---|---|
-| Standard Remnawave | `preflight → backup → system → remnawave → validate` | — | eGamesAPI combined Panel + local Node, bundled subscription/reverse-proxy components, Nginx version hardening |
-| Extended Remnawave | `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque` | `mtproxyl`, `haproxy`, `warp-masque` | Standard Panel + Node plus guided Xray/HAProxy hand-off and optional MTProxyL, HAProxy integration and WARP/MASQUE |
+| Standard Remnawave | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node, bundled subscription/reverse-proxy components and Nginx version hardening |
+| Extended Remnawave | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Standard Panel + Node, guided manual Xray/HAProxy hand-off and optional network components |
+| **Extended+ — Foreign Single** | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → routing-protection → warp-masque` | `backup`, `mtproxyl`, `haproxy`, `warp-masque` | One foreign VPS: Panel + local Node, Client Whitelist, Xray Server RU Guard and host-wide IPv4 nftables RU Guard. API authorization and Routing & Protection are mandatory |
 | Cascade — VPS A / Entry | `preflight → backup → system → validate` | — | Host preparation only. It does **not** install/register a Remnawave Node, create a VLESS inbound or configure A → B routing |
-| Cascade — VPS B / Panel + Exit | `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque` | `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit Node and the optional B-side MTProxyL/HAProxy/WARP components. It does **not** create the live A/B Shadowsocks bridge |
+| Cascade — VPS B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit Node and optional B-side components. It does **not** create the live A/B Shadowsocks bridge |
 
 The standard and B-side profiles use eGamesAPI's combined Panel + Node installer choice **1 → 1**. Upstream documents this combined mode as not recommended for production; production deployments should evaluate separate Panel-only and Node-only installation.
 
@@ -82,7 +83,19 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 6. Test WARP/MASQUE declined, non-interactive default skip, English/Russian opt-in and opt-out, invalid input retry, EOF/undecodable input safe skip, and mocked affirmative opt-in. Verify local Backend HTTP works only on loopback, remote Panel requires HTTPS, forwarded headers are absent for remote requests, credentials are stored as 0600, and read-only Config Profile inspection redacts secret values. Then test successful registration on a disposable Panel and registration/profile update failure.
 7. Confirm each optional skip is explicit in the final profile summary and is not represented as a completed deployment.
 
-### 3.3 Cascade — VPS A / Entry
+### 3.3 Extended+ — Foreign Single
+
+1. Verify the profile selects one foreign VPS and does not enable cascade Entry/Exit or Shadowsocks Bridge.
+2. Verify shared Remnawave Config Profile API authorization is mandatory; declining it stops the profile before adapter/protection stages.
+3. Verify the adapter clearly describes the manual Xray loopback cutover. It must not claim to mutate the Config Profile. Before optional MTProxyL install, prove public TCP/80 and TCP/443 are free; do not stop the existing Xray listener automatically.
+4. Verify the required Routing & Protection stage downloads and validates `ru.zone`, prepares the manifest-pinned DLC source, builds Client Whitelist and previews all three components before any APPLY.
+5. Verify the selected Config Profile is the one active on this VPS's local Node. Test each typed APPLY and its backup/read-back behavior. If a later component fails, earlier successful applies remain in place and the stage must report this partial state clearly.
+6. Verify the scopes are stated before apply: Client Whitelist updates five supported Subscription Templates; Xray Server RU Guard affects all traffic using the selected Config Profile; nftables RU Guard affects new IPv4 OUTPUT/FORWARD traffic host-wide and does not manage IPv6.
+7. Declining Routing & Protection must stop Extended+. It must never be reported as an optional skip or successful profile completion.
+8. After apply, manually redeploy/restart the local Node, verify Node connection and Xray uptime, test real client egress and RU blocking, verify all five subscription formats, and confirm nftables persistence after reboot. CI mocks do not replace these live checks.
+9. MTProxyL, HAProxy integration and WARP/MASQUE may be skipped. Their absence must be listed as optional work, not confused with the required protection state.
+
+### 3.3 Cascade — VPS A / Entry### 3.4 Cascade — VPS A / Entry
 
 1. Verify menu selection and confirmation.
 2. Verify only preflight, backup, system and validation run.
@@ -90,7 +103,7 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 4. Confirm documentation labels this as **A host preparation**, not a completed Entry deployment.
 5. Separately design and test the later Node installation/registration and A → B routing procedure before treating this role as production-ready.
 
-### 3.4 Cascade — VPS B / Panel + Exit
+### 3.5 Cascade — VPS B / Panel + Exit
 
 1. Verify menu selection and confirmation.
 2. Run the standard Panel + Node and Nginx hardening acceptance tests.
@@ -107,8 +120,8 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 | `bash <(curl .../install.sh)` with no arguments and a TTY | Clone the requested ref, then open the profile menu |
 | `SD_GIT_REF=feature/remnawave-fingerprint-hardening bash <(curl .../install.sh)` | Bootstrap this feature branch; refuse to silently switch an existing checkout on another branch |
 | `sudo ./install.sh` with a TTY | Open the profile menu |
-| `sudo ./install.sh` without a TTY | Check-only preflight; no install |
-| `sudo ./install.sh --check` | Read-only preflight; no package/service/config changes and no log-file creation |
+| `sudo ./install.sh` without a TTY | Read-only check of the complete declared installation route; no install |
+| `sudo ./install.sh --check` | Read-only inspection of the complete installation route, including Extended+ Routing & Protection; no package/service/config changes |
 | `sudo ./install.sh --configure-bridge` | Change only local bridge settings after confirmation; no live bridge mutation |
 | `sudo ./install.sh --dry-run --configure-bridge` | Show the bridge choices but do not write the local config or create a backup |
 | `sudo ./install.sh --run --dry-run --stage backup` | Report which paths would be backed up; do not create an archive |
@@ -117,7 +130,7 @@ Use disposable Debian/Ubuntu VMs, not production VPS A/B. Take provider snapshot
 | `sudo ./install.sh backup list` | Inspect archives in `BACKUP_SOURCE_DIR` and report structural validation |
 | `sudo ./install.sh backup validate ARCHIVE` | Validate one archive without extracting it |
 | `sudo ./install.sh backup restore ARCHIVE` | Validate, request explicit confirmation, create pre-restore backup, then extract configured files |
-| `sudo ./install.sh --run` | Legacy all-stage flow with the bridge-settings prompt; not the profile menu |
+| `sudo ./install.sh --run` | Direct full Extended+ route with bridge-settings prompt; API authorization and Routing & Protection are mandatory, MTProxyL/HAProxy/WARP are optional; not the profile menu |
 
 Test bootstrap against a fresh directory, an existing checkout on the requested branch, an existing checkout on a different branch, a dirty checkout, a clean fast-forward update, a diverged history and a non-repository path at `SD_INSTALL_DIR`.
 
@@ -127,7 +140,7 @@ For backup restore, use disposable filesystems only. Configure separate output a
 
 Stop the test and preserve logs/backups if any of the following occurs:
 
-- eGamesAPI source commit or expected script version differs from the pin.
+- The latest eGamesAPI/MTProxyL upstream source cannot be resolved, the downloaded installer fails structural/version checks, or provenance cannot be recorded.
 - The expected Panel/Node/Nginx containers are absent or have unexpected names.
 - Nginx validation fails or the helper cannot restore the original file.
 - HAProxy candidate validation fails, active service identity differs from the configured unit/config/binary, or rollback reload fails.
@@ -144,4 +157,4 @@ Stop the test and preserve logs/backups if any of the following occurs:
 - **Two-VPS A → B transport, firewall, routing and teardown:** not yet executed.
 - **Public header and subscription branding verification:** not yet executed against a live Panel.
 
-Do not mark the installer fully accepted until all four paths have passed their disposable-VM integration checks and the separate two-VPS bridge test has passed.
+Do not mark the installer fully accepted until Standard, Extended, Extended+, Cascade Entry and Cascade Exit have passed their disposable-VM integration checks, and the separate two-VPS bridge test has passed.
