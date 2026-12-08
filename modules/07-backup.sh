@@ -129,6 +129,14 @@ restore_backup() {
 }
 
 action="${1:-create}"
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+  case "$action" in
+    create) SD_DRY_RUN=1 ;;
+    list|validate) ;;
+    restore) die "Backup restore is not available in check/dry-run mode." ;;
+    *) die "Usage: $0 [create|list|validate /path/to/archive.tar.gz|restore /path/to/archive.tar.gz]" ;;
+  esac
+fi
 case "$action" in
   create) create_backup ;;
   list) list_backups ;;
