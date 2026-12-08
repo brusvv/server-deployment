@@ -54,9 +54,6 @@ if [[ -x "$mtproxyl_bin" && -s "$mtproxyl_version_file" ]]; then
 fi
 
 assert_public_ports_free
-[[ -r /dev/tty && -w /dev/tty ]] ||
- die "MTProxyL installation requires a controlling TTY; refusing to run an interactive upstream installer headlessly."
-
 work_dir="$(mktemp -d /tmp/mtproxyl-installer.XXXXXX)"
 cleanup() { rm -rf -- "$work_dir"; }
 trap cleanup EXIT
@@ -103,6 +100,8 @@ info "Installer SHA-256: $installer_sha256."
 info "The official installer resolves the latest stable MTProxyL release, verifies its published archive checksum and falls back to a single upstream branch snapshot when needed."
 warn "MTProxyL may activate its own HAProxy frontend during Selfmask/WEB setup. Public TCP/80 and TCP/443 were checked immediately before this stage; do not proceed until the Xray loopback cutover is ready."
 confirm "Run the resolved MTProxyL installer and continue its interactive setup?" || exit 10
+[[ -r /dev/tty && -w /dev/tty ]] ||
+ die "MTProxyL installation requires a controlling TTY; refusing to run an interactive upstream installer headlessly."
 
 info "MTProxyL installer output is sent directly to the terminal and is not written to the Server Deployment run log."
 if [[ "$source_kind" == "official-upstream" ]]; then
