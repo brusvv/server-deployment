@@ -352,6 +352,39 @@ with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
     assert kwargs["expected_plan_fingerprint"] == "e" * 64
     assert kwargs["state_file"] == "lifecycle.json"
 
+# Extended+ explicit all-format installation keeps its original five-format scope.
+explicit_formats = list(module.whitelist_api.FORMATS)
+explicit_plan = {
+    "plan_sha256": "f" * 64,
+    "changed_templates": len(explicit_formats),
+    "total_templates": len(explicit_formats),
+    "templates": [{"format": item} for item in explicit_formats],
+}
+with patch.object(lifecycle, "status", return_value={
+    "status": "ACTIVE",
+    "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+    "formats": explicit_formats,
+}), \
+     patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
+     patch.object(module, "preview_active_client_protection") as response_rules_preview, \
+     patch.object(lifecycle, "enable_or_update", return_value={
+         "mode": "CLIENT_WHITELIST_UPDATED",
+         "panel_changed": True,
+         "template_apply": {"applied": True},
+     }) as update:
+    result = module.sync_active_client_whitelist(
+        "generated-list.txt",
+        lifecycle_state_file="lifecycle.json",
+    )
+    assert result["mode"] == "SYNCHRONIZED"
+    preview.assert_called_once()
+    response_rules_preview.assert_not_called()
+    _, kwargs = update.call_args
+    assert kwargs["formats_override"] == explicit_formats
+    assert kwargs["scope_mode_override"] == "EXPLICIT_ALL_FIVE_FORMATS"
+    assert kwargs["expected_plan_fingerprint"] == "f" * 64
+    assert "expected_delivery_fingerprint" not in kwargs
+
 # If a human-facing update is requested, cancellation prevents any write.
 with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
      patch.object(module, "preview_active_client_protection", return_value=ready_preview), \
