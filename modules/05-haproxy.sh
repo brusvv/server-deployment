@@ -45,6 +45,7 @@ grep -Eq "^[[:space:]]*NGINX_CUSTOM_ENABLED=['\"]true['\"]" "$settings" ||
 python3 "$SD_ROOT/checks/mtproxyl-readiness.py" \
  --settings "$settings" --config "$config" \
  --web-domain "$WEB_DOMAIN" --selfmask-domain "${SELFMASK_DOMAIN:-}" \
+ --selfmask-port "${SELFSTEAL_PORT:-8444}" \
  --remnawave-sni-domains "$REMNAWAVE_SNI_DOMAINS" \
  --panel-domain "${PANEL_DOMAIN:-}" \
  --subscription-domain "${SUBSCRIPTION_DOMAIN:-}" \
