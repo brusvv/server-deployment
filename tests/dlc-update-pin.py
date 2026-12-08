@@ -56,10 +56,13 @@ updated = module.update_manifest_text(
     commit="2222222222222222222222222222222222222222",
     release="20261207040506",
     counts=counts,
+    tag_count=35,
 )
 parsed = yaml.safe_load(updated)
 assert parsed["dlc"]["commit"] == "2222222222222222222222222222222222222222"
 assert parsed["dlc"]["release"] == "20261207040506"
+assert parsed["guide"]["target_counts"]["dlc_tags"] == 35
+assert len(parsed["dlc"]["tags"]) == 35
 assert parsed["guide"]["expected_expansion"] == counts
 
 report = module.render_report(
