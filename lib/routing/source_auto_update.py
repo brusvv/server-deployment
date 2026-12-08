@@ -377,9 +377,9 @@ def make_report(result: dict) -> str:
                       "The current pin, ru.zone, ru6.zone and generated artifact remain unchanged.",
                       "Review the candidate and explicitly choose PROMOTE in Manage → Routing.", ""])
     else:
-        lines.extend(["## Prepared locally", "",
-                      "The source pin, ru.zone, ru6.zone and generated artifact were updated locally.",
-                      "Remnawave and firewall state were not changed.", ""])
+        lines.extend(["## Source promotion", "",
+                      "The source pin, ru.zone, ru6.zone and generated artifact were promoted locally.",
+                      "An already-ACTIVE Client Whitelist is synchronized in the Panel; an OFF lifecycle stays OFF. Server Guard and nftables are not changed.", ""])
     template_sync = result.get("template_sync")
     if isinstance(template_sync, dict):
         lines.extend([
@@ -924,7 +924,7 @@ def rollback_latest() -> dict:
         print(f"Previous commit: {index.get('previous_commit')}")
         print(f"Promoted commit: {index.get('new_commit')}")
         print("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.")
-        print("Remnawave Subscription Templates/Config Profiles and the live firewall are not changed.")
+        print("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
         if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         result = rollback_backup(backup)
@@ -948,7 +948,7 @@ def approve_pending() -> dict:
         print(f"Candidate commit: {result.get('candidate_commit')}")
         print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
         print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
-        print("Only local sources and generated files will be promoted; Panel and firewall are unchanged.")
+        print("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
         if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         promoted = promote(PENDING)
