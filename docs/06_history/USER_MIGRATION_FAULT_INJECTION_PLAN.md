@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-01 now runs two actual migration processes: the first pauses after acquiring the lock, while the second fails closed without issuing a POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 has an initial lock guard and lock-contention test, but not yet the full process-race and kill/restart acceptance coverage. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-01 now runs two actual migration processes: the first pauses after acquiring the lock, while the second fails closed without issuing a POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 now covers lock contention and kill/restart recovery: the test kills the lock-owning process group while the POST is paused, then verifies a fresh process acquires the existing lock file and completes safely. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -204,4 +204,16 @@ The migration implementation and baseline API fixture test already had identical
 
 **Coverage added:** deterministic two-process concurrency fixture passed on commit `fc5b92c25b720daa8c209a1adde5731cb1fa0b0c`.
 
-**Remaining MIG-FI-06 work:** kill the lock owner while it is paused, then verify that the kernel releases the lock and a fresh process can safely resume without deleting the persistent lock file.
+**MIG-FI-06 coverage complete:** the fixture kills the lock-owning process group while paused in POST, waits for process termination, and starts a fresh Apply. The fresh process acquires the same persistent lock file and completes without manual lock-file deletion.
+
+
+## 16. MIG-FI-06 — lock lifecycle after process termination
+
+- The fixture starts a real migration process and pauses its fake API POST after the process has acquired the target lock.
+- It kills the migration process group, including the child curl fixture, to ensure no inherited descriptor can keep the advisory lock alive.
+- It does not delete or replace the persistent lock file.
+- A fresh Apply process then acquires the same lock file, creates both users, and writes exactly one journal record per user.
+
+**Coverage added:** kill/restart lifecycle fixture passed on commit `451c357d4b1b1f77a7c3ae065138fc38db8c7963`.
+
+**MIG-FI-06 acceptance:** lock contention, process termination and subsequent lock acquisition are covered. The lock file is a persistent inode used only for kernel advisory locking; no PID-based stale-lock recovery is required.
