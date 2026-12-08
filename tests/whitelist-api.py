@@ -42,6 +42,7 @@ from routing.whitelist.dlc import (  # noqa: E402
     load_source_manifest,
     validate_ru_zone_overlap,
     write_expansion,
+    _selected_dlc_tags_sha256,
 )
 
 
@@ -79,7 +80,14 @@ def build_artifact(root: Path) -> Path:
         ru_zone,
         minimum_records=1000,
     )
-    expected = manifest["guide"]["expected_expansion"]
+    # These are fixture-local measured counts, not guide baselines.
+    expected = {
+        "dlc_suffix_domains": 3,
+        "combined_suffix_domains": 4,
+        "exact_domains": 1,
+        "total_domains": 5,
+        "cidrs": len(manifest["client_whitelist"]["extra_cidrs"]),
+    }
     networks = tuple(sorted(
         f"198.18.{index}.0/24" for index in range(expected["cidrs"])
     ))
@@ -98,7 +106,8 @@ def build_artifact(root: Path) -> Path:
             "guide_sha256": manifest["guide"]["sha256"],
             "dlc_release": manifest["dlc"]["release"],
             "dlc_commit": manifest["dlc"]["commit"],
-            "target_counts": manifest["guide"]["target_counts"],
+            "dlc_checkout_verified": True,
+            "dlc_tags_sha256": _selected_dlc_tags_sha256(manifest["dlc"]["tags"]),
             "manual_sources": manifest["client_whitelist"]["_manual_sources"],
             "renderer_tags": {
                 "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
