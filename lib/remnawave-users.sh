@@ -278,7 +278,7 @@ remnawave_users_migrate() (
             return 1
         fi
         while IFS= read -r journal_line; do
-            if [ -z "$journal_line" ] || ! printf '%s\\n' "$journal_line" | jq -e 'type == "object"' >/dev/null 2>&1; then
+            if [ -z "$journal_line" ] || ! printf '%s\n' "$journal_line" | jq -e 'type == "object"' >/dev/null 2>&1; then
                 err "Журнал миграции повреждён: обнаружена некорректная JSONL-запись. Файл не изменён; требуется ручная проверка."
                 return 1
             fi
