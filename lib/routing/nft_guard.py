@@ -1119,6 +1119,16 @@ def _load_disable_backup(path: str | Path) -> NftState:
 
     rules = decode_file("rules_file_base64", "rules_file_existed", "rules_file_mode", "rules file")
     hook = decode_file("hook_file_base64", "hook_file_existed", "hook_file_mode", "if-up hook")
+    if rules[0]:
+        try:
+            rules_text = rules[1].decode("utf-8")
+        except UnicodeError as exc:
+            raise NftGuardError("recovery backup RU Guard rules file is not UTF-8") from exc
+        _validate_single_table_snapshot(rules_text)
+        if OWNER_PREFIX not in rules_text:
+            raise NftGuardError("recovery backup rules file lacks the RU Guard ownership marker")
+        if table_text is not None and rules_text != table_text:
+            raise NftGuardError("recovery backup live table and persistent rules file do not match")
     return NftState(
         table_exists=table_exists, table_text=table_text, table_owned=table_exists,
         rules_file_exists=rules[0], rules_file_bytes=rules[1], rules_file_mode=rules[2],
@@ -1132,6 +1142,10 @@ def preview_nft_guard_restore(
     runner: Callable[..., Any] = subprocess.run,
 ) -> dict[str, Any]:
     target = _load_disable_backup(backup)
+    if target.hook_file_exists:
+        expected_hook = render_ifup_hook(nft_bin=nft_bin, rules_file=rules_file).encode("utf-8")
+        if target.hook_file_bytes != expected_hook:
+            raise NftGuardError("recovery backup if-up hook does not match the managed RU Guard hook")
     # Preview must be able to report a foreign same-name table as a conflict.
     # Mutating paths keep the default fail-closed inspection behavior.
     current = inspect_nft_state(
