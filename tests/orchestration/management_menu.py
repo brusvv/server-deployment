@@ -28,9 +28,9 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
         (fixture / "lib" / "remnawave_api.py").write_text(
-            "import sys\\n"
-            "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\\n"
-            "    print('CONFIG PROFILES\\\\n  1. StealConfig\\\\n  2. Default')\\n",
+            "import sys\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\n"
+            "    print('CONFIG PROFILES\\n  1. StealConfig\\n  2. Default')\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
