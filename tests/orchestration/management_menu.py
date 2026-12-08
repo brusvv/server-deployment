@@ -14,10 +14,10 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN", mtproxyl_state: str = "OFF"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks"):
+        for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks", "bin", "mtproxyl"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
@@ -26,7 +26,18 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
-        (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
+        (fixture / "config" / "services.env").write_text(
+            f'BACKUP_DIR="{fixture / "backups"}"\n'
+            f'MTPROXYL_BIN="{fixture / "bin" / "mtproxyl"}"\n'
+            f'MTProxyL_DIR="{fixture / "mtproxyl"}"\n',
+            encoding="utf-8",
+        )
+        if mtproxyl_state == "ACTIVE":
+            mtproxyl_bin = fixture / "bin" / "mtproxyl"
+            mtproxyl_bin.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            mtproxyl_bin.chmod(0o755)
+            (fixture / "mtproxyl" / "version").write_text("1.8.19\n", encoding="utf-8")
+            (fixture / "mtproxyl" / "settings.conf").write_text("# test\n", encoding="utf-8")
         (fixture / "lib" / "remnawave_api.py").write_text(
             "import sys\n"
             "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\n"
