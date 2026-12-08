@@ -641,6 +641,20 @@
         "bash"
       ],
       "notes": "Tests the read-only upstream mtproxyl mode --json adapter for running/stopped state, engine backend/service display and graceful unknown state on CLI or JSON errors."
+    },
+    {
+      "id": "extended-plus-execution-journal",
+      "path": "tests/extended-plus-journal.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_state_machine",
+      "requires": [
+        "python3",
+        "fcntl",
+        "symlink_support"
+      ],
+      "notes": "Tests durable private journal writes, component lifecycle transitions, partial/failed/completed runs, interruption persistence and schema rejection. It does not prove cross-system rollback or live Panel/firewall state."
     }
   ],
   "required_coverage": [
