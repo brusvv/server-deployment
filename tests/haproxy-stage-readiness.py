@@ -171,7 +171,7 @@ def main():
         bootstrap_config = original.replace(b"bind *:443", b"bind *:24443")
         config.write_bytes(bootstrap_config)
         (pathlib.Path(env["SD_ROOT"]) / "config" / "ports.env").write_text(
-            'HAPROXY_TARGET_PUBLIC_HTTPS_PORT="443"\\n', encoding="utf-8"
+            'HAPROXY_TARGET_PUBLIC_HTTPS_PORT="443"\n', encoding="utf-8"
         )
         before_cutover = config.read_bytes()
         status, output = run_pty(module, env)
