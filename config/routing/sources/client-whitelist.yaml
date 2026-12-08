@@ -44,6 +44,7 @@ dlc:
   - docker
   - canva
   - slack
+  - adobe
   - atlassian
   - intel
   - dell
@@ -55,6 +56,7 @@ dlc:
   - disney
   - hbo
   - supercell
+  - dyson
 client_whitelist:
   manual_lists:
     suffix_domains: config/routing/lists/custom/client-extra-domains.txt
