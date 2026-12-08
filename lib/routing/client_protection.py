@@ -417,6 +417,7 @@ def sync_active_client_whitelist(
             or not formats
             or any(item not in whitelist_api.FORMATS for item in formats)
             or len(set(formats)) != len(formats)
+            or set(formats) != set(whitelist_api.FORMATS)
         ):
             raise ClientProtectionError(
                 "explicit Client Whitelist lifecycle has an invalid managed format list"
