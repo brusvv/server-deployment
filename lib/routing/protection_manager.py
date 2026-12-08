@@ -750,22 +750,42 @@ def update_whitelist_and_templates(
         ru_zone=ru_zone,
         output=output,
     )
-    template_sync = client_protection.sync_active_client_whitelist(
-        output,
-        client_whitelist_state_file=whitelist_api_state,
-        lifecycle_state_file=lifecycle_state_file,
-        confirm_fn=confirm_fn,
-    )
+    try:
+        template_sync = client_protection.sync_active_client_whitelist(
+            output,
+            client_whitelist_state_file=whitelist_api_state,
+            lifecycle_state_file=lifecycle_state_file,
+            confirm_fn=confirm_fn,
+        )
+    except Exception as exc:
+        try:
+            lifecycle_status = client_whitelist_lifecycle.status(
+                lifecycle_state_file
+            ).get("status", "UNKNOWN")
+        except Exception:
+            lifecycle_status = "UNKNOWN"
+        template_sync = {
+            "mode": "FAILED",
+            "status": lifecycle_status,
+            "error": str(exc),
+            "panel_changed": False if lifecycle_status == "ACTIVE" else None,
+        }
+    failed = template_sync.get("mode") == "FAILED"
     return {
         "mode": (
+            "TEMPLATE_SYNC_FAILED" if failed else
             "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
             if template_sync.get("mode") == "SYNCHRONIZED"
             else "CLIENT_WHITELIST_BUILT"
         ),
         "artifact": artifact,
         "template_sync": template_sync,
-        "panel_changed": bool(template_sync.get("panel_changed")),
+        "panel_changed": template_sync.get("panel_changed"),
         "firewall_changed": False,
+        "follow_up": (
+            "Resolve the Client Whitelist/lifecycle issue and rerun client-update."
+            if failed else None
+        ),
     }
 
 def status_report(
