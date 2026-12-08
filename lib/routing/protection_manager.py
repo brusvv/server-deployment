@@ -1010,34 +1010,19 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
             )
         elif args.action == "client-update":
-            def confirm_template_sync(preview: dict[str, Any]) -> bool:
-                plan = preview.get("client_whitelist_preview", {})
-                print_json({
-                    "mode": "READ_ONLY_CLIENT_TEMPLATE_UPDATE_PREVIEW",
-                    "status": preview.get("status"),
-                    "protection_scope": preview.get("protection_scope"),
-                    "templates": preview.get("templates"),
-                    "changed_templates": plan.get("changed_templates"),
-                    "total_templates": plan.get("total_templates"),
-                })
-                if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                    raise ProtectionManagerError(
-                        "updating active Subscription Templates requires an interactive TTY"
-                    )
-                print("A private backup, read-back verification and rollback are enabled.")
-                return input("Type APPLY to synchronize the active templates: ").strip() == "APPLY"
-
+            # Selecting this explicit update action is the operator's authorization.
+            # The lifecycle manager still performs all preflight, backup, read-back
+            # and rollback checks; no second APPLY command is required.
             result = update_whitelist_and_templates(
                 repo_dir=args.repo_dir,
                 ru_zone=args.ru_zone,
                 output=args.output,
                 whitelist_api_state=args.whitelist_api_state,
                 lifecycle_state_file=args.lifecycle_state,
-                confirm_fn=confirm_template_sync,
             )
             print_json(result)
-            if result.get("template_sync", {}).get("mode") == "CANCELLED":
-                return 10
+            if result.get("template_sync", {}).get("mode") == "FAILED":
+                return 1
             return 0
         elif args.action == "client-templates-preview":
             result = preview_client_whitelist(
