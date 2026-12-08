@@ -277,7 +277,7 @@ This check parses `/opt/mtproxyl/settings.conf` as data; it never sources or exe
 - the three configured Remnawave hostnames are in `REMNAWAVE_SNI_DOMAINS`, while WEB and Selfmask are not;
 - the expected public, WEB, Selfmask, MTProto and static-site sections exist in the custom HAProxy config;
 - the public frontend routes the configured WEB SNI to `mtproxyl_web_tls` and leaves the default route on MTProto;
-- Selfmask has exactly one bind on `127.0.0.1:${SELFSTEAL_PORT}`;
+- the project `SELFSTEAL_PORT` (default `8444`), MTProxyL `SELFMASK_NGINX_BACKEND_PORT` and the one Selfmask bind all agree, with the bind restricted to `127.0.0.1`;
 - shared WEB TLS has one loopback `accept-proxy` bind and the matching WEB TLS backend sends PROXY protocol.
 
 The same check is a hard gate before the HAProxy adapter can patch the custom config or reload the service. A successful result is a **configuration-structure readiness result only**. It does not prove DNS, certificate validity, open firewall ports, listener health, a successful `haproxy -c`, service readiness or real traffic. Those remain separate acceptance checks.
