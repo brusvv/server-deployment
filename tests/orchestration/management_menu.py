@@ -45,7 +45,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         os.write(fd, inputs)
         output = bytearray()
