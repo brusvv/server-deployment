@@ -83,10 +83,15 @@ class _RawTerminalInput:
     def __init__(self, value: bytes):
         self.buffer = io.BytesIO(value)
 
-with patch("sys.stdin", _RawTerminalInput(b"APPLY" + bytes([10]))), patch("sys.stdout", io.StringIO()):
+_saved_stdin, _saved_stdout = server_guard_cli.sys.stdin, server_guard_cli.sys.stdout
+try:
+    server_guard_cli.sys.stdin = _RawTerminalInput(b"APPLY" + bytes([10]))
+    server_guard_cli.sys.stdout = io.StringIO()
     assert server_guard_cli._read_ascii_confirmation("", "APPLY") is True
-with patch("sys.stdin", _RawTerminalInput(b"APPLY" + bytes([0xD0, 10]))), patch("sys.stdout", io.StringIO()):
+    server_guard_cli.sys.stdin = _RawTerminalInput(b"APPLY" + bytes([0xD0, 10]))
     assert server_guard_cli._read_ascii_confirmation("", "APPLY") is False
+finally:
+    server_guard_cli.sys.stdin, server_guard_cli.sys.stdout = _saved_stdin, _saved_stdout
 
 
 # Ctrl+C while waiting for APPLY is a clean cancellation, not a traceback.
