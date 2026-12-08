@@ -31,6 +31,9 @@ def main() -> int:
     except (json.JSONDecodeError, TypeError):
         print("Runtime state: UNKNOWN (MTProxyL returned invalid status JSON)")
         return 0
+    if not isinstance(payload, dict):
+        print("Runtime state: UNKNOWN (MTProxyL status JSON is not an object)")
+        return 0
 
     running = payload.get("running")
     if running is True:
