@@ -169,6 +169,14 @@ def main():
         assert status == 0, output
         assert "EGAMESAPI_HANDOFF_TTY_MARKER" in output, output
         assert result_file.read_text(encoding="utf-8") == "tty"
+        import json
+        manifest_path = tmp / "state" / "components" / "egamesapi.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["stage_status"] == "verified", manifest
+        assert manifest["installer_version"] == "9.9.9", manifest
+        assert manifest["source_branch"] == "main", manifest
+        assert manifest["source_commit"] == RESOLVED_COMMIT, manifest
+        assert manifest["containers"]["remnawave"]["image_id"] == "sha256:container-id", manifest
         checks_log = tmp / "checks.log"
         assert checks_log.read_text(encoding="utf-8").splitlines() == [
             "container-audit",
