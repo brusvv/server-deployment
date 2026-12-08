@@ -91,7 +91,15 @@ esac
     fake_git.chmod(0o755)
 
     fake_docker = root / "bin" / "docker"
-    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_docker.write_text("""#!/usr/bin/env bash
+if [[ "$1" == inspect && "$2" == --format ]]; then
+  printf '%s\\n' 'remnawave/backend:latest|sha256:container-id'
+elif [[ "$1" == image && "$2" == inspect ]]; then
+  printf '%s\\n' '["registry.example/remnawave@sha256:deadbeef"]'
+else
+  exit 0
+fi
+""", encoding="utf-8")
     fake_docker.chmod(0o755)
     return root, module
 
