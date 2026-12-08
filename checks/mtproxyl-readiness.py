@@ -240,10 +240,10 @@ def main() -> int:
             lines = config_text.splitlines()
             selfmask_frontend = extract_section(lines, "frontend", "mtproxyl_selfmask")
             selfmask_binds = [
-                line for line in selfmask_frontend if re.match(r"^\\s*bind\\s+", line)
+                line for line in selfmask_frontend if re.match(r"^\s*bind\s+", line)
             ]
             expected_selfmask_bind = re.compile(
-                rf"^\\s*bind\\s+127\\.0\\.0\\.1:{int(args.selfmask_port)}(?:\\s|$)"
+                rf"^\s*bind\s+127\.0\.0\.1:{int(args.selfmask_port)}(?:\s|$)"
             )
             result.check(
                 len(selfmask_binds) == 1
@@ -266,7 +266,7 @@ def main() -> int:
                 f"mtproxyl_public routes {configured_web or '<invalid>'} to mtproxyl_web_tls",
             )
             result.check(
-                any(re.match(r"^\\s*default_backend\\s+mtproxyl_mtproto\\b", line)
+                any(re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)
                     for line in public_frontend),
                 "Public MTProto fallback",
                 "unknown/non-WEB SNI falls through to mtproxyl_mtproto",
@@ -274,11 +274,11 @@ def main() -> int:
 
             web_frontend = extract_section(lines, "frontend", "mtproxyl_web")
             web_binds = [
-                line for line in web_frontend if re.match(r"^\\s*bind\\s+", line)
+                line for line in web_frontend if re.match(r"^\s*bind\s+", line)
             ]
             web_bind = (
                 len(web_binds) == 1
-                and re.search(r"\\bbind\\s+127\\.0\\.0\\.1:\\d+\\s+accept-proxy\\b", web_binds[0])
+                and re.search(r"\bbind\s+127\.0\.0\.1:\d+\s+accept-proxy\b", web_binds[0])
             )
             result.check(
                 bool(web_bind),
@@ -288,11 +288,11 @@ def main() -> int:
 
             web_tls_backend = extract_section(lines, "backend", "mtproxyl_web_tls")
             web_tls_servers = [
-                line for line in web_tls_backend if re.match(r"^\\s*server\\s+web_tls\\b", line)
+                line for line in web_tls_backend if re.match(r"^\s*server\s+web_tls\b", line)
             ]
             web_tls_send_proxy = (
                 len(web_tls_servers) == 1
-                and re.search(r"\\bsend-proxy(?:-v2)?(?:\\s|$)", web_tls_servers[0])
+                and re.search(r"\bsend-proxy(?:-v2)?(?:\s|$)", web_tls_servers[0])
             )
             result.check(
                 web_tls_send_proxy,
