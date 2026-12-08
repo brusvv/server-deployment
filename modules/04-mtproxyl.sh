@@ -79,7 +79,8 @@ else
 fi
 
 bash -n "$installer" || die "MTProxyL installer failed Bash syntax validation."
-head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
+installer_shebang="$(head -n 1 "$installer")"
+[[ "$installer_shebang" == "#!/bin/bash" || "$installer_shebang" == "#!/usr/bin/env bash" ]] ||
  die "MTProxyL installer has an unexpected file header."
 if [[ "$source_kind" == "official-upstream" ]]; then
  grep -Fq 'REPO="Liafanx/MTProxyL"' "$installer" ||
