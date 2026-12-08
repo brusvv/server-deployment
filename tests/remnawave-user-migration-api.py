@@ -553,6 +553,86 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
             "alice", "bob"
         ], journal_recovery_posts
 
+        # A short write leaves an incomplete tail. The first Apply must
+        # report the unconfirmed local journal write; the next Apply must detect
+        # the incomplete tail and refuse to append or POST again.
+        short_write_root = tmp / "journal-short-write"
+        short_write_root.mkdir()
+        short_write_fx = prepare(short_write_root)
+        short_write_env = dict(short_write_fx["env"])
+        short_write_env["MIGRATION_FAIL_USERNAME"] = ""
+        short_write_env["MIGRATION_SHORT_WRITE_STATUS"] = "CREATED"
+        short_write_env["MIGRATION_REAL_JQ"] = real_jq
+        short_write_jq = pathlib.Path(short_write_fx["tmp"]) / "bin" / "jq"
+        short_write_jq.write_text(
+            """#!/usr/bin/env python3
+import os
+import sys
+args = sys.argv[1:]
+if os.environ.get("MIGRATION_SHORT_WRITE_STATUS") == "CREATED":
+    for index in range(len(args) - 2):
+        if args[index:index + 3] == ["--arg", "status", "CREATED"]:
+            sys.stdout.write('{"timestamp":"short-write"')
+            sys.stdout.flush()
+            sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *args])
+""",
+            encoding="utf-8",
+        )
+        short_write_jq.chmod(0o755)
+        short_write_status, short_write_output = run_pty(
+            short_write_fx["wrapper"], short_write_env, lost_apply_steps
+        )
+        assert short_write_status == 1, short_write_output
+        assert "локальная запись журнала не подтверждена" in short_write_output, short_write_output
+        short_write_journal = (
+            short_write_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        short_write_bytes = short_write_journal.read_bytes()
+        assert short_write_bytes == b'{"timestamp":"short-write"', short_write_bytes
+        short_write_posts_before = [
+            json.loads(line)
+            for line in short_write_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in short_write_posts_before] == [
+            "alice"
+        ], short_write_posts_before
+
+        short_write_env["MIGRATION_SHORT_WRITE_STATUS"] = ""
+        short_retry_status, short_retry_output = run_pty(
+            short_write_fx["wrapper"], short_write_env, lost_apply_steps
+        )
+        assert short_retry_status == 1, short_retry_output
+        assert "последняя запись неполная" in short_retry_output, short_retry_output
+        assert short_write_journal.read_bytes() == short_write_bytes
+        short_write_posts_after = [
+            json.loads(line)
+            for line in short_write_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert short_write_posts_after == short_write_posts_before, short_write_posts_after
+
+        # A syntactically invalid trailing JSONL record is also detected before
+        # any POST and is never truncated or rewritten automatically.
+        corrupt_root = tmp / "journal-corrupt-tail"
+        corrupt_root.mkdir()
+        corrupt_fx = prepare(corrupt_root)
+        corrupt_env = dict(corrupt_fx["env"])
+        corrupt_env["MIGRATION_FAIL_USERNAME"] = ""
+        corrupt_journal_dir = pathlib.Path(corrupt_env["REMNAWAVE_MIGRATION_JOURNAL_DIR"])
+        corrupt_journal_dir.mkdir(mode=0o700)
+        corrupt_journal = corrupt_journal_dir / "remnawave-users-panel.example.test.jsonl"
+        corrupt_bytes = b'{"status":"CREATED"}\\n{"status":BROKEN}\\n'
+        corrupt_journal.write_bytes(corrupt_bytes)
+        corrupt_journal.chmod(0o600)
+        corrupt_status, corrupt_output = run_pty(
+            corrupt_fx["wrapper"], corrupt_env, lost_apply_steps
+        )
+        assert corrupt_status == 1, corrupt_output
+        assert "некорректная JSONL-запись" in corrupt_output, corrupt_output
+        assert corrupt_journal.read_bytes() == corrupt_bytes
+        assert not corrupt_fx["post_log"].exists(), "corrupt journal allowed a user-creation POST"
+
         # A 2xx response with invalid, empty, or ID-less JSON is not a
         # confirmed migration. The runtime must mark it CREATED_UNMAPPED,
         # stop the current batch, then reconcile the exact target user on retry.
