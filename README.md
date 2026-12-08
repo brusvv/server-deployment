@@ -23,7 +23,7 @@ The target topology is:
 
 The Panel and Exit Node intentionally share VPS B. The A → B transport is a separate, optional Shadowsocks bridge. The client-facing VLESS + XHTTP transport and the inter-node Shadowsocks transport are different layers.
 
-For the separate one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the pinned eGamesAPI 3.8.4 Compose, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
+For the separate one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the eGamesAPI Compose resolved at install time, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
 
 ### Traffic model
 
@@ -42,9 +42,9 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - Read-only inventory of the A/B servers with `checks/cascade-audit.sh`.
 - Preflight validation of supported OS, configured domains and network ports.
 - Optional installation of base system packages and creation of state/backup directories.
-- Pinned eGamesAPI installer execution for Remnawave Panel + local Node (and the subscription page/reverse proxy bundled by its combined mode), post-install container checks and guarded Nginx version hardening (`server_tokens off;`).
+- Latest eGamesAPI upstream `main` resolution for Remnawave Panel + local Node (and the subscription page/reverse proxy bundled by its combined mode), post-install container checks, guarded Nginx version hardening (`server_tokens off;`) and a private provenance manifest containing the resolved commit, installer version/hashes and observed Docker image IDs/digests.
 - Remnawave network-adapter guidance for the intended Xray loopback listener; it does not mutate a Config Profile.
-- Explicit hand-off to a reviewed local MTProxyL installer.
+- Latest official MTProxyL installer resolution from `Liafanx/MTProxyL`; its own default latest stable release path verifies the published archive checksum and falls back to one resolved branch snapshot. The wrapper checks public TCP/80 and TCP/443 before execution and records the actual installed MTProxyL version and installer provenance.
 - Read-only MTProxyL WEB + Selfmask readiness validation: checks the separate `SELFSTEAL_DOMAIN` (Remnawave Node), `SELFMASK_DOMAIN` (MTProxyL FakeTLS), `WEB_DOMAIN` and Remnawave SNI allowlist before HAProxy apply.
 - A guarded HAProxy adapter that edits the active MTProxyL custom config, validates the candidate, backs up the active file and reloads the matching service.
 - The intended one-host ingress reuses MTProxyL's built-in **HAProxy MTProxyL** frontend (not its external-HAProxy option): MTProxyL owns the HAProxy binary/unit and base TCP/SNI mux; Server Deployment patches the MTProxyL custom config with Remnawave SNI routes.
@@ -58,10 +58,12 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 
 - It does not reinstall the OS or clean an existing VPS.
 - It does not install a second independent Remnawave stack.
-- The repository pins the eGamesAPI installer checkout to one reviewed commit after explicit confirmation; however, that upstream script still retrieves some external runtime dependencies dynamically (including Docker's official install script and fallback module/language files from its `main` branch). MTProxyL remains an operator-supplied local installer.
+- eGamesAPI and MTProxyL are not constrained to a fixed release in the normal install path: the installer resolves current upstream code/latest stable release at execution time, displays the resolved source before confirmation and records the actual installed version and source provenance. Upstream runtime dependencies and mutable Docker tags can still change independently; the manifest records observed image IDs/digests but does not make upstream dependencies immutable.
 - It does not automatically create the A/B Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist. Those operations remain in the eGamesAPI Server Routing workflow and require operator confirmation.
 - It does not automatically edit Remnawave `customResponseHeaders` or subscription-page branding; remove/replace the dummy `support-url` and customize the `profile-title` value manually in Panel settings.
 - It does not automatically mutate the Remnawave inbound for the network adapter.
+- `sudo ./install.sh --check` inspects the full installation route, including the required Extended+ Routing & Protection stage, without executing installers or applying changes. Individual failed checks are collected so later stages still report their state.
+- The management menu includes Client Whitelist, Xray Server RU Guard and nftables RU Guard. The nftables Guard menu is state-aware and its disable operation removes only the owned table and recognized persistence files with a recovery backup and rollback.
 - It is not a standalone HAProxy installer. The HAProxy stage expects the MTProxyL-managed custom HAProxy config and service to exist and be active. The MTProxyL frontend must be selected as HAProxy and its generated config copied into/enabled as the custom config before the adapter runs. The SNI allowlist must include every Panel/Node/Subscription hostname that should reach the REALITY fallback, not only the REALITY serverName. The Xray backend has an opt-in `XRAY_SEND_PROXY=1` setting (default `0`); the stage also requires `XRAY_LISTENER_REQUIRED=1` and `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1`. The latter is an operator confirmation after the loopback Xray inbound has `acceptProxyProtocol=true` and Node has loaded it. This wiring is implemented and tested at parser level, but client-IP preservation is not yet proven end-to-end on the VPS.
 - It does not configure the planned SelfSteal website choices.
 
