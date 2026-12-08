@@ -66,6 +66,10 @@ class ServerGuardError(ValueError):
     """Server RU Guard source data, DNS preflight, or policy error."""
 
 
+class ServerGuardDNSNameNotFound(ServerGuardError):
+    """The system resolver reported that an ALLOW apex name does not exist."""
+
+
 class ServerGuardAPIError(RuntimeError):
     """Server RU Guard Panel API operation failed."""
 
@@ -102,6 +106,7 @@ class AllowResolution:
     dns_sha256: str
     ru_zone_overlaps: tuple[tuple[str, str, str, str], ...]
     apex_without_addresses: tuple[str, ...]
+    apex_not_found: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,13 +182,20 @@ class GuardPlan:
                 "sha256": self.allow_resolution.dns_sha256,
                 "result": (
                     "passed_with_warnings"
-                    if self.allow_resolution.ru_zone_overlaps or self.allow_resolution.apex_without_addresses
+                    if (
+                        self.allow_resolution.ru_zone_overlaps
+                        or self.allow_resolution.apex_without_addresses
+                        or self.allow_resolution.apex_not_found
+                    )
                     else "passed"
                 ),
                 "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
                 "apex_without_addresses": list(self.allow_resolution.apex_without_addresses),
                 "apex_without_addresses_count": len(self.allow_resolution.apex_without_addresses),
-                "apex_without_addresses_policy": "No A/AAAA at an ALLOW apex is a warning, not a blocker: domain suffix rules also cover subdomains. Resolver failures other than EAI_NODATA remain blocking.",
+                "apex_not_found": list(self.allow_resolution.apex_not_found),
+                "apex_not_found_count": len(self.allow_resolution.apex_not_found),
+                "apex_not_found_policy": "EAI_NONAME is reported separately as a missing/unresolvable apex warning; keep the explicit suffix rule visible for review. Transient resolver errors remain blocking.",
+                "apex_without_addresses_policy": "EAI_NODATA / no A or AAAA at an existing apex is a warning, not a blocker: domain suffix rules also cover subdomains. Other resolver failures remain blocking.",
                 "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
                 "manual_allow_ru_overlaps": [
                     {"domain": domain, "address": address, "network": network, "family": family}
@@ -405,6 +417,11 @@ def _default_resolver(domain: str) -> Iterable[str]:
         no_data = getattr(socket, "EAI_NODATA", None)
         if no_data is not None and exc.errno == no_data:
             return set()
+        name_not_found = getattr(socket, "EAI_NONAME", None)
+        if name_not_found is not None and exc.errno == name_not_found:
+            raise ServerGuardDNSNameNotFound(
+                f"ALLOW apex {domain} was not found by the system resolver (EAI_NONAME)"
+            ) from exc
         raise ServerGuardError(f"DNS resolution failed for ALLOW domain {domain}: {exc}") from exc
     return {entry[4][0] for entry in results}
 
@@ -430,8 +447,14 @@ def validate_allow_domains(
     ipv6_count = 0
     ru_zone_overlaps: list[tuple[str, str, str, str]] = []
     apex_without_addresses: list[str] = []
+    apex_not_found: list[str] = []
     for domain in domain_list:
-        answers = sorted(set(resolver(domain)))
+        try:
+            answers = sorted(set(resolver(domain)))
+        except ServerGuardDNSNameNotFound:
+            apex_not_found.append(domain)
+            digest_rows.append(f"{domain} <EAI_NONAME>")
+            continue
         if not answers:
             apex_without_addresses.append(domain)
             digest_rows.append(f"{domain} <NO_A_AAAA>")
@@ -472,6 +495,7 @@ def validate_allow_domains(
         dns_sha256=hashlib.sha256(canonical).hexdigest(),
         ru_zone_overlaps=tuple(ru_zone_overlaps),
         apex_without_addresses=tuple(apex_without_addresses),
+        apex_not_found=tuple(apex_not_found),
     )
 
 
@@ -1984,11 +2008,14 @@ def main(argv: list[str] | None = None) -> int:
                 "result": dns_preflight["result"],
                 "manual_allow_ru_overlaps": dns_preflight["manual_allow_ru_overlaps"],
                 "apex_without_addresses": dns_preflight["apex_without_addresses"],
+                "apex_not_found": dns_preflight["apex_not_found"],
             }, ensure_ascii=False, indent=2))
             if dns_preflight["manual_allow_ru_overlap_count"]:
                 print("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.")
             if dns_preflight["apex_without_addresses_count"]:
                 print("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.")
+            if dns_preflight["apex_not_found_count"]:
+                print("Warning: these ALLOW apex names returned EAI_NONAME; review whether the manual suffix exceptions are still needed.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
             except KeyboardInterrupt:
