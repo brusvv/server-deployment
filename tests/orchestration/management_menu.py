@@ -34,9 +34,9 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             encoding="utf-8",
         )
         (fixture / "lib" / "routing" / "nft_guard.py").write_text(
-            "import json, os, sys\\n"
-            "if len(sys.argv) > 1 and sys.argv[1] == 'status':\\n"
-            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\\n",
+            "import json, os, sys\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'status':\n"
+            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
