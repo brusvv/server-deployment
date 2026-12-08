@@ -428,6 +428,11 @@ def _reconcile_snapshot(
             conflicts.append("Sing-box sidecar entries outside the managed template changed")
     except Exception as exc:
         conflicts.append(f"Sing-box sidecar cannot be safely reconciled: {exc}")
+    if not singbox_records and (
+        current_sidecar != old_sidecar
+        or current_sidecar_existed != state.get("managed_sidecar_existed")
+    ):
+        conflicts.append("Sing-box sidecar changed although Sing-box is not in the managed format scope")
 
     current_payloads: dict[str, dict[str, Any]] = {}
     template_report: list[dict[str, Any]] = []
