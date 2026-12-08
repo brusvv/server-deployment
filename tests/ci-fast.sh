@@ -92,6 +92,9 @@ python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
 python3 tests/routing-core.py
+# Run domain-source regressions before the known legacy ordering assertion in
+# routing-source-data.py so failures in that older test cannot mask this suite.
+python3 tests/domain-sources.py
 python3 tests/routing-source-data.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
@@ -100,7 +103,6 @@ python3 tests/client-protection.py
 python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/routing-protection-manager.py
-python3 tests/domain-sources.py
 python3 tests/dlc-update-pin.py
 
 echo "Fast/static suite passed."
