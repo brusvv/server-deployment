@@ -744,4 +744,4 @@
       "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
     }
   ]
-}\n
+}
