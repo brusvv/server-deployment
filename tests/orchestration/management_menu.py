@@ -217,10 +217,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             assert "CONFIG PROFILES" in plain and "1. StealConfig" in plain, plain
             if xray_state == "ACTIVE":
                 lifecycle = (
-                    ["Update Xray Server Guard", "Preview Xray Server Guard rollback",
+                    ["Update Xray Server Guard rules", "Preview Xray Server Guard rollback",
                      "Disable Xray Server Guard (restore Config Profile backup)"]
                     if language == "en"
-                    else ["Обновить Xray Server Guard", "Предпросмотр отката Xray Server Guard",
+                    else ["Обновить правила Xray Server Guard", "Предпросмотр отката Xray Server Guard",
                           "Выключить Xray Server Guard (восстановить Config Profile)"]
                 )
                 assert all(label in plain for label in lifecycle), plain
