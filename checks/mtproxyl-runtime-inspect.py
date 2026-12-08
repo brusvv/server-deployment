@@ -330,6 +330,14 @@ def inspect(args) -> int:
                 report.add("WARN", label, "listener exists; ss did not expose process ownership")
 
     public_ports = {item.port for item, _ in parsed_binds.get("mtproxyl_public", [])}
+    configured_proxy_port = settings.get("PROXY_PORT", "").strip()
+    if configured_proxy_port:
+        proxy_port_matches = configured_proxy_port.isdigit() and public_ports == {int(configured_proxy_port)}
+        report.add("PASS" if proxy_port_matches else "BLOCK", "PROXY_PORT agreement",
+                   f"settings and HAProxy both use :{configured_proxy_port}" if proxy_port_matches else
+                   f"settings PROXY_PORT={configured_proxy_port!r}; HAProxy public bind port(s)={sorted(public_ports)}")
+    else:
+        report.add("WARN", "PROXY_PORT agreement", "PROXY_PORT is not recorded in MTProxyL settings")
     if public_ports and args.target_public_port not in public_ports:
         occupants = [item for item in listeners if item.port == args.target_public_port]
         owners = sorted({owner for item in occupants for owner in item.owners})

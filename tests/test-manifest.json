@@ -608,7 +608,7 @@
       "area": "mtproxyl",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "mocked_runtime_and_local_tcp",
+      "evidence_level": "mocked_commands",
       "requires": [
         "python3",
         "socket"

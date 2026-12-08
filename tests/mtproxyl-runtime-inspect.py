@@ -108,6 +108,14 @@ def main():
         assert "Remnawave SNI route" in good.stdout
         assert "Xray loopback target" in good.stdout
         assert "backend TCP remnawave_xray" in good.stdout
+        assert "PROXY_PORT agreement" in good.stdout
+
+        original_settings = settings.read_text(encoding="utf-8")
+        settings.write_text(original_settings.replace("PROXY_PORT='24443'", "PROXY_PORT='24444'"), encoding="utf-8")
+        mismatched_port = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert mismatched_port.returncode == 1 and "PROXY_PORT agreement" in mismatched_port.stdout
+        settings.write_text(original_settings, encoding="utf-8")
+
         for path, value in before.items():
             assert path.read_bytes() == value, f"inspector modified {path}"
 
