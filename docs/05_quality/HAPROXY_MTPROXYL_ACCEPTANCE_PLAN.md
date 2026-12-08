@@ -1,6 +1,6 @@
 # HAProxy + MTProxyL: план установки и приёмки
 
-**Ветка:** `feature/warp-masque-api-token-ui`  
+**Ветка:** `feature/domain-route-inspector-mvp`  
 **Область:** профиль Extended, один сервер; каскад A/B не входит в эту приёмку.
 
 ## Целевая схема
@@ -37,6 +37,16 @@ MTProxyL backend нельзя угадывать по предполагаемо
 - eGamesAPI добавляет UFW правило для TCP/2222 от `172.30.0.0/16`; действующее firewall состояние всё равно проверяется на самом VPS.
 
 До переноса входящего TCP/443 зафиксируйте `docker inspect` network modes, `ss -lntp`, процессы внутри `remnanode`, UFW/nftables и Node online status. `XRAY_LOOPBACK_HOST=127.0.0.1` / `XRAY_LOOPBACK_PORT=1443` в проектных defaults — только ожидаемая цель будущего HAProxy backend: это **не** означает, что чистый eGamesAPI уже слушает `127.0.0.1:1443`. Сначала нужен отдельный поддерживаемый Xray/Remnawave listener и protocol-level probe на loopback, при этом Node должна оставаться online.
+
+#### Firewall и внутренний Nginx socket: подтверждённый снимок 2026-12-08
+
+В live read-only проверке UFW был `active`, с defaults `deny (incoming)`, `allow (outgoing)`, `deny (routed)`. Входящие правила: TCP/22 и TCP/443 — `Anywhere` для IPv4 и IPv6; TCP/2222 — только source `172.30.0.0/16`. `nft list ruleset` подтвердил это правило в `ufw-user-input`; его счётчик в момент проверки был 184 packets / 11040 bytes. UFW/NFT состояние нужно переснимать непосредственно перед каждым применением: counters сбрасываемы, а правила могут измениться.
+
+`/dev/shm/nginx.sock` проверен как Unix socket и существовал. TCP/80 listener в полном `ss -lntp` snapshot не найден, отдельного `80/tcp ALLOW` в UFW также не было. Поэтому действующий HTTPS подтверждён, но HTTP-01 и HTTP redirect не следует включать до отдельного проектирования listener, UFW rule и проверки ACME пути. IPv6 allow для 443 не доказывает, что Node слушает IPv6 или что IPv6-маршрут провайдера работает.
+
+Не редактировать напрямую таблицы `ip filter` / `ip6 filter`, помеченные `iptables-nft`: ими управляет UFW. `deny (routed)` не требуется менять для локального HAProxy → loopback Xray пути без отдельного доказательства необходимости forwarded traffic. Firewall правило `2222` допускает всю Docker-подсеть, а не только отдельный Panel container IP; это известная ширина текущего eGamesAPI правила.
+
+Полный датированный runtime snapshot и команды повторного аудита находятся в [Remnawave runtime runbook](../04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md#фактический-read-only-baseline-vps-2026-12-08).
 
 - Проверить контейнеры Panel, DB, Redis/Valkey, reverse proxy, subscription, Node и health.
 - Проверить HTTPS Panel, subscription endpoint, регистрацию и online-состояние Node.
