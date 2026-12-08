@@ -237,6 +237,12 @@ def main() -> int:
             args.selfmask_port if port_valid else "must be a TCP port from 1 to 65535",
         )
         if port_valid:
+            saved_selfmask_port = settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444").strip()
+            result.check(
+                saved_selfmask_port.isdigit() and int(saved_selfmask_port) == int(args.selfmask_port),
+                "Selfmask port agreement",
+                f"project SELFSTEAL_PORT={args.selfmask_port}; MTProxyL SELFMASK_NGINX_BACKEND_PORT={saved_selfmask_port or '<missing>'}",
+            )
             lines = config_text.splitlines()
             selfmask_frontend = extract_section(lines, "frontend", "mtproxyl_selfmask")
             selfmask_binds = [
