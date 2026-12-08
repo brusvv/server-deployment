@@ -44,7 +44,13 @@ create_backup() {
     (( covered == 1 )) && continue
     relative_paths+=("$relative")
   done
-  (("${#relative_paths[@]}")) || die "No configured paths exist to back up"
+  if (("${#relative_paths[@]}")) == 0; then
+    if [[ "$SD_DRY_RUN" == "1" ]]; then
+      warn "No configured application paths exist yet; a backup will become available after components are installed."
+      return 0
+    fi
+    die "No configured paths exist to back up"
+  fi
   warn "This backup covers configured application/config files only; Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are not included."
 
   if [[ "$SD_DRY_RUN" == "1" ]]; then
