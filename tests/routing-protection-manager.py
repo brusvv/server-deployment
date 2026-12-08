@@ -52,6 +52,12 @@ with tempfile.TemporaryDirectory() as temp:
     repo_dir.mkdir()
     whitelist_state = root / "client-whitelist-api.json"
     server_state = root / "server-api.json"
+    journal_path = root / "state" / "routing" / "extended-plus-journal.json"
+    pm.DEFAULT_EXTENDED_PLUS_JOURNAL = journal_path
+    journal_run = pm.extended_plus_journal.begin(journal_path, "StealConfig")
+    pm.extended_plus_journal.update(
+        journal_path, journal_run, "component-start", "Client Whitelist"
+    )
 
     def fake_read_config(path=pm.remnawave_api.DEFAULT_STATE_FILE):
         if Path(path) == whitelist_state:
@@ -108,6 +114,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert report["client_whitelist"]["api_credentials"]["status"] == "PRESENT"
     assert report["server_xray_guard"]["panel_api_token"]["status"] == "PRESENT"
     assert report["nftables_guard"]["status"] == "PASS"
+    assert report["extended_plus_journal"]["status"] == "IN_PROGRESS"
+    assert report["extended_plus_journal"]["latest_run"]["profile"] == "StealConfig"
+    assert report["extended_plus_journal"]["latest_run"]["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
     serialized = json.dumps(report)
     assert "WHITELIST_SECRET_MUST_NOT_LEAK" not in serialized
     assert "SERVER_SECRET_MUST_NOT_LEAK" not in serialized
