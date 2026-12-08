@@ -220,7 +220,6 @@ def load_source_manifest(
         document["dlc"]["release"] = "provider:" + provider_config["ref"]
         document["dlc"]["commit"] = provider_config["commit"]
         document["dlc"]["tags"] = list(provider_config["tags"])
-        document["guide"]["target_counts"]["dlc_tags"] = len(provider_config["tags"])
 
     root = _mapping(
         document,
