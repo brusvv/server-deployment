@@ -759,7 +759,7 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
         journal_failure_journal = (
             journal_failure_dir / "remnawave-users-panel.example.test.jsonl"
         )
-        preexisting_journal_bytes = b'{"timestamp":"preexisting","status":"PREEXISTING"}\\n'
+        preexisting_journal_bytes = b'{"timestamp":"preexisting","status":"PREEXISTING"}\n'
         journal_failure_journal.write_bytes(preexisting_journal_bytes)
         journal_failure_journal.chmod(0o600)
         journal_failure_status, journal_failure_output = run_pty(
