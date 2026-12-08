@@ -57,7 +57,12 @@ with patch(
     "routing.server_guard.socket.getaddrinfo",
     side_effect=socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution"),
 ):
-    raises(ServerGuardError, server_guard_cli._default_resolver, "ggpht.ru")
+    try:
+        server_guard_cli._default_resolver("ggpht.ru")
+    except ServerGuardError:
+        pass
+    else:
+        raise AssertionError("EAI_AGAIN must remain a blocking DNS error")
 
 
 # Ctrl+C while waiting for APPLY is a clean cancellation before any Panel write.
