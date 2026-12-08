@@ -591,6 +591,56 @@ with tempfile.TemporaryDirectory() as temp:
     )
 
 
+
+# A partial restore failure compensates only the table/files introduced by
+# this restore and returns the host to its exact pre-restore state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    backups = root / "backups"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
+    disabled = apply_nft_guard_disable(
+        confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
+    recovery_backup = Path(disabled["backup"])
+    before = inspect_nft_state(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    original_write = nft_guard_cli._write_atomic
+    writes = 0
+
+    def fail_second_restore_write(*args, **kwargs):
+        global writes
+        writes += 1
+        if writes == 2:
+            raise NftGuardError("simulated second restore file write failure")
+        return original_write(*args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard._write_atomic", side_effect=fail_second_restore_write):
+            restore_nft_guard_backup(
+                recovery_backup, confirmed=True, nft_bin=DEFAULT_NFT_BIN,
+                rules_file=rules, hook_file=hook, backup_dir=backups,
+                state_dir=root / "state", runner=fake,
+            )
+    except NftGuardError as exc:
+        assert "pre-recovery state was restored" in str(exc)
+    else:
+        raise AssertionError("partial recovery unexpectedly succeeded")
+    assert inspect_nft_state(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    ) == before
+    assert fake.table_text is None and not rules.exists() and not hook.exists()
+
+
 # A failure after the live table and first persistence file are removed restores
 # the exact prior table, rules file and hook rather than leaving a partial disable.
 with tempfile.TemporaryDirectory() as temp:
