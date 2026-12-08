@@ -88,7 +88,8 @@ def main():
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
                    PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""),
                    MTProxyL_DIR=str(mtproxyl_dir), MTPROXYL_BIN=str(mtproxyl_bin),
-                   STATE_DIR=str(state_dir), MTPROXYL_INSTALLER_LOCAL=str(installer),
+                   STATE_DIR=str(state_dir), MTProxyL_DIR=str(mtproxyl_dir),
+                   MTPROXYL_BIN=str(mtproxyl_bin), MTPROXYL_INSTALLER_LOCAL=str(installer),
                    HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
         status, output = run_in_pty(module, env)
         assert status == 0, output
@@ -97,7 +98,7 @@ def main():
         import json
         manifest = json.loads((state_dir / "components" / "mtproxyl.json").read_text(encoding="utf-8"))
         assert manifest["installed_version"] == "1.8.19", manifest
-        assert manifest["source_kind"] == "local", manifest
+        assert manifest["source_kind"] == "local-operator-supplied", manifest
         assert manifest["stage_status"] == "installed", manifest
 
         # Exit 10 is reserved for an intentional optional-stage skip by the parent
