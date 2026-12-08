@@ -247,7 +247,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Validates local installer path guard; does not execute the full upstream installer."
+      "notes": "Validates local installer path/syntax, controlling-TTY handoff, no installer execution in check-only mode, free HTTP-01 and bootstrap ports, and safe coexistence with an existing Xray listener on public TCP/443. Mocked ss; no MTProxyL installer is actually run."
     },
     {
       "id": "egamesapi-tty-handoff",
