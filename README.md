@@ -403,9 +403,9 @@ Optional overrides can be placed in `config/warp-masque.env`; start from `config
 
 | File | Purpose |
 |---|---|
-| `config/domains.env` | Remnawave Panel / Subscription / Selfsteal domains, WEB domain, optional extra Xray SNI names and HTTP redirect policy; create locally from the example |
+| `config/domains.env` | Remnawave Panel / Subscription / Node domains, separate MTProxyL Selfmask and WEB domains, Xray SNI routing list and HTTP redirect policy; create locally from the example |
 
-`PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are consumed by the eGamesAPI Panel + Node installer and are not automatically routed to Xray. `WEB_DOMAIN` has its own WEB SNI route. `REMNAWAVE_SNI_DOMAINS` is an optional, independent list of additional SNI names routed to the Xray backend; leave it empty when no extra Xray names are needed. Existing `domains.env` files that explicitly list the three application domains under `REMNAWAVE_SNI_DOMAINS` must be edited manually to remove those entries.
+`PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are consumed by the eGamesAPI Panel + Node installer; their values are not automatically added to Xray SNI routing. `REMNAWAVE_SNI_DOMAINS` is the explicit allowlist of hostnames that the HAProxy ingress sends to Xray. For the MTProxyL WEB + Selfmask single-host ingress, include all three application hostnames that should reach Xray (Panel, Subscription and Node), plus any additional Xray SNI names. Do not include `WEB_DOMAIN` or `SELFMASK_DOMAIN` in that list. `WEB_DOMAIN` has its own SNI route to the WEB TLS frontend. `SELFMASK_DOMAIN` is the MTProxyL Selfmask / FakeTLS hostname and is distinct from the Node's `SELFSTEAL_DOMAIN`. The allowlist may remain empty only on deployments that do not need a separate Remnawave SNI route through this HAProxy adapter.
 | `config/ports.env` | Public/internal ports and optional A/B bridge settings |
 | `config/services.env` | Service paths, systemd unit, binary and process-name hints |
 | `config/warp-masque.env` | Optional WARP overrides; create locally from the example |
