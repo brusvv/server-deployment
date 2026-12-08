@@ -295,7 +295,7 @@ manage_domain_sources_menu() {
     _menu_option '1.' "$(_menu_t manage_routing_source_settings)"
     _menu_option '2.' "$(_menu_t manage_routing_prepare_dlc)"
     _menu_option '3.' "$(_menu_t manage_routing_source_preview)"
-    _menu_option '4.' "$(_menu_t manage_routing_build_whitelist)"
+    _menu_option '4.' "$(_menu_t manage_routing_update_whitelist)"
     _menu_option '5.' "$(_menu_t manage_routing_sources_show)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
@@ -305,7 +305,7 @@ manage_domain_sources_menu() {
       1) manage_domain_source_settings_menu ;;
       2) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
       3) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
-      4) manage_run "$(_menu_t manage_routing_build_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-build ;;
+      4) manage_run "$(_menu_t manage_routing_update_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update ;;
       5) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
