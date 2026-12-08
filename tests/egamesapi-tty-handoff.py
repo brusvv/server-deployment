@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Behavioral PTY regression for the pinned eGamesAPI installer hand-off."""
+"""Behavioral PTY regression for the latest-resolved eGamesAPI installer hand-off."""
 from __future__ import annotations
 
 import os
@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PIN = "93e6631aae5f7bff28eadfc45faab43150cc22c6"
+RESOLVED_COMMIT = "93e6631aae5f7bff28eadfc45faab43150cc22c6"
 
 
 def prepare(tmp):
@@ -59,7 +59,7 @@ case "$1" in
   mkdir -p "$work/src/caddy" "$work/src/nginx"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
-SCRIPT_VERSION="3.8.4"
+SCRIPT_VERSION="9.9.9"
 load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
@@ -84,7 +84,7 @@ MODULE
   ;;
  rev-parse) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
  remote|checkout) : ;;
- fetch) [[ "$*" == *"93e6631aae5f7bff28eadfc45faab43150cc22c6"* ]] || exit 3 ;;
+ fetch) [[ "$*" == *"refs/heads/main"* ]] || exit 3 ;;
  *) exit 2 ;;
 esac
 """, encoding="utf-8")
