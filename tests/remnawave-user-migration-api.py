@@ -65,6 +65,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     post_log = fixture_dir / "post-log.jsonl"
     auth_log = fixture_dir / "auth-log.jsonl"
     fail_marker = fixture_dir / "fail-once.marker"
+    lost_response_marker = fixture_dir / "lost-response-once.marker"
     journal_dir = tmp / "journal"
     write_json(
         source_json,
@@ -144,6 +145,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             path = parsed.path
             code = 404
             response = {"message": "not found"}
+            lose_response = False
 
             if path.endswith("/api/internal-squads"):
                 code = 200
@@ -186,6 +188,11 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                     save(state_path, state)
                     code = 201
                     response = {"response": {"id": new_id}}
+                    lost_username = os.environ.get("MIGRATION_LOST_RESPONSE_USERNAME", "")
+                    lost_marker = pathlib.Path(os.environ["MIGRATION_LOST_RESPONSE_MARKER"])
+                    if username == lost_username and not lost_marker.exists():
+                        lost_marker.write_text("response lost after server-side create", encoding="utf-8")
+                        lose_response = True
                 with open(os.environ["MIGRATION_POST_LOG"], "a", encoding="utf-8") as stream:
                     stream.write(json.dumps({
                         "username": username,
@@ -193,6 +200,10 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                         "payload": payload,
                     }) + "\n")
 
+            # Simulate a transport reset after the server persisted the user.
+            # curl exits non-zero and never writes an HTTP response to its output file.
+            if lose_response:
+                sys.exit(7)
             save(out_path, response)
             if write_format:
                 sys.stdout.write(str(code))
@@ -231,6 +242,8 @@ remnawave_users_migrate
         MIGRATION_AUTH_LOG=str(auth_log),
         MIGRATION_FAIL_MARKER=str(fail_marker),
         MIGRATION_FAIL_USERNAME="bob",
+        MIGRATION_LOST_RESPONSE_MARKER=str(lost_response_marker),
+        MIGRATION_LOST_RESPONSE_USERNAME="",
         PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
     )
     return {
@@ -408,6 +421,53 @@ def main() -> None:
             [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
         )
         assert not blocked_journal.exists(), "preflight mapping failure created a journal directory"
+
+        # A lost POST response is ambiguous: the fixture persists Alice first,
+        # then simulates a connection reset. The migration must stop, journal the
+        # ambiguity, and reconcile Alice on the next run without a second POST.
+        lost_root = tmp / "lost-response-case"
+        lost_root.mkdir()
+        lost_fx = prepare(lost_root)
+        lost_env = dict(lost_fx["env"])
+        lost_env["MIGRATION_FAIL_USERNAME"] = ""
+        lost_env["MIGRATION_LOST_RESPONSE_USERNAME"] = "alice"
+        lost_apply_steps = [
+            ("URL целевой панели", "https://panel.example.test\\n"),
+            ("API token", "fixture-token\\n"),
+            ("Выберите режим", "2\\n"),
+            ("Для запуска введите yes", "yes\\n"),
+        ]
+        lost_status, lost_output = run_pty(lost_fx["wrapper"], lost_env, lost_apply_steps)
+        assert lost_status == 1, lost_output
+        assert "Не получен HTTP-ответ при создании alice" in lost_output, lost_output
+        assert "Пользователь мог быть создан" in lost_output, lost_output
+        lost_state = json.loads(lost_fx["state"].read_text(encoding="utf-8"))
+        assert set(lost_state["users"]) == {"alice"}, lost_state
+        lost_journal = lost_fx["journal_dir"] / "remnawave-users-panel.example.test.jsonl"
+        assert [record["status"] for record in journal_records(lost_journal)] == ["AMBIGUOUS"]
+        lost_posts = [
+            json.loads(line)
+            for line in lost_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in lost_posts] == ["alice"], lost_posts
+
+        recovered_status, recovered_output = run_pty(
+            lost_fx["wrapper"], lost_env, lost_apply_steps
+        )
+        assert recovered_status == 0, recovered_output
+        recovered_state = json.loads(lost_fx["state"].read_text(encoding="utf-8"))
+        assert set(recovered_state["users"]) == {"alice", "bob"}, recovered_state
+        recovered_records = journal_records(lost_journal)
+        assert [record["status"] for record in recovered_records] == [
+            "AMBIGUOUS", "RECONCILED", "CREATED"
+        ], recovered_records
+        recovered_posts = [
+            json.loads(line)
+            for line in lost_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in recovered_posts] == [
+            "alice", "bob"
+        ], recovered_posts
 
         # Curl auth config must be private and removed with the temporary workdir.
         auth_records = [json.loads(line) for line in fx["auth_log"].read_text(encoding="utf-8").splitlines()]
