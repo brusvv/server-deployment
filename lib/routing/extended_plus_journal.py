@@ -26,18 +26,26 @@ def _now() -> str:
 
 
 def _locked(path: Path):
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise JournalError(f"symlink in Extended+ journal path: {component}")
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path.parent, 0o700)
     lock_path = path.with_suffix(path.suffix + ".lock")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
     os.fchmod(fd, 0o600)
     return fd
 
 
 def _read(path: Path) -> dict:
+    if path.is_symlink():
+        raise JournalError(f"Extended+ journal must not be a symlink: {path}")
     if not path.exists():
         return {"schema_version": 1, "runs": []}
     try:
+        if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+            raise JournalError("Extended+ journal is not a regular file or exceeds 2 MiB")
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise JournalError(f"cannot read Extended+ journal: {exc}") from exc
