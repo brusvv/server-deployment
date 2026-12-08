@@ -57,10 +57,10 @@ assert manifest["archive_baseline"] == {
     "extra_cidrs": 9,
 }
 assert "tiktok" in manifest["dlc"]["tags"]
-assert manifest["dlc"]["tags"][0:3] == ["youtube", "tiktok", "google"]
+assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "tiktok"]
 assert manifest["dlc"]["release"] == "20261205032744"
 assert manifest["dlc"]["commit"] == "3b638b55da25c985a89e9e00fe124030dea87eab"
-assert len(manifest["client_whitelist"]["extra_domains"]) == 41
+assert len(manifest["client_whitelist"]["extra_domains"]) == 99
 assert len(manifest["client_whitelist"]["extra_cidrs"]) == 18
 assert manifest["client_whitelist"]["geoip_proxy_tags"] == []
 assert manifest["client_whitelist"]["legacy_geoip_cleanup_tags"] == [
@@ -98,7 +98,7 @@ ru_suffixes = parse_list_file(
     ROOT / "config/routing/lists/geo/ru-domain-suffix.txt",
     expected="suffix",
 )
-assert len(extra_domains) == 41
+assert len(extra_domains) == 99
 assert len(extra_exact_domains) == 0
 manual_domain_tokens = {
     item.token()
@@ -206,7 +206,7 @@ with tempfile.TemporaryDirectory() as temp:
         data,
         ru_zone_path=ru_zone,
     )
-    assert len(expanded.suffix_domains) == len(tags) + 41
+    assert len(expanded.suffix_domains) == len(tags) + len(extra_domains)
     assert len(expanded.exact_domains) == 3
     assert len(expanded.networks) == 18
     assert "domain:google.com" in expanded.render()
