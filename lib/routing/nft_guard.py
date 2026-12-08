@@ -1111,6 +1111,7 @@ def preview_nft_guard_restore(
 def restore_nft_guard_backup(
     backup: str | Path, *, confirmed: bool = False, nft_bin: str = DEFAULT_NFT_BIN,
     rules_file: str | Path = DEFAULT_RULES_FILE, hook_file: str | Path = DEFAULT_HOOK_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     state_dir: str | Path = remnawave_api.DEFAULT_STATE_DIR,
     runner: Callable[..., Any] = subprocess.run,
 ) -> dict[str, Any]:
@@ -1120,16 +1121,38 @@ def restore_nft_guard_backup(
     preview = preview_nft_guard_restore(backup, nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner)
     if not preview["can_restore_without_overwriting_external_state"]:
         raise NftGuardError("recovery refused due to external-state conflicts: " + "; ".join(preview["conflicts"]))
-    _restore_disable_state(
-        target, nft_bin=nft_bin, rules_file=Path(rules_file), hook_file=Path(hook_file),
-        runner=runner, temp_dir=Path(state_dir) / "routing" / "staging",
-    )
-    restored = inspect_nft_state(nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner)
-    if restored != target:
-        raise NftGuardError("recovery read-back did not match the saved nftables state")
+
+    rules_path, hook_path = Path(rules_file), Path(hook_file)
+    current = inspect_nft_state(nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path, runner=runner)
+    rollback_backup = _backup_disable_state(Path(backup_dir), current)
+    temp_dir = Path(state_dir) / "routing" / "staging"
+    try:
+        _restore_disable_state(
+            target, nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path,
+            runner=runner, temp_dir=temp_dir,
+        )
+        restored = inspect_nft_state(nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path, runner=runner)
+        if restored != target:
+            raise NftGuardError("recovery read-back did not match the saved nftables state")
+    except Exception as original:  # noqa: BLE001 - restore the pre-recovery state on partial failure
+        try:
+            _restore_disable_state(
+                current, nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path,
+                runner=runner, temp_dir=temp_dir,
+            )
+            if inspect_nft_state(nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path, runner=runner) != current:
+                raise NftGuardError("pre-recovery state read-back failed")
+        except Exception as rollback_error:  # noqa: BLE001
+            raise NftGuardError(
+                f"recovery failed and pre-recovery rollback was incomplete: {rollback_error}. "
+                f"Pre-recovery snapshot: {rollback_backup}"
+            ) from original
+        raise NftGuardError(
+            f"recovery failed; pre-recovery state was restored. Snapshot: {rollback_backup}. Cause: {original}"
+        ) from original
     return {
-        **preview, "restored": True,
-        "status_after_restore": status_nft_guard(nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner)["status"],
+        **preview, "restored": True, "pre_recovery_snapshot": str(rollback_backup),
+        "status_after_restore": status_nft_guard(nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path, runner=runner)["status"],
     }
 
 
