@@ -302,4 +302,83 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("tampered lifecycle state must fail checksum validation")
 
+
+# The unified source updater never turns an OFF whitelist on implicitly.
+with patch.object(lifecycle, "status", return_value={"status": "OFF"}), \
+     patch.object(module, "preview_active_client_protection") as preview, \
+     patch.object(lifecycle, "enable_or_update") as update:
+    result = module.sync_active_client_whitelist(
+        "generated-list.txt", lifecycle_state_file="lifecycle.json"
+    )
+    assert result["mode"] == "SKIPPED_INACTIVE"
+    assert result["panel_changed"] is False
+    preview.assert_not_called()
+    update.assert_not_called()
+
+# Active protection is synchronized through the lifecycle manager, using both
+# fingerprints from a fresh read-only plan; no redundant confirmation callback
+# is needed for an explicitly authorized source refresh.
+ready_preview = {
+    "status": "READY",
+    "delivery_fingerprint": "d" * 64,
+    "protection_scope": {
+        "formats_to_protect": ["mihomo", "xray"],
+        "apply_allowed": True,
+    },
+    "client_whitelist_preview": {
+        "plan_sha256": "e" * 64,
+        "changed_templates": 2,
+        "total_templates": 2,
+    },
+}
+with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
+     patch.object(module, "preview_active_client_protection", return_value=ready_preview), \
+     patch.object(lifecycle, "enable_or_update", return_value={
+         "mode": "CLIENT_WHITELIST_UPDATED",
+         "panel_changed": True,
+         "template_apply": {"applied": True},
+     }) as update:
+    result = module.sync_active_client_whitelist(
+        "generated-list.txt",
+        lifecycle_state_file="lifecycle.json",
+    )
+    assert result["mode"] == "SYNCHRONIZED"
+    assert result["changed_templates"] == 2
+    assert result["panel_changed"] is True
+    args, kwargs = update.call_args
+    assert args == ("generated-list.txt",)
+    assert kwargs["confirmed"] is True
+    assert kwargs["expected_delivery_fingerprint"] == "d" * 64
+    assert kwargs["expected_plan_fingerprint"] == "e" * 64
+    assert kwargs["state_file"] == "lifecycle.json"
+
+# If a human-facing update is requested, cancellation prevents any write.
+with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
+     patch.object(module, "preview_active_client_protection", return_value=ready_preview), \
+     patch.object(lifecycle, "enable_or_update") as update:
+    result = module.sync_active_client_whitelist(
+        "generated-list.txt",
+        confirm_fn=lambda _preview: False,
+        lifecycle_state_file="lifecycle.json",
+    )
+    assert result["mode"] == "CANCELLED"
+    assert result["panel_changed"] is False
+    update.assert_not_called()
+
+# A manual-review preview cannot be silently promoted by an automatic source refresh.
+blocked_preview = copy.deepcopy(ready_preview)
+blocked_preview["status"] = "MANUAL_REVIEW_REQUIRED"
+blocked_preview["protection_scope"]["manual_review_reasons"] = ["unsupported response type"]
+with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
+     patch.object(module, "preview_active_client_protection", return_value=blocked_preview), \
+     patch.object(lifecycle, "enable_or_update") as update:
+    try:
+        module.sync_active_client_whitelist("generated-list.txt", lifecycle_state_file="lifecycle.json")
+    except module.ClientProtectionError as exc:
+        assert "blocked" in str(exc)
+    else:
+        raise AssertionError("manual-review-required protection was auto-synchronized")
+    update.assert_not_called()
+
+
 print("Response Rules-aware Client Whitelist scope, concurrency and lifecycle state tests passed.")
