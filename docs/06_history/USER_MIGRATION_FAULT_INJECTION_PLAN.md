@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01 and MIG-FI-05 remain unimplemented. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 has an initial lock guard and lock-contention test, but not yet the full process-race and kill/restart acceptance coverage. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01 remains unimplemented. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 has an initial lock guard and lock-contention test, but not yet the full process-race and kill/restart acceptance coverage. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -183,3 +183,13 @@ The migration implementation and baseline API fixture test already had identical
 **Coverage added:** short write, incomplete tail and syntactically malformed JSONL fixtures passed in the dedicated workflow on commit `a2c96f1331f01924964f362e2f2fd23268802baa`.
 
 **Operational implication:** automatic recovery from a damaged journal is intentionally not attempted. Preserve the file, inspect the last complete record, reconcile target state, and repair from a backup under an explicit operator procedure before resuming.
+
+
+## 14. MIG-FI-05 — mismatch after an ambiguous result
+
+- The fixture first creates a target user and simulates loss of the POST response, producing an `AMBIGUOUS` journal state.
+- It then changes a field on the target record before the next Apply.
+- The next run discovers the username, compares all fields sent to CreateUser and Internal Squad membership, and fails with a conflict.
+- The fixture asserts that the record is not silently adopted and that no replacement POST is sent.
+
+**Coverage added:** deterministic ambiguous-result mismatch fixture. CI result is pending for the current PR head.
