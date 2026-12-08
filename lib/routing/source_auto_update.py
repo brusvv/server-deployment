@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Opt-in runtime refresh for Extended+ Routing & Protection sources.
+"""Opt-in refresh for Extended+ Routing & Protection sources.
 
-Only local source pins, ru.zone, ru6.zone and the generated Client Whitelist
-artifact are changed. This tool never calls Remnawave and never applies Xray
-or nftables.
+The updater promotes validated local source snapshots and then synchronizes
+an already-active Client Whitelist with Remnawave Subscription Templates.
+It never implicitly enables Whitelist, applies Server Guard or changes nftables.
 """
 from __future__ import annotations
 
@@ -380,9 +380,27 @@ def make_report(result: dict) -> str:
         lines.extend(["## Prepared locally", "",
                       "The source pin, ru.zone, ru6.zone and generated artifact were updated locally.",
                       "Remnawave and firewall state were not changed.", ""])
+    template_sync = result.get("template_sync")
+    if isinstance(template_sync, dict):
+        lines.extend([
+            "## Remnawave Subscription Templates", "",
+            f"- Synchronization: **{template_sync.get('mode')}**",
+            f"- Changed templates: {template_sync.get('changed_templates', 0)}",
+            f"- Panel changed: {template_sync.get('panel_changed')}",
+            "",
+        ])
+        if template_sync.get("error"):
+            lines.extend([f"- Error: {template_sync.get('error')}", ""])
+    if result.get("mode") == "TEMPLATE_SYNC_FAILED":
+        lines.extend([
+            "## Template synchronization failed", "",
+            "The validated local source snapshot remains promoted and its backup is retained.",
+            "The Client Whitelist lifecycle status indicates whether the Panel state is known.",
+            "Resolve the issue and run protection_manager.py client-update to reconcile it.", "",
+        ])
     lines.extend(["## Safety boundary", "",
-                  "This process does not update Subscription Templates or Config Profiles and never applies nftables.",
-                  "Review normal previews before any separate APPLY.", ""])
+                  "Only an already-ACTIVE Client Whitelist is synchronized. An OFF lifecycle is never enabled implicitly.",
+                  "Xray Server Guard and nftables are not changed by this updater.", ""])
     return "\n".join(lines)
 
 
@@ -513,6 +531,45 @@ def promote(candidate: Path) -> dict:
 
     return {"backup": str(backup), "checkout": str(new_checkout)}
 
+
+
+def synchronize_active_client_templates() -> dict:
+    """Sync promoted whitelist data when lifecycle is ACTIVE; never enable it."""
+    from routing import client_protection, client_whitelist_lifecycle
+
+    try:
+        return client_protection.sync_active_client_whitelist(GENERATED)
+    except Exception as exc:
+        try:
+            lifecycle_state = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
+        except Exception:
+            lifecycle_state = "UNKNOWN"
+        return {
+            "mode": "FAILED",
+            "status": lifecycle_state,
+            "error": str(exc),
+            # ACTIVE means the lifecycle transaction restored the prior template
+            # payloads; a recovery marker means the Panel result is uncertain.
+            "panel_changed": False if lifecycle_state == "ACTIVE" else None,
+        }
+
+
+def attach_template_sync(result: dict) -> dict:
+    """Add an honest template-sync result to a successful source operation."""
+    sync = synchronize_active_client_templates()
+    result["template_sync"] = sync
+    if sync.get("mode") == "FAILED":
+        result["source_update_mode"] = result.get("mode")
+        result["mode"] = "TEMPLATE_SYNC_FAILED"
+        result["panel_changed"] = sync.get("panel_changed")
+        result["template_sync_required"] = True
+        result["follow_up"] = (
+            "Resolve the reported Client Whitelist/lifecycle issue, then run "
+            "protection_manager.py client-update to reconcile templates."
+        )
+    else:
+        result["panel_changed"] = bool(sync.get("panel_changed"))
+    return result
 def run_update(scheduled: bool = False) -> dict:
     settings = read_config()
     if scheduled and not settings["enabled"]:
@@ -583,6 +640,7 @@ def run_update(scheduled: bool = False) -> dict:
                     "ru6_zone": ipv6_zone_info,
                     "panel_changed": False, "firewall_changed": False,
                 }
+                result = attach_template_sync(result)
                 persist(result)
                 return result
 
@@ -622,6 +680,7 @@ def run_update(scheduled: bool = False) -> dict:
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
         shutil.rmtree(PENDING)
+        result = attach_template_sync(result)
         persist(result)
         return result
 
@@ -870,6 +929,7 @@ def rollback_latest() -> dict:
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         result = rollback_backup(backup)
         result["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        result = attach_template_sync(result)
         persist(result)
         return result
 
@@ -897,6 +957,7 @@ def approve_pending() -> dict:
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
         shutil.rmtree(PENDING)
+        result = attach_template_sync(result)
         persist(result)
         return result
 
@@ -924,7 +985,9 @@ def status() -> dict:
         "schedule": settings["schedule"], "timer": timer_state,
         "ipv6_ru_zone": ipv6_status,
         "pending_candidate": PENDING.is_dir() and not PENDING.is_symlink(),
-        "last_result": last, "panel_changed": False, "firewall_changed": False,
+        "last_result": last,
+        "panel_changed": last.get("panel_changed") if isinstance(last, dict) else False,
+        "firewall_changed": False,
     }
 
 
@@ -962,7 +1025,7 @@ def main() -> int:
         else:
             result = rollback_latest()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        return 1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0
     except Exception as exc:
         failed = {"mode": "FAILED", "error": str(exc),
                   "checked_at": datetime.now(timezone.utc).isoformat(),
