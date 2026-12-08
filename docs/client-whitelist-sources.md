@@ -264,6 +264,30 @@ sudo python3 lib/routing/protection_manager.py client-build \
 
 Меню `Manage → Routing & Protection → Edit domain sources` — это отдельный механизм runtime overrides: он сохраняет приватный override под `/var/lib/server-deployment`, а не редактирует файлы Git. Если override активен, его значения замещают базовый список источников. Для изменения tracked defaults редактируй файлы в репозитории и обновляй серверный checkout обычным Git-процессом.
 
+## Восстановление Lifecycle после изменения только управляемых правил
+
+Если `client-update` обнаруживает расхождение с сохранённым managed-состоянием, не удаляй lifecycle JSON или Sing-box sidecar и не отключай Whitelist вслепую. Пока состояние остаётся `ACTIVE`, используй отдельное согласование:
+
+```bash
+sudo python3 lib/routing/protection_manager.py client-reconcile-state
+```
+
+Команда сначала выполняет read-only проверку всех управляемых Subscription Templates. Она разрешает согласование только если:
+- в Xray отличаются исключительно правила с зарезервированным `server-deployment:client-whitelist:v1:` ruleTag;
+- в Sing-box разница ограничена правилами, точно перечисленными в ownership sidecar, а все такие правила присутствуют в текущем шаблоне;
+- в Mihomo, Stash и Clash меняется только блок между `# rw-whitelist-start` и `# rw-whitelist-end`;
+- все остальные настройки и правила совпадают с предыдущим managed-снимком; sidecar не содержит изменений за пределами управляемого Sing-box шаблона.
+
+Если найдены сторонние изменения, нарушенные маркеры или неполный sidecar, команда завершается с `CONFLICT` и ничего не принимает. При безопасном расхождении она показывает preview и просит ввести `RECONCILE`.
+
+Согласование меняет только локальный Lifecycle checkpoint. Оно:
+- сохраняет исходные `original_payload` и `baseline_sidecar` для будущего отключения;
+- принимает текущие проверенные managed-блоки и текущую managed-запись sidecar как checkpoint;
+- создаёт приватную резервную копию предыдущего Lifecycle состояния и принятых payload;
+- не отправляет PATCH в Remnawave, не переписывает sidecar и не меняет nftables.
+
+После успешного согласования повтори штатное обновление через меню **Источники доменов и Whitelist → Обновить Whitelist и синхронизировать шаблоны** или команду `client-update`. Она применит актуальный сгенерированный список поверх согласованного checkpoint. При отключении Whitelist будут восстановлены первоначальные шаблоны, сохранённые до первого включения, а не промежуточный checkpoint.
+
 ## Пересборка белого списка и синхронизация шаблонов
 
 - Manifest фиксирует конкретный release и полный commit SHA. Выбранный набор `dlc.tags` включается в provenance через SHA-256; изменение тегов делает старый generated artifact недействительным.
