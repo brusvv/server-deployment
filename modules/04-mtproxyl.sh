@@ -133,7 +133,6 @@ installed_version="$(tr -d '[:space:]' < "$mtproxyl_version_file")"
  die "MTProxyL installed version file contains an invalid version: $installed_version."
 
 state_file="${STATE_DIR:-/var/lib/server-deployment}/components/mtproxyl.json"
-install -d -m 0700 "$(dirname -- "$state_file")"
 python3 - "$state_file" "$source_kind" "$source_commit" "$installer_sha256" "$installed_version" <<'PY'
 import datetime
 import json
@@ -146,6 +145,8 @@ path = Path(sys.argv[1])
 for component in (path, *path.parents):
     if component.is_symlink():
         raise SystemExit(f"Refusing to write MTProxyL state through symlink: {component}")
+path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+os.chmod(path.parent, 0o700)
 data = {
     "schema_version": 1,
     "component": "MTProxyL",
