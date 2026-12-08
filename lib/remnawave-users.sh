@@ -301,6 +301,9 @@ remnawave_users_migrate() (
                 errors=$((errors+1)); result_status="CREATED_UNMAPPED"
                 warn "API сообщил об успешном создании $username, но response.id отсутствует; остановка для ручной сверки"
             fi
+        elif [ "$http_code" = "000" ]; then
+            errors=$((errors+1)); result_status="AMBIGUOUS"
+            warn "Не получен HTTP-ответ при создании $username. Пользователь мог быть создан на целевой панели; дальнейшие POST остановлены до повторной точной сверки."
         else
             errors=$((errors+1)); result_status="FAILED"; warn "Ошибка создания $username (HTTP $http_code); подробности ответа скрыты"
         fi
@@ -316,6 +319,9 @@ remnawave_users_migrate() (
         fi
         if [ "$result_status" = "CREATED_UNMAPPED" ]; then
             warn "Дальнейшие запросы остановлены: требуется сверить созданную запись на целевой панели"
+            break
+        fi
+        if [ "$result_status" = "AMBIGUOUS" ]; then
             break
         fi
     done < "$payloads"
