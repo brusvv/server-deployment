@@ -63,6 +63,16 @@ MTProxyL backend нельзя угадывать по предполагаемо
 - Помнить: этап network adapter в проекте — guided/manual hand-off, а не доказательство автоматического изменения Config Profile.
 - **Gate:** публичный 443 не освобождать, пока loopback listener не доказан и не подготовлен rollback.
 
+#### Nginx configuration source-of-truth and safe edit lifecycle
+
+Live bind inspection and the pinned eGamesAPI source confirm that the mounted host file is `/opt/remnawave/nginx.conf`, mounted read-only in the container as `/etc/nginx/conf.d/default.conf`. eGamesAPI 3.8.4 (commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`) generates the base file inline from a heredoc in `src/nginx/install_panel_node.sh`; it is not generated at Nginx container startup and is not stored as a separate template file. The full installer path can recreate the base file, so do not rerun it to apply a focused header adjustment.
+
+The pinned source has multiple live-file consumers/editors: Panel upgrade backs `nginx.conf` up; Panel Access makes a guarded in-place 8443 edit; Xray Checker and NetBird add/remove their own marker blocks with validation/rollback. Preserve these blocks and use the host file as the edit target. Because it is a single-file bind mount, avoid `sed -i`/atomic replacement that changes the host inode; follow the project's same-inode write pattern (temporary file, then `cat temp > /opt/remnawave/nginx.conf`), backup first, run `nginx -t`, then reload. Do not overwrite the config wholesale.
+
+The generator itself confirms the current header mismatch: Panel vhost uses `$remote_addr` / `$proxy_add_x_forwarded_for`, while subscription vhost uses `$proxy_protocol_addr`. A future minimal change must preserve auth maps, OAuth locations, certificate references, and all marker-managed blocks. The `0666` socket permission/trust-boundary issue remains unresolved; this does not authorize global `set_real_ip_from unix:`.
+
+See [runtime provenance and live-edit lifecycle](../04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md#provenance-and-update-lifecycle-of-optremnawavenginxconf-egamesapi-384-2026-12-08).
+
 #### Подтверждённый inbound `StealConfig` и PROXY protocol gate (2026-12-08)
 
 Read-only снимок Config Profile `StealConfig`: один inbound `Steal`, VLESS/TCP/REALITY, port 443; `listen` отсутствует (Xray default `0.0.0.0`); REALITY `dest=/dev/shm/nginx.sock`, `xver=1`, serverName `storage.blockverse.pl`; `streamSettings.sockopt` и `settings.fallbacks` отсутствуют.
