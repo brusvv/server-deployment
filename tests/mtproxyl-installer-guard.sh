@@ -30,7 +30,7 @@ mkdir -p "$fixture/bin"
 cat > "$fixture/bin/ss" <<'EOF'
 #!/usr/bin/env bash
 case "${SS_FAKE_OCCUPIED:-0}:$*" in
-  1:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\\n' ;;
+  1:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
 esac
 EOF
 chmod 0700 "$fixture/bin/ss"
@@ -63,7 +63,7 @@ set -e
 # Existing public ingress must be detected before running a third-party installer.
 occupied_marker="$tmp/occupied-installer-ran"
 occupied_installer="$tmp/occupied-installer.sh"
-printf '#!/usr/bin/env bash\\ntouch "%s"\\n' "$occupied_marker" > "$occupied_installer"
+printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
 SS_FAKE_OCCUPIED=1 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
