@@ -36,8 +36,10 @@ require_root() { :; }
  bind *:80
 frontend mtproxyl_public
  bind *:443
+ use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.com }
+ default_backend mtproxyl_mtproto
 frontend mtproxyl_web
- bind 127.0.0.1:8443
+ bind 127.0.0.1:8443 accept-proxy
 frontend mtproxyl_selfmask
  bind 127.0.0.1:8080
 backend mtproxyl_web_tls
