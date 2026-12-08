@@ -37,6 +37,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             mtproxyl_bin.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             mtproxyl_bin.chmod(0o755)
             (fixture / "mtproxyl" / "version").write_text("1.8.19\n", encoding="utf-8")
+            (fixture / "mtproxyl" / ".telemt_version").write_text("2.4.0\n", encoding="utf-8")
             (fixture / "mtproxyl" / "settings.conf").write_text("# test\n", encoding="utf-8")
         (fixture / "lib" / "remnawave_api.py").write_text(
             "import sys\n"
@@ -233,10 +234,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                 if mtproxyl_state == "ACTIVE":
                     labels = (
                         ["MTProxyL / Telemt", "MTProxyL status", "Update MTProxyL to the latest stable release",
-                         "Roll back MTProxyL to the previous release", "Installed version: 1.8.19", "Settings file found"]
+                         "Roll back MTProxyL to the previous release", "Installed version: 1.8.19", "Settings file found", "Telemt engine version: 2.4.0"]
                         if language == "en"
                         else ["MTProxyL / Telemt", "Состояние MTProxyL", "Обновить MTProxyL до последней стабильной версии",
-                              "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден"]
+                              "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден", "Версия Telemt engine: 2.4.0"]
                     )
                     assert all(label in plain for label in labels), plain
                     assert ("Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt") not in plain, plain
