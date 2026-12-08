@@ -394,7 +394,7 @@ def make_report(result: dict) -> str:
     if result.get("mode") == "TEMPLATE_SYNC_FAILED":
         lines.extend([
             "## Template synchronization failed", "",
-            "The validated local source snapshot remains promoted and its backup is retained.",
+            "The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.",
             "The Client Whitelist lifecycle status indicates whether the Panel state is known.",
             "Resolve the issue and run protection_manager.py client-update to reconcile it.", "",
         ])
