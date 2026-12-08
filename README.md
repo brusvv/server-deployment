@@ -38,6 +38,18 @@ the local copy. Configuration loaded by the top-level installer is exported
 to child stage processes so modules receive the configured domains, ports
 and service paths.
 
+## Interactive manager menu
+
+Run the local checkout from a terminal to open the interactive manager:
+
+    sudo ./install.sh
+    # or explicitly:
+    sudo ./install.sh --menu
+
+The menu groups the installation route into separate stages (preflight, system packages, eGamesAPI/Remnawave hand-off, Xray adapter, MTProxyL/Telemt hand-off, HAProxy integration and validation). Each stage offers a read-only check before execution. The main menu also provides component/port status, domain configuration, backup/restore and recent installer logs.
+
+The menu is an interface to the existing stage modules; it does not turn unfinished integration hand-offs into automatic installers. In particular, eGamesAPI and MTProxyL still require reviewed local installer scripts, and the Xray adapter remains read-only until the supported Remnawave API mutation is implemented. The menu must report these limitations rather than claim that a component was installed.
+
 ## Quick start
 
 Remote bootstrap (clones the repository to `/opt/server-deployment` and starts the local installer):
