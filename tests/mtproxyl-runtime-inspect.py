@@ -34,50 +34,50 @@ def main():
             ports[name] = port
 
         settings.write_text(
-            "FRONT_SERVER='haproxy'\\nNGINX_CUSTOM_ENABLED='true'\\n"
-            "WEB_ENABLED='true'\\nWEB_LAYOUT='shared'\\nSELFMASK_ENABLED='true'\\n"
-            "SELFMASK_DOMAIN='mask.example.org'\\nSELFMASK_NGINX_BACKEND_PORT='18444'\\n"
-            "WEB_DOMAIN='cdn.example.org'\\nPROXY_PORT='24443'\\n",
+            "FRONT_SERVER='haproxy'\nNGINX_CUSTOM_ENABLED='true'\n"
+            "WEB_ENABLED='true'\nWEB_LAYOUT='shared'\nSELFMASK_ENABLED='true'\n"
+            "SELFMASK_DOMAIN='mask.example.org'\nSELFMASK_NGINX_BACKEND_PORT='18444'\n"
+            "WEB_DOMAIN='cdn.example.org'\nPROXY_PORT='24443'\n",
             encoding="utf-8",
         )
         config.write_text(
-            "global\\n    daemon\\n"
-            "frontend mtproxyl_http\\n    bind *:18080\\n"
-            "frontend mtproxyl_public\\n    bind *:24443\\n"
-            "    acl remnawave_sni req.ssl_sni -i api.example.org sync.example.org storage.example.org\\n"
-            "    use_backend remnawave_xray if remnawave_sni\\n"
-            "    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }\\n"
-            "    default_backend mtproxyl_mtproto\\n"
-            "frontend mtproxyl_web\\n"
-            f"    bind 127.0.0.1:{ports['web_tls']} accept-proxy\\n"
-            "    default_backend mtproxyl_web_backend\\n"
-            "frontend mtproxyl_selfmask\\n    bind 127.0.0.1:18444\\n"
-            "    default_backend mtproxyl_site\\n"
-            "backend mtproxyl_mtproto\\n"
-            f"    server mtproto 127.0.0.1:{ports['mtproto']} send-proxy\\n"
-            "backend mtproxyl_web_tls\\n"
-            f"    server web_tls 127.0.0.1:{ports['web_tls']} send-proxy\\n"
-            "backend mtproxyl_site\\n"
-            f"    server site 127.0.0.1:{ports['site']}\\n"
-            "backend mtproxyl_static\\n"
-            f"    server static 127.0.0.1:{ports['static']}\\n"
-            "backend mtproxyl_web_backend\\n"
-            f"    server web 127.0.0.1:{ports['web_http']}\\n"
-            "backend remnawave_xray\\n"
-            f"    server remnawave 127.0.0.1:{ports['xray']}\\n",
+            "global\n    daemon\n"
+            "frontend mtproxyl_http\n    bind *:18080\n"
+            "frontend mtproxyl_public\n    bind *:24443\n"
+            "    acl remnawave_sni req.ssl_sni -i api.example.org sync.example.org storage.example.org\n"
+            "    use_backend remnawave_xray if remnawave_sni\n"
+            "    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }\n"
+            "    default_backend mtproxyl_mtproto\n"
+            "frontend mtproxyl_web\n"
+            f"    bind 127.0.0.1:{ports['web_tls']} accept-proxy\n"
+            "    default_backend mtproxyl_web_backend\n"
+            "frontend mtproxyl_selfmask\n    bind 127.0.0.1:18444\n"
+            "    default_backend mtproxyl_site\n"
+            "backend mtproxyl_mtproto\n"
+            f"    server mtproto 127.0.0.1:{ports['mtproto']} send-proxy\n"
+            "backend mtproxyl_web_tls\n"
+            f"    server web_tls 127.0.0.1:{ports['web_tls']} send-proxy\n"
+            "backend mtproxyl_site\n"
+            f"    server site 127.0.0.1:{ports['site']}\n"
+            "backend mtproxyl_static\n"
+            f"    server static 127.0.0.1:{ports['static']}\n"
+            "backend mtproxyl_web_backend\n"
+            f"    server web 127.0.0.1:{ports['web_http']}\n"
+            "backend remnawave_xray\n"
+            f"    server remnawave 127.0.0.1:{ports['xray']}\n",
             encoding="utf-8",
         )
         haproxy.write_text(
-            "#!/bin/sh\\nprintf '%s\\n' 'Configuration file is valid'\\nexit 0\\n",
+            "#!/bin/sh\nprintf '%s\n' 'Configuration file is valid'\nexit 0\n",
             encoding="utf-8",
         )
         haproxy.chmod(0o755)
         systemctl.write_text(
-            "#!/bin/sh\\ncat <<'EOF'\\n"
-            "LoadState=loaded\\nActiveState=active\\nSubState=running\\n"
-            "UnitFileState=enabled\\nMainPID=234\\n"
-            f"ExecStart={{ path={haproxy} ; argv[]={haproxy} -Ws -f {config} ; pid=234 }}\\n"
-            "EOF\\nexit 0\\n",
+            "#!/bin/sh\ncat <<'EOF'\n"
+            "LoadState=loaded\nActiveState=active\nSubState=running\n"
+            "UnitFileState=enabled\nMainPID=234\n"
+            f"ExecStart={{ path={haproxy} ; argv[]={haproxy} -Ws -f {config} ; pid=234 }}\n"
+            "EOF\nexit 0\n",
             encoding="utf-8",
         )
         systemctl.chmod(0o755)
@@ -91,7 +91,7 @@ def main():
         for name, port in ports.items():
             owner = "xray" if name == "xray" else "mtproxyl"
             lines.append(f'LISTEN 0 128 127.0.0.1:{port} 0.0.0.0:* users:(("{owner}",pid=502,fd=11))')
-        ss.write_text("#!/bin/sh\\ncat <<'EOF'\\n" + "\\n".join(lines) + "\\nEOF\\nexit 0\\n", encoding="utf-8")
+        ss.write_text("#!/bin/sh\ncat <<'EOF'\n" + "\n".join(lines) + "\nEOF\nexit 0\n", encoding="utf-8")
         ss.chmod(0o755)
 
         command = [

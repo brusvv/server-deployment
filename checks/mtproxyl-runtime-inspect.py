@@ -16,10 +16,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-HEADER = re.compile(r"^(global|defaults|frontend|backend|listen)(?:\\s+(\\S+))?\\s*$")
-SETTING = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\\s*$""")
-SERVER = re.compile(r"^\\s*server\\s+(\\S+)\\s+(\\[[^]]+\\]|[^\\s:]+):(\\d+)\\b(.*)$")
-BIND = re.compile(r"^\\s*bind\\s+(\\S+)(.*)$")
+HEADER = re.compile(r"^(global|defaults|frontend|backend|listen)(?:\s+(\S+))?\s*$")
+SETTING = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
+SERVER = re.compile(r"^\s*server\s+(\S+)\s+(\[[^]]+\]|[^\s:]+):(\d+)\b(.*)$")
+BIND = re.compile(r"^\s*bind\s+(\S+)(.*)$")
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ def parse_ss(text: str) -> list[Listener]:
         except ValueError:
             continue
         tail = fields[5] if len(fields) > 5 else ""
-        owners = tuple(re.findall(r'users:\\(\\("([^"]+)"', tail))
+        owners = tuple(re.findall(r'users:\(\("([^"]+)"', tail))
         result.append(Listener(target.host, target.port, owners))
     return result
 
@@ -272,7 +272,7 @@ def inspect(args) -> int:
         report.add("BLOCK", "WEB HTTP backend", str(exc))
 
     public_lines = [line.lower() for line in sections.get(("frontend", "mtproxyl_public"), [])]
-    mtproto_default = any(re.match(r"^\\s*default_backend\\s+mtproxyl_mtproto\\b", line) for line in public_lines)
+    mtproto_default = any(re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line) for line in public_lines)
     report.add("PASS" if mtproto_default else "BLOCK", "MTProto fallback",
                "default_backend mtproxyl_mtproto" if mtproto_default else "missing MTProto default backend")
 
@@ -285,8 +285,8 @@ def inspect(args) -> int:
                f"{web_domain} -> mtproxyl_web_tls" if web_route else f"missing route for {web_domain or '<unset>'}")
 
     if args.require_xray:
-        acl = any(re.match(r"^\\s*acl\\s+remnawave_sni\\s+req\\.ssl_sni\\b", line) for line in public_lines)
-        route = any(re.match(r"^\\s*use_backend\\s+remnawave_xray\\s+if\\s+remnawave_sni\\b", line) for line in public_lines)
+        acl = any(re.match(r"^\s*acl\s+remnawave_sni\s+req\.ssl_sni\b", line) for line in public_lines)
+        route = any(re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", line) for line in public_lines)
         report.add("PASS" if acl and route else "BLOCK", "Remnawave SNI route",
                    "remnawave_sni ACL -> remnawave_xray" if acl and route else "missing ACL or route")
         try:
