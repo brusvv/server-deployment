@@ -222,3 +222,70 @@ Read-only снимок Config Profile `StealConfig`: один inbound `Steal`, V
 - В прежней архитектурной заметке был исторический snapshot: Xray владел `*:443`, HAProxy ещё не был установлен, `127.0.0.1:1443` отсутствовал. Состояние нужно переснять; не считать его актуальным автоматически.
 - Реальная VPS, MTProxyL installer, production HAProxy reload, TCP/UDP probes и reboot при подготовке документа не выполнялись.
 - Не менять исходники в рамках runtime acceptance без отдельно согласованного scope.
+
+## WEB + Selfmask: separate domains and pre-cutover readiness gate
+
+The WEB + Selfmask decision uses three independent hostname roles. Do not reuse the eGamesAPI Node hostname for MTProxyL Selfmask:
+
+| Project setting | Purpose | HAProxy / traffic role |
+|---|---|---|
+| `PANEL_DOMAIN` | Remnawave Panel | Must be included in `REMNAWAVE_SNI_DOMAINS` and routed to Xray |
+| `SUBSCRIPTION_DOMAIN` | Subscription endpoint | Must be included in `REMNAWAVE_SNI_DOMAINS` and routed to Xray |
+| `SELFSTEAL_DOMAIN` | Remnawave Node / Selfsteal hostname | Must be included in `REMNAWAVE_SNI_DOMAINS` and routed to Xray |
+| `WEB_DOMAIN` | MTProxyL WEB service | Separate SNI route to the WEB TLS frontend |
+| `SELFMASK_DOMAIN` | MTProxyL Selfmask / FakeTLS masking hostname | Separate from WEB and Remnawave SNI; not the Remnawave Node hostname |
+
+Example only (replace every name with a hostname you control):
+
+```bash
+PANEL_DOMAIN="api.example.net"
+SUBSCRIPTION_DOMAIN="sync.example.net"
+SELFSTEAL_DOMAIN="storage.example.net"
+WEB_DOMAIN="cdn.example.net"
+SELFMASK_DOMAIN="mask.example.net"
+REMNAWAVE_SNI_DOMAINS="api.example.net sync.example.net storage.example.net"
+```
+
+The new `SELFMASK_DOMAIN` variable is optional for existing non-MTProxyL configurations, but required by the WEB + Selfmask readiness gate. The project sample explicitly distinguishes it from `SELFSTEAL_DOMAIN`. The generic domain preflight checks syntax and case-insensitive duplicate names; the MTProxyL readiness gate additionally compares the project values with MTProxyL's saved `SELFMASK_DOMAIN` and effective `WEB_DOMAIN`.
+
+### MTProxyL wizard target
+
+For this single-host deployment, configure MTProxyL in this order:
+
+1. Enable **Selfmask** with the dedicated `SELFMASK_DOMAIN`.
+2. Enable **WEB Proxy** and choose `shared` layout so WEB and MTProto share the one public port. Do not choose `split` for this topology.
+3. Set the separate `WEB_DOMAIN`; do not reuse the Selfmask hostname or any Remnawave SNI.
+4. Select the built-in **HAProxy MTProxyL** frontend, not External HAProxy.
+5. Generate/rewrite the complete custom HAProxy config from the saved MTProxyL settings, verify that MTProxyL created its backup, then enable Custom config. Make all MTProxyL settings changes before freezing the custom config; later settings changes require a deliberate regenerate/reset and a review of the resulting diff.
+
+The upstream implementation explains the built-in HAProxy frontend, the Selfmask and WEB generated sections, and the shared/split behavior in the pinned source: [frontend generator](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/front.sh), [Selfmask lifecycle](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/selfmask.sh), and [WEB implementation](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/web.sh).
+
+### Read-only readiness command
+
+After MTProxyL is configured and its custom config has been generated, run:
+
+```bash
+sudo ./install.sh --check --stage mtproxyl
+```
+
+This check parses `/opt/mtproxyl/settings.conf` as data; it never sources or executes that file and does not run the third-party installer. It verifies:
+
+- `FRONT_SERVER=haproxy` and `NGINX_CUSTOM_ENABLED=true`;
+- `SELFMASK_ENABLED=true`, `WEB_ENABLED=true` and `WEB_LAYOUT=shared`;
+- agreement between the project `SELFMASK_DOMAIN` and MTProxyL's saved Selfmask domain;
+- agreement between `WEB_DOMAIN` and MTProxyL's saved/effective WEB hostname;
+- the three configured Remnawave hostnames are in `REMNAWAVE_SNI_DOMAINS`, while WEB and Selfmask are not;
+- the expected public, WEB, Selfmask, MTProto and static-site sections exist in the custom HAProxy config.
+
+The same check is a hard gate before the HAProxy adapter can patch the custom config or reload the service. A successful result is a **configuration-structure readiness result only**. It does not prove DNS, certificate validity, open firewall ports, listener health, a successful `haproxy -c`, service readiness or real traffic. Those remain separate acceptance checks.
+
+### Certificate and public port gates
+
+The current VPS audit (2026-12-08) found Xray still owns public TCP/443, and found no public TCP/80 listener or UFW allow rule. Therefore:
+
+- Do not start or enable `mtproxyl-haproxy.service` yet. It must not contend with the existing Xray listener on `*:443`.
+- For MTProxyL Let's Encrypt HTTP-01 mode, plan the TCP/80 bind and UFW/provider firewall rule before certificate issuance. The generated MTProxyL frontend can bind port 80 in Let's Encrypt mode; this project has not opened the firewall or created that listener.
+- Do not solve the port conflict by stopping Xray first. Prepare and prove the loopback Xray listener and backend protocol, validate MTProto/WEB/Selfmask backends, take an independent provider snapshot, and execute the 443 ownership change as one coordinated maintenance cutover with a tested rollback.
+- If using a non-HTTP-01 certificate method or already issued certificates, separately confirm the correct certificate paths and renewal lifecycle before activating the custom config.
+
+No live service, listener, firewall rule, certificate or Remnawave Config Profile is changed by this readiness gate.
