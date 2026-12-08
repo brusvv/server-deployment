@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Integration note:** merging the branch did not implement the fault-injection matrix. The subsequent work in sections 9–17 adds deterministic mock-fixture coverage for MIG-FI-01 through MIG-FI-07. All seven fault-injection scenarios now have automated fixture coverage, and the dedicated migration workflow plus fast/static and integration/filesystem CI passed on code commit `03ad87c2656f6daa1ee007ac2ed2e92c0c39f9a0`. These results establish the scripted acceptance cases only; they do not establish live Remnawave compatibility or production readiness.
+**Integration note:** merging the branch did not implement the fault-injection matrix. The subsequent work in sections 9–18 adds deterministic mock-fixture coverage for MIG-FI-01 through MIG-FI-07. All seven fault-injection scenarios now have automated fixture coverage, and the dedicated migration workflow plus fast/static and integration/filesystem CI passed on code commit `92c8209e3ba63a0d40e5c61bcb044a9f2ca30300`, including the stale-preflight race regression. These results establish the scripted acceptance cases only; they do not establish live Remnawave compatibility or production readiness.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -229,3 +229,16 @@ The migration implementation and baseline API fixture test already had identical
 **Coverage added:** deterministic post-append fsync failure and reconciliation fixture passed in the dedicated migration workflow on commit `03ad87c2656f6daa1ee007ac2ed2e92c0c39f9a0`.
 
 **Platform assumption:** this uses GNU coreutils `sync -d`, available on the Ubuntu/Debian target systems used by this installer. If `sync` is unavailable or does not support `-d`, Apply fails closed rather than claiming journal durability.
+
+
+## 18. Apply revalidation after lock acquisition — stale preflight race
+
+- The initial target reconciliation remains read-only and is used for Dry-run and the operator's Apply preview.
+- After the operator confirms Apply and the process acquires the per-target `flock`, the runtime rebuilds the complete target reconciliation snapshot before creating the journal or issuing any POST.
+- This closes the stale-preflight race where two operators could both complete preflight, one could finish migration first, and the other could later acquire the released lock while still holding an obsolete empty `target_matches` snapshot.
+- The regression fixture starts two real migration processes and holds both at the Apply confirmation prompt after their initial preflight. The first process is allowed to migrate both users and release the lock; only then is the second process confirmed. The second must refresh target state under the lock, record both users as `RECONCILED`, and issue no additional POST.
+- The test asserts exactly two POSTs total and journal order `CREATED, CREATED, RECONCILED, RECONCILED`.
+
+**Coverage added:** deterministic stale-preflight-after-lock-wait fixture passed in the migration API workflow and shell/integration CI on commit `92c8209e3ba63a0d40e5c61bcb044a9f2ca30300`.
+
+**Operational invariant:** Apply never creates users from a target reconciliation snapshot taken before it acquired the target's exclusive lock. Dry-run remains read-only and does not create a lock or journal.
