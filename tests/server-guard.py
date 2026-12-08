@@ -7,6 +7,7 @@ import io
 import ipaddress
 import json
 from pathlib import Path
+import socket
 import stat
 import subprocess
 import sys
@@ -45,6 +46,20 @@ from routing.server_guard import (  # noqa: E402
 
 
 
+# EAI_NODATA for an allowlist apex is not a DNS outage: the suffix rule may
+# still match resolvable subdomains. Other resolver errors remain blocking.
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_NODATA, "No address associated with hostname"),
+):
+    assert server_guard_cli._default_resolver("ggpht.ru") == set()
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution"),
+):
+    raises(ServerGuardError, server_guard_cli._default_resolver, "ggpht.ru")
+
+
 # Ctrl+C while waiting for APPLY is a clean cancellation before any Panel write.
 class _InteractiveBuffer(io.StringIO):
     def isatty(self):
@@ -60,6 +75,7 @@ with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdou
             "domains": 16, "ipv4_addresses": 16, "ipv6_addresses": 0,
             "result": "passed", "manual_allow_ru_overlaps": [],
             "manual_allow_ru_overlap_count": 0,
+            "apex_without_addresses": [], "apex_without_addresses_count": 0,
         }
     },
 ):
@@ -345,6 +361,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(ipv4_overlap.ru_zone_overlaps) == 16
     assert ipv4_overlap.ru_zone_overlaps[0][2] == "100.64.0.1/32"
 
+    # A missing apex A/AAAA answer is reported but does not stop evaluation of
+    # the remaining domains. This is important for suffix rules such as ggpht.ru.
+    def apex_nodata(domain):
+        return [] if domain == "ggpht.ru" else fake_resolver(domain)
+    nodata = validate_allow_domains(source.allow_domains, zone, resolver=apex_nodata)
+    assert nodata.domain_count == 16
+    assert len(nodata.apex_without_addresses) == 1
+    assert nodata.apex_without_addresses[0] == "ggpht.ru"
+    assert nodata.address_count == 30
+    all_nodata = validate_allow_domains(source.allow_domains, zone, resolver=lambda domain: [])
+    assert len(all_nodata.apex_without_addresses) == 16
+    assert all_nodata.address_count == 0
+
     # The scheduled updater uses the same validated IPv6 parser and includes
     # ru6.zone in the new backup schema while retaining the legacy target set.
     download_path = root / "downloaded-ru6.zone"
@@ -367,12 +396,16 @@ with tempfile.TemporaryDirectory() as temp:
         zone,
         resolver=lambda domain: ["2001:db8::1"],
     )
+    # Temporary resolver failures must remain fatal rather than being silently
+    # interpreted as missing apex records.
+    def resolver_failure(domain):
+        raise ServerGuardError(f"DNS resolution failed for ALLOW domain {domain}: temporary failure")
     raises(
         ServerGuardError,
         validate_allow_domains,
         source.allow_domains,
         zone,
-        resolver=lambda domain: [],
+        resolver=resolver_failure,
     )
     short = root / "short.zone"
     write_zone(short, count=10)
@@ -408,6 +441,7 @@ with tempfile.TemporaryDirectory() as temp:
     }
     assert preview["allow_dns_preflight"]["result"] == "passed"
     assert preview["allow_dns_preflight"]["manual_allow_ru_overlap_count"] == 0
+    assert preview["allow_dns_preflight"]["apex_without_addresses_count"] == 0
     assert preview["allow_dns_preflight"]["ipv6_addresses"] == 0
     assert preview["preserved_ipv6_zone"]["available"] is False
     assert preview["allow_dns_preflight"]["scope"] == (
