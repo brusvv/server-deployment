@@ -71,6 +71,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     malformed_response_marker = fixture_dir / "malformed-response-once.marker"
     block_marker = fixture_dir / "block-post.marker"
     release_marker = fixture_dir / "release-post.marker"
+    sync_fail_marker = fixture_dir / "sync-fail-once.marker"
     journal_dir = tmp / "journal"
     write_json(
         source_json,
@@ -280,6 +281,7 @@ remnawave_users_migrate
         MIGRATION_BLOCK_POST_USERNAME="",
         MIGRATION_BLOCK_MARKER=str(block_marker),
         MIGRATION_RELEASE_MARKER=str(release_marker),
+        MIGRATION_SYNC_FAIL_MARKER=str(sync_fail_marker),
         PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
     )
     return {
@@ -799,6 +801,69 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
         assert [record["username"] for record in journal_recovery_posts] == [
             "alice", "bob"
         ], journal_recovery_posts
+
+        # A successful append followed by fsync failure is not reported
+        # as durable success. The next run reconciles the already-created user
+        # and can continue once the sync operation recovers.
+        sync_failure_root = tmp / "journal-fsync-failure"
+        sync_failure_root.mkdir()
+        sync_failure_fx = prepare(sync_failure_root)
+        sync_failure_env = dict(sync_failure_fx["env"])
+        sync_failure_env["MIGRATION_FAIL_USERNAME"] = ""
+        sync_failure_env["MIGRATION_SYNC_FAIL_ONCE"] = "1"
+        real_sync = shutil.which("sync")
+        assert real_sync, "sync is required for the journal fsync fixture"
+        sync_failure_env["MIGRATION_REAL_SYNC"] = real_sync
+        sync_wrapper = pathlib.Path(sync_failure_fx["tmp"]) / "bin" / "sync"
+        sync_wrapper.write_text(
+            """#!/usr/bin/env python3
+import os
+import pathlib
+import sys
+args = sys.argv[1:]
+marker = pathlib.Path(os.environ["MIGRATION_SYNC_FAIL_MARKER"])
+if os.environ.get("MIGRATION_SYNC_FAIL_ONCE") == "1" and "-d" in args and not marker.exists():
+    marker.write_text("injected fsync failure", encoding="utf-8")
+    sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_SYNC"], [os.environ["MIGRATION_REAL_SYNC"], *args])
+""",
+            encoding="utf-8",
+        )
+        sync_wrapper.chmod(0o755)
+        sync_failure_status, sync_failure_output = run_pty(
+            sync_failure_fx["wrapper"], sync_failure_env, lost_apply_steps
+        )
+        assert sync_failure_status == 1, sync_failure_output
+        assert "локальная запись журнала не подтверждена" in sync_failure_output, sync_failure_output
+        sync_failure_journal = (
+            sync_failure_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert [record["status"] for record in journal_records(sync_failure_journal)] == [
+            "CREATED"
+        ]
+        sync_failure_posts = [
+            json.loads(line)
+            for line in sync_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in sync_failure_posts] == [
+            "alice"
+        ], sync_failure_posts
+
+        sync_recovery_status, sync_recovery_output = run_pty(
+            sync_failure_fx["wrapper"], sync_failure_env, lost_apply_steps
+        )
+        assert sync_recovery_status == 0, sync_recovery_output
+        assert [record["status"] for record in journal_records(sync_failure_journal)] == [
+            "CREATED", "RECONCILED", "CREATED"
+        ]
+        sync_recovery_posts = [
+            json.loads(line)
+            for line in sync_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in sync_recovery_posts] == [
+            "alice", "bob"
+        ], sync_recovery_posts
 
         # A short write leaves an incomplete tail. The first Apply must
         # report the unconfirmed local journal write; the next Apply must detect
