@@ -78,6 +78,24 @@ class ServerGuardApplyCancelled(ServerGuardAPIError):
     """The operator did not explicitly approve the live Config Profile update."""
 
 
+def _read_ascii_confirmation(prompt: str, expected: str) -> bool:
+    """Read an exact ASCII confirmation without decoding arbitrary terminal bytes as UTF-8."""
+    try:
+        expected_bytes = expected.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValueError("confirmation token must be ASCII") from exc
+
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is None:
+        # Test doubles and non-standard streams may not expose a binary buffer.
+        return input(prompt).strip() == expected
+
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    raw = binary_stdin.readline()
+    return isinstance(raw, bytes) and raw.strip() == expected_bytes
+
+
 @dataclass(frozen=True, slots=True)
 class ZoneSnapshot:
     path: str
@@ -2077,12 +2095,14 @@ def main(argv: list[str] | None = None) -> int:
                 }
             else:
                 try:
-                    answer = input("Type ROLLBACK to restore the saved Config Profile: ").strip()
+                    confirmed = _read_ascii_confirmation(
+                        "Type ROLLBACK to restore the saved Config Profile: ", "ROLLBACK"
+                    )
                 except KeyboardInterrupt:
                     print(file=sys.stderr)
                     print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
                     return 130
-                if answer != "ROLLBACK":
+                if not confirmed:
                     print("Cancelled before confirmation; no changes were applied.")
                     return 130
                 result = rollback_server_ru_guard(
@@ -2139,7 +2159,7 @@ def main(argv: list[str] | None = None) -> int:
             if dns_preflight["apex_not_found_count"]:
                 print("Warning: these ALLOW apex names returned EAI_NONAME; review whether the manual suffix exceptions are still needed.")
             try:
-                answer = input("Type APPLY to continue: ").strip()
+                confirmed = _read_ascii_confirmation("Type APPLY to continue: ", "APPLY")
             except KeyboardInterrupt:
                 print(file=sys.stderr)
                 print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
@@ -2147,7 +2167,7 @@ def main(argv: list[str] | None = None) -> int:
             result = apply_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
-                confirmed=(answer == "APPLY"),
+                confirmed=confirmed,
                 state_file=args.state_file,
                 source_path=args.source,
                 backup_dir=args.backup_dir,

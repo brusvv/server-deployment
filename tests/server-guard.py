@@ -77,7 +77,19 @@ with patch(
         raise AssertionError("EAI_AGAIN must remain a blocking DNS error")
 
 
-# Ctrl+C while waiting for APPLY is a clean cancellation before any Panel write.
+# APPLY/ROLLBACK confirmations are read as raw terminal bytes. Malformed UTF-8
+# must cancel safely instead of raising UnicodeDecodeError from input().
+class _RawTerminalInput:
+    def __init__(self, value: bytes):
+        self.buffer = io.BytesIO(value)
+
+with patch("sys.stdin", _RawTerminalInput(b"APPLY\\n")), patch("sys.stdout", io.StringIO()):
+    assert server_guard_cli._read_ascii_confirmation("", "APPLY") is True
+with patch("sys.stdin", _RawTerminalInput(b"APPLY\\xd0\\n")), patch("sys.stdout", io.StringIO()):
+    assert server_guard_cli._read_ascii_confirmation("", "APPLY") is False
+
+
+# Ctrl+C while waiting for APPLY is a clean cancellation, not a traceback.
 class _InteractiveBuffer(io.StringIO):
     def isatty(self):
         return True
