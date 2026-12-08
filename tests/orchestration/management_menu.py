@@ -27,6 +27,12 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
+        (fixture / "lib" / "remnawave_api.py").write_text(
+            "import sys\\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\\n"
+            "    print('CONFIG PROFILES\\\\n  1. StealConfig\\\\n  2. Default')\\n",
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
@@ -173,6 +179,8 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
+            assert "CONFIG PROFILES" in plain and "1. StealConfig" in plain, plain
+            assert ("Select the Config Profile used by the local RemnaNode" if language == "en" else "Выберите Config Profile локальной RemnaNode") in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n3\n2"):
@@ -207,7 +215,7 @@ def run():
         run_management_menu(language, b"3\n7\n0\n0\n0\n")
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
-        run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
     print("Installer management menu tests passed.")
 
