@@ -18,7 +18,7 @@ def fixture(tmp: pathlib.Path):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     (root / "bin" / "ss").write_text(
-        "#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8"
+        "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
     )
     (root / "bin" / "ss").chmod(0o700)
     (root / "lib" / "common.sh").write_text(
