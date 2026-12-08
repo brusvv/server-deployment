@@ -265,10 +265,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                 if mtproxyl_state == "ACTIVE":
                     labels = (
                         ["MTProxyL / Telemt", "MTProxyL status", "Update MTProxyL to the latest stable release",
-                         "Roll back MTProxyL to the previous release", "Installed version: 1.8.19", "Settings file found", "Telemt engine version: 2.4.0"]
+                         "Roll back MTProxyL to the previous release", "Installed version: 1.8.19", "Settings file found", "Engine backend: docker", "Telemt engine version: 3.5.15"]
                         if language == "en"
                         else ["MTProxyL / Telemt", "Состояние MTProxyL", "Обновить MTProxyL до последней стабильной версии",
-                              "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден", "Версия Telemt engine: 2.4.0"]
+                              "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден", "Тип движка: docker", "Версия Telemt engine: 3.5.15"]
                     )
                     assert all(label in plain for label in labels), plain
                     assert ("Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt") not in plain, plain
