@@ -29,7 +29,7 @@ confirm() { return 0; }
 """, encoding="utf-8")
     module = root / "modules" / "04-mtproxyl.sh"
     module.write_bytes((ROOT / "modules" / "04-mtproxyl.sh").read_bytes())
-    (root / "bin" / "ss").write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    (root / "bin" / "ss").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     (root / "bin" / "ss").chmod(0o700)
     installer = tmp / "fake-mtproxyl-installer.sh"
     installer.write_text(
