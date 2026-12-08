@@ -14,10 +14,10 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "lib", "config", "modules", "checks"):
+        for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
@@ -33,7 +33,14 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             "    print('CONFIG PROFILES\\n  1. StealConfig\\n  2. Default')\n",
             encoding="utf-8",
         )
+        (fixture / "lib" / "routing" / "nft_guard.py").write_text(
+            "import json, os, sys\\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'status':\\n"
+            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\\n",
+            encoding="utf-8",
+        )
         env = os.environ.copy()
+        env["SD_TEST_NFT_GUARD_STATE"] = nft_state
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
