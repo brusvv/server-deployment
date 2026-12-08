@@ -287,10 +287,11 @@ manage_xray_server_guard_menu() {
     _menu_option '3.' "$(_menu_t manage_routing_server_guard_backups)"
     _menu_option '4.' "$(_menu_t manage_routing_server_guard_rollback_preview)"
     _menu_option '5.' "$(_menu_t manage_routing_server_guard_rollback)"
+    _menu_option '6.' "$(_menu_t manage_routing_server_guard_allowlist_status)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
     case "$choice" in
       1)
         profile_name="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
@@ -326,6 +327,9 @@ manage_xray_server_guard_menu() {
         else
           manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile_name"
         fi
+        ;;
+      6)
+        manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status
         ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;

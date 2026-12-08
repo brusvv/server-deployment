@@ -202,6 +202,26 @@ Server Xray Guard проверяет DNS-ответы 16 ALLOW apex-домено
 
 Это не означает, что поддомены уже проверены: 16 apex-имен — только контрольные точки, поддомены перечисляются отдельно лишь при фактическом использовании.
 
+### Отдельная диагностика ручных ALLOW
+
+Для проверки всех 16 записей из `allow_domains` без выбора Config Profile и без обращения к Remnawave Panel используйте:
+
+```bash
+cd /opt/server-deployment
+sudo python3 lib/routing/server_guard.py allowlist-status
+```
+
+Команда работает только на чтение: загружает ручной список, проверяет A/AAAA apex-имён и сравнивает полученные адреса с IPv4 `ru.zone` и, при наличии, IPv6 `ru6.zone`. Она не изменяет Config Profile, nftables или исходный список.
+
+В каждой строке `manual_allow_diagnostics` отдельно показаны:
+- `routing.priority = 1`, `outbound_tag = DIRECT`, `matcher = domain suffix` — место ручного ALLOW в **генерируемой политике** Server Guard;
+- `dns.status = RESOLVES`, `NO_ADDRESS` или `NAME_NOT_FOUND` — независимый результат проверки apex-имени;
+- `ru_zone.status = OVERLAP`, `NO_OVERLAP` или `NOT_CHECKED` — результат проверки IP по RU-zone.
+
+`NAME_NOT_FOUND` не выключает и не переставляет ручное исключение: оно остаётся в исходном `allow_domains`, а при генерации ALLOW всё равно ставится первым правилом `routing.rules[0]` с `DIRECT`. При этом отчёт `allowlist-status` **не проверяет фактически установленный Config Profile** (`live_profile_verified = false`). Для сравнения ожидаемой конфигурации с выбранным профилем используйте обычный `preview` / `Preview Xray Server Guard` в меню. Временные ошибки DNS по-прежнему прерывают диагностику, а не маскируются как отсутствие домена.
+
+В меню путь: **Управление сервером → Маршрутизация и защита → Защита сервера → Xray Server Guard → Статус ручных ALLOW**.
+
 ### Разделение источников
 
 - `/etc/nftables.d/ru.zone` — текущий IPv4 RU-zone. Он используется Xray Guard для A-записей и nftables Guard.

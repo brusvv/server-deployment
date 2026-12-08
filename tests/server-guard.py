@@ -33,6 +33,7 @@ from routing.server_guard import (  # noqa: E402
     build_xray_guard_config,
     inspect_server_xray_config,
     inspect_server_xray_profile,
+    inspect_manual_allowlist,
     load_guard_source,
     load_ru_ipv6_zone,
     load_ru_zone,
@@ -118,6 +119,7 @@ assert "rollback-preview" in cli_help.stdout
 assert "list-backups" in cli_help.stdout
 assert "--backup" in cli_help.stdout
 assert "--ru-zone-ipv6" in cli_help.stdout
+assert "allowlist-status" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -342,6 +344,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert resolved.ipv6_address_count == 0
     assert resolved.ipv6_zone_sha256 is None
     assert len(resolved.dns_sha256) == 64
+    assert all(item[1] == "RESOLVES" for item in resolved.domain_diagnostics)
 
     # Explicit ALLOW entries may resolve into RU-zone. Keep the exception,
     # but surface every overlap in the preflight report for operator review.
@@ -387,6 +390,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(nodata.apex_without_addresses) == 1
     assert nodata.apex_without_addresses[0] == "ggpht.ru"
     assert nodata.address_count == 30
+    assert next(item for item in nodata.domain_diagnostics if item[0] == "ggpht.ru")[1] == "NO_ADDRESS"
     all_nodata = validate_allow_domains(source.allow_domains, zone, resolver=lambda domain: [])
     assert len(all_nodata.apex_without_addresses) == 16
     assert all_nodata.address_count == 0
@@ -405,6 +409,31 @@ with tempfile.TemporaryDirectory() as temp:
     assert missing_apex.apex_not_found == ("googleapis.ru",)
     assert missing_apex.apex_without_addresses == ()
     assert missing_apex.address_count == 30
+    googleapis_diagnostic = next(item for item in missing_apex.domain_diagnostics if item[0] == "googleapis.ru")
+    assert googleapis_diagnostic[1] == "NAME_NOT_FOUND"
+    assert googleapis_diagnostic[2:] == ((), ())
+
+    allowlist_status = inspect_manual_allowlist(
+        source_path=DEFAULT_SOURCE_FILE,
+        zone_path=zone_path,
+        ipv6_zone_path=root / "missing-ru6.zone",
+        resolver=apex_nxdomain,
+    )
+    assert allowlist_status["mode"] == "READ_ONLY_SERVER_GUARD_ALLOWLIST"
+    assert allowlist_status["manual_allow_count"] == 16
+    assert allowlist_status["manual_allow_routing_policy"]["priority"] == 1
+    assert allowlist_status["manual_allow_routing_policy"]["outbound_tag"] == "DIRECT"
+    assert allowlist_status["manual_allow_routing_policy"]["live_profile_verified"] is False
+    assert allowlist_status["live_config_profile_inspected"] is False
+    assert allowlist_status["panel_changed"] is False
+    googleapis_row = next(
+        row for row in allowlist_status["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert googleapis_row["routing"]["priority"] == 1
+    assert googleapis_row["routing"]["outbound_tag"] == "DIRECT"
+    assert googleapis_row["dns"]["status"] == "NAME_NOT_FOUND"
+    assert googleapis_row["ru_zone"]["status"] == "NOT_CHECKED"
 
     # The scheduled updater uses the same validated IPv6 parser and includes
     # ru6.zone in the new backup schema while retaining the legacy target set.
@@ -480,6 +509,15 @@ with tempfile.TemporaryDirectory() as temp:
         "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
     )
     assert preview["allow_match"]["mode"] == "domain suffix"
+    assert preview["manual_allow_routing_policy"]["priority"] == 1
+    assert preview["manual_allow_routing_policy"]["outbound_tag"] == "DIRECT"
+    preview_googleapis = next(
+        row for row in preview["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert preview_googleapis["routing"]["priority"] == 1
+    assert preview_googleapis["dns"]["status"] == "RESOLVES"
+    assert preview_googleapis["ru_zone"]["status"] == "NO_OVERLAP"
     assert preview["restart_required"] is True
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
@@ -523,6 +561,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert nxdomain_preview["allow_dns_preflight"]["apex_not_found"] == ["googleapis.ru"]
     assert nxdomain_preview["allow_dns_preflight"]["apex_not_found_count"] == 1
     assert nxdomain_preview["allow_dns_preflight"]["addresses"] == 30
+    preview_missing_row = next(
+        row for row in nxdomain_preview["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert preview_missing_row["routing"]["priority"] == 1
+    assert preview_missing_row["routing"]["outbound_tag"] == "DIRECT"
+    assert preview_missing_row["dns"]["status"] == "NAME_NOT_FOUND"
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
     # The full preview path also loads and records the explicit IPv6 snapshot.

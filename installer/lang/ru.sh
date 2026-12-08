@@ -123,6 +123,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_server_guard_backups]="Список резервных копий Xray Server Guard"
   [manage_routing_server_guard_rollback_preview]="Предпросмотр отката Xray Server Guard"
   [manage_routing_server_guard_rollback]="Выключить Xray Server Guard (восстановить Config Profile)"
+  [manage_routing_server_guard_allowlist_status]="Статус ручных ALLOW: приоритет правил и DNS"
   [manage_routing_nft_guard_preview]="Предпросмотр nftables Guard"
   [manage_routing_nft_guard_apply]="Включить nftables Guard (применить host-wide IPv4-политику)"
   [manage_routing_profile_name]="Имя Config Profile"

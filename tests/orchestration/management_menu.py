@@ -166,15 +166,19 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "Enable Xray Server Guard (apply to Config Profile)",
                  "List saved Xray Server Guard backups",
                  "Preview Xray Server Guard rollback",
-                 "Disable Xray Server Guard (restore Config Profile backup)"]
+                 "Disable Xray Server Guard (restore Config Profile backup)",
+                 "Manual ALLOW status: rule priority and DNS"]
                 if language == "en"
                 else ["Предпросмотр Xray Server Guard",
                       "Включить Xray Server Guard (применить к Config Profile)",
                       "Список резервных копий Xray Server Guard",
                       "Предпросмотр отката Xray Server Guard",
-                      "Выключить Xray Server Guard (восстановить Config Profile)"]
+                      "Выключить Xray Server Guard (восстановить Config Profile)",
+                      "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n5\n2"):
             nft_labels = (
                 ["Preview nftables Guard", "Enable nftables Guard (apply host-wide IPv4 policy)"]

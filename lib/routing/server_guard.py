@@ -107,6 +107,8 @@ class AllowResolution:
     ru_zone_overlaps: tuple[tuple[str, str, str, str], ...]
     apex_without_addresses: tuple[str, ...]
     apex_not_found: tuple[str, ...]
+    # (domain, DNS status, resolved addresses, addresses overlapping the RU-zone)
+    domain_diagnostics: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +171,7 @@ class GuardPlan:
                 }
             ),
             "server_egress": self.server_egress,
+            "manual_allow_routing_policy": _manual_allow_routing_policy(),
             "allow_match": {
                 "mode": "domain suffix",
                 "scope": "each of the 16 apex names and all of their subdomains",
@@ -197,6 +200,7 @@ class GuardPlan:
                 "apex_not_found_policy": "EAI_NONAME is reported separately as a missing/unresolvable apex warning; keep the explicit suffix rule visible for review. Transient resolver errors remain blocking.",
                 "apex_without_addresses_policy": "EAI_NODATA / no A or AAAA at an existing apex is a warning, not a blocker: domain suffix rules also cover subdomains. Other resolver failures remain blocking.",
                 "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
+                "manual_allow_diagnostics": _manual_allow_diagnostic_rows(self.allow_resolution),
                 "manual_allow_ru_overlaps": [
                     {"domain": domain, "address": address, "network": network, "family": family}
                     for domain, address, network, family in self.allow_resolution.ru_zone_overlaps
@@ -448,17 +452,22 @@ def validate_allow_domains(
     ru_zone_overlaps: list[tuple[str, str, str, str]] = []
     apex_without_addresses: list[str] = []
     apex_not_found: list[str] = []
+    domain_diagnostics: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
     for domain in domain_list:
         try:
             answers = sorted(set(resolver(domain)))
         except ServerGuardDNSNameNotFound:
             apex_not_found.append(domain)
+            domain_diagnostics.append((domain, "NAME_NOT_FOUND", (), ()))
             digest_rows.append(f"{domain} <EAI_NONAME>")
             continue
         if not answers:
             apex_without_addresses.append(domain)
+            domain_diagnostics.append((domain, "NO_ADDRESS", (), ()))
             digest_rows.append(f"{domain} <NO_A_AAAA>")
             continue
+        resolved_addresses: list[str] = []
+        domain_overlap_addresses: list[str] = []
         for raw_address in answers:
             try:
                 address = ipaddress.ip_address(raw_address)
@@ -466,6 +475,7 @@ def validate_allow_domains(
                 raise ServerGuardError(
                     f"DNS resolver returned an invalid address for {domain}: {raw_address!r}"
                 ) from exc
+            resolved_addresses.append(str(address))
             if address.version == 6:
                 if ipv6_zone is None:
                     raise ServerGuardError(
@@ -476,14 +486,22 @@ def validate_allow_domains(
                 overlaps = [network for network in ipv6_zone.networks if address in network]
                 if overlaps:
                     ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv6"))
+                    domain_overlap_addresses.append(str(address))
                 ipv6_count += 1
             else:
                 overlaps = [network for network in zone.networks if address in network]
                 if overlaps:
                     ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv4"))
+                    domain_overlap_addresses.append(str(address))
                 ipv4_count += 1
             address_count += 1
             digest_rows.append(f"{domain} {address}")
+        domain_diagnostics.append((
+            domain,
+            "RESOLVES",
+            tuple(resolved_addresses),
+            tuple(domain_overlap_addresses),
+        ))
     digest_rows.sort()
     canonical = ("\n".join(digest_rows) + "\n").encode("utf-8")
     return AllowResolution(
@@ -496,7 +514,103 @@ def validate_allow_domains(
         ru_zone_overlaps=tuple(ru_zone_overlaps),
         apex_without_addresses=tuple(apex_without_addresses),
         apex_not_found=tuple(apex_not_found),
+        domain_diagnostics=tuple(domain_diagnostics),
     )
+
+
+def _manual_allow_routing_policy() -> dict[str, Any]:
+    """Describe the generated ALLOW priority without claiming a live profile check."""
+    return {
+        "priority": 1,
+        "rule_position": "routing.rules[0]",
+        "outbound_tag": "DIRECT",
+        "matcher": "domain suffix",
+        "precedes": ["RU domain BLOCK", "geoip:ru BLOCK", "preserved profile rules"],
+        "scope": "each listed apex and all matching subdomains",
+        "live_profile_verified": False,
+        "note": "This is the generated Server Guard policy; inspect/preview the selected Config Profile separately to verify deployed state.",
+    }
+
+
+def _manual_allow_diagnostic_rows(dns: AllowResolution) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for domain, dns_status, addresses, overlap_addresses in dns.domain_diagnostics:
+        if dns_status != "RESOLVES":
+            zone_status = "NOT_CHECKED"
+        else:
+            zone_status = "OVERLAP" if overlap_addresses else "NO_OVERLAP"
+        rows.append({
+            "domain": domain,
+            "source": "manual allow_domains",
+            "routing": {
+                "priority": 1,
+                "rule_position": "routing.rules[0]",
+                "outbound_tag": "DIRECT",
+                "matcher": "domain suffix",
+            },
+            "dns": {
+                "status": dns_status,
+                "addresses": list(addresses),
+            },
+            "ru_zone": {
+                "status": zone_status,
+                "overlap_addresses": list(overlap_addresses),
+            },
+        })
+    return rows
+
+
+def inspect_manual_allowlist(
+    source_path: str | Path = DEFAULT_SOURCE_FILE,
+    zone_path: str | Path = DEFAULT_ZONE_FILE,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    *,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+) -> dict[str, Any]:
+    """Inspect every manually curated ALLOW entry without contacting Panel or changing state."""
+    source = load_guard_source(source_path)
+    zone = load_ru_zone(zone_path)
+    ipv6_path = Path(ipv6_zone_path)
+    if ipv6_path.is_symlink():
+        raise ServerGuardError(f"symlink in IPv6 RU-zone path: {ipv6_path}")
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path) if ipv6_path.exists() else None
+    dns = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=resolver,
+        ipv6_zone=ipv6_zone,
+    )
+    warning_count = (
+        len(dns.ru_zone_overlaps)
+        + len(dns.apex_without_addresses)
+        + len(dns.apex_not_found)
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_ALLOWLIST",
+        "source_file": str(Path(source_path)),
+        "source_sha256": source.source_sha256,
+        "manual_allow_count": len(source.allow_domains),
+        "manual_allow_routing_policy": _manual_allow_routing_policy(),
+        "allow_dns_preflight": {
+            "result": "passed_with_warnings" if warning_count else "passed",
+            "domains": dns.domain_count,
+            "addresses": dns.address_count,
+            "ipv4_addresses": dns.ipv4_address_count,
+            "ipv6_addresses": dns.ipv6_address_count,
+            "ru_zone_sha256": zone.sha256,
+            "ru_ipv6_zone_sha256": ipv6_zone.sha256 if ipv6_zone is not None else None,
+            "manual_allow_diagnostics": _manual_allow_diagnostic_rows(dns),
+            "manual_allow_ru_overlaps": [
+                {"domain": domain, "address": address, "network": network, "family": family}
+                for domain, address, network, family in dns.ru_zone_overlaps
+            ],
+            "apex_without_addresses": list(dns.apex_without_addresses),
+            "apex_not_found": list(dns.apex_not_found),
+        },
+        "live_config_profile_inspected": False,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
 
 
 def _canonical_json(value: Any) -> str:
@@ -1874,8 +1988,8 @@ def apply_server_ru_guard(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
-    parser.add_argument("--profile-name", required=True, help="exact Remnawave Config Profile name")
+    parser.add_argument("action", choices=("allowlist-status", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
+    parser.add_argument("--profile-name", help="exact Remnawave Config Profile name (not required for allowlist-status)")
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument(
         "--ru-zone-ipv6",
@@ -1893,8 +2007,16 @@ def main(argv: list[str] | None = None) -> int:
         help="require a validated upstream outbound to VPS-A (cascade topology only)",
     )
     args = parser.parse_args(argv)
+    if args.action != "allowlist-status" and not args.profile_name:
+        parser.error("--profile-name is required for this action")
     try:
-        if args.action == "inspect":
+        if args.action == "allowlist-status":
+            result = inspect_manual_allowlist(
+                source_path=args.source,
+                zone_path=args.ru_zone,
+                ipv6_zone_path=args.ru_zone_ipv6,
+            )
+        elif args.action == "inspect":
             result = inspect_server_xray_profile(
                 args.profile_name,
                 state_file=args.state_file,
