@@ -14,7 +14,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN", xray_state: str = "UNKNOWN", mtproxyl_state: str = "OFF"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN", xray_state: str = "UNKNOWN", mtproxyl_state: str = "OFF", mtproxyl_backend: str = "docker"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks", "bin", "mtproxyl"):
@@ -37,8 +37,12 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             mtproxyl_bin.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             mtproxyl_bin.chmod(0o755)
             (fixture / "mtproxyl" / "version").write_text("1.8.19\n", encoding="utf-8")
-            (fixture / "mtproxyl" / ".telemt_version").write_text("2.4.0\n", encoding="utf-8")
-            (fixture / "mtproxyl" / "settings.conf").write_text("# test\n", encoding="utf-8")
+            if mtproxyl_backend == "binary":
+                (fixture / "mtproxyl" / "engine").mkdir()
+                (fixture / "mtproxyl" / "engine" / ".version").write_text("3.5.15\n", encoding="utf-8")
+            else:
+                (fixture / "mtproxyl" / ".telemt_version").write_text("3.5.15\n", encoding="utf-8")
+            (fixture / "mtproxyl" / "settings.conf").write_text(f"ENGINE_BACKEND='{mtproxyl_backend}'\n", encoding="utf-8")
         (fixture / "lib" / "remnawave_api.py").write_text(
             "import sys\n"
             "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\n"
@@ -296,6 +300,7 @@ def run():
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
         run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="OFF")
         run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="ACTIVE")
+        run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="ACTIVE", mtproxyl_backend="binary")
     print("Installer management menu tests passed.")
 
 
