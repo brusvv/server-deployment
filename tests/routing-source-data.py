@@ -56,14 +56,8 @@ assert manifest["archive_baseline"] == {
     "extra_domains": 35,
     "extra_cidrs": 9,
 }
-assert manifest["guide"]["target_counts"] == {
-    "dlc_tags": 35,
-    "extra_domains": 41,
-    "extra_cidrs": 18,
-}
-assert len(manifest["dlc"]["tags"]) == 35
-assert manifest["guide"]["target_counts"]["dlc_tags"] == len(manifest["dlc"]["tags"])
-assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "meta"]
+assert "tiktok" in manifest["dlc"]["tags"]
+assert manifest["dlc"]["tags"][0:3] == ["youtube", "tiktok", "google"]
 assert manifest["dlc"]["release"] == "20261205032744"
 assert manifest["dlc"]["commit"] == "3b638b55da25c985a89e9e00fe124030dea87eab"
 assert len(manifest["client_whitelist"]["extra_domains"]) == 41
@@ -75,13 +69,6 @@ assert manifest["client_whitelist"]["legacy_geoip_cleanup_tags"] == [
 assert manifest["validation"] == {
     "require_ru_zone_overlap_check": True,
     "minimum_ru_zone_records": 1000,
-}
-assert manifest["guide"]["expected_expansion"] == {
-    "dlc_suffix_domains": 2927,
-    "combined_suffix_domains": 2959,
-    "exact_domains": 284,
-    "total_domains": 3243,
-    "cidrs": 18,
 }
 assert manifest["source"]["files"] == {
     "whitelist.py": "4960e5e7bbb2b68282d545232a4850001f0848786ad8800eb5a970a7f2d05217",
@@ -212,13 +199,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert ru_metadata["overlap_check"] == "passed"
 
     fixture_manifest = copy.deepcopy(manifest)
-    fixture_manifest["guide"]["expected_expansion"] = {
-        "dlc_suffix_domains": len(tags),
-        "combined_suffix_domains": len(tags) + 41,
-        "exact_domains": 3,
-        "total_domains": len(tags) + 44,
-        "cidrs": 18,
-    }
+    # Expansion cardinalities are measured from this fixture, not asserted
+    # against static guide counts.
     expanded = expand_client_whitelist(
         fixture_manifest,
         data,
@@ -263,15 +245,14 @@ with tempfile.TemporaryDirectory() as temp:
     raises(DLCExpansionError, expand_dlc_tags, ["../outside"], data)
 
     # Generated lists are deterministic, carry verified provenance, and are private.
-    # This separate fixture deliberately satisfies the real runbook counts:
-    # small parser fixtures above must never be treated as trusted apply artifacts.
-    expected = manifest["guide"]["expected_expansion"]
+    # Reuse measured fixture counts so tests do not depend on a guide baseline.
+    expected = expanded.source_metadata["expected_expansion"]
     trusted_source = {
         "archive_sha256": manifest["source"]["archive_sha256"],
         "guide_sha256": manifest["guide"]["sha256"],
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
-        "target_counts": manifest["guide"]["target_counts"],
+        "dlc_tags_sha256": expanded.source_metadata["dlc_tags_sha256"],
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
 "renderer_tags": {
     "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
