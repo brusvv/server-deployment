@@ -136,15 +136,23 @@ grep -q "Public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
 }
 [[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 80 was occupied" >&2; exit 1; }
 
-# Check-only invokes the read-only checker, but never executes the supplied installer.
+# Check-only inspects an installed MTProxyL, but never fetches or executes an installer.
 marker="$tmp/readiness-called"
 installer_marker="$tmp/installer-ran"
 check_installer="$tmp/check-installer.sh"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$installer_marker" > "$check_installer"
 chmod 0700 "$check_installer"
+mkdir -p "$fixture/mtproxyl"
+printf '1.8.19\n' > "$fixture/mtproxyl/version"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/bin/mtproxyl"
+chmod 0700 "$fixture/bin/mtproxyl"
+rm -f "$git_log" "$curl_log"
 READINESS_MARKER="$marker" SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
- MTPROXYL_INSTALLER_LOCAL="$check_installer" bash "$fixture/mtproxyl.sh" >"$tmp/check.out" 2>&1
-[[ -f "$marker" ]] || { echo "Readiness checker was not invoked in check-only mode" >&2; exit 1; }
+ MTPROXYL_BIN="$fixture/bin/mtproxyl" MTProxyL_DIR="$fixture/mtproxyl" \
+ MTPROXYL_INSTALLER_LOCAL="$check_installer" GIT_LOG="$git_log" CURL_LOG="$curl_log" \
+ PATH="$fixture/bin:$PATH" bash "$fixture/mtproxyl.sh" >"$tmp/check.out" 2>&1
+[[ -f "$marker" ]] || { echo "Readiness checker was not invoked in check-only mode for installed MTProxyL" >&2; exit 1; }
 [[ ! -e "$installer_marker" ]] || { echo "Installer ran during check-only mode" >&2; exit 1; }
+[[ ! -e "$git_log" && ! -e "$curl_log" ]] || { echo "Check-only fetched upstream MTProxyL installer" >&2; exit 1; }
 
-echo "MTProxyL local installer guard tests passed."
+echo "MTProxyL latest installer, port guard and check-only tests passed."
