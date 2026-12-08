@@ -325,10 +325,9 @@ manage_client_whitelist_menu() {
       ACTIVE)
         _menu_option '1.' "$(_menu_t manage_client_whitelist_status)"
         _menu_option '2.' "$(_menu_t manage_client_protection_preview)"
-        _menu_option '3.' "$(_menu_t manage_client_protection_update)"
-        _menu_option '4.' "$(_menu_t manage_client_whitelist_disable_preview)"
-        _menu_option '5.' "$(_menu_t manage_client_whitelist_disable)"
-        _menu_option '6.' "$(_menu_t manage_routing_setup_whitelist_api)"
+        _menu_option '3.' "$(_menu_t manage_client_whitelist_disable_preview)"
+        _menu_option '4.' "$(_menu_t manage_client_whitelist_disable)"
+        _menu_option '5.' "$(_menu_t manage_routing_setup_whitelist_api)"
         ;;
       OFF)
         _menu_option '1.' "$(_menu_t manage_client_whitelist_status)"
@@ -353,11 +352,10 @@ manage_client_whitelist_menu() {
     case "$state:$choice" in
       ACTIVE:1|OFF:1|RECOVERY_REQUIRED:1|UNKNOWN:1) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
       ACTIVE:2|OFF:2) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
-      ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
       OFF:3) manage_run "$(_menu_t manage_client_protection_enable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
-      ACTIVE:4|RECOVERY_REQUIRED:2) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
-      ACTIVE:5) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
-      ACTIVE:6|OFF:4|RECOVERY_REQUIRED:3|UNKNOWN:2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
+      ACTIVE:3|RECOVERY_REQUIRED:2) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
+      ACTIVE:4) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
+      ACTIVE:5|OFF:4|RECOVERY_REQUIRED:3|UNKNOWN:2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
