@@ -55,6 +55,52 @@ sudo docker inspect -f '{{.Name}} network_mode={{.HostConfig.NetworkMode}}' \
 
 В том же eGamesAPI шаблоне Panel API и metrics публикуются только на `127.0.0.1:3000` и `127.0.0.1:3001`, PostgreSQL — на `127.0.0.1:6767`, Subscription Page — на `127.0.0.1:3010`. Valkey использует Unix socket и запускается без TCP-порта (`--port 0`). Эти loopback mappings объясняют появление `docker-proxy` на хосте; они не означают, что компоненты доступны с публичных интерфейсов.
 
+### Фактический read-only baseline VPS (2026-12-08)
+
+Следующий снимок получен при аудите чистой eGamesAPI Panel + Node установки. Это **наблюдение конкретного VPS на указанную дату**, а не гарантия для всех установок или более позднего состояния.
+
+**Listeners и Docker:**
+- `rw-core` (из `remnanode`) слушает `*:443`;
+- `rw-node` (из `remnanode`) слушает `*:2222`;
+- `remnawave-nginx` не имеет отдельного TCP listener; `/dev/shm/nginx.sock` существует (`test -S` вернул PASS);
+- `remnawave` опубликован на `127.0.0.1:3000-3001`, `remnawave-subscription-page` на `127.0.0.1:3010`, `remnawave-db` на `127.0.0.1:6767`;
+- в полном `ss -ltnp` snapshot TCP/80 listener не обнаружен. Это не мешает уже работающему HTTPS, но HTTP-01/HTTP redirect нельзя считать готовым без отдельной проверки и настройки;
+- `remnawave-redis` использует Unix socket, TCP listener для Valkey в snapshot отсутствовал.
+
+**UFW:**
+
+```text
+Status: active
+Default: deny (incoming), allow (outgoing), deny (routed)
+22/tcp       ALLOW IN  Anywhere
+443/tcp      ALLOW IN  Anywhere
+2222/tcp     ALLOW IN  172.30.0.0/16
+22/tcp (v6)  ALLOW IN  Anywhere (v6)
+443/tcp (v6) ALLOW IN  Anywhere (v6)
+```
+
+Отдельная проверка `nft list ruleset` показала соответствующее правило в `ip filter` / `ufw-user-input`: `ip saddr 172.30.0.0/16 tcp dport 2222 accept`. На момент снимка его счётчик составлял 184 packets / 11040 bytes. Это подтверждает, что правило пропускало трафик, но не определяет конкретный контейнер или запрос-источник. Таблицы ip/ip6 filter помечены как управляемые `iptables-nft`; **не редактируйте их напрямую через nft**. Меняйте UFW только через согласованные UFW-команды после проверки последствий.
+
+Интерпретация:
+- входящий Node API `2222/tcp` не открыт для `Anywhere`; доступ ограничен Docker subnet `172.30.0.0/16`;
+- правило разрешает весь указанный subnet, а не только один фиксированный IP контейнера Panel. При последующем ужесточении нужно учитывать динамический IP контейнера и фактический source address, который видит host;
+- `443/tcp` разрешён UFW и для IPv4, и для IPv6, но это само по себе не доказывает доступность IPv6 listener/маршрута. Проверяйте `ss -4` и `ss -6` отдельно, а также IPv6 у провайдера;
+- `deny (routed)` — default policy UFW для forwarded traffic. Не меняйте её ради локального HAProxy/Xray без отдельного доказательства, что требуемый путь действительно проходит через routed/FORWARD chain;
+- публичный `443` всё ещё занят Xray `rw-core`; firewall allow rule не означает, что HAProxy уже установлен или может занять порт.
+
+Для повторного снимка используйте:
+
+```bash
+sudo ufw status verbose
+sudo ufw status numbered
+sudo nft list ruleset | grep -n -C 3 -E '2222|172\\.30\\.0\\.0/16' || true
+sudo test -S /dev/shm/nginx.sock && echo 'PASS: nginx socket exists' || echo 'FAIL: nginx socket missing'
+sudo ss -4 -lntp
+sudo ss -6 -lntp
+```
+
+Не вставляйте полные nftables ruleset в публичные issues без редактирования: они могут раскрывать дополнительные сетевые детали.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
@@ -129,6 +175,8 @@ PID в `/proc/PID/cgroup`, содержащий `docker-<container-id>.scope`, �
 Не публикуйте полный лог без проверки: в диагностическом выводе сторонних компонентов могут встречаться адреса, UUID и секретные параметры.
 
 ### 3.3 Публичный listener и socket
+
+Сначала переснимите firewall и host-network evidence из раздела **«Фактический read-only baseline VPS»**: правила могут измениться независимо от Docker Compose. Не считайте сохранённый снимок текущим без повторной проверки.
 
 ```bash
 # Кто занимает 80/443 и какие TCP-сокеты слушают на хосте.
