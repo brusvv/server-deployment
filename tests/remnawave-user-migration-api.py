@@ -622,7 +622,7 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
         corrupt_journal_dir = pathlib.Path(corrupt_env["REMNAWAVE_MIGRATION_JOURNAL_DIR"])
         corrupt_journal_dir.mkdir(mode=0o700)
         corrupt_journal = corrupt_journal_dir / "remnawave-users-panel.example.test.jsonl"
-        corrupt_bytes = b'{"status":"CREATED"}\\n{"status":BROKEN}\\n'
+        corrupt_bytes = b'{"status":"CREATED"}\n{"status":BROKEN}\n'
         corrupt_journal.write_bytes(corrupt_bytes)
         corrupt_journal.chmod(0o600)
         corrupt_status, corrupt_output = run_pty(
