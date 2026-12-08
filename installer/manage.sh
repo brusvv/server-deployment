@@ -704,6 +704,9 @@ manage_mtproxyl_menu() {
       else
         printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_missing)"
       fi
+      if [[ -s "$mtproxyl_dir/.telemt_version" ]]; then
+        printf '  %s: %s\n' "$(_menu_t manage_mtproxyl_engine_version)" "$(tr -d '[:space:]' < "$mtproxyl_dir/.telemt_version")"
+      fi
       _menu_option '2.' "$(_menu_t manage_mtproxyl_update)"
       _menu_option '3.' "$(_menu_t manage_mtproxyl_rollback)"
     else
