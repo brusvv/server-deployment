@@ -193,16 +193,22 @@ def main():
         assert not checks_log.exists(), "post-install audits ran after the external installer failed"
         result_file.unlink()
 
-        # Declining the mandatory stage must stop before retrieving the external installer.
+        # The latest source is resolved before confirmation so its version can be shown;
+        # declining must still prevent installer execution and state mutation.
         git_log = tmp / "git-calls.log"
         git_log.unlink()
+        manifest_path.unlink()
         env["TEST_CONFIRM"] = "no"
         declined = subprocess.run(
             ["bash", str(module)], env=env, text=True, capture_output=True, check=False
         )
         assert declined.returncode != 0, declined.stdout + declined.stderr
         assert "Установка eGamesAPI не подтверждена" in declined.stderr, declined.stderr
-        assert not git_log.exists(), "eGamesAPI source retrieval started after operator decline"
+        assert git_log.exists(), "latest upstream version was not resolved before confirmation"
+        git_calls = git_log.read_text(encoding="utf-8")
+        assert "refs/heads/main" in git_calls, git_calls
+        assert not result_file.exists(), "eGamesAPI installer ran after operator decline"
+        assert not manifest_path.exists(), "install state was recorded after operator decline"
 
         env["TEST_CONFIRM"] = "yes"
         env["FAKE_INSTALLER_EXIT"] = "0"
