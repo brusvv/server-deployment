@@ -1,6 +1,6 @@
 # Extended+ — установка и приёмочный чек-лист тестового VPS
 
-> Актуально для ветки `feature/domain-route-inspector-mvp`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
+> Актуально для ветки `feature/installer-menu-routing-protection`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
 
 ## 0. Важные ограничения и подготовка
 
