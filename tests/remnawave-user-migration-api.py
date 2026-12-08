@@ -360,6 +360,36 @@ def main() -> None:
         after_posts = [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
         assert len(after_posts) == before_posts, "target conflict caused a new POST"
 
+        # Restore exact target state, then hold the OS lock from an independent
+        # process. A second Apply must fail closed before issuing any POST.
+        state["users"]["alice"]["status"] = "ACTIVE"
+        write_json(fx["state"], state)
+        lock_file = pathlib.Path(str(journal) + ".lock")
+        assert lock_file.is_file(), "Apply did not create its persistent lock file"
+        assert stat.S_IMODE(lock_file.stat().st_mode) == 0o600
+        lock_holder = subprocess.Popen(
+            ["flock", "-n", str(lock_file), "sleep", "5"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            time.sleep(0.2)
+            locked_posts_before = len(
+                fx["post_log"].read_text(encoding="utf-8").splitlines()
+            )
+            locked_status, locked_output = run_pty(wrapper, env, apply_steps)
+            assert locked_status == 1, locked_output
+            assert "Другой процесс Apply уже выполняет перенос" in locked_output, locked_output
+            locked_posts_after = len(
+                fx["post_log"].read_text(encoding="utf-8").splitlines()
+            )
+            assert locked_posts_after == locked_posts_before, (
+                "lock contention caused a new POST", locked_output
+            )
+        finally:
+            lock_holder.terminate()
+            lock_holder.wait(timeout=5)
+
         # Missing target squad is a schema/mapping failure before any write.
         write_json(fx["squads"], {"response": {"internalSquads": []}})
         blocked_journal = tmp / "blocked-journal"
