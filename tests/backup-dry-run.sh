@@ -7,6 +7,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+as_root() {
+  if [[ "$EUID" == 0 ]]; then "$@"; else sudo -n "$@"; fi
+}
+
 fixture="$tmp/fixture"
 mkdir -p "$fixture/lib" "$fixture/config"
 cp "$ROOT/modules/07-backup.sh" "$fixture/backup.sh"
