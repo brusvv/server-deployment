@@ -121,9 +121,7 @@ exit 0
 
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
-        journal_path = state / "routing" / "extended-plus-journal.json"
-        journal = json.loads(journal_path.read_text(encoding="utf-8")) if journal_path.exists() else None
-        return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status), journal
+        return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
 def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
     output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
@@ -309,7 +307,9 @@ exit 2
         rendered = bytes(output).decode(errors="replace")
         assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
         commands = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        return rendered, commands
+        journal_path = state / "routing" / "extended-plus-journal.json"
+        journal = json.loads(journal_path.read_text(encoding="utf-8")) if journal_path.exists() else None
+        return rendered, commands, journal
 
 
 def run():
