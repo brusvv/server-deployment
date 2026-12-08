@@ -275,7 +275,7 @@ sudo python3 lib/routing/protection_manager.py client-reconcile-state
 Команда сначала выполняет read-only проверку всех управляемых Subscription Templates. Она разрешает согласование только если:
 - в Xray отличаются исключительно правила с зарезервированным `server-deployment:client-whitelist:v1:` ruleTag;
 - в Sing-box разница ограничена правилами, точно перечисленными в ownership sidecar, а все такие правила присутствуют в текущем шаблоне;
-- в Mihomo, Stash и Clash меняется только блок между `# rw-whitelist-start` и `# rw-whitelist-end`;
+- в Mihomo, Stash и Clash изменения ограничены зарезервированными блоками `# rw-whitelist-start` / `# rw-whitelist-end` и legacy cleanup-блоком `# rw-ru-direct-start` / `# rw-ru-direct-end`; обычные правила вне этих блоков сохраняются и сравниваются;
 - все остальные настройки и правила совпадают с предыдущим managed-снимком; sidecar не содержит изменений за пределами управляемого Sing-box шаблона.
 
 Если найдены сторонние изменения, нарушенные маркеры или неполный sidecar, команда завершается с `CONFLICT` и ничего не принимает. При безопасном расхождении она показывает preview и просит ввести `RECONCILE`.
