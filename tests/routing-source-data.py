@@ -316,6 +316,21 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("stale Xray renderer tags must invalidate the generated whitelist")
 
+    # Changing the selected DLC categories invalidates an existing artifact,
+    # even though no fixed domain-count baseline is used.
+    changed_tags_manifest = copy.deepcopy(manifest)
+    changed_tags_manifest["dlc"]["tags"].append("new-reviewed-category")
+    try:
+        write_expansion(
+            root / "state" / "stale-dlc-tags.txt",
+            trusted_artifact,
+            expected_manifest=changed_tags_manifest,
+        )
+    except DLCExpansionError as exc:
+        assert "selected DLC tags changed" in str(exc)
+    else:
+        raise AssertionError("changing selected DLC tags must invalidate the generated whitelist")
+
     first = output.read_bytes()
     write_expansion(output, trusted_artifact)
     assert output.read_bytes() == first
