@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Readiness-contract tests for MTProxyL WEB + Selfmask HAProxy."""
+from __future__ import annotations
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CHECKER = ROOT / "checks" / "mtproxyl-readiness.py"
+
+CONFIG = """global
+    daemon
+frontend mtproxyl_public
+    bind :443
+frontend mtproxyl_web
+    bind 127.0.0.1:15444
+frontend mtproxyl_selfmask
+    bind 127.0.0.1:8444
+backend mtproxyl_mtproto
+    server mtproto 127.0.0.1:15443 send-proxy
+backend mtproxyl_web_tls
+    server web_tls 127.0.0.1:15444 send-proxy
+backend mtproxyl_site
+    server site 127.0.0.1:15481
+backend mtproxyl_static
+    server static 127.0.0.1:15481
+backend mtproxyl_web
+    server web 127.0.0.1:15080
+"""
+
+SETTINGS = """FRONT_SERVER='haproxy'
+NGINX_CUSTOM_ENABLED='true'
+SELFMASK_ENABLED='true'
+SELFMASK_DOMAIN='mask.example.org'
+WEB_ENABLED='true'
+WEB_LAYOUT='shared'
+WEB_DOMAIN='cdn.example.org'
+# This line must never be executed by the checker.
+UNTRUSTED_VALUE='$(touch SHOULD_NOT_EXIST)'
+"""
+
+
+def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str):
+    args = [
+        sys.executable, str(CHECKER),
+        "--settings", str(settings),
+        "--config", str(config),
+        "--web-domain", "cdn.example.org",
+        "--selfmask-domain", "mask.example.org",
+        "--remnawave-sni-domains",
+        "panel.example.org sub.example.org node.example.org",
+        "--panel-domain", "panel.example.org",
+        "--subscription-domain", "sub.example.org",
+        "--selfsteal-domain", "node.example.org",
+    ]
+    args.extend(overrides)
+    return subprocess.run(args, text=True, capture_output=True, check=False)
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="mtproxyl-readiness-") as directory:
+        root = pathlib.Path(directory)
+        settings = root / "settings.conf"
+        config = root / "haproxy-custom.cfg"
+        settings.write_text(SETTINGS, encoding="utf-8")
+        config.write_text(CONFIG, encoding="utf-8")
+
+        valid = run(settings, config)
+        assert valid.returncode == 0, valid.stdout + valid.stderr
+        assert "readiness: READY" in valid.stdout
+        assert "WEB / Selfmask separation" in valid.stdout
+        assert not (root / "SHOULD_NOT_EXIST").exists()
+
+        # The upstream WEB domain may be derived from the Selfmask domain,
+        # but a saved explicit value must agree with domains.env.
+        mismatch = settings.read_text(encoding="utf-8").replace(
+            "WEB_DOMAIN='cdn.example.org'", "WEB_DOMAIN='wrong.example.org'"
+        )
+        settings.write_text(mismatch, encoding="utf-8")
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "WEB domain agreement" in result.stdout
+
+        settings.write_text(SETTINGS, encoding="utf-8")
+        # WEB must share the public port with MTProto for this deployment.
+        settings.write_text(
+            settings.read_text(encoding="utf-8").replace(
+                "WEB_LAYOUT='shared'", "WEB_LAYOUT='split'"
+            ),
+            encoding="utf-8",
+        )
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "WEB_LAYOUT" in result.stdout
+
+        settings.write_text(SETTINGS, encoding="utf-8")
+        # The Selfmask hostname must not be sent to the Remnawave backend.
+        result = run(settings, config, "--remnawave-sni-domains",
+                     "panel.example.org sub.example.org node.example.org mask.example.org")
+        assert result.returncode == 1
+        assert "Selfmask SNI separation" in result.stdout
+
+        settings.write_text(SETTINGS, encoding="utf-8")
+        # The Node Selfsteal hostname must be in the Xray SNI route list.
+        result = run(settings, config, "--remnawave-sni-domains",
+                     "panel.example.org sub.example.org")
+        assert result.returncode == 1
+        assert "SELFSTEAL_DOMAIN (Node) routed to Xray" in result.stdout
+
+        settings.write_text(SETTINGS, encoding="utf-8")
+        config.write_text(CONFIG.replace("frontend mtproxyl_selfmask", "frontend masked"), encoding="utf-8")
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "MTProxyL HAProxy config structure" in result.stdout
+
+        # Symlinked settings must be refused.
+        linked = root / "settings-link.conf"
+        linked.symlink_to(settings)
+        result = run(linked, config)
+        assert result.returncode == 1
+        assert "not a regular non-symlink file" in result.stdout
+
+    print("MTProxyL WEB + Selfmask readiness regressions passed.")
+
+
+if __name__ == "__main__":
+    main()
