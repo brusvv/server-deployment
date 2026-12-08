@@ -39,9 +39,10 @@ printf 'MTProxyL_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 status="${HANDOFF_EXIT_CODE:-0}"
 if (( status != 0 )); then exit "$status"; fi
-mkdir -p "$MTProxyL_DIR" "$(dirname -- "$MTPROXYL_BIN")"
+mkdir -p "$MTProxyL_DIR/engine" "$(dirname -- "$MTPROXYL_BIN")"
 printf '1.8.19\\n' > "$MTProxyL_DIR/version"
-printf '2.4.0\\n' > "$MTProxyL_DIR/.telemt_version"
+printf "ENGINE_BACKEND='binary'\\n" > "$MTProxyL_DIR/settings.conf"
+printf '3.5.15\\n' > "$MTProxyL_DIR/engine/.version"
 printf '#!/usr/bin/env bash\\nexit 0\\n' > "$MTPROXYL_BIN"
 chmod 0700 "$MTPROXYL_BIN"
 exit 0
@@ -98,7 +99,8 @@ def main():
         import json
         manifest = json.loads((state_dir / "components" / "mtproxyl.json").read_text(encoding="utf-8"))
         assert manifest["installed_version"] == "1.8.19", manifest
-        assert manifest["telemt_engine_version"] == "2.4.0", manifest
+        assert manifest["telemt_engine_backend"] == "binary", manifest
+        assert manifest["telemt_engine_version"] == "3.5.15", manifest
         assert manifest["source_kind"] == "local-operator-supplied", manifest
         assert manifest["stage_status"] == "installed", manifest
 
