@@ -169,10 +169,16 @@ case "$choice" in
   ;;
 esac
 
-# Keep public entry points tied to the active configuration; manual mode only
-# changes internal service ports and HAProxy's local loopback binds.
-PUBLIC_HTTP_PORT="${DISCOVERED[PUBLIC_HTTP_PORT]}"
-PUBLIC_HTTPS_PORT="${DISCOVERED[PUBLIC_HTTPS_PORT]}"
+# Preserve the active public ports unless the operator explicitly requests
+# a public HTTPS cutover. This prevents a routine adapter run from stealing
+# :443 from the current Xray listener.
+CURRENT_PUBLIC_HTTP_PORT="${DISCOVERED[PUBLIC_HTTP_PORT]}"
+CURRENT_PUBLIC_HTTPS_PORT="${DISCOVERED[PUBLIC_HTTPS_PORT]}"
+PUBLIC_HTTP_PORT="$CURRENT_PUBLIC_HTTP_PORT"
+PUBLIC_HTTPS_PORT="$CURRENT_PUBLIC_HTTPS_PORT"
+if [[ -n "${HAPROXY_TARGET_PUBLIC_HTTPS_PORT:-}" ]]; then
+ PUBLIC_HTTPS_PORT="$HAPROXY_TARGET_PUBLIC_HTTPS_PORT"
+fi
 
 for key in PUBLIC_HTTP_PORT PUBLIC_HTTPS_PORT XRAY_LOOPBACK_PORT MTPROTO_BACKEND_PORT WEB_TLS_PORT WEB_HTTP_PORT SELFSTEAL_BACKEND_PORT STATIC_BACKEND_PORT SELFSTEAL_PORT; do
  validate_tcp_port "$key" "${!key}"
@@ -211,6 +217,8 @@ if [[ -n "${HTTP_REDIRECT_DOMAINS//[[:space:]]/}" ]]; then
  register_backend_endpoint "ACME webroot" "${DISCOVERED[ACME_WEBROOT_HOST]}" "${DISCOVERED[ACME_WEBROOT_PORT]}"
 fi
 
+info "Current public HTTPS bind: $CURRENT_PUBLIC_HTTPS_PORT"
+info "Target public HTTPS bind:  $PUBLIC_HTTPS_PORT"
 info "Selected target port layout:"
 for key in PUBLIC_HTTP_PORT PUBLIC_HTTPS_PORT XRAY_LOOPBACK_PORT MTPROTO_BACKEND_PORT WEB_TLS_PORT WEB_HTTP_PORT SELFSTEAL_BACKEND_PORT STATIC_BACKEND_PORT SELFSTEAL_PORT; do
  info "  $key=${!key}"
@@ -227,6 +235,18 @@ for key in WEB_TLS_PORT SELFSTEAL_PORT; do
   READY=0
  fi
 done
+
+# Public HTTPS port migration is opt-in. If the target differs, every
+# existing listener on it is a blocker; do not rely on a failed HAProxy reload
+# to discover that Xray or another process still owns the port.
+if [[ "$PUBLIC_HTTPS_PORT" != "$CURRENT_PUBLIC_HTTPS_PORT" ]]; then
+ target_listeners="$(ss -H -lnt "( sport = :$PUBLIC_HTTPS_PORT )" 2>/dev/null || true)"
+ if [[ -n "$target_listeners" ]]; then
+  warn "Requested public HTTPS port $PUBLIC_HTTPS_PORT is already occupied:"
+  while IFS= read -r listener; do [[ -n "$listener" ]] && warn "  $listener"; done <<< "$target_listeners"
+  READY=0
+ fi
+fi
 
 if [[ "$XRAY_LISTENER_REQUIRED" == 1 ]]; then
  check_backend_listener "Xray" "$XRAY_LOOPBACK_HOST" "$XRAY_LOOPBACK_PORT" "${XRAY_LISTENER_PROCESS_HINT:-rw-core}" || READY=0
