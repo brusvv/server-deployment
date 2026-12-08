@@ -229,7 +229,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                 else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
             )
             assert all(label in plain for label in network_labels), plain
-            if inputs.startswith(b"4\\n3"):
+            if inputs.startswith(b"4\n3"):
                 if mtproxyl_state == "ACTIVE":
                     labels = (
                         ["MTProxyL / Telemt", "MTProxyL status", "Update MTProxyL to the latest stable release",
@@ -264,8 +264,8 @@ def run():
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
-        run_management_menu(language, b"4\\n3\\n0\\n0\\n0\\n", mtproxyl_state="OFF")
-        run_management_menu(language, b"4\\n3\\n0\\n0\\n0\\n", mtproxyl_state="ACTIVE")
+        run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="OFF")
+        run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="ACTIVE")
     print("Installer management menu tests passed.")
 
 
