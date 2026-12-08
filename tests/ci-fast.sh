@@ -34,6 +34,7 @@ python3 -m py_compile \
   lib/routing/client_whitelist_lifecycle.py \
   lib/routing/server_guard.py \
   lib/routing/nft_guard.py \
+  lib/routing/extended_plus_journal.py \
   lib/routing/protection_manager.py \
   lib/routing/domain_sources.py \
   lib/routing/source_auto_update.py \
@@ -67,6 +68,7 @@ python3 -m py_compile \
   tests/whitelist-api.py \
   tests/server-guard.py \
   tests/nft-guard.py \
+  tests/extended-plus-journal.py \
   tests/routing-protection-manager.py \
   tests/domain-sources.py \
   tests/domain-sources.py \
@@ -108,6 +110,7 @@ python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
 python3 tests/nft-guard.py
+python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py
 python3 tests/dlc-update-pin.py
 
