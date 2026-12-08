@@ -405,23 +405,58 @@ def sync_active_client_whitelist(
             f"{current_status!r}; inspect recovery/status before updating sources"
         )
 
-    preview = preview_active_client_protection(
-        expanded_list_path,
-        subscription_settings_state_file=subscription_settings_state_file,
-        client_whitelist_state_file=client_whitelist_state_file,
-        host_inspector_state_file=host_inspector_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        subscription_api_call_fn=subscription_api_call_fn,
-        template_api_call_fn=template_api_call_fn,
-    )
-    if preview.get("status") != "READY":
-        reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
-        detail = "; ".join(str(item) for item in reasons) or str(preview.get("status"))
-        raise ClientProtectionError(
-            "automatic Client Whitelist synchronization is blocked by the active "
-            f"Response Rules/template mapping: {detail}"
+    scope_mode = lifecycle_report.get("scope_mode")
+    if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS":
+        formats = lifecycle_report.get("formats")
+        if (
+            not isinstance(formats, list)
+            or not formats
+            or any(item not in whitelist_api.FORMATS for item in formats)
+            or len(set(formats)) != len(formats)
+        ):
+            raise ClientProtectionError(
+                "explicit Client Whitelist lifecycle has an invalid managed format list"
+            )
+        plan = whitelist_api.preview_client_whitelist(
+            expanded_list_path,
+            formats=formats,
+            state_file=client_whitelist_state_file,
+            host_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            api_call_fn=template_api_call_fn,
         )
+        preview = {
+            "status": "READY",
+            "delivery_fingerprint": "EXPLICIT_ALL_FIVE_FORMATS",
+            "protection_scope": {
+                "mode": scope_mode,
+                "formats_to_protect": formats,
+                "apply_allowed": True,
+                "manual_review_reasons": [],
+            },
+            "templates": plan.get("templates", []),
+            "client_whitelist_preview": plan,
+        }
+    else:
+        preview = preview_active_client_protection(
+            expanded_list_path,
+            subscription_settings_state_file=subscription_settings_state_file,
+            client_whitelist_state_file=client_whitelist_state_file,
+            host_inspector_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            subscription_api_call_fn=subscription_api_call_fn,
+            template_api_call_fn=template_api_call_fn,
+        )
+        if preview.get("status") != "READY":
+            reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
+            detail = "; ".join(str(item) for item in reasons) or str(preview.get("status"))
+            raise ClientProtectionError(
+                "automatic Client Whitelist synchronization is blocked by the active "
+                f"Response Rules/template mapping: {detail}"
+            )
+        formats = preview["protection_scope"]["formats_to_protect"]
 
     plan = preview.get("client_whitelist_preview")
     if not isinstance(plan, dict) or not isinstance(plan.get("plan_sha256"), str):
@@ -438,20 +473,27 @@ def sync_active_client_whitelist(
             "panel_changed": False,
         }
 
+    lifecycle_options = {
+        "confirmed": True,
+        "expected_plan_fingerprint": plan["plan_sha256"],
+        "subscription_settings_state_file": subscription_settings_state_file,
+        "client_whitelist_state_file": client_whitelist_state_file,
+        "host_inspector_state_file": host_inspector_state_file,
+        "selectors_file": selectors_file,
+        "sidecar_file": sidecar_file,
+        "backup_dir": backup_dir,
+        "state_file": lifecycle_state_file,
+        "subscription_api_call_fn": subscription_api_call_fn,
+        "template_api_call_fn": template_api_call_fn,
+    }
+    if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS":
+        lifecycle_options["formats_override"] = formats
+        lifecycle_options["scope_mode_override"] = scope_mode
+    else:
+        lifecycle_options["expected_delivery_fingerprint"] = preview["delivery_fingerprint"]
     result = client_whitelist_lifecycle.enable_or_update(
         expanded_list_path,
-        confirmed=True,
-        expected_delivery_fingerprint=preview["delivery_fingerprint"],
-        expected_plan_fingerprint=plan["plan_sha256"],
-        subscription_settings_state_file=subscription_settings_state_file,
-        client_whitelist_state_file=client_whitelist_state_file,
-        host_inspector_state_file=host_inspector_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        backup_dir=backup_dir,
-        state_file=lifecycle_state_file,
-        subscription_api_call_fn=subscription_api_call_fn,
-        template_api_call_fn=template_api_call_fn,
+        **lifecycle_options,
     )
     template_apply = result.get("template_apply", {})
     return {
@@ -461,7 +503,11 @@ def sync_active_client_whitelist(
         "template_update": result,
         "panel_changed": bool(result.get("panel_changed")),
         "notes": [
-            "Only template formats selected by the current verified Response Rules were synchronized.",
+            (
+                "The explicitly managed template formats from Extended+ were synchronized."
+                if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS"
+                else "Only template formats selected by the current verified Response Rules were synchronized."
+            ),
             "The original pre-Whitelist template baseline was retained for exact disable/restore.",
             "A private backup, read-back verification and compensating rollback were handled by the lifecycle manager.",
             "No templates are PATCHed when the rendered plan is already current.",
