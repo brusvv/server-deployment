@@ -256,13 +256,15 @@ The new `SELFMASK_DOMAIN` variable is optional for existing non-MTProxyL configu
 - `_front_activate` validates the config, writes the unit, stops the previous MTProxyL frontend units, frees the required ports and restarts `mtproxyl-haproxy.service`. It does not coordinate with Remnawave's Xray service.
 - WEB enable/apply goes through the same frontend configuration path when WEB uses the managed frontend.
 - `mtproxyl selfmask nginx-config reset` and `on` are **not offline file operations**. Reset calls the frontend configuration path to generate a fresh config; enabling the custom config validates and activates it.
-- With Let's Encrypt HTTP-01 and a non-nginx frontend, `_selfmask_obtain_cert` calls `_selfmask_open_public_ports` and `front_start_acme`. The upstream helper attempts to open TCP/80 and TCP/443 in UFW (or firewalld/raw iptables), then starts a temporary HAProxy config on TCP/80. This is an automatic firewall change, not a read-only certificate check.
+- When a new/renewal Let's Encrypt HTTP-01 certificate is actually needed (there is no valid existing certificate), a non-nginx frontend calls `_selfmask_open_public_ports` and `front_start_acme`. The helper attempts to open TCP/80 and TCP/443 in UFW (or firewalld/raw iptables), then starts a temporary HAProxy config on TCP/80. A valid existing certificate can skip this branch. Treat issuance as an automatic firewall change, not a read-only certificate check.
 
-Upstream references at the source revision reviewed:
-- [HAProxy activation and ACME frontend](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/front.sh)
-- [Selfmask setup, certificate flow and custom-config lifecycle](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/selfmask.sh)
-- [WEB shared/split layout and frontend settings](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/web.sh)
-- [WEB interactive menu](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/tui_web.sh)
+The behavior was first reviewed against the source snapshot used during initial integration, then cross-checked against current upstream `main` on 2026-12-08. The current-main files inspected were:
+- [HAProxy activation and ACME frontend](https://github.com/Liafanx/MTProxyL/blob/b38e88033fb096d0230354077f1f186b35459709/lib/front.sh)
+- [Selfmask setup, certificate flow and custom-config lifecycle](https://github.com/Liafanx/MTProxyL/blob/c342d49508b2f3ae74f3b5eaf52eafe6c62d638b/lib/selfmask.sh)
+- [WEB shared/split layout and activation flow](https://github.com/Liafanx/MTProxyL/blob/f83f0ceb9cc0f8cbae4845500e14734bca28dd5/lib/web.sh)
+- [WEB interactive menu](https://github.com/Liafanx/MTProxyL/blob/504b50ae4dc0d9e0a5b0bc9e4b78c2e625cfab7e/lib/tui_web.sh)
+
+The current-main implementation retains the same live-activation and HTTP-01 firewall behavior described above.
 
 The safe operational sequence for the current VPS is therefore:
 
