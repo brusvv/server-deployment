@@ -1,0 +1,149 @@
+# HAProxy + MTProxyL: план установки и приёмки
+
+**Ветка:** `feature/warp-masque-api-token-ui`  
+**Область:** профиль Extended, один сервер; каскад A/B не входит в эту приёмку.
+
+## Целевая схема
+
+```text
+HAPP/client -> HAProxy public :443 -> Xray 127.0.0.1:1443 -> Remnawave Node/Xray
+                                             |-> DIRECT/BLOCK
+                                             |-> WARP/MASQUE
+
+MTProxyL/Telemt: отдельный сервис и отдельный backend HAProxy
+```
+
+MTProxyL backend нельзя угадывать по предполагаемому порту: сначала изучаем фактическую конфигурацию и listener сервиса.
+
+## Порядок установки — строго последовательно
+
+### 0. Baseline и резервная точка
+- Зафиксировать Ubuntu/kernel, IP, маршруты, DNS, MTU.
+- Снять `ss -lntup`, systemd services, Docker containers/images/networks/volumes.
+- Сохранить UFW/nftables/iptables и конфиги с правами/владельцами/checksum.
+- Проверить доступ к Panel/Node и доступность управления VPS.
+- Подготовить и проверить recovery point. Архив проекта не является полным backup VPS/DB/Docker volumes.
+- **Gate:** не продолжать, пока не выяснен владелец публичного TCP/UDP 443 и не проверено восстановление.
+
+### 1. Remnawave Panel + Node
+- Установить базовый стек Standard/Extended.
+
+#### Чистый baseline eGamesAPI 3.8.4 (Panel + Node на одном VPS)
+Закреплённый в `modules/02-remnawave.sh` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` создаёт Compose с `network_mode: host` у `remnanode` и `remnawave-nginx`. В этой схеме:
+- `rw-core` внутри `remnanode` занимает host `*:443` после включения Node/Xray;
+- `rw-node` внутри `remnanode` слушает Node control port `*:2222` (`NODE_PORT=2222`);
+- `remnawave-nginx` использует `/dev/shm/nginx.sock` с `ssl proxy_protocol`, а не публичный TCP/443;
+- `docker ps` обычно не показывает `PORTS` для двух host-network контейнеров. Это ожидаемо и не означает, что listener отсутствует;
+- eGamesAPI добавляет UFW правило для TCP/2222 от `172.30.0.0/16`; действующее firewall состояние всё равно проверяется на самом VPS.
+
+До переноса входящего TCP/443 зафиксируйте `docker inspect` network modes, `ss -lntp`, процессы внутри `remnanode`, UFW/nftables и Node online status. `XRAY_LOOPBACK_HOST=127.0.0.1` / `XRAY_LOOPBACK_PORT=1443` в проектных defaults — только ожидаемая цель будущего HAProxy backend: это **не** означает, что чистый eGamesAPI уже слушает `127.0.0.1:1443`. Сначала нужен отдельный поддерживаемый Xray/Remnawave listener и protocol-level probe на loopback, при этом Node должна оставаться online.
+
+- Проверить контейнеры Panel, DB, Redis/Valkey, reverse proxy, subscription, Node и health.
+- Проверить HTTPS Panel, subscription endpoint, регистрацию и online-состояние Node.
+- Проверить Xray и применение конфигурации, затем restart/reboot.
+- Не устанавливать HAProxy поверх существующего Xray listener на `*:443`.
+
+### 2. Сетевой адаптер Xray
+- Изучить реальный inbound и текущие listeners.
+- Подготовить отдельный Xray listener `127.0.0.1:1443` с согласованными transport/security/settings.
+- Проверить config validation, `ss`, локальное соединение и protocol-level probe.
+- Убедиться, что Node остаётся online и управляется через Panel.
+- Помнить: этап network adapter в проекте — guided/manual hand-off, а не доказательство автоматического изменения Config Profile.
+- **Gate:** публичный 443 не освобождать, пока loopback listener не доказан и не подготовлен rollback.
+
+### 3. MTProxyL / Telemt
+- До запуска локального инсталлятора записать источник/путь, версию или commit, выбранный engine.
+- Зафиксировать unit/service name, config/secret paths (значения секретов не копировать), bind addresses, TCP/UDP ports, backend и firewall changes.
+- Проверить executable/version, enabled+active, startup logs, фактические sockets и адреса bind.
+- Проверить локальный protocol/backend probe и внешний probe, если он предусмотрен.
+- Проверить restart и reboot; убедиться, что сервис не занял публичный 443 неожиданно.
+- Текущая интеграция репозитория — hand-off локальному операторскому инсталлятору, а не управляемая установка с pin версии.
+- **Gate:** не конфигурировать HAProxy на предполагаемый порт; сначала подтвердить реальный backend.
+
+### 4. HAProxy discovery и конфигурация
+- Важно: текущая `modules/05-haproxy.sh` — guarded adapter для уже активной MTProxyL-managed custom HAProxy config/systemd service. Она не устанавливает самостоятельный HAProxy daemon и не создаёт базовый frontend с нуля. Без активной MTProxyL конфигурации optional stage должен быть skipped; не считать это установленным HAProxy.
+- Для отдельного, независимо управляемого HAProxy нужен отдельный installer/service/config lifecycle и отдельная интеграция. Не использовать MTProxyL как неявного владельца центрального Remnawave ingress.
+- Сохранить исходный HAProxy config.
+- Найти все frontend/backend, bind lines, default_backend, server targets, health checks, redirect/ACME rules и неуправляемые правила.
+- Проверить intended public ports и реальные backend endpoints.
+- Настроить Xray backend на `127.0.0.1:1443`, MTProxyL backend — на фактический listener Telemt/MTProxyL.
+- Проверить TCP mode, protocol options, health checks, SNI/ALPN, TLS termination/passthrough, IPv4/IPv6.
+- Убедиться, что чужие frontend/backend правила сохранены.
+- Проверить повторное применение (idempotency).
+- Проверить сценарий включить redirect -> очистить redirect domains -> убедиться, что старые managed redirect/ACME rules удалены (AUD-15).
+- Проверить отсутствующий default backend: ожидается контролируемая ошибка, не IndexError (AUD-16).
+- Выполнить `haproxy -c -f <effective-config>` до reload. Это необходимая, но недостаточная проверка.
+
+### 5. Перенос публичного 443 на HAProxy
+- Убедиться в наличии out-of-band console/альтернативного SSH доступа.
+- Освободить `*:443` у прежнего Xray listener.
+- Подтвердить, что Xray продолжает слушать `127.0.0.1:1443`.
+- Запустить/reload HAProxy и проверить, что именно он владеет нужным public TCP port.
+- Повторно проверить Panel <-> Node management и работу всех сервисов.
+- Не делать blind stop/start по единственному SSH-каналу.
+
+### 6. Функциональные и отказные проверки
+- Отдельно проверить HAProxy -> Xray loopback и HAProxy -> MTProxyL backend.
+- Проверить SNI routing, HTTP redirect и ACME HTTP-01, если включены.
+- Проверить backend unavailable/recovery, reload с валидной конфигурацией, отказ на invalid config.
+- Проверить rollback после failed reload и фактическую readiness после rollback.
+- Проверить TCP и UDP там, где это требуется конкретным MTProxyL engine/config.
+- Проверить повторный запуск адаптера, reboot и восстановление всех listeners.
+- Зафиксировать local и external probes. Один `haproxy -c` не означает функциональный PASS.
+
+### 7. Xray routing и HAPP — только в конце
+- Проверить порядок routing rules, DIRECT/BLOCK, WARP/MASQUE, DNS, IPv4/IPv6.
+- Затем проверить HAPP subscription и реальное подключение.
+- Подтвердить egress IP для каждого тестового назначения.
+
+## Чек-лист HAProxy
+
+| ID | Проверка | Ожидаемый результат |
+|---|---|---|
+| HP-01 | Port discovery | Верно определены занятые TCP/UDP ports |
+| HP-02 | Реальный MTProxyL config | Корректно распознаны frontend/backend |
+| HP-03 | IPv4/IPv6 binds | Разбираются без порчи конфигурации |
+| HP-04 | Нет ожидаемого default backend | Контролируемая диагностическая ошибка |
+| HP-05 | Несколько/неоднозначные bind/server | Поддержаны или безопасно отклонены |
+| HP-06 | Добавление redirect/ACME | Добавлены только managed rules |
+| HP-07 | Очистка redirect domains | Старые managed rules удалены (AUD-15) |
+| HP-08 | Повторное применение | Нет дублей, результат стабилен |
+| HP-09 | Invalid config | Текущая рабочая конфигурация сохранена |
+| HP-10 | Reload failure/rollback | Старая конфигурация восстановлена, readiness перепроверена |
+| HP-11 | Backend health | Реальный probe успешен |
+| HP-12 | Reboot | Все сервисы и listeners восстановлены |
+
+## Чек-лист MTProxyL / Telemt
+
+| ID | Проверка | Ожидаемый результат |
+|---|---|---|
+| MT-01 | Provenance | Источник и точная версия записаны |
+| MT-02 | Installer result | Явный PASS/FAIL, hand-off не считается установкой |
+| MT-03 | Config/startup | Сервис стартует с выбранной конфигурацией |
+| MT-04 | Listener map | Слушает только ожидаемые адреса/порты |
+| MT-05 | Backend probe | Локальная protocol-level проверка проходит |
+| MT-06 | External probe | Внешняя доступность подтверждена, если нужна |
+| MT-07 | Logs | Нет повторяющихся fatal/config errors |
+| MT-08 | Restart/reboot | Сервис автоматически восстанавливается |
+| MT-09 | HAProxy integration | HAProxy достигает реального backend |
+| MT-10 | Failure/retry | Частичный отказ виден, повтор не дублирует unit/config |
+
+## Связанные открытые findings
+- AUD-02 P1 — strict validation может предупреждать вместо отказа при неактивных Xray/HAProxy.
+- AUD-05 P2 — optional HAProxy skip должен отображаться как SKIPPED, не PASS.
+- AUD-08 P2 — parser поддерживает ограниченную грамматику; нужен реальный MTProxyL template.
+- AUD-09 P2 — MTProxyL installer передаётся оператором локально; provenance/version не закреплены.
+- AUD-15 P1 — пустой redirect domains оставляет старые redirect/ACME rules.
+- AUD-16 P2 — отсутствующий default backend может вызвать uncaught IndexError.
+- AUD-18 P1 — нет безопасного resume/recovery после частичной eGamesAPI установки.
+
+Новых AUD ID этот план не создаёт.
+
+## Формат фиксации результата
+Для каждого теста сохранять ID, Ubuntu/VM image, branch+commit SHA, версии компонентов и provenance, baseline, команду/действие, expected/actual, статус PASS/PARTIAL/FAIL/NOT TESTED, ссылку на redacted log и связанный AUD ID. Не сохранять токены, пароли, private keys, MTProxy secrets или credential-bearing env files.
+
+## Ограничения
+- Это план, не доказательство выполненной установки.
+- В прежней архитектурной заметке был исторический snapshot: Xray владел `*:443`, HAProxy ещё не был установлен, `127.0.0.1:1443` отсутствовал. Состояние нужно переснять; не считать его актуальным автоматически.
+- Реальная VPS, MTProxyL installer, production HAProxy reload, TCP/UDP probes и reboot при подготовке документа не выполнялись.
+- Не менять исходники в рамках runtime acceptance без отдельно согласованного scope.

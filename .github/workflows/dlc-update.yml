@@ -1,0 +1,64 @@
+name: Propose pinned DLC update
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: propose-dlc-update
+  cancel-in-progress: false
+
+jobs:
+  update-proposal:
+    name: Compare upstream DLC and open review PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install manifest dependency
+        run: python3 -m pip install --disable-pip-version-check PyYAML
+
+      - name: Compare the pinned commit with upstream HEAD
+        id: update
+        run: python3 scripts/update-dlc-pin.py
+
+      - name: Commit proposal branch and create or update Pull Request
+        if: steps.update.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B automation/dlc-update
+          git add config/routing/sources/client-whitelist.yaml docs/dlc-update-report.md
+          git commit -m "chore(routing): update pinned DLC source"
+          git push --force origin automation/dlc-update
+
+          pr_number="$(gh pr list --head automation/dlc-update --base "$BASE_BRANCH" --json number --jq '.[0].number // empty')"
+          if [[ -z "$pr_number" ]]; then
+            gh pr create \
+              --base "$BASE_BRANCH" \
+              --head automation/dlc-update \
+              --title "chore(routing): update pinned Domain List Community" \
+              --body-file docs/dlc-update-report.md
+          else
+            gh pr edit "$pr_number" \
+              --title "chore(routing): update pinned Domain List Community" \
+              --body-file docs/dlc-update-report.md
+          fi

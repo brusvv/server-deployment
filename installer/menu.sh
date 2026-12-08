@@ -52,8 +52,13 @@ _menu_title() {
   [[ -z "$subtitle" ]] || printf '  %s\n' "$subtitle"
 }
 _menu_status_value() {
-  local label="$1" value="$2" tone="${3:-}"
-  printf '  %-15s ' "$label"
+  local label="$1" value="$2" tone="${3:-}" label_width padding
+  # wc -L measures terminal display columns (not UTF-8 bytes), so Russian
+  # labels align correctly even when the process locale is minimal.
+  label_width="$(printf '%s' "$label" | wc -L)"
+  padding=$((18 - label_width))
+  (( padding < 1 )) && padding=1
+  printf '  %s%*s' "$label" "$padding" ''
   case "$tone" in good) _menu_style '32' ;; warn) _menu_style '33' ;; bad) _menu_style '31' ;; *) _menu_style '2' ;; esac
   printf '%s' "$value"; _menu_reset; printf '\n'
 }
@@ -76,8 +81,10 @@ _menu_show_status() {
 _menu_section() { _menu_style '1;37'; printf '\n  %s\n' "$1"; _menu_reset; }
 _menu_option() {
   local number="$1" title="$2" description="${3:-}"
-  _menu_style '1;36'; printf '  %s' "$number"; _menu_reset
-  printf '  %s\n' "$title"
+  # Reserve a three-character number column so one- and two-digit options
+  # share the same title position.
+  _menu_style '1;36'; printf '  %-3s' "$number"; _menu_reset
+  printf ' %s\n' "$title"
   [[ -z "$description" ]] || printf '      %s\n' "$description"
 }
 _menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
@@ -85,7 +92,7 @@ _menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
 installer_menu_read() {
   local prompt="$1" answer
   [[ -r /dev/tty && -w /dev/tty ]] || return 1
-  read -r -p "$prompt" answer </dev/tty || return 1
+  read -e -r -p "$prompt" answer </dev/tty || return 1
   printf '%s' "$answer"
 }
 
@@ -113,15 +120,17 @@ installer_menu_select_profile() {
     _menu_section "$(_menu_t install_section)"
     _menu_option '1.' "$(_menu_t single)" "$(_menu_t single_desc)"
     _menu_option '2.' "$(_menu_t extended)" "$(_menu_t extended_desc)"
-    _menu_option '3.' "$(_menu_t cascade)" "$(_menu_t cascade_desc)"
+    _menu_option '3.' "$(_menu_t extended_plus)" "$(_menu_t extended_plus_desc)"
+    _menu_option '4.' "$(_menu_t cascade)" "$(_menu_t cascade_desc)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t exit)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–3/0]: ")" || return 2
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–4/0]: ")" || return 2
     case "$choice" in
       1) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-standard/profile.sh"; return 0 ;;
       2) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended/profile.sh"; return 0 ;;
-      3)
+      3) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended-plus/profile.sh"; return 0 ;;
+      4)
         while true; do
           _menu_title "$(_menu_t cascade_title)"
           _menu_section "$(_menu_t cascade_role)"
@@ -150,6 +159,7 @@ installer_menu_confirm_profile() {
   case "$PROFILE_ID" in
     remnawave-standard) title_key=profile_standard_title; desc_key=profile_standard_desc ;;
     remnawave-extended) title_key=profile_extended_title; desc_key=profile_extended_desc ;;
+    remnawave-extended-plus) title_key=profile_extended_plus_title; desc_key=profile_extended_plus_desc ;;
     remnawave-cascade-entry) title_key=profile_entry_title; desc_key=profile_entry_desc ;;
     remnawave-cascade-exit-panel) title_key=profile_exit_title; desc_key=profile_exit_desc ;;
     *) title_key=; desc_key= ;;

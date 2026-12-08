@@ -2,15 +2,27 @@
 
 ## Standard
 
-Стадии: `preflight → backup → system → remnawave → validate`.
+Стадии: `preflight → backup → system → remnawave → api → validate`.
 
-eGamesAPI combined mode устанавливает Panel + локальную Node, subscription page и reverse proxy. Upstream предупреждает, что комбинированный Panel + Node режим не рекомендуется для production.
+eGamesAPI combined mode устанавливает Panel + локальную Node, subscription page и reverse proxy. Upstream предупреждает, что комбинированный Panel + Node режим не рекомендуется для production. Стадия `api` опциональна: общий Remnawave API token можно настроить позднее через Manage server.
 
 ## Extended
 
-Стадии: `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque`.
+Стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque`.
 
-MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптирует уже существующую MTProxyL custom config и требует подходящий активный backend.
+API token, MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптирует уже существующую MTProxyL custom config и требует подходящий активный backend.
+
+## Extended+
+
+**Статус: реализован в профиле и management workflow; live acceptance на отдельной целевой Panel всё ещё требуется.**
+
+Одиночный зарубежный сервер с той же базовой топологией, что Extended, но с включённым при первоначальной установке Routing & Protection. Вариант Extended остаётся без изменений.
+
+Целевой ID: `remnawave-extended-plus`; целевой файл профиля: `profiles/remnawave-extended-plus/profile.sh`. В меню это отдельный выбор внутри семейства Extended.
+
+Целевые стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → routing-protection → validate → warp-masque`.
+
+Для Extended+ действительный общий Remnawave API token и стадия `routing-protection` обязательны. Client Whitelist, Server Xray RU Guard и nftables RU Guard включаются с политикой `foreign-single`. Менеджер подписок/Response Rules доступен из `Manage server → Routing & Protection → Client Subscriptions & Templates`; он использует отдельный token с точными scopes `subscription-settings:get/update`, а не общий Config Profile или Client Whitelist token. Его API операции покрыты локальными fake-Panel tests, но пока не заявляются как live-accepted на конкретной Panel. Для клиентской защиты дополнительно есть Response Rules-aware preview/apply: он связывает активные форматы с пятью Subscription Templates, но не смешивает их с серверным Xray RU Guard. Выбор форматов и применение покрыты локальными фикстурами, реальная доставка ещё требует acceptance. MTProxyL, HAProxy и WARP/MASQUE остаются optional; Router Export предлагается как отдельный выбор. При ошибке обязательной части требуется rollback или явный переход к базовому Extended — тихий пропуск whitelist/Guard недопустим.
 
 ## Cascade A / Entry
 
@@ -20,9 +32,9 @@ MTProxyL, HAProxy и WARP/MASQUE — optional stages. HAProxy адаптируе
 
 ## Cascade B / Panel + Exit
 
-Стадии: `preflight → backup → system → remnawave → adapter → mtproxyl → haproxy → validate → warp-masque`.
+Стадии: `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque`.
 
-Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge.
+API token, MTProxyL, HAProxy и WARP/MASQUE — optional stages. Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge.
 
 ## Общие правила
 

@@ -145,8 +145,12 @@ def main():
 
         # Headless invocation must fail before prompting or writing a plan.
         plan.unlink()
+        # Detach the child from the caller's controlling terminal. Captured
+        # stdout/stderr alone do not remove /dev/tty access when this test is
+        # launched interactively over SSH, so without a new session this
+        # "headless" invocation can block on the HAProxy menu.
         no_tty = subprocess.run(["bash", str(module)], env=env, text=True,
-                                capture_output=True, check=False)
+                                capture_output=True, check=False, start_new_session=True)
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
         assert "requires a terminal" in no_tty.stderr, no_tty.stderr
         assert not plan.exists(), "headless HAProxy stage wrote a pending plan"

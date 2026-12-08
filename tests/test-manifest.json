@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
-  "baseline": "feature/backup-restore-integration",
-  "candidate_branch": "test/ci-suite-separation",
+  "baseline": "feature/warp-masque-api-token-ui",
+  "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "PASS",
-    "scope": "GitHub Actions run #47266147351 on exact HEAD 71ec19939f434f5cce3c508ed8e0ea9d055270d5. Fast/static and integration/filesystem jobs both succeeded. Includes installer contracts, PTY orchestration, eGamesAPI/MTProxyL external-installer failure propagation, HAProxy readiness, Backup/Restore, WARP and current audit documentation. User Migration API fixtures are independently verified on feature/remnawave-user-migration. No live VPS/VM acceptance.",
-    "last_verified_sha": "71ec19939f434f5cce3c508ed8e0ea9d055270d5"
+    "result": "CI_PASS_LIVE_NFT_ACCEPTANCE_PENDING",
+    "scope": "GitHub Actions run 47611703114 passed Fast/static and Integration/filesystem regressions for commit 9f07f1694dd6c874789c3e00189672930aba8db4. Coverage includes nftables RU Guard table ownership, ru.zone validation, nft -c before apply, table/file backup, exact persistent modes (rules 0644, hook 0755), hook-only repair without resetting counters, ambiguous apply rollback and external state protection. The fake nft runner does not execute real nftables/kernel rules. Live nft -c/-f, reboot persistence, IPv4 packet tests, IPv6 policy and current ru.zone remain pending.",
+    "last_verified_sha": "9f07f1694dd6c874789c3e00189672930aba8db4",
+    "workflow_run_id": 47611703114
   },
   "tests": [
     {
@@ -18,6 +19,18 @@
       "evidence_level": "static_and_source_contract",
       "requires": [],
       "notes": "Keep profile stage assertions; gradually replace brittle source grep with executable contract tests."
+    },
+    {
+      "id": "cascade-entry-preflight",
+      "path": "tests/entry-preflight.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Runs the real preflight module in a disposable fixture without domains.env: Entry host-preparation must pass without WEB_DOMAIN, while Standard must still fail closed. Port checks use a fake ss command."
     },
     {
       "id": "installer-orchestration",
@@ -248,7 +261,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage with fake Git/Docker/check scripts and a fake pinned installer; verifies TTY attachment, headless refusal, mandatory-stage decline before Git activity, successful post-install checks, and exact propagation of a failing installer exit code without running post-install checks."
+      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout that includes the exact language/reader anchors; verifies TTY attachment, configured language and all three domain prefill variables are passed without prompts, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
     },
     {
       "id": "mtproxyl-tty-handoff",
@@ -327,6 +340,255 @@
         "python3"
       ],
       "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
+    },
+    {
+      "id": "installer-confirmation-ux",
+      "path": "tests/installer-confirmation-ux.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Checks Backspace editing after an invalid character and accepts Y/N physical keys under both English and Russian keyboard layouts."
+    },
+    {
+      "id": "egamesapi-prefill",
+      "path": "tests/egamesapi-prefill.py",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Applies verified language/domain prefill patches to a disposable fixture; checks exact upstream anchors and fail-closed behavior. Live pinned-upstream PTY acceptance remains required."
+    },
+    {
+      "id": "uninstall-contracts",
+      "path": "tests/uninstall-contracts.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Checks that the management menu exposes separate component and self-removal actions, component removal explicitly tears down Compose volumes behind a typed confirmation, and self-removal preserves backups and installed services."
+    },
+    {
+      "id": "haproxy-optional-sni",
+      "path": "tests/haproxy-optional-sni.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
+    },
+    {
+      "id": "remnawave-api-auth",
+      "path": "tests/remnawave-api.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the shared Panel API token lifecycle, HTTPS/loopback URL policy, administrator login, full-scope token payload, secure storage, legacy WARP token migration, and auth-vs-transient failure behavior. Live compatibility against a disposable Remnawave Panel remains required."
+    },
+    {
+      "id": "routing-core",
+      "path": "tests/routing-core.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests typed domain/CIDR parsing, suffix/exact semantics, IDNA normalization, versioned Routing Profile loading, installation-role compatibility, missing/empty list fail-closed behavior, and traversal/symlink rejection. Does not mutate Panel, Xray or nftables."
+    },
+    {
+      "id": "routing-source-data",
+      "path": "tests/routing-source-data.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Checks both source SHA-256 values, explicit archive-vs-guide reconciliation (33/35/9 baseline vs 34/41/18 target), exact 16/8 server Guard data, curated list byte parity, DLC recursion and mandatory RU-zone overlap validation, and atomic private output plus provenance sidecar."
+    },
+    {
+      "id": "routing-whitelist-renderers",
+      "path": "tests/whitelist-renderers.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Tests pure Xray, sing-box, Mihomo, Stash and Clash renderers, preservation of unowned rules/outbounds, exact managed-block replacement, default-direct ordering, sing-box sidecar ownership and idempotence. Does not call Panel API or apply templates."
+    },
+    {
+      "id": "routing-whitelist-api",
+      "path": "tests/whitelist-api.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Tests type/name discovery, ambiguous-template selectors, read-only preview, backup permissions, successful apply/read-back, idempotence, optimistic concurrency, ambiguous timeout after Panel commit, reverse rollback and incomplete rollback reporting. No live Panel is mutated."
+    },
+    {
+      "id": "server-xray-ru-guard",
+      "path": "tests/server-guard.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched."
+    },
+    {
+      "id": "nftables-ru-guard",
+      "path": "tests/nft-guard.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "nftables_syntax_mock",
+        "symlink_support"
+      ],
+      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
+    },
+    {
+      "id": "domain-route-inspector-mvp",
+      "path": "tests/domain-route-inspector.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests target normalization, Xray RoutingContext construction, IPv4/IPv6 encoding, mock adapter response/error handling, read-only TestRoute source contract, dynamic-config fallback, and fail-closed behavior. Docker/gRPC calls are mocked; no live Node route is claimed."
+    },
+    {
+      "id": "routing-inspector-catalog",
+      "path": "tests/routing-inspector-catalog.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests read-only Node, active Config Profile, Inbound and user catalog extraction. Panel API responses are mocked; no live Panel token or Node is contacted."
+    },
+    {
+      "id": "routing-source-provider",
+      "path": "tests/source-provider.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting and fail-closed provider identity."
+    },
+    {
+      "id": "routing-protection-manager",
+      "path": "tests/routing-protection-manager.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Covers read-only local status, separate token metadata boundaries, pinned DLC preparation, local list artifact generation, the unified build-and-template-sync workflow, and scheduled source-promotion synchronization outcomes. Does not prove live Panel scopes, real ru.zone completeness or kernel behaviour."
+    },
+    {
+      "id": "client-whitelist-domain-sources",
+      "path": "tests/domain-sources.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_git_fixture",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
+    },
+    {
+      "id": "subscription-settings-response-rules",
+      "path": "tests/subscription-settings.py",
+      "area": "subscriptions",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests eGamesAPI-aligned Clients and Browsers, strict and allow-all Response Rules, delivery mapping, HWID/JSON/path updates, private backups, restore, optimistic concurrency and compensating rollback against a fake Panel API. Does not prove live Panel acceptance or real-client User-Agent compatibility."
+    },
+    {
+      "id": "response-rules-aware-client-protection",
+      "path": "tests/client-protection.py",
+      "area": "subscriptions",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply, delivery-fingerprint concurrency checks, safe synchronization, and drift reconciliation that strips only reserved Client Whitelist rules while preserving original disable baselines. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
+    },
+    {
+      "id": "remnawave-user-migration-api",
+      "path": "tests/remnawave-user-migration-api.py",
+      "area": "migration",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "python3",
+        "bash",
+        "jq",
+        "pty"
+      ],
+      "notes": "Tests real API-based user migration flow with mocked Docker and curl: dry-run without POST/journal, partial Apply, exact reconciliation/retry, conflict abort before POST, missing Internal Squad, token redaction and private temporary credential/journal permissions. Does not transfer traffic counters, HWID devices, metadata or history and does not prove live Panel API compatibility."
     }
   ],
   "required_coverage": [
@@ -406,6 +668,55 @@
       "priority": "P2",
       "evidence_level": "live_http",
       "description": "Actual response headers and secret/fingerprint exposure checks."
+    },
+    {
+      "id": "acceptance-remnawave-api-auth",
+      "area": "remnawave",
+      "priority": "P1",
+      "evidence_level": "live_api_smoke",
+      "description": "Issue and verify the shared Server Deployment token against the pinned Remnawave Panel API; prove reuse, 401/403 re-authentication, secure file permissions and that the eGamesAPI Subscription Page token remains separate."
+    },
+    {
+      "id": "acceptance-routing-core",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Routing Profile schema and list parser safety; does not prove live routing datasets, Subscription Template API compatibility or firewall application."
+    },
+    {
+      "id": "acceptance-routing-source-data",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Exact source hashes/count reconciliation, deterministic pinned DLC expansion, and validated RU-zone non-overlap; does not prove live Subscription Template schema or server Guard runtime."
+    },
+    {
+      "id": "acceptance-routing-whitelist-renderers",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Local fixtures for five Subscription Template formats and repeat-apply ownership behavior; does not prove live Remnawave API compatibility or client runtime parsing."
+    },
+    {
+      "id": "acceptance-routing-whitelist-api",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mock API coverage for five-template discovery, preview, backup, PATCH/read-back, concurrency protection and reverse rollback; live compatibility with the deployed Remnawave version remains required."
+    },
+    {
+      "id": "acceptance-server-xray-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked Config Profile read/patch/read-back with DNS/RU-zone preflight, exact legacy ownership and reverse rollback; live target Node restart and runtime Xray traffic acceptance remain required."
+    },
+    {
+      "id": "acceptance-nftables-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
     }
   ]
 }

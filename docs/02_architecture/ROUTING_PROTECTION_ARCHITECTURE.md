@@ -1,22 +1,24 @@
 # Routing & Protection — архитектура и аудит исходного VPN-комплекта
 
-**Статус документа:** целевая архитектура и аудит источника; реализация Routing & Protection в этой ветке ещё не начата.  
+**Статус документа:** целевая архитектура и аудит источника; Routing Core v1, пять Client Whitelist renderers, mocked Panel API managers, Server Xray RU Guard и transactional nftables RU Guard реализованы частично в feature/remnawave-api-auth-and-fresh-install. Live Panel/Node/kernel acceptance, verified RU-zone source delivery, Router Export и installer/manage integration остаются незавершёнными.  
 **Проверенная ветка:** `test/user-migration-fault-injection`  
 **Проверенный HEAD:** `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5`  
 **Назначение:** зафиксировать архитектуру маршрутизации и защиты, сохранить функциональную полноту исходного комплекта и отделить реально реализованный код от требований runbook и будущего поведения.
 
-> Этот документ не означает, что правила уже установлены на VPS или что панель, Xray, nftables и маршрутизаторы уже управляются новым модулем. До появления кода и тестов все описанные ниже новые пути и механизмы являются проектным решением.
+> Наличие Routing Core означает только проверку модели данных и совместимости Routing Profiles. Оно не означает, что правила уже установлены на VPS или что панель, Xray, nftables и маршрутизаторы уже управляются новым модулем. Все изменения live-конфигурации требуют отдельных renderers, guarded apply/rollback и acceptance tests.
 
 ## 1. Основное архитектурное решение
 
-Routing & Protection — отдельная необязательная подсистема `server-deployment`. Она не является пятым вариантом установки и не должна менять существующие четыре профиля развёртывания:
+Routing & Protection — отдельная подсистема `server-deployment`, подключаемая к совместимым ролям. Она не вводит новую топологию сервера и не заменяет четыре базовых сценария развёртывания:
 
 1. **Standard** — одиночный сервер, Panel + локальная Node.
 2. **Extended** — одиночный сервер с дополнительными сетевыми компонентами.
 3. **Cascade A / Entry** — российская точка входа.
 4. **Cascade B / Panel + Exit** — зарубежная Panel и локальная Exit Node.
 
-Подсистема должна быть доступна как дополнительный шаг при первоначальной установке там, где политика совместима с ролью сервера, и как отдельный пункт последующего управления через существующий `installer/manage.sh`. Отказ от неё не должен блокировать основную установку. Check-only и dry-run не должны менять Panel, Node, firewall или файлы активной конфигурации.
+Для одиночного зарубежного сервера вводится вариант установки **Extended+**: это та же топология Extended, но при первоначальной установке дополнительно подключается Routing & Protection с Client Whitelist и серверным RU Guard. Существующий Extended сохраняет прежнее поведение; Extended+ — отдельный вариант комплектации, а не новая топология и не пятый тип сервера.
+
+Routing & Protection должна быть доступна как этап первоначальной установки для Extended+ и совместимых ролей, а также как отдельный раздел последующего управления через существующий `installer/manage.sh`. Check-only и dry-run не должны менять Panel, Node, firewall или файлы активной конфигурации.
 
 Routing & Protection логически состоит из независимых компонентов:
 
@@ -44,7 +46,7 @@ Client Whitelist, Server Xray RU Guard, nftables RU Guard и Router Export не 
 
 | Routing Profile | Совместимая роль | Client Whitelist | Server Xray RU Guard | nftables RU Guard | Географическая политика |
 |---|---|---:|---:|---:|---|
-| `foreign-single` | Standard / Extended на зарубежном одиночном сервере | Включён по умолчанию: whitelist → proxy, остальное → direct | Включён | Включён | Не используется |
+| `foreign-single` | Standard / Extended / Extended+ на зарубежном одиночном сервере | Включён по умолчанию: whitelist → proxy, остальное → direct | Включён | Включён | Не используется |
 | `ru-entry` | Cascade A / Entry | Выключен по умолчанию | Выключён | Выключён | RU → DIRECT на A; остальной выбранный трафик → SS bridge к B |
 | `foreign-exit` | Cascade B / Exit | Выключен | Включён | Включён | Принимает трафик из bridge; не должен подменять географическую маршрутизацию Entry |
 | `custom` | Совместимая роль по явному разрешению | Настраивается | Настраивается | Настраивается | Только явно заданная и проверенная схема |
@@ -118,7 +120,7 @@ modules/
 Имена каталогов и ответственность:
 
 - `lib/routing/common/` — общая модель домена/CIDR, нормализация, валидация, атомарная запись и общие ошибки.
-- `lib/routing/profiles/` — чтение профиля, проверка схемы, совместимости с `Standard` / `Extended` / `Cascade A` / `Cascade B`, разрешение ссылок на списки.
+- `lib/routing/profiles/` — чтение профиля, проверка схемы, совместимости с `Standard` / `Extended` / `Extended+` / `Cascade A` / `Cascade B`, разрешение ссылок на списки.
 - `lib/routing/whitelist/` — DLC expansion, подготовка клиентского whitelist и рендереры каждого формата подписки.
 - `lib/routing/guard/xray/` — отдельная работа с серверным Config Profile и RU исключениями/блокировками.
 - `lib/routing/guard/nftables/` — получение/проверка zone-файлов, построение nft ruleset, применение и восстановление.
@@ -150,6 +152,7 @@ id: foreign-single
 compatible_install_profiles:
   - remnawave-standard
   - remnawave-extended
+  - remnawave-extended-plus
 
 client_whitelist:
   enabled: true
@@ -230,6 +233,10 @@ router_export:
 Общие Xray/Clash/Sing-box структуры могут быть переиспользованы только там, где форматы действительно совместимы. Для каждого шаблона нужна отдельная fixture и валидатор целевого формата.
 
 ### 5.2 `server_bh.py` → Server Xray RU Guard
+
+Исходный скрипт подтверждённо реализует ровно три managed groups: ALLOW,
+RU-domain BLOCK и `geoip:ru` BLOCK. `geoip:private` и `bittorrent` в нём не
+создаются и должны оставаться существующими пользовательскими/runbook rules.
 
 Исходная функция:
 
@@ -372,15 +379,17 @@ router_export:
 
 ## 8. Интеграция в установщик и меню управления
 
-Routing & Protection следует интегрировать по образцу необязательной дополнительной возможности (архитектурно ближе к WARP/MASQUE, но с несколькими независимыми механизмами):
+Routing & Protection интегрируется отдельной стадией `routing-protection`, но режим её обязательности зависит от выбранного варианта установки:
 
-- Добавить логический optional stage `routing-protection` только после определения безопасной позиции в профилях установки и списка конфликтующих изменений.
-- Не закреплять номер файла стадии заранее: в параллельной ветке уже существует работа по User Migration со своим `09`-module naming. Имя/номер стадии нужно согласовать при интеграции.
-- На первоначальной установке предложить компонент только для совместимых ролей; по умолчанию не включать опасные/неподтверждённые политики.
+- Для **Extended+** стадия `routing-protection` обязательна: профиль `foreign-single` включает Client Whitelist, Server Xray RU Guard и nftables RU Guard. Отсутствие валидных списков, API-доступа или возможности безопасно применить Guard должно завершать Extended+ с ошибкой, а не объявлять установку успешно завершённой с неполной защитой.
+- Для базового **Extended** подсистема не включается автоматически; её можно подключить позднее через `installer/manage.sh`. Сам Extended сохраняет прежнее поведение.
+- Для **Cascade B** подсистема может подключаться отдельно с профилем `foreign-exit`; Client Whitelist выключен по умолчанию. **Cascade A** не получает RU Guard.
+- Не закреплять номер файла стадии заранее: сначала сверить общий stage registry и существующие модули, затем выбрать свободное имя файла. Логический stage ID остаётся `routing-protection`.
+- Вариант Extended+ должен использовать общий Remnawave API helper целевой ветки (`lib/remnawave_api.py`). Не создавать второй механизм авторизации, отдельный token store или повторный запрос учётных данных, если уже есть действительный управляемый токен.
 - В `installer/manage.sh` предусмотреть отдельный пункт для просмотра активного routing profile, dry-run/switch, проверки и отключения отдельных компонентов.
 - Не заменять существующий bilingual menu, выбор языка, подтверждение действий и stage orchestration.
 - Не запускать live eGamesAPI Server Routing flow из этого модуля. Он остаётся отдельной интеграцией и требует своей процедуры подтверждения.
-- Не изменять существующие профили Standard/Extended/Cascade A/Cascade B только ради появления подсистемы. Компонент должен быть optional и совместимым с текущими границами.
+- Не менять поведение Standard, Extended и Cascade A/B ради появления подсистемы. Extended+ добавляется как отдельный вариант комплектации Extended; базовый Extended остаётся совместимым со старым контрактом.
 
 Пример разделения обязанностей будущего интерфейса управления:
 
@@ -444,19 +453,29 @@ Routing & Protection следует интегрировать по образц
 - Проверка ожидаемого egress для whitelist-сервисов, direct fallback и RU blocks.
 - Проверка nft counters и состояния Remnawave Node после применения.
 
-## 10. Текущая реализация `server-deployment` и недостающая работа
+## 10. Текущая реализация server-deployment и недостающая работа
 
-На проверенном HEAD `25a87fd44a481a8b0cbbe9d29d8b710f96dab6f5` в ветке уже существуют четыре install profiles, `installer/manage.sh`, WARP/MASQUE stage и отдельные eGamesAPI cascade adapters. Но Routing & Protection как самостоятельная подсистема пока отсутствует:
+На момент исходного аудита в ветке отсутствовала подсистема Routing & Protection. В целевой ветке feature/remnawave-api-auth-and-fresh-install теперь реализован первый ограниченный инкремент — Routing Core v1:
 
-- нет `config/routing/`;
-- нет `lib/routing/`;
-- нет Routing Profile loader/validator;
-- нет клиентских template renderers;
-- нет RU Guard для Config Profile;
-- нет nftables RU Guard генератора/manager;
-- нет Router Export;
-- нет пункта Routing & Protection в `installer/manage.sh`;
-- нет optional `routing-protection` stage и соответствующих тестов.
+- создана типизированная модель suffix/exact domains и IPv4/IPv6 CIDR в lib/routing/common/models.py;
+- добавлена нормализация IDNA hostname, дедупликация и удаление exact-записей, уже покрытых suffix;
+- добавлен безопасный YAML loader и validator Routing Profiles в lib/routing/profiles/__init__.py;
+- добавлены шаблоны foreign-single, ru-entry, foreign-exit и custom в config/routing/profiles/;
+- добавлены unit/fixture tests tests/routing-core.py, подключённые к fast CI;
+- строгая проверка ссылок на list files отклоняет отсутствующие/пустые обязательные файлы, traversal и symlink.
+
+При этом следующие части ещё не реализованы:
+
+- импорт полного исходного набора router-curated.txt, service lists, RU domain/IP datasets и проверка их контрольных сумм;
+- автоматический bootstrap/download DLC checkout и service-list refresh orchestration; сам verifier/recursive expander для точного pinned commit уже реализован;
+- Panel GET/PATCH, preview/apply/read-back для Subscription Templates; pure renderers для пяти форматов уже реализованы отдельно от API;
+- Server Xray RU Guard для Remnawave Config Profile;
+- nftables RU Guard: загрузка IP базы, IPv4/IPv6 ruleset, атомарное применение, persistence и rollback;
+- Router Export flat/grouped/curated outputs;
+- управление Routing & Protection через installer/manage.sh;
+- stage routing-protection и профиль установки remnawave-extended-plus.
+
+Отсутствующие list files намеренно не заменены фиктивными или приблизительными данными. Поэтому шаблоны routing policy пока нельзя применить с validate_files=True; это fail-closed состояние, пока не выполнен source-data migration. Никакого изменения Panel, Xray или firewall Routing Core v1 не выполняет.
 
 Существующий A→B Geo Bridge — отдельная географическая маршрутизация на стороне Entry. Он не заменяет Client Whitelist и не является реализацией Server RU Guard. Текущий bridge adapter только ограничивает/адаптирует eGamesAPI workflow; фактическое создание inbounds/outbounds/rules и firewall остаётся отдельным live workflow. Поэтому при реализации необходимо сохранить границу между:
 
@@ -597,3 +616,361 @@ ALLOW_DOMAINS = [
 ### 13.5 Правило parity для будущих изменений
 
 Перед закрытием миграции каждый literal-набор и renderer должен иметь test fixture, а результаты — manifest/diff against this inventory. Ни один элемент не удаляется из списков только потому, что он отсутствует в другом источнике (например, в DLC или runbook). Различия между кодом, runbook и curated-файлом остаются явными до отдельного решения о нормализации.
+
+
+## 14. Вариант установки Extended+
+
+**Extended+ — это расширенная комплектация одиночного зарубежного сервера на базе Extended.** Она не меняет топологию Panel + локальная Node, не заменяет Extended и не затрагивает Cascade A/B.
+
+Идентификатор профиля установки: `remnawave-extended-plus`; целевой файл: `profiles/remnawave-extended-plus/profile.sh`. Это новый профиль комплектации, который повторяет базовые стадии Extended и добавляет обязательную `routing-protection`.
+
+### Состав
+
+| Компонент | Extended | Extended+ |
+|---|---|---|
+| Remnawave Panel + local Node | Да | Да |
+| Общий Remnawave API token | Опционально | Обязателен действительный API-доступ для Routing & Protection |
+| Network adapter | Да | Да |
+| MTProxyL | Опционально | Опционально |
+| HAProxy adapter | Опционально | Опционально |
+| Client Whitelist | Не устанавливается автоматически | Включён |
+| Server Xray RU Guard | Не устанавливается автоматически | Включён |
+| nftables RU Guard | Не устанавливается автоматически | Включён |
+| Router Export | Отдельная функция | Предлагается как отдельный выбор внутри Routing & Protection |
+| WARP / MASQUE | Опционально | Опционально, независимо от Routing & Protection |
+
+### Порядок установки
+
+Целевой порядок для Extended+:
+
+`preflight → backup → system → remnawave → api → adapter → mtproxyl? → haproxy? → routing-protection → validate → warp-masque?`
+
+Знак `?` означает optional stage. В Extended+ API-доступ и `routing-protection` являются обязательными; MTProxyL, HAProxy и WARP/MASQUE сохраняют независимый optional status. Routing & Protection следует запускать после готовности Panel/Node и общего API token, но до итоговой валидации профиля.
+
+### Правила поведения
+
+1. При выборе Extended+ явно показывать, что Client Whitelist и оба слоя Server RU Guard будут включены.
+2. Использовать Routing Profile `foreign-single`; не предлагать `ru-entry` или `foreign-exit` для одиночной установки.
+3. Проверить роль/географию сервера и совместимость до применения политики. Не определять критичную роль только по локальному hostname или пользовательской подписи сервера.
+4. Перед изменениями Subscription Templates, Config Profile и nftables выполнить preview, backup и отдельную валидацию каждого слоя.
+5. Если любой обязательный компонент не прошёл проверку или не применился, Extended+ не должен отображаться как завершённый. Предложить rollback либо явный возврат к базовому Extended без тихого пропуска Guard.
+6. Router Export не блокирует установку и остаётся независимым выбором.
+7. WARP/MASQUE остаётся отдельной возможностью; его включение не должно менять выбранную политику Client Whitelist или Guard без отдельного согласованного правила.
+
+**Статус:** проектное решение для реализации. Пока stage, renderers и проверки Routing & Protection не добавлены в код целевой ветки, Extended+ не должен появляться в пользовательском меню как рабочий вариант.
+
+
+## 15. Routing Core v1 — реализация в целевой ветке
+
+Первый инкремент ограничен общим data model и безопасным чтением Routing Profiles.
+
+### Реализованные контракты
+
+- Domain suffix (domain:) и exact hostname (full:) представлены разными типами.
+- Домены приводятся к lower-case ASCII IDNA; одна завершающая DNS root dot нормализуется, некорректные labels отклоняются.
+- IPv4 и IPv6 представлены отдельными CIDR network objects; одиночный IP без prefix не принимается.
+- Дубликаты удаляются с сохранением исходного порядка; exact hostname удаляется только если его уже покрывает suffix rule.
+- YAML загружается через SafeLoader с отказом при duplicate keys, unknown schema fields, неизвестной версии schema и несовпадении filename/id.
+- Routing Profile проверяется на совместимость с install profile/server role. ru-entry не может включить Client Whitelist или RU Guard; foreign-exit требует оба серверных Guard слоя и выключенный Client Whitelist; foreign-single требует все три функции.
+- Путь каждого list file должен быть относительным, находиться внутри config/routing/lists/, быть regular file и не содержать symlink/traversal.
+- При отсутствии обязательного списка или при пустом/невалидном содержимом строгая проверка прерывается.
+
+### Зависимости и границы
+
+Для YAML требуется PyYAML: в Ubuntu он устанавливается пакетом python3-yaml; CI устанавливает PyYAML для выбранной версии Python. Стадия modules/01-system.sh устанавливает только библиотеку парсинга; никакой live routing компонент от этого не активируется.
+
+Тест tests/routing-core.py покрывает parser, IDNA, CIDR families, suffix/exact, role compatibility, missing/empty lists, traversal, symlink, duplicate YAML keys и filename/id mismatch. Этот уровень проверки не доказывает правильность источников данных, API схем Remnawave, совместимость клиентских шаблонов или реальную блокировку трафика.
+
+
+## 16. Source data import and DLC expansion
+
+Исходный `vpn-handoff.tar.gz` проверен по SHA-256
+`428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797`.
+Все пять переносимых исходных файлов совпали с хешами раздела 13. Данные разложены
+в `config/routing/sources/` и `config/routing/lists/`; legacy Python-скрипты
+не запускаются и не копируются в `modules/`.
+
+Сверка источников показала, что исходный архивный `whitelist.py` содержит 33 DLC tags, 35 extra domains и 9 Telegram CIDR, тогда как более поздний `vpn-rebuild-guide.md` задаёт 34 / 41 / 18. Различия подтверждены поимённо: добавлен DLC tag `google`, 6 manual domains и 9 YouTube/Google CIDR. Hash обоих источников и оба count-set сохранены в source manifest; текущая целевая генерация следует runbook. Это снимает неопределённость между версиями, а не утверждает, что массивы в архивном скрипте совпадают с runbook.
+
+DLC source manifest закрепляет release `20261205032744` и полный commit
+`3b638b55da25c985a89e9e00fe124030dea87eab` репозитория
+`v2fly/domain-list-community`. Release tag опубликован 2026-12-05 и immutable.
+`lib/routing/whitelist/dlc.py`:
+- проверяет origin, exact HEAD и чистое состояние локального Git checkout;
+- рекурсивно раскрывает `include:`, отказывает при missing tag/cycle/path escape;
+- различает `domain:` suffix и `full:` exact, игнорирует `regexp:`/`keyword:`;
+- объединяет DLC с 41 ручным доменом и 18 IPv4 CIDR из более позднего runbook;
+- требует RU-zone preflight: минимум 1,000 unique IPv4 records и нулевое пересечение с любым из 18 client proxy CIDR;
+- делает dry-run summary либо atomically writes mode-0600 generated output вместе с SHA-256/provenance sidecar.
+
+Pure renderers и отдельные API managers для пяти Subscription Templates и
+Server Xray RU Guard реализованы с mock/fixture tests, но пока не доказали
+live-совместимость на disposable Panel/Node. Полный RU IPv4/IPv6 database и
+nftables application ещё не реализованы; для Xray Guard требуется текущий
+`ru.zone` snapshot и DNS preflight allowlist перед любым apply.
+
+
+## 17. Client Whitelist renderer v1 — offline implementation
+
+Добавлены чистые renderers в `lib/routing/whitelist/renderers.py`. Они работают только с переданными fixture/template-объектами и не обращаются к Panel API, не читают токены и не меняют live Subscription Templates.
+
+- **Xray:** создаёт proxy-правила с suffix/exact domains и CIDR, использует уникальные `ruleTag` ownership identifiers, сохраняет остальные routing rules и outbounds, выставляет `IPOnDemand`/hybrid matcher и обеспечивает direct fallback. Не-direct либо неоднозначный catch-all приводит к ошибке.
+- **sing-box 1.11+:** использует актуальный route action с полями `action: route` и `outbound`. Домены и IP создаются отдельными правилами, чтобы не смешать их в одно логическое AND-условие. Так как формат не предоставляет Xray-подобный informational ruleTag, функция возвращает точный managed-rule sidecar; следующий вызов удаляет только сохранённое число совпадений, не стирая дополнительные пользовательские дубликаты.
+- **Mihomo / Stash / Clash:** отдельные public entry points и отдельная проверка каждого формата. Сохраняются исходные строки и комментарии вне управляемых marker-блоков. Старый `rw-ru-direct` block распознаётся и удаляется только как явно помеченный block. Whitelist-правила добавляются перед существующим final MATCH/DIRECT, либо получают собственный MATCH/DIRECT в конце.
+- Для всех форматов повторная генерация с теми же данными идемпотентна. Неизвестные правила, outbounds и proxy groups не переписываются или удаляются.
+
+Локальные fixture tests покрывают порядок правил, default direct, suffix/exact, IPv4/IPv6 CIDR, сохранение чужих элементов, sidecar ownership для sing-box, конфликты catch-all и повторное применение. Это source-level renderer acceptance; реальные Subscription Templates из Panel и реальные sing-box/Mihomo/Stash/Clash parsers ещё необходимо проверить отдельно для поддерживаемых версий.
+
+
+## 18. Runbook/archive count reconciliation and RU-zone preflight
+
+The supplied source files are two revisions, not a single identical input set:
+
+| Input | Archive `whitelist.py` baseline | Runbook target | Difference |
+|---|---:|---:|---:|
+| DLC tags | 33 | 34 | add `google` |
+| Extra domains | 35 | 41 | add 6 guide entries |
+| Extra CIDRs | 9 | 18 | add 9 YouTube/Google front-end networks |
+
+The exact target lists are the 34 tags, 41 domains and 18 IPv4 CIDRs in
+`config/routing/sources/client-whitelist.yaml`. The two original source files
+remain traceable by SHA-256:
+- archive: `428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797`;
+- guide: `fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a`.
+
+Runbook section 5 explicitly requires checking the proxy CIDRs against the RU
+blocklist before adding them. Because the handoff does not include `ru.zone`,
+the expander now requires a separately supplied IPv4 snapshot, at least 1,000
+unique parsed CIDRs, and proves no overlap with any of the 18 client proxy
+ranges. Missing, truncated, malformed, IPv6-containing or overlapping zone
+data is a hard preflight failure. No trusted generated artifact is written
+without that evidence. The generated artifact is accompanied by a private
+mode-0600 sidecar recording the list SHA-256, archive/guide source hashes,
+pinned DLC commit and RU-zone SHA/count/overlap result.
+
+This is an input validation gate only. It does not fetch or update IPdeny data,
+modify nftables, change Xray Config Profiles or apply Subscription Templates.
+Source refresh and every live apply operation remain separate, explicit stages.
+
+
+## 19. Subscription Template API manager v1
+
+Реализован отдельный API manager `lib/routing/whitelist/api.py`. Он использует
+только общий токен Server Deployment из `lib/remnawave_api.py`; token из
+eGamesAPI Subscription Page не читается и не переиспользуется.
+
+### Discovery и выбор шаблонов
+
+Manager получает `GET /api/subscription-templates` и выбирает ровно по одному
+шаблону для типов `XRAY_JSON`, `SINGBOX`, `MIHOMO`, `STASH`, `CLASH`.
+UUID не зашиты в конфиг и не угадываются по порядку:
+- если у типа ровно один template — он выбирается автоматически;
+- если у типа несколько templates — operation прекращается до PATCH, пока
+  `/var/lib/server-deployment/routing/template-selectors.json` не задаст
+  точное имя;
+- после discovery каждый full GET сверяется по UUID, templateType и name.
+
+Конфигурационный пример находится в
+`config/routing/template-selectors.json.example`. Он содержит только имена
+или `null`, не UUID и не credentials. Runtime selector-файл должен иметь
+mode `0600` в каталоге `0700`.
+
+### Preview и Apply
+
+`preview`:
+1. проверяет generated list и его provenance sidecar через
+   `load_generated_expansion()`;
+2. валидирует общий Panel token;
+3. обнаруживает пять templates и получает полный каждый объект;
+4. рендерит все пять до любого изменения;
+5. возвращает имена/типы/UUID, before/after SHA-256 и количество изменений.
+
+Preview не вызывает PATCH, не создаёт backup и не меняет sidecar.
+
+`apply` требует интерактивного подтверждения точной строкой `APPLY`.
+После повторной discovery и полной генерации плана он:
+1. сохраняет все пять исходных managed fields в private backup (0700/0600);
+2. непосредственно перед каждым PATCH делает повторный GET и сверяет исходное
+   поле, чтобы не перезаписывать конкурентное изменение;
+3. выполняет PATCH `/api/subscription-templates` с UUID и только обновляемым
+   `templateJson` или `encodedTemplateYaml`;
+4. читает каждый template обратно и сравнивает поле с подготовленным результатом;
+5. сохраняет sing-box ownership sidecar только после успешной проверки всех пяти.
+
+При ошибке каждый attempted template, включая запрос с неоднозначным timeout,
+восстанавливается в обратном порядке и читается обратно. Если rollback не
+удался, инструмент явно сообщает об этом и указывает recovery backup. Это
+compensating rollback поверх нескольких PATCH, а не атомарная транзакция Panel.
+
+### Команды
+
+После генерации verified runtime list и adjacent `.manifest.json`:
+
+```bash
+python3 lib/routing/whitelist/api.py preview \
+  --expanded-list /var/lib/server-deployment/routing/lists/services/client-whitelist.txt
+
+python3 lib/routing/whitelist/api.py apply \
+  --expanded-list /var/lib/server-deployment/routing/lists/services/client-whitelist.txt
+```
+
+Backup по умолчанию сохраняется в
+`/var/lib/server-deployment/routing/backups/`; sing-box ownership state —
+в `/var/lib/server-deployment/routing/client-whitelist-sidecar.json`.
+Реальные API credentials берутся из общего `remnawave/api.json`.
+
+Это самостоятельный CLI-инкремент, не installer/manage-menu stage. Mock API
+tests проверяют discovery, selectors, read-only preview, backup permissions,
+успешный read-back, idempotence, concurrent edit protection, timeout после
+Panel commit, reverse rollback и сообщение о неполном rollback. Live
+совместимость с конкретной Panel build, реальные пять templates и клиенты
+остаётся обязательным acceptance на disposable окружении.
+
+
+## 20. Server Xray RU Guard v1 — source-backed implementation
+
+Добавлен `lib/routing/server_guard.py`. Он использует общий
+`remnawave_api.get_managed_config()`, не создаёт отдельный token store и
+не читает токен из старого файла eGamesAPI/Subscription Page.
+
+### Правила и ownership
+
+Из исходного `server_bh.py` мигрированы без расширения поведения:
+
+1. ALLOW: 16 исходных доменов с русским TLD/именной зоной.
+2. RU-domain BLOCK: `geosite:category-ru` плюс 8 source domain suffix rules.
+3. RU-IP BLOCK: `geoip:ru`.
+
+Исходник содержал bare ALLOW domains, хотя описание runbook заявляло suffix
+matching. Новая реализация явно нормализует их в `domain:<suffix>`, чтобы
+получить задуманное покрытие поддоменов. ALLOW находится перед обоими BLOCK
+правилами, поскольку Xray применяет first-match-wins. Используется
+`domain:<name>`: по документации Xray это совпадение apex и всех поддоменов.
+DNS preflight проверяет только 16 перечисленных apex names — полный перебор
+произвольных поддоменов невозможен. Следовательно, успешная проверка не
+доказывает географию каждого потенциального поддомена; это ограничение явно
+показывается перед apply и остаётся предметом операторского review.
+
+Удаляются только точные signatures трёх известных source-generated rules из
+старого/нового поколения. Правила с дополнительными полями, частичными
+маркерами и все остальные правила сохраняются. Проверяется наличие
+`DIRECT/freedom` и `BLOCK/blackhole` outbounds; они не пересоздаются и
+не заменяются. `geoip:private`, `bittorrent`, пользовательские маршруты,
+inbounds и все outbounds остаются без изменений.
+
+Важно: runbook упоминает `geoip:private` и `bittorrent` как группы, однако
+фактический `server_bh.py` их не создаёт. Они не добавляются автоматически.
+
+### DNS и RU-zone safety gate
+
+До preview/apply модуль требует:
+- IPv4 `ru.zone` — регулярный файл, не symlink, не более 32 MiB;
+- минимум 1,000 записей и 1,000 уникальных валидных IPv4 CIDR;
+- разрешение всех 16 ALLOW names через системный resolver;
+- отсутствие пересечений каждого полученного A address с RU networks.
+
+Поскольку handoff не содержит IPv6 RU database, любой AAAA result останавливает
+операцию. Он не считается заведомо вне RU. DNS check — снимок текущего
+разрешения, не постоянная гарантия географии CDN/Anycast; повторный preview и
+apply повторяют DNS check.
+
+### Config Profile API
+
+Подтверждённый SDK контракт:
+- `GET /api/config-profiles` для списка;
+- `GET /api/config-profiles/{uuid}` для полного объекта;
+- `PATCH /api/config-profiles` с `{uuid, config}`.
+
+Выбор выполняется по точному `--profile-name`; при нуле или нескольких
+совпадениях операция прекращается. Preview только читает и строит hash/counts.
+Apply требует TTY и точную строку `APPLY`, делает mode-0600 backup полного
+Config Profile config, проверяет отсутствие конкурентного изменения перед
+PATCH, читает результат обратно и делает compensating restore при ошибке,
+включая timeout после возможного Panel commit.
+
+После успешного API apply требуется restart/redeploy целевого RemnaNode/Xray:
+сам API manager не перезапускает Node и не утверждает, что runtime уже загрузил
+новый Config Profile. Mock tests не доказывают live API/Node acceptance.
+
+### CLI
+
+```bash
+python3 lib/routing/server_guard.py preview \
+  --profile-name "Exact Config Profile name" \
+  --ru-zone /etc/nftables.d/ru.zone
+
+python3 lib/routing/server_guard.py apply \
+  --profile-name "Exact Config Profile name" \
+  --ru-zone /etc/nftables.d/ru.zone
+```
+
+Backup сохраняется по умолчанию в
+`/var/lib/server-deployment/routing/backups/`. Команды не перезапускают Node.
+
+
+## 21. nftables IPv4 RU Guard v1 — transactional implementation
+
+Добавлен `lib/routing/nft_guard.py`. Он реализует исходную server-guard схему
+для IPv4, не расширяя её на IPv6:
+
+- owned table: `inet rw-guard`;
+- interval set: `ru4`, `type ipv4_addr`, `flags interval`, `auto-merge`;
+- base chain `output`: `type filter hook output priority 0; policy accept`;
+- base chain `forward`: `type filter hook forward priority 0; policy accept`;
+- обе цепочки содержат только `ct state new ip daddr @ru4 counter drop`.
+
+Таблица получает comment marker с версией manager и SHA-256 исходного
+`ru.zone`. В отличие от глобального `flush ruleset`, manager никогда не
+трогает чужие таблицы и отказывается заменять неизвестную таблицу с тем же
+именем. Узнаются только новый marker или узкий legacy-shape оригинального
+`gen_ru_guard.py`.
+
+### Apply sequence
+
+1. Загрузить текущий `ru.zone`: regular non-symlink file, IPv4 only, не более
+   32 MiB, минимум 1,000 уникальных валидных CIDR.
+2. Построить candidate table и inspect текущей таблицы, rules file и if-up hook.
+3. Непосредственно перед записью повторно проверить, что ни таблица, ни файлы
+   не изменились после preview.
+4. Создать private backup (каталог 0700, файл 0600) с прежним live table и
+   точными байтами persistent files.
+5. Атомарно обновить rules file `/etc/nftables.d/ru-guard.nft` и hook
+   `/etc/network/if-up.d/ru-guard`.
+6. Если сама таблица отличается, сформировать единый batch:
+   `delete table inet rw-guard` (только если он уже существует) плюс новый
+   table declaration. Выполнить `nft -c -f` перед `nft -f`.
+7. Прочитать table обратно и проверить owner marker, set, обе chains и ровно
+   две source rules.
+8. При ошибке восстановить только состояние, которое всё ещё совпадает с
+   нашим candidate. Если внешний администратор успел изменить table/file,
+   не перезаписывать его — вернуть explicit incomplete rollback и recovery
+   backup path.
+
+Когда live table уже актуальна, а отличается только persistent hook/rules file
+или его mode, manager обновляет только нужный файл и не пересоздаёт table, не
+сбрасывая counters. Rules file обязан иметь mode 0644, hook — 0755; прежние
+права сохраняются в private backup. If-up hook повторяет ownership check и syntax-check перед reload;
+ошибки nft не подавляются через `|| true`.
+
+### CLI и ограничения
+
+```bash
+python3 lib/routing/nft_guard.py preview \
+  --ru-zone /etc/nftables.d/ru.zone
+
+python3 lib/routing/nft_guard.py apply \
+  --ru-zone /etc/nftables.d/ru.zone
+```
+
+Apply требует root, интерактивный TTY и точный ответ `APPLY`.
+Backup сохраняется в `/var/lib/server-deployment/routing/backups/`.
+RU dataset и правила сейчас IPv4-only: manager не создаёт IPv6 set и не
+заявляет защиту от IPv6-трафика. Full IPv6 RU database остаётся отдельной
+задачей.
+
+Fixture tests use a fake nft command runner. Они подтверждают порядок вызовов,
+ownership checks, rollback и файловую транзакцию, но не запускают настоящий
+`nft -c`/`nft -f`, не проверяют kernel acceptance, не подтверждают работу
+ifupdown hook после reboot и не доказывают фильтрацию реальных пакетов. Для
+live acceptance потребуется disposable VPS на целевом Ubuntu/kernel/nftables
+version, актуальный verified ru.zone и тестирование output/forward packets.

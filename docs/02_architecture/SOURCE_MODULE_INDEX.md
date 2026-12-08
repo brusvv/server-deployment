@@ -31,6 +31,7 @@
 | `modules/06-validation.sh` | Итоговые проверки |
 | `modules/07-backup.sh` | Project archive create/list/validate/restore |
 | `modules/08-warp-masque.sh` | WARP/MASQUE integration |
+| `modules/09-remnawave-user-migration.sh` | Interactive Remnawave user migration entry point |
 
 ## Libraries
 
@@ -41,6 +42,29 @@
 | `lib/backup_archive.py` | Проверка безопасности tar archive перед privileged restore |
 | `lib/haproxy_config.py` | Обработка HAProxy конфигурации |
 | `lib/warp_masque.py` | WARP/MASQUE logic |
+| `lib/remnawave-users.sh` | Source PostgreSQL account export, target Panel API preflight, add-only Apply, reconciliation and private JSONL journal |
+| `lib/routing/common/models.py` | Типизированная модель domain suffix/exact и IPv4/IPv6 CIDR, нормализация и парсер списков |
+| `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
+| `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
+| `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
+| `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |
+| `lib/routing/subscription_settings.py` | eGamesAPI-aligned Response Rules presets, HWID limit, JSON-at-base, extra-path access, private backup/restore and a read-only map from active response types to the five Subscription Template formats using its own least-privilege token |
+| `lib/routing/client_protection.py` | Combines active Response Rules with five Panel Subscription Templates, resolves a conservative target-format set, previews existing Client Whitelist renderers and applies only after a final delivery-fingerprint check; separate from server Config Profile Guard |
+| `lib/routing/server_guard.py` | Server Xray RU Guard: точные source-managed allow/block rules, DNS/RU-zone preflight, Config Profile preview/PATCH/read-back/rollback |
+| `lib/routing/nft_guard.py` | Transactional IPv4 nftables Guard: owned inet rw-guard table, checked batch replacement, backup, persistence hook, mode enforcement and rollback |
+
+## Management menu
+
+`installer/manage.sh` uses seven top-level groups in operator order: **Backups** (create/list/restore are nested here), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Data Transfer & Migration**, **shared Remnawave API credentials**, **Network Services** (WARP/MASQUE and Shadowsocks Bridge), and **Uninstall** last. Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu exposes an eGamesAPI-aligned Response Rules manager (Clients & Browsers, Strict, Allow All), HWID limit, JSON-at-base, extra-path access, private backup/list/restore, read-only delivery map, Xray template inspector, all-five Client Whitelist preview, Response Rules-aware selected-format protection preview and a separately confirmed selected-format apply. The latter uses a dedicated `subscription-settings` token to derive formats and the Client Whitelist token to render/update only those templates. If extra paths are accessible, scope widens conservatively to all five formats. Unresolved Response Rule template overrides, template-resolution modifiers and unknown response types also widen the preview to all five, but block automatic apply until manually mapped. Server Xray RU Guard remains a separate Config Profile protection layer. Host-level Xray JSON selection, per-user External Squad overrides and real-client compatibility still require live acceptance.
+
+## Routing configuration
+
+| Путь | Назначение |
+|---|---|
+| `config/routing/profiles/*.yaml` | Шаблоны foreign-single, ru-entry, foreign-exit и custom; это routing policy, а не install profile |
+| `config/routing/lists/` | Исходные client/RU lists и точный curated router list; runtime DLC output создаётся отдельно |
+| `config/routing/sources/*.yaml` | SHA-256 provenance и literal inventory оригинального VPN handoff |
+| `config/routing/template-selectors.json.example` | Необязательные точные имена шаблонов, если Panel содержит несколько шаблонов одного типа |
 
 ## Checks
 
@@ -73,6 +97,14 @@
 | `tests/installer-contracts.py` | Remaining static source contracts for installer hand-off and safety behavior |
 | `tests/installer-system-guard.py` | PTY regression: declining mandatory system preparation must not invoke apt-get/install |
 | `tests/warp-masque.py` | WARP/MASQUE behavior |
+| `tests/routing-core.py` | Domain/CIDR parser, Routing Profile schema, role compatibility and list-path safety |
+| `tests/routing-source-data.py` | Exact source hashes/counts, curated list parity and DLC expansion regressions |
+| `tests/whitelist-renderers.py` | Fixtures for five subscription renderers, ownership, preservation and idempotence |
+| `tests/whitelist-api.py` | Mocked API discovery, selectors, preview, apply, backup, concurrency, timeout fault-injection and rollback |
+| `tests/subscription-settings.py` | Response Rules preset parity, delivery mapping, HWID/JSON/path mutations, private backups, restore, concurrency and rollback |
+| `tests/client-protection.py` | Active Response Rules format selection, conservative widening, preview-to-apply fingerprint checks and template subset boundaries |
+| `tests/server-guard.py` | Source-backed Server Xray RU Guard, DNS/RU-zone preflight, Config Profile API and rollback fixtures |
+| `tests/nft-guard.py` | Fake-nft transaction, owned-table protection, syntax-check, persistence, backup and rollback fixtures |
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
 | `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |
