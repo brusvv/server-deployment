@@ -36,6 +36,7 @@ SETTINGS = """FRONT_SERVER='haproxy'
 NGINX_CUSTOM_ENABLED='true'
 SELFMASK_ENABLED='true'
 SELFMASK_DOMAIN='mask.example.org'
+SELFMASK_NGINX_BACKEND_PORT='8444'
 WEB_ENABLED='true'
 WEB_LAYOUT='shared'
 WEB_DOMAIN='cdn.example.org'
@@ -114,6 +115,16 @@ def main() -> None:
         assert result.returncode == 1
         assert "Selfmask loopback-only bind" in result.stdout
         config.write_text(CONFIG, encoding="utf-8")
+
+        # Project port and MTProxyL Selfmask backend port must be identical.
+        settings.write_text(
+            SETTINGS.replace("SELFMASK_NGINX_BACKEND_PORT='8444'", "SELFMASK_NGINX_BACKEND_PORT='8445'"),
+            encoding="utf-8",
+        )
+        result = run(settings, config)
+        assert result.returncode == 1
+        assert "Selfmask port agreement" in result.stdout
+        settings.write_text(SETTINGS, encoding="utf-8")
 
         # WEB's shared TLS listener must accept the PROXY header sent by HAProxy.
         config.write_text(
