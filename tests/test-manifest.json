@@ -535,7 +535,7 @@
         "python3",
         "PyYAML"
       ],
-      "notes": "Covers read-only local status, separate token metadata boundaries, pinned DLC preparation, local list artifact generation, preview-only CLI actions and secret redaction. Does not prove live Panel scopes, real ru.zone completeness or kernel behaviour."
+      "notes": "Covers read-only local status, separate token metadata boundaries, pinned DLC preparation, local list artifact generation, the unified build-and-template-sync workflow, and scheduled source-promotion synchronization outcomes. Does not prove live Panel scopes, real ru.zone completeness or kernel behaviour."
     },
     {
       "id": "client-whitelist-domain-sources",
@@ -573,7 +573,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply and delivery-fingerprint concurrency checks. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
+      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply, delivery-fingerprint concurrency checks, and safe synchronization of an already-active whitelist. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
     },
     {
       "id": "remnawave-user-migration-api",
