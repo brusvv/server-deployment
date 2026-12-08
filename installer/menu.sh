@@ -36,6 +36,7 @@ show_status(){
     if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eqi 'remnawave|remnanode'; then panel="контейнеры запущены"
     elif docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Eqi 'remnawave|remnanode'; then panel="контейнеры остановлены"; fi
   fi
+  # shellcheck disable=SC2154
   [[ -f "$MTProxyL_DIR/settings.conf" ]] && mt="конфигурация найдена"
   [[ -f "$HAPROXY_CONFIG" ]] && hp="конфигурация найдена"
   [[ -S "$NGINX_SOCKET" ]] && sock="найден"
@@ -101,7 +102,7 @@ backup_menu(){
 edit_domains(){
   local file="$ROOT_DIR/config/domains.env" editor="${EDITOR:-nano}"
   [[ -f "$file" ]] || { cp "$ROOT_DIR/config/domains.env.example" "$file"; warn "Создан domains.env из шаблона."; }
-  command -v "$editor" >/dev/null 2>&1 || editor=vi
+  command -v "$editor" >/dev/null 2>&1 || editor="vi"
   "$editor" "$file"
 }
 main_menu(){
