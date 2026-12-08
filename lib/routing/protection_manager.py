@@ -3,7 +3,7 @@
 
 The first integration increment deliberately exposes previews only. It never
 PATCHes Subscription Templates or Config Profiles and never applies nftables.
-Live apply remains in the component CLIs behind their typed APPLY confirmations.
+The unified client-update action explicitly authorizes synchronization of an already-active whitelist; initial enable and disable operations retain their typed confirmations.
 """
 from __future__ import annotations
 
