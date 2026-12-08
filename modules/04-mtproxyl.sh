@@ -133,9 +133,13 @@ fi
 installed_version="$(tr -d '[:space:]' < "$mtproxyl_version_file")"
 [[ "$installed_version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] ||
  die "MTProxyL installed version file contains an invalid version: $installed_version."
+telemt_version=""
+if [[ -s "${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version" ]]; then
+ telemt_version="$(tr -d '[:space:]' < "${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version")"
+fi
 
 state_file="${STATE_DIR:-/var/lib/server-deployment}/components/mtproxyl.json"
-python3 - "$state_file" "$source_kind" "$source_commit" "$installer_sha256" "$installed_version" <<'PY'
+python3 - "$state_file" "$source_kind" "$source_commit" "$installer_sha256" "$installed_version" "$telemt_version" <<'PY'
 import datetime
 import json
 import os
@@ -157,6 +161,7 @@ data = {
     "source_commit": sys.argv[3] or None,
     "installer_sha256": sys.argv[4],
     "installed_version": sys.argv[5],
+    "telemt_engine_version": sys.argv[6] or None,
     "stage_status": "installed",
     "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }
