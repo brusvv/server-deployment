@@ -1059,14 +1059,24 @@ def main(argv: list[str] | None = None) -> int:
                 raise ProtectionManagerError(
                     "client-reconcile-state requires an interactive TTY for explicit confirmation"
                 )
-            print(
-                "\nThis operation updates only the local Lifecycle checkpoint. "
-                "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
-                "or change nftables. The original pre-enable template baseline is preserved."
-            )
-            answer = input(
-                "Type RECONCILE to adopt the verified current Client Whitelist rules: "
-            ).strip()
+            if os.environ.get("SD_LANGUAGE") == "ru":
+                print(
+                    "\nОперация изменит только локальное состояние Lifecycle. "
+                    "Шаблоны Remnawave, sidecar Sing-box и nftables не изменяются. "
+                    "Исходная конфигурация до включения Whitelist сохраняется."
+                )
+                answer = input(
+                    "Введите RECONCILE, чтобы принять проверенные текущие правила Whitelist: "
+                ).strip()
+            else:
+                print(
+                    "\nThis operation updates only the local Lifecycle checkpoint. "
+                    "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
+                    "or change nftables. The original pre-enable template baseline is preserved."
+                )
+                answer = input(
+                    "Type RECONCILE to adopt the verified current Client Whitelist rules: "
+                ).strip()
             if answer != "RECONCILE":
                 print_json({
                     "mode": "CANCELLED",
