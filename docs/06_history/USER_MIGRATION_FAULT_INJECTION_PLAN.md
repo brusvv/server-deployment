@@ -112,8 +112,24 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration does not mean the fault-injection matrix is implemented.** The passing API fixture suite covers its existing cases, including dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. MIG-FI-01 through MIG-FI-07 (concurrency/locking, journal write failure, lost POST response, malformed 2xx, ambiguous-result reconciliation and journal-tail integrity) remain planned work until dedicated deterministic tests and runtime fixes are added. Do not describe the migration as having passed those fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01 through MIG-FI-05 and MIG-FI-07 remain unimplemented. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
 | 2026-12-08 | Integrated `test/user-migration-fault-injection` into `feature/remnawave-user-migration`; retained both parent histories and current installer architecture. | Merge candidate and CI are recorded in the branch integration PR/commit. |
+
+
+## 9. Fault-injection implementation progress — 2026-12-08
+
+### MIG-FI-06 — initial lock guard
+
+- Added a per-target lock file beside the migration journal: `<journal>.lock`.
+- Apply acquires a non-blocking advisory lock with `flock` after explicit operator confirmation and before opening the journal for writes.
+- Lock file permissions are restricted to `0600`; the journal directory remains `0700`.
+- Lock contention fails closed with a clear operator message and no user-creation POST.
+- The kernel releases the advisory lock when the process exits, including abnormal termination; the lock file itself is intentionally persistent and is not treated as a PID/stale-lock marker.
+- Dry-run and cancellation do not acquire or create the Apply lock.
+
+**Coverage added:** the API fixture holds the lock from a separate process, invokes Apply, and asserts non-zero exit, the contention message, and an unchanged POST count.
+
+**Still required:** deterministic two-migration-process race coverage, kill/restart lifecycle coverage, journal-write failure injection, lost-response recovery, malformed 2xx handling and journal-tail integrity tests.
