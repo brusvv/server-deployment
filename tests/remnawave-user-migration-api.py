@@ -512,8 +512,8 @@ def main() -> None:
             mismatch_fx["wrapper"],
             mismatch_env,
             [
-                ("URL целевой панели", "https://panel.example.test\\n"),
-                ("API token", "fixture-token\\n"),
+                ("URL целевой панели", "https://panel.example.test\n"),
+                ("API token", "fixture-token\n"),
             ],
         )
         assert mismatch_retry_status == 1, mismatch_retry_output
