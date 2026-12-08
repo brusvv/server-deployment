@@ -66,6 +66,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     auth_log = fixture_dir / "auth-log.jsonl"
     fail_marker = fixture_dir / "fail-once.marker"
     lost_response_marker = fixture_dir / "lost-response-once.marker"
+    malformed_response_marker = fixture_dir / "malformed-response-once.marker"
     journal_dir = tmp / "journal"
     write_json(
         source_json,
@@ -146,6 +147,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             code = 404
             response = {"message": "not found"}
             lose_response = False
+            malformed_response_mode = ""
 
             if path.endswith("/api/internal-squads"):
                 code = 200
@@ -193,6 +195,11 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                     if username == lost_username and not lost_marker.exists():
                         lost_marker.write_text("response lost after server-side create", encoding="utf-8")
                         lose_response = True
+                    malformed_mode = os.environ.get("MIGRATION_MALFORMED_2XX_MODE", "")
+                    malformed_marker = pathlib.Path(os.environ["MIGRATION_MALFORMED_RESPONSE_MARKER"])
+                    if username == os.environ.get("MIGRATION_MALFORMED_2XX_USERNAME", "") and malformed_mode and not malformed_marker.exists():
+                        malformed_marker.write_text(malformed_mode, encoding="utf-8")
+                        malformed_response_mode = malformed_mode
                 with open(os.environ["MIGRATION_POST_LOG"], "a", encoding="utf-8") as stream:
                     stream.write(json.dumps({
                         "username": username,
@@ -204,7 +211,14 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             # curl exits non-zero and never writes an HTTP response to its output file.
             if lose_response:
                 sys.exit(7)
-            save(out_path, response)
+            if malformed_response_mode == "invalid":
+                pathlib.Path(out_path).write_text("{invalid-json", encoding="utf-8")
+            elif malformed_response_mode == "empty":
+                pathlib.Path(out_path).write_text("", encoding="utf-8")
+            elif malformed_response_mode == "missing-id":
+                save(out_path, {"response": {}})
+            else:
+                save(out_path, response)
             if write_format:
                 sys.stdout.write(str(code))
             sys.exit(0)
@@ -244,6 +258,9 @@ remnawave_users_migrate
         MIGRATION_FAIL_USERNAME="bob",
         MIGRATION_LOST_RESPONSE_MARKER=str(lost_response_marker),
         MIGRATION_LOST_RESPONSE_USERNAME="",
+        MIGRATION_MALFORMED_RESPONSE_MARKER=str(malformed_response_marker),
+        MIGRATION_MALFORMED_2XX_USERNAME="",
+        MIGRATION_MALFORMED_2XX_MODE="",
         PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
     )
     return {
@@ -468,6 +485,55 @@ def main() -> None:
         assert [record["username"] for record in recovered_posts] == [
             "alice", "bob"
         ], recovered_posts
+
+        # A 2xx response with invalid, empty, or ID-less JSON is not a
+        # confirmed migration. The runtime must mark it CREATED_UNMAPPED,
+        # stop the current batch, then reconcile the exact target user on retry.
+        for malformed_mode in ("invalid", "empty", "missing-id"):
+            malformed_root = tmp / ("malformed-" + malformed_mode)
+            malformed_root.mkdir()
+            malformed_fx = prepare(malformed_root)
+            malformed_env = dict(malformed_fx["env"])
+            malformed_env["MIGRATION_FAIL_USERNAME"] = ""
+            malformed_env["MIGRATION_MALFORMED_2XX_USERNAME"] = "alice"
+            malformed_env["MIGRATION_MALFORMED_2XX_MODE"] = malformed_mode
+            malformed_status, malformed_output = run_pty(
+                malformed_fx["wrapper"], malformed_env, lost_apply_steps
+            )
+            assert malformed_status == 1, (malformed_mode, malformed_output)
+            assert "response.id отсутствует" in malformed_output, (malformed_mode, malformed_output)
+            malformed_journal = (
+                malformed_fx["journal_dir"]
+                / "remnawave-users-panel.example.test.jsonl"
+            )
+            assert [record["status"] for record in journal_records(malformed_journal)] == [
+                "CREATED_UNMAPPED"
+            ], malformed_mode
+            malformed_posts = [
+                json.loads(line)
+                for line in malformed_fx["post_log"].read_text(encoding="utf-8").splitlines()
+            ]
+            assert [record["username"] for record in malformed_posts] == [
+                "alice"
+            ], (malformed_mode, malformed_posts)
+
+            malformed_recovery_status, malformed_recovery_output = run_pty(
+                malformed_fx["wrapper"], malformed_env, lost_apply_steps
+            )
+            assert malformed_recovery_status == 0, (
+                malformed_mode, malformed_recovery_output
+            )
+            malformed_recovered = journal_records(malformed_journal)
+            assert [record["status"] for record in malformed_recovered] == [
+                "CREATED_UNMAPPED", "RECONCILED", "CREATED"
+            ], (malformed_mode, malformed_recovered)
+            malformed_posts = [
+                json.loads(line)
+                for line in malformed_fx["post_log"].read_text(encoding="utf-8").splitlines()
+            ]
+            assert [record["username"] for record in malformed_posts] == [
+                "alice", "bob"
+            ], (malformed_mode, malformed_posts)
 
         # Curl auth config must be private and removed with the temporary workdir.
         auth_records = [json.loads(line) for line in fx["auth_log"].read_text(encoding="utf-8").splitlines()]
