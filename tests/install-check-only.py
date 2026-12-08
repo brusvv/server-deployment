@@ -84,6 +84,11 @@ def main() -> None:
         # A failed read-only stage must not prevent later diagnostics from running.
         log.unlink()
         env["CHECK_FAIL_STAGE"] = "api"
+        if command[0] == "sudo":
+            for index, argument in enumerate(command):
+                if argument.startswith("CHECK_FAIL_STAGE="):
+                    command[index] = "CHECK_FAIL_STAGE=api"
+                    break
         failed = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
         failed_rendered = failed.stdout + failed.stderr
         assert failed.returncode == 1, failed_rendered
