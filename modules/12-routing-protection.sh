@@ -12,6 +12,9 @@ PROTECTION_MANAGER="$SD_ROOT/lib/routing/protection_manager.py"
 CLIENT_PROTECTION="$SD_ROOT/lib/routing/client_protection.py"
 SERVER_GUARD="$SD_ROOT/lib/routing/server_guard.py"
 NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
+EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"
+JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"
+RUN_ID=""
 REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
 API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$STATE_ROOT/remnawave/client-whitelist-api.json}"
@@ -20,14 +23,22 @@ applied_components=()
 run_tty() {
   local label="$1"
   shift
+  [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before component apply."
+  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-start "$RUN_ID" --component "$label" >/dev/null ||
+    die "Could not record the start of $label in the Extended+ journal."
   if "$@" </dev/tty >/dev/tty 2>/dev/tty; then
+    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-success "$RUN_ID" --component "$label" >/dev/null ||
+      die "The $label apply succeeded, but its journal update failed. Inspect the Extended+ journal before retrying."
+    applied_components+=("$label")
     return 0
   else
     local result=$?
-    printf '\nERROR: %s failed (exit %s).\n' "$label" "$result" >&2
+    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-fail "$RUN_ID" --component "$label" >/dev/null ||
+      warn "Could not persist the failed component state; journal may remain IN_PROGRESS."
+    printf "\nERROR: %s failed (exit %s).\n" "$label" "$result" >&2
     if (("${#applied_components[@]}" > 0)); then
-      printf 'Already applied successfully: %s\n' "${applied_components[*]}" >&2
-      printf 'Review these components before retrying; the stage does not pretend to be a cross-system transaction.\n' >&2
+      printf "Already applied successfully: %s\n" "${applied_components[*]}" >&2
+      printf "Review these components before retrying; the stage does not pretend to be a cross-system transaction.\n" >&2
     fi
     exit "$result"
   fi
@@ -155,17 +166,23 @@ python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\nAll previews passed. Each apply below asks for the exact word APPLY.\n'
 
-run_tty "Client Whitelist apply" \
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME")" ||
+  die "Could not initialize the durable Extended+ execution journal."
+info "Extended+ execution journal: $JOURNAL_FILE (run $RUN_ID)"
+
+run_tty "Client Whitelist" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
 applied_components+=("Client Whitelist")
 
-run_tty "Xray Server Guard apply" \
+run_tty "Xray Server Guard" \
   python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 applied_components+=("Xray Server Guard")
 
-run_tty "nftables Guard apply" \
+run_tty "nftables Guard" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
 applied_components+=("nftables Guard")
+python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" finish "$RUN_ID" >/dev/null ||
+  die "All three applies returned success, but the Extended+ journal could not be finalized. Inspect the journal before retrying."
 
 cat <<'EOF'
 
