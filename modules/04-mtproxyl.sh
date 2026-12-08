@@ -86,6 +86,7 @@ if [[ "$source_kind" == "official-upstream" ]]; then
   die "Downloaded installer does not identify the official Liafanx/MTProxyL repository."
  grep -Fq 'INSTALL_DIR="/opt/mtproxyl"' "$installer" ||
   die "Downloaded installer has an unexpected installation directory."
+ # shellcheck disable=SC2016 -- match the literal upstream default override expression
  grep -Fq 'WANT_VERSION="${MTPROXYL_VERSION:-}"' "$installer" ||
   die "Downloaded installer no longer resolves the default latest release as expected."
 fi
