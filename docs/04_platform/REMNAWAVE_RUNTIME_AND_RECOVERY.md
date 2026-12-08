@@ -208,6 +208,36 @@ curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
 
 HTTP-код приложения (например, 200, 301, 302 или 401) сам по себе не является проблемой TCP. Важно, что TLS/TCP соединение устанавливается. Ошибка `Connection refused` обычно означает, что на целевом адресе нет listener или соединение активно отклоняется.
 
+### 3.5 Config Profile `StealConfig`: inbound snapshot (2026-12-08)
+
+Получен redacted read-only срез через Remnawave API. В Panel Config Profile найден один inbound:
+
+| Поле | Значение |
+|---|---|
+| tag / protocol | `Steal` / `vless` |
+| listen / port | `listen` отсутствует / `443` |
+| transport / security | `tcp` / `reality` |
+| decryption | `none` |
+| `streamSettings.sockopt` | отсутствует |
+| REALITY `dest` | `/dev/shm/nginx.sock` |
+| REALITY `xver` | `1` |
+| REALITY `serverNames` | `storage.blockverse.pl` |
+| `settings.fallbacks` | отсутствует |
+
+Интерпретация и ограничения:
+
+- В Xray пропущенный `listen` по умолчанию означает `0.0.0.0` (все интерфейсы). Поэтому будущий backend на TCP/1443 должен иметь явный `listen: "127.0.0.1"`; одного переноса порта недостаточно, иначе 1443 также может слушать публичные интерфейсы. См. [Xray InboundObject](https://xtls.github.io/en/config/inbound.html).
+- Текущий fallback в этом профиле — REALITY target `dest` с `xver: 1`, а не массив VLESS `settings.fallbacks`. REALITY `xver` отправляет PROXY protocol к target. Текущий target — Unix socket Nginx.
+- `sockopt.acceptProxyProtocol` не задан. Если перед Xray появится HAProxy, Xray inbound должен принимать PROXY protocol, а HAProxy должен отправлять его в backend (например, `send-proxy`). При включённом `acceptProxyProtocol: true` Xray ожидает PROXY v1/v2 сразу после установления TCP; соединение без заголовка будет закрыто. Поэтому это поле нельзя включать заранее на публичном inbound, пока клиенты подключаются напрямую. См. [Xray Sockopt](https://xtls.github.io/en/config/transports/sockopt.html) и [HAProxy send-proxy](https://www.haproxy.com/documentation/haproxy-configuration-manual/new/1-8r1/).
+- `xver: 1` на REALITY target — отдельный, downstream шаг: Xray формирует PROXY-заголовок для Nginx. Не путать его с приёмом заголовка от HAProxy.
+- Nginx listener `/dev/shm/nginx.sock` ранее подтверждён как `ssl proxy_protocol`. Дополнительно нужно проверить `set_real_ip_from` и `real_ip_header proxy_protocol`: приём PROXY protocol и применение адреса к Nginx `$remote_addr` — разные настройки. Xray docs показывают обе директивы в fallback-примере: [Fallback with SNI](https://xtls.github.io/en/document/level-1/fallbacks-with-sni.html).
+- Сохранение исходного IP в цепочке HAProxy → Xray → REALITY target не считать подтверждённым только по наличию двух PROXY-настроек. Есть issue-report о потере proxy metadata в downstream VLESS fallback (#5545; это не тот же самый REALITY target path) и отдельный report об IPv6 PROXY address, который Xray прочитал как `0.0.0.0:0` (#5540). На нашем Xray build нужно провести end-to-end тесты IPv4 и IPv6, включая фактический IP, видимый Nginx: [#5545](https://github.com/XTLS/Xray-core/discussions/5545), [#5540](https://github.com/XTLS/Xray-core/issues/5540).
+- `clients_count: 0` означает только, что в возвращённом Config Profile объекте список `settings.clients` пуст. Это само по себе не доказывает отсутствие пользователей в Panel или в эффективной конфигурации, которую Node получает от Remnawave; отдельно сверить runtime/effective config, не меняя список пользователей.
+
+**Cutover gate:** будущий Xray listener на `127.0.0.1:1443` должен быть проверен вместе с HAProxy, который отправляет PROXY protocol. Не менять текущий inbound на `acceptProxyProtocol: true` до подготовленного HAProxy listener, согласованного времени cutover и проверенного rollback. Публичный TCP/443 пока остаётся у текущего Xray.
+
+Текущий read-only срез не менял Config Profile, Node, listeners или firewall.
+
 ## 4. Если Panel показывает Node disabled, а Xray остановлен
 
 ### Наблюдавшийся сценарий
