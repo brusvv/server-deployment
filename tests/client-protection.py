@@ -490,19 +490,19 @@ else:
 # YAML reconciliation removes only the Client Whitelist marker block, not RU-direct content.
 def encoded_yaml(domain, ru_domain="ru.example"):
     raw = (
-        'mode: rule\\n'
-        'proxy-groups:\\n'
-        '  - name: "→ Remnawave"\\n'
-        '    type: select\\n'
-        '    proxies: [DIRECT]\\n'
-        'rules:\\n'
-        '# rw-whitelist-start\\n'
-        f'  - DOMAIN-SUFFIX,{domain},→ Remnawave\\n'
-        '# rw-whitelist-end\\n'
-        '# rw-ru-direct-start\\n'
-        f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\\n'
-        '# rw-ru-direct-end\\n'
-        '  - MATCH,DIRECT\\n'
+        'mode: rule\n'
+        'proxy-groups:\n'
+        '  - name: "→ Remnawave"\n'
+        '    type: select\n'
+        '    proxies: [DIRECT]\n'
+        'rules:\n'
+        '# rw-whitelist-start\n'
+        f'  - DOMAIN-SUFFIX,{domain},→ Remnawave\n'
+        '# rw-whitelist-end\n'
+        '# rw-ru-direct-start\n'
+        f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\n'
+        '# rw-ru-direct-end\n'
+        '  - MATCH,DIRECT\n'
     )
     return base64.b64encode(raw.encode("utf-8")).decode("ascii")
 
