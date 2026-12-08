@@ -752,6 +752,16 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
             encoding="utf-8",
         )
         jq_wrapper.chmod(0o755)
+        journal_failure_dir = pathlib.Path(
+            journal_failure_env["REMNAWAVE_MIGRATION_JOURNAL_DIR"]
+        )
+        journal_failure_dir.mkdir(mode=0o700)
+        journal_failure_journal = (
+            journal_failure_dir / "remnawave-users-panel.example.test.jsonl"
+        )
+        preexisting_journal_bytes = b'{"timestamp":"preexisting","status":"PREEXISTING"}\\n'
+        journal_failure_journal.write_bytes(preexisting_journal_bytes)
+        journal_failure_journal.chmod(0o600)
         journal_failure_status, journal_failure_output = run_pty(
             journal_failure_fx["wrapper"], journal_failure_env, lost_apply_steps
         )
@@ -761,11 +771,10 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
             journal_failure_fx["state"].read_text(encoding="utf-8")
         )
         assert set(journal_failure_state["users"]) == {"alice"}, journal_failure_state
-        journal_failure_journal = (
-            journal_failure_fx["journal_dir"]
-            / "remnawave-users-panel.example.test.jsonl"
-        )
-        assert journal_records(journal_failure_journal) == []
+        assert journal_failure_journal.read_bytes() == preexisting_journal_bytes
+        assert [record["status"] for record in journal_records(journal_failure_journal)] == [
+            "PREEXISTING"
+        ]
         journal_failure_posts = [
             json.loads(line)
             for line in journal_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
@@ -781,7 +790,7 @@ os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *arg
         assert journal_recovery_status == 0, journal_recovery_output
         journal_recovery_records = journal_records(journal_failure_journal)
         assert [record["status"] for record in journal_recovery_records] == [
-            "RECONCILED", "CREATED"
+            "PREEXISTING", "RECONCILED", "CREATED"
         ], journal_recovery_records
         journal_recovery_posts = [
             json.loads(line)
