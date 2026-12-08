@@ -487,6 +487,43 @@ def main() -> None:
             "alice", "bob"
         ], recovered_posts
 
+        # If the response is lost but the subsequently visible target
+        # record differs from the source payload, reconciliation must fail
+        # closed rather than adopting the record or posting a replacement.
+        mismatch_root = tmp / "ambiguous-reconciliation-mismatch"
+        mismatch_root.mkdir()
+        mismatch_fx = prepare(mismatch_root)
+        mismatch_env = dict(mismatch_fx["env"])
+        mismatch_env["MIGRATION_FAIL_USERNAME"] = ""
+        mismatch_env["MIGRATION_LOST_RESPONSE_USERNAME"] = "alice"
+        mismatch_status, mismatch_output = run_pty(
+            mismatch_fx["wrapper"], mismatch_env, lost_apply_steps
+        )
+        assert mismatch_status == 1, mismatch_output
+        assert "Не получен HTTP-ответ при создании alice" in mismatch_output, mismatch_output
+        mismatch_state = json.loads(mismatch_fx["state"].read_text(encoding="utf-8"))
+        mismatch_state["users"]["alice"]["status"] = "DISABLED"
+        write_json(mismatch_fx["state"], mismatch_state)
+        mismatch_posts_before = [
+            json.loads(line)
+            for line in mismatch_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        mismatch_retry_status, mismatch_retry_output = run_pty(
+            mismatch_fx["wrapper"],
+            mismatch_env,
+            [
+                ("URL целевой панели", "https://panel.example.test\\n"),
+                ("API token", "fixture-token\\n"),
+            ],
+        )
+        assert mismatch_retry_status == 1, mismatch_retry_output
+        assert "данные пользователя отличаются" in mismatch_retry_output, mismatch_retry_output
+        mismatch_posts_after = [
+            json.loads(line)
+            for line in mismatch_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert mismatch_posts_after == mismatch_posts_before, mismatch_posts_after
+
         # If the remote POST succeeds but the local journal append fails,
         # Apply must stop non-zero, explicitly warn that the remote user exists,
         # and let the next run reconcile without posting that user again.
