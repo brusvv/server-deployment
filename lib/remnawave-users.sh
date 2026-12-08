@@ -240,10 +240,30 @@ remnawave_users_migrate() (
     read -rp "  Для запуска введите yes: " confirm < /dev/tty
     [ "$confirm" = "yes" ] || { info "Отменено, изменений нет"; return 0; }
 
-    # Do not create the journal directory/file during dry-run or cancellation.
+    # Serialize Apply for this target/journal. The kernel releases flock when
+    # the process exits or is killed; the persistent lock file is not a PID file
+    # and must never be deleted as a stale-lock workaround.
+    command -v flock >/dev/null 2>&1 || {
+        err "Для безопасного Apply требуется утилита flock (util-linux)"; return 1;
+    }
     if ! install -d -m 700 "$journal_dir"; then
         err "Не удалось создать каталог журнала миграции"; return 1
     fi
+    local lock_file lock_fd
+    lock_file="${journal}.lock"
+    if ! touch "$lock_file" || ! chmod 600 "$lock_file"; then
+        err "Не удалось подготовить lock-файл миграции"; return 1
+    fi
+    exec {lock_fd}>>"$lock_file" || {
+        err "Не удалось открыть lock-файл миграции"; return 1;
+    }
+    if ! flock -n "$lock_fd"; then
+        err "Другой процесс Apply уже выполняет перенос для этой целевой панели. Повторите позже; параллельный запуск остановлен без изменений.";
+        return 1
+    fi
+    info "Блокировка Apply получена; параллельные запуски для этой цели запрещены."
+
+    # Do not create the journal file until the exclusive Apply lock is held.
     if ! touch "$journal" || ! chmod 600 "$journal"; then
         err "Не удалось подготовить журнал миграции"; return 1
     fi
