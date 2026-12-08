@@ -169,6 +169,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_nft_guard_disable_preview]="Предпросмотр отключения nftables Guard"
   [manage_routing_nft_guard_disable]="Отключить nftables Guard (удалить только собственную таблицу и файлы)"
   [manage_routing_nft_guard_apply]="Включить nftables Guard (применить host-wide IPv4-политику)"
+  [manage_routing_nft_guard_restore]="Восстановить nftables Guard из recovery backup"
   [manage_routing_profile_name]="Имя Config Profile"
   [manage_routing_sources_show]="Просмотреть активные источники доменов Whitelist"
   [manage_routing_sources_edit]="Изменить источники доменов Whitelist (редактор)"
