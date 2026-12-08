@@ -244,6 +244,51 @@ def _localized(language: str, ru: str, en: str) -> str:
     return en if language == "en" else ru
 
 
+def _supports_color() -> bool:
+    return (
+        bool(getattr(sys.stdout, "isatty", lambda: False)())
+        and "NO_COLOR" not in os.environ
+        and os.environ.get("TERM", "") != "dumb"
+    )
+
+
+def _menu_color(value: str, style: str) -> str:
+    if not _supports_color():
+        return value
+    return f"\\033[{style}m{value}\\033[0m"
+
+
+def _read_line(prompt: str) -> str:
+    """Read terminal text with replacement for malformed bytes instead of crashing."""
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is None:
+        return input(prompt).strip()
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    raw = binary_stdin.readline()
+    if raw == b"":
+        raise EOFError
+    if not isinstance(raw, bytes):
+        raw = str(raw).encode(getattr(sys.stdin, "encoding", None) or "utf-8", errors="replace")
+    return raw.decode(getattr(sys.stdin, "encoding", None) or "utf-8", errors="replace").strip()
+
+
+def _read_confirmation(prompt: str, expected: str = "APPLY") -> bool:
+    """Accept only the exact ASCII token; malformed/non-ASCII terminal bytes cancel safely."""
+    expected_bytes = expected.encode("ascii")
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is None:
+        return input(prompt).strip() == expected
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    raw = binary_stdin.readline()
+    return isinstance(raw, bytes) and raw.strip() == expected_bytes
+
+
+def _menu_option(number: str, label: str) -> None:
+    print(f"  {_menu_color(number + '.', '1;36')} {label}")
+
+
 def _rule(
     name: str,
     description: str,
@@ -285,7 +330,7 @@ def build_preset(
 ) -> dict[str, Any]:
     """Build an eGamesAPI-compatible Response Rules preset without touching other settings."""
     lang = _language(language)
-    if mode not in {"standard", "strict", "allow_all"}:
+    if mode not in {"standard", "strict", "strict_v2rayn_base64", "allow_all"}:
         raise SubscriptionSettingsError(f"unsupported client preset: {mode}")
 
     previous = current_settings.get("responseRules")
@@ -306,7 +351,7 @@ def build_preset(
 
     rules: list[dict[str, Any]] = []
 
-    if mode == "strict":
+    if mode in {"strict", "strict_v2rayn_base64"}:
         rules.extend([
             _rule(
                 _localized(lang, "Happ, INCY и RenoarX с HWID", "Happ, INCY and RenoarX with HWID"),
@@ -335,19 +380,29 @@ def build_preset(
                     _condition("x-hwid", "REGEX", "^[a-zA-Z0-9=-]{10,64}$", case_sensitive=True),
                 ],
             ),
-            _rule(
-                _localized(lang, "Известные приложения — Base64", "Known applications — Base64"),
-                _localized(lang, "Совместимый Base64-список для остальных известных клиентов", "Compatible Base64 list for other known clients"),
-                "XRAY_BASE64",
-                [
-                    _condition(
-                        "user-agent",
-                        "REGEX",
-                        "^(v2rayN|v2rayNG|v2raytun|V2Box|Streisand|Shadowrocket|sing-box|Karing|FlClash|Flowvy|prizrak-box|koala-clash|rabbit|clash-?mi|inhive|renoarx|throne|deskbox|sfa|sfi|sfm|sft|ktor-client|ClodClash)",
-                    )
-                ],
-            ),
         ])
+
+        if mode == "strict_v2rayn_base64":
+            v2rayn_rule = _rule(
+                _localized(lang, "v2rayN — принудительно Base64", "v2rayN — force Base64"),
+                _localized(lang, "Отдельное правило игнорирует глобальную настройку JSON на базовом URL", "This explicit rule overrides the global JSON-at-base setting"),
+                "XRAY_BASE64",
+                [_condition("user-agent", "REGEX", "^v2rayN/")],
+            )
+            v2rayn_rule["responseModifications"] = {
+                "ignoreServeJsonAtBaseSubscription": True,
+            }
+            rules.append(v2rayn_rule)
+            known_apps_pattern = "^(v2rayNG|v2raytun|V2Box|Streisand|Shadowrocket|sing-box|Karing|FlClash|Flowvy|prizrak-box|koala-clash|rabbit|clash-?mi|inhive|renoarx|throne|deskbox|sfa|sfi|sfm|sft|ktor-client|ClodClash)"
+        else:
+            known_apps_pattern = "^(v2rayN|v2rayNG|v2raytun|V2Box|Streisand|Shadowrocket|sing-box|Karing|FlClash|Flowvy|prizrak-box|koala-clash|rabbit|clash-?mi|inhive|renoarx|throne|deskbox|sfa|sfi|sfm|sft|ktor-client|ClodClash)"
+
+        rules.append(_rule(
+            _localized(lang, "Известные приложения — Base64", "Known applications — Base64"),
+            _localized(lang, "Совместимый Base64-список для остальных известных клиентов", "Compatible Base64 list for other known clients"),
+            "XRAY_BASE64",
+            [_condition("user-agent", "REGEX", known_apps_pattern)],
+        ))
 
     if mode != "allow_all":
         rules.extend([
@@ -373,7 +428,7 @@ def build_preset(
             ),
         ])
 
-    if mode == "strict":
+    if mode in {"strict", "strict_v2rayn_base64"}:
         fallback_type = "STATUS_CODE_404"
         fallback_name = _localized(lang, "Все остальные запросы — 404", "All other requests — 404")
         fallback_description = _localized(lang, "Отклоняет неподдерживаемые приложения и неизвестные запросы", "Rejects unsupported clients and unknown requests")
@@ -913,7 +968,7 @@ def _require_settings_panel(state_file: str | Path, api_call_fn: Callable | None
 
 
 def _confirmed(prompt: str) -> bool:
-    return input(prompt).strip() == "APPLY"
+    return _read_confirmation(prompt, "APPLY")
 
 
 def _run_apply_preset(
@@ -961,7 +1016,7 @@ def _run_hwid(panel: dict[str, Any], *, backup_dir: str | Path, api_call_fn: Cal
         result = disable_hwid(panel, confirmed=True, backup_dir=backup_dir, api_call_fn=api_call_fn)
     else:
         current_limit = current.get("fallbackDeviceLimit", 3) if isinstance(current, dict) else 3
-        entered = input(f"Fallback device limit (1-20) [{current_limit}]: ").strip()
+        entered = _read_line(f"Fallback device limit (1-20) [{current_limit}]: ")
         if entered:
             try:
                 limit = int(entered, 10)
@@ -1036,7 +1091,7 @@ def _run_restore(
         flags = f"HWID={hwid_state}, JSON-base={'on' if item['json_at_base'] else 'off'}"
         print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
     print("  0. Back")
-    answer = input("Choose a backup number: ").strip()
+    answer = _read_line("Choose a backup number: ")
     if answer == "0":
         return 10
     if not answer.isdigit() or not 1 <= int(answer) <= len(backups):
@@ -1061,19 +1116,28 @@ def interactive_menu(
     language = _language()
     while True:
         print()
-        print(_localized(language, "ПОДПИСКИ И ПРАВИЛА ОТВЕТОВ", "SUBSCRIPTIONS & RESPONSE RULES"))
-        print("  1. " + _localized(language, "Настроить отдельный API-токен", "Configure dedicated API token"))
-        print("  2. " + _localized(language, "Состояние и карта доставки шаблонов", "Status and template delivery map"))
-        print("  3. " + _localized(language, "Пресет «Клиенты и браузеры»", "Preset: Clients and browsers"))
-        print("  4. " + _localized(language, "Строгий пресет: Happ/INCY + устройства", "Strict preset: Happ/INCY + devices"))
-        print("  5. " + _localized(language, "Разрешить всех (Base64)", "Allow everyone (Base64)"))
-        print("  6. " + _localized(language, "Лимит устройств HWID", "HWID device limit"))
-        print("  7. " + _localized(language, "JSON на базовом URL подписки", "JSON at base subscription URL"))
-        print("  8. " + _localized(language, "Доступ к дополнительным путям", "Additional subscription paths"))
-        print("  9. " + _localized(language, "Список резервных копий", "List backups"))
-        print("  10. " + _localized(language, "Восстановить настройки подписки из копии", "Restore Subscription Settings backup"))
-        print("  0. " + _localized(language, "Назад", "Back"))
-        choice = input(_localized(language, "Выберите действие: ", "Choose an action: ")).strip()
+        print(_menu_color(_localized(language, "ПОДПИСКИ И ПРАВИЛА ОТВЕТОВ", "SUBSCRIPTIONS & RESPONSE RULES"), "1;36"))
+        print(_menu_color("  ──────────────────────────────────────────────────────", "2;37"))
+        options = [
+            ("1", _localized(language, "Настроить отдельный API-токен", "Configure dedicated API token")),
+            ("2", _localized(language, "Состояние и карта доставки шаблонов", "Status and template delivery map")),
+            ("3", _localized(language, "Пресет «Клиенты и браузеры»", "Preset: Clients and browsers")),
+            ("4", _localized(language, "Строгий пресет: Happ/INCY + устройства", "Strict preset: Happ/INCY + devices")),
+            ("5", _localized(language, "Строгий: Happ/INCY + устройства; v2rayN — Base64", "Strict: Happ/INCY + devices; v2rayN — Base64")),
+            ("6", _localized(language, "Разрешить всех (Base64)", "Allow everyone (Base64)")),
+            ("7", _localized(language, "Лимит устройств HWID", "HWID device limit")),
+            ("8", _localized(language, "JSON на базовом URL подписки", "JSON at base subscription URL")),
+            ("9", _localized(language, "Доступ к дополнительным путям", "Additional subscription paths")),
+            ("10", _localized(language, "Список резервных копий", "List backups")),
+            ("11", _localized(language, "Восстановить настройки подписки из копии", "Restore Subscription Settings backup")),
+        ]
+        for number, label in options:
+            _menu_option(number, label)
+        print(_menu_color("  ──────────────────────────────────────────────────────", "2;37"))
+        _menu_option("0", _localized(language, "Назад", "Back"))
+        choice = _read_line(_menu_color(
+            _localized(language, "Выберите действие: ", "Choose an action: "), "1;36"
+        ))
         if choice == "0":
             return 0
         if choice == "1":
@@ -1096,7 +1160,7 @@ def interactive_menu(
                     )
                     print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
             continue
-        if choice in {"2", "3", "4", "5", "6", "7", "8", "10"}:
+        if choice in {"2", "3", "4", "5", "6", "7", "8", "9", "11"}:
             panel = load_panel(state_file)
             if choice == "2":
                 settings = get_settings(panel)
@@ -1111,14 +1175,21 @@ def interactive_menu(
                 ))
                 _run_apply_preset(panel, "strict", backup_dir=backup_dir)
             elif choice == "5":
-                _run_apply_preset(panel, "allow_all", backup_dir=backup_dir)
+                print(_menu_color(_localized(
+                    language,
+                    "v2rayN получит Base64 без HWID; остальные условия строгого пресета сохраняются.",
+                    "v2rayN receives Base64 without HWID; the remaining strict-preset rules stay unchanged.",
+                ), "33"))
+                _run_apply_preset(panel, "strict_v2rayn_base64", backup_dir=backup_dir)
             elif choice == "6":
-                _run_hwid(panel, backup_dir=backup_dir)
+                _run_apply_preset(panel, "allow_all", backup_dir=backup_dir)
             elif choice == "7":
-                _run_toggle(panel, "json", backup_dir=backup_dir)
+                _run_hwid(panel, backup_dir=backup_dir)
             elif choice == "8":
+                _run_toggle(panel, "json", backup_dir=backup_dir)
+            elif choice == "9":
                 _run_toggle(panel, "paths", backup_dir=backup_dir)
-            elif choice == "10":
+            elif choice == "11":
                 _run_restore(panel, backup_dir=backup_dir)
             continue
         print(_localized(language, "Некорректный выбор.", "Invalid selection."))
@@ -1130,7 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
         "action",
         choices=("menu", "status", "delivery-map", "preview-preset", "apply-preset"),
     )
-    parser.add_argument("--preset", choices=("standard", "strict", "allow_all"))
+    parser.add_argument("--preset", choices=("standard", "strict", "strict_v2rayn_base64", "allow_all"))
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     args = parser.parse_args(argv)

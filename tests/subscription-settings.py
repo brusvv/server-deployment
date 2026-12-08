@@ -88,6 +88,7 @@ assert standard["settings"]["futureSettingsField"] == "preserve"
 assert standard["futureRulesField"] == "preserve"
 
 strict = module.build_preset(fake.settings, "strict", language="en")
+strict_v2rayn = module.build_preset(fake.settings, "strict_v2rayn_base64", language="en")
 assert len(strict["rules"]) == 8
 assert [item["responseType"] for item in strict["rules"]] == [
     "XRAY_JSON", "MIHOMO", "SINGBOX", "XRAY_BASE64",
@@ -96,6 +97,20 @@ assert [item["responseType"] for item in strict["rules"]] == [
 assert strict["rules"][0]["conditions"][1]["headerName"] == "x-hwid"
 assert strict["rules"][1]["responseType"] == "MIHOMO"
 assert strict["rules"][-1]["conditions"] == []
+
+assert len(strict_v2rayn["rules"]) == 9
+assert [item["responseType"] for item in strict_v2rayn["rules"]] == [
+    "XRAY_JSON", "MIHOMO", "SINGBOX", "XRAY_BASE64", "XRAY_BASE64",
+    "BROWSER", "BROWSER", "BROWSER", "STATUS_CODE_404",
+]
+v2rayn_rule = strict_v2rayn["rules"][3]
+assert v2rayn_rule["conditions"][0]["headerName"] == "user-agent"
+assert v2rayn_rule["conditions"][0]["value"] == "^v2rayN/"
+assert v2rayn_rule["responseModifications"] == {
+    "ignoreServeJsonAtBaseSubscription": True,
+}
+assert "v2rayN" not in strict_v2rayn["rules"][4]["conditions"][0]["value"]
+assert strict_v2rayn["rules"][-1]["responseType"] == "STATUS_CODE_404"
 
 allow_all = module.build_preset(fake.settings, "allow_all", language="en")
 assert len(allow_all["rules"]) == 1
@@ -106,6 +121,7 @@ assert allow_all["settings"]["disableSubscriptionAccessByPath"] is True
 mapping = module.delivery_map({"responseRules": strict})
 assert mapping["template_formats_reachable"] == ["mihomo", "singbox", "xray"]
 assert mapping["generic_xray_base64_rule_count"] == 1
+assert module.delivery_map({"responseRules": strict_v2rayn})["generic_xray_base64_rule_count"] == 2
 assert mapping["browser_rule_count"] == 3
 assert "stash" in mapping["template_formats_not_selected"]
 disabled = copy.deepcopy(strict)
@@ -285,6 +301,22 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("incomplete rollback was reported as success")
 
+
+# The menu uses ANSI colors only for a real TTY and respects NO_COLOR.
+class _ColorTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+previous_no_color = module.os.environ.pop("NO_COLOR", None)
+try:
+    color_tty = _ColorTTY()
+    with contextlib.redirect_stdout(color_tty):
+        assert module._menu_color("menu", "1;36") == "\\033[1;36mmenu\\033[0m"
+finally:
+    if previous_no_color is not None:
+        module.os.environ["NO_COLOR"] = previous_no_color
+with contextlib.redirect_stdout(io.StringIO()):
+    assert module._menu_color("menu", "1;36") == "menu"
 
 # Ctrl+C in the interactive menu is a clean cancellation, not a traceback.
 original_menu = module.interactive_menu
