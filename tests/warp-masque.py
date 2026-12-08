@@ -6,12 +6,14 @@ ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("warp_masque",ROOT/"lib"/"warp_masque.py")
 wm=importlib.util.module_from_spec(spec); sys.modules[spec.name]=wm; spec.loader.exec_module(wm)
 cfg=dict(wm.DEFAULTS)
+assert wm.paths(cfg)["shared_panel"] == wm.remnawave_api.DEFAULT_STATE_FILE
 
 # Legacy/manual panel-api.json must not bypass managed API-token migration.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     panel_path = wm.paths(local_cfg)["panel"]
     wm.save_json(panel_path, {"url": "http://127.0.0.1:3000", "token": "legacy-token"})
     migrated = {"url": "http://127.0.0.1:3000", "token": "managed-token",
@@ -33,6 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     managed = {"url": "http://127.0.0.1:3000", "token": "managed-token",
                "tokenSource": "server-deployment"}
     wm.save_json(wm.paths(local_cfg)["panel"], managed)
@@ -84,33 +87,48 @@ with patch.object(wm, "http_json", return_value={"response": {"ok": True}}) as r
     assert args[0] == "http://127.0.0.1:3000/api/config-profiles"
     assert args[2]["X-Forwarded-Proto"] == "https"
 
-# API-token creation follows eGamesAPI: admin login JWT -> POST /api/tokens,
-# full scopes, then the new token is validated and stored with 0600 permissions.
+# API-token creation uses the Panel scope catalog to request Config Profile permissions,
+# then validates and stores the token with 0600 permissions.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(cfg)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
     local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    local_cfg["REMNAWAVE_API_STATE_FILE"] = str(Path(temp) / "remnawave" / "api.json")
     admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
     calls = []
     def fake_http(url, method, headers, body=None):
         calls.append((url, method, headers, body))
         if url.endswith("/api/auth/login"): return {"response": {"accessToken": admin_jwt}}
-        if url.endswith("/api/tokens"): return {"response": {"token": "new-api-token"}}
+        if url.endswith("/api/tokens/scopes"):
+            return {"response": {"wildcard": "*", "resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+                {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+                {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+                {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
+            ]}]}}
+        if url.endswith("/api/tokens"): return {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000", "token": "new-api-token"}}
         if url.endswith("/api/config-profiles"): return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         raise AssertionError((url, method))
     with patch("builtins.input", side_effect=["", "admin"]), \
          patch.object(wm.getpass, "getpass", return_value="admin-password"), \
          patch.object(wm, "http_json", side_effect=fake_http):
         saved = wm.configure_panel(local_cfg)
-    assert saved == {"url": "http://127.0.0.1:3000", "token": "new-api-token", "tokenSource": "server-deployment"}
+    assert saved == {
+        "url": "http://127.0.0.1:3000",
+        "token": "new-api-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": "550e8400-e29b-41d4-a716-446655440000",
+        "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"],
+        "consumers": ["config-profiles"],
+    }
     assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
-    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-warp-masque", "expiresInDays": 3650, "scopes": ["*"]}
+    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 365, "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"]}
     assert mint[2]["Authorization"] == "Bearer " + admin_jwt
     assert calls[-1][0].endswith("/api/config-profiles")
-    stored = wm.paths(local_cfg)["panel"]
+    stored = wm.paths(local_cfg)["shared_panel"]
     assert json.loads(stored.read_text()) == saved
     assert os.stat(stored).st_mode & 0o777 == 0o600
+    assert os.stat(stored.parent).st_mode & 0o777 == 0o700
 assert wm.jwt_role(admin_jwt) == "ADMIN"
 assert wm.jwt_role("not-a-jwt") is None
 # Authentication failures and malformed token responses must fail closed.
@@ -129,12 +147,18 @@ with patch("builtins.input", return_value="admin"), \
      patch.object(wm.getpass, "getpass", return_value="password"), \
      patch.object(wm, "http_json", side_effect=[
          {"response": {"accessToken": admin_jwt}},
-         {"response": {"message": "token creation denied"}},
+        {"response": {"wildcard": "*", "resources": [{"resource": "config-profiles", "resourceScopes": ["config-profiles:read", "config-profiles:write"], "endpoints": [
+            {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+            {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+            {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"}
+        ]}] }},
+         {"response": {"uuid": "550e8400-e29b-41d4-a716-446655440000"}},
+         {},
      ]):
     try:
         wm.create_panel_api_token("http://127.0.0.1:3000", True)
     except wm.WarpError as exc:
-        assert "token creation denied" in str(exc)
+        assert "Panel returned no token" in str(exc)
     else:
         raise AssertionError("missing API token accepted")
 with patch("builtins.input", return_value=""), patch.object(wm.getpass, "getpass", return_value=""):
@@ -165,7 +189,7 @@ with patch.object(wm, "get_profile", return_value=profile_fixture) as get_profil
     assert "Fixture" in rendered and "vless-in" in rendered and "DIRECT" in rendered
     assert "domain=domain:example.com" in rendered and "outboundTag=DIRECT" in rendered
     assert "DO_NOT_PRINT" not in rendered and "privateKey" not in rendered and "secret" not in rendered
-    assert "no changes were made" in rendered
+    assert wm.tr("Secrets and raw config values were not displayed; no changes were made.") in rendered
 
 creds={"privateKey":"PRIVATE","publicKey":"PUBLIC","address":["172.16.0.2/32"],"endpoint":"162.159.198.2"}
 out=wm.build_outbound(creds,cfg,"h2")
@@ -209,3 +233,101 @@ with patch.object(wm.sys, "stdin", tty), patch("builtins.input", return_value="y
     enable.assert_called_once_with(cfg)
 
 print("WARP MASQUE unit tests passed.")
+
+# WARP manager menu colors and Ctrl+C handling.
+class _TTYOutput(io.StringIO):
+    def isatty(self):
+        return True
+
+colored_menu = _TTYOutput()
+with patch.object(wm.sys, "stdout", colored_menu), patch.dict(wm.os.environ, {}, clear=True):
+    wm.menu_option(1, "Configure Remnawave API")
+rendered_menu = colored_menu.getvalue()
+assert f"{chr(27)}[1;36m1.{chr(27)}[0m" in rendered_menu
+assert f"{chr(27)}[1;37mConfigure Remnawave API{chr(27)}[0m" in rendered_menu
+
+cancel_output = _TTYOutput()
+with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
+     patch.object(wm.sys, "stdout", cancel_output):
+    assert wm.cli() == 130
+assert wm.tr("Cancelled by Ctrl+C. Returning to the shell.") in cancel_output.getvalue()
+
+
+# WARP manager actions are contextual: Disable is only available after selecting
+# a live, manager-owned profile, not in the top-level menu alongside Add/Enable.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    wm.save_json(wm.paths(local_cfg)["creds"], {
+        "privateKey": "PRIVATE", "publicKey": "PUBLIC",
+        "address": ["172.16.0.2/32"], "endpoint": "162.159.198.2"
+    })
+    route_rule = {"type": "field", "outboundTag": local_cfg["WARP_MASQUE_TAG"]}
+    outbound = wm.build_outbound(wm.read_json(wm.paths(local_cfg)["creds"], {}), local_cfg, "h2")
+    wm.save_json(wm.paths(local_cfg)["managed"], {
+        "profile-1": {
+            "profileName": "Managed profile", "outbound": outbound,
+            "rule": route_rule, "transport": "h2", "routeMode": "all", "domains": []
+        }
+    })
+    live_profile = {
+        "uuid": "profile-1", "name": "Managed profile",
+        "config": {"outbounds": [outbound], "routing": {"rules": [route_rule]}},
+        "nodes": [{"name": "Node A", "uuid": "node-a"}]
+    }
+    output = _TTYOutput()
+    with patch.object(wm.sys, "stdout", output):
+        with patch.object(wm, "get_panel", return_value={"url": "http://127.0.0.1:3000", "token": "test"}):
+            with patch.object(wm, "get_profile", return_value=live_profile):
+                with patch.dict(wm.os.environ, {"SD_LANGUAGE": "en"}, clear=True):
+                    with patch("builtins.input", side_effect=["4", "1", "0", "0"]):
+                        wm.menu(local_cfg)
+    rendered = output.getvalue()
+    top_menu, profile_menu = rendered.split("Managed WARP profiles", 1)
+    assert "Add WARP to Config Profile" in top_menu
+    assert "Manage active WARP profiles" in top_menu
+    assert "Disable WARP in Config Profile" not in top_menu
+    assert "Disable WARP in Config Profile" in profile_menu
+    assert "Changed outside this manager" not in profile_menu
+
+# A drifted profile is read-only in the manager submenu: it must not offer Disable.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    wm.save_json(wm.paths(local_cfg)["managed"], {
+        "profile-1": {"profileName": "Drifted profile", "outbound": {"tag": "warp-masque"}, "rule": None}
+    })
+    drift_profile = {
+        "uuid": "profile-1", "name": "Drifted profile",
+        "config": {"outbounds": [{"tag": "warp-masque", "protocol": "manual"}], "routing": {"rules": []}}
+    }
+    with patch.object(wm, "get_profile", return_value=drift_profile):
+        state, _ = wm.managed_profile_state({"url": "unused"}, "profile-1", local_cfg)
+        assert state == "DRIFT"
+
+# The selected language is shared with the installer and can be found from a direct sudo launch.
+with tempfile.TemporaryDirectory() as temp:
+    language_dir = Path(temp) / ".config" / "server-deployment"
+    language_dir.mkdir(parents=True)
+    (language_dir / "selected_language").write_text("ru\n", encoding="utf-8")
+    assert wm.resolve_language({"HOME": temp}) == "ru"
+    assert wm.resolve_language({"HOME": temp, "SD_LANGUAGE": "en"}) == "en"
+
+# The complete WARP menu uses the saved Russian language and colors both heading rules.
+localized_output = _TTYOutput()
+with tempfile.TemporaryDirectory() as temp:
+    localized_cfg = dict(wm.DEFAULTS)
+    localized_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    localized_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    with patch.object(wm.sys, "stdout", localized_output):
+        with patch.dict(wm.os.environ, {"SD_LANGUAGE": "ru"}, clear=True):
+            with patch("builtins.input", return_value="0"):
+                wm.menu(localized_cfg)
+localized = localized_output.getvalue()
+assert "Управление Cloudflare WARP / MASQUE" in localized
+assert "Добавить WARP в Config Profile" in localized
+assert "Отключить WARP в Config Profile" not in localized
+assert "Назад" in localized and "Back" not in localized
+assert f"{chr(27)}[1;36m╰" in localized

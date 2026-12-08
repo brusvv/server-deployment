@@ -1,0 +1,9 @@
+# Domain suffix rules from RU_DOMAINS; geosite:category-ru is preserved separately in the source manifest.
+domain:ru
+domain:su
+domain:xn--p1ai
+domain:moscow
+domain:xn--80adxhks
+domain:tatar
+domain:xn--p1acf
+domain:xn--d1acj3b

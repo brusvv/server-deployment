@@ -32,6 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes shellcheck
+          python3 -m pip install --disable-pip-version-check PyYAML
 
       - name: Run fast/static suite
         run: bash tests/ci-fast.sh

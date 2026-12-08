@@ -13,13 +13,15 @@ _now() {
 }
 
 _log() {
-  local level="$1" line rendered prefix=""
+  local level="$1" line rendered prefix="" timestamp message
   shift
 
-  line="[$(_now)] [$level] $*"
+  timestamp="$(_now)"
+  message="$*"
+  line="[$timestamp] [$level] $message"
   rendered="$line"
 
-  if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
     case "$level" in
       INFO)  prefix=$'\033[36m' ;;
       WARN)  prefix=$'\033[33m' ;;
@@ -27,19 +29,73 @@ _log() {
       *)     prefix="" ;;
     esac
     if [[ -n "$prefix" ]]; then
-      rendered="${prefix}${line}"$'\033[0m'
+      # Keep ANSI styling on the timestamp/level prefix only.
+      rendered="${prefix}[$timestamp] [$level]"$'\033[0m'" $message"
     fi
   fi
 
   printf '%s\n' "$rendered" >&2
   [[ -z "$_log_file" ]] || printf '%s\n' "$line" >>"$_log_file"
 }
-
 info() { _log INFO "$@"; }
 warn() { _log WARN "$@"; }
 err()  { _log ERROR "$@"; }
 die()  { err "$*"; exit 1; }
 
+# Shared terminal UI primitives for installer stages.
+_ui_color() {
+  local style="$1" text="$2"
+  if [[ ( -t 1 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
+    printf '\033[%sm%s\033[0m' "$style" "$text"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+_ui_heading() {
+  printf '\n'
+  _ui_color "1;36" "◆ $*"
+  printf '\n'
+  _ui_color "2" "────────────────────────────────────────────────────────"
+  printf '\n'
+}
+
+_ui_step() {
+  local number="$1"
+  shift
+  printf '  '
+  _ui_color "1;36" "[$number]"
+  printf '  %s\n' "$*"
+}
+
+_ui_status() {
+  local kind="$1" symbol style
+  shift
+  case "$kind" in
+    success) symbol='✓'; style='1;32' ;;
+    info)    symbol='·'; style='1;36' ;;
+    warning) symbol='!'; style='1;33' ;;
+    error)   symbol='✗'; style='1;31' ;;
+    *)       symbol='•'; style='1;37' ;;
+  esac
+  printf '  '
+  _ui_color "$style" "$symbol"
+  printf '  %s\n' "$*"
+}
+
+_ui_note() {
+  local kind="$1" label style language="${SD_LANGUAGE:-ru}"
+  shift
+  case "$kind" in
+    warning) if [[ "$language" == ru ]]; then label='ВНИМАНИЕ'; else label='WARNING'; fi; style='1;33' ;;
+    info)    if [[ "$language" == ru ]]; then label='ИНФО'; else label='INFO'; fi; style='1;36' ;;
+    danger)  if [[ "$language" == ru ]]; then label='ОГРАНИЧЕНИЕ'; else label='LIMITATION'; fi; style='1;31' ;;
+    *)       if [[ "$language" == ru ]]; then label='ПРИМЕЧАНИЕ'; else label='NOTE'; fi; style='1;37' ;;
+  esac
+  printf '  '
+  _ui_color "$style" "[$label]"
+  printf ' %s\n' "$*"
+}
 have() {
   command -v "$1" >/dev/null 2>&1
 }

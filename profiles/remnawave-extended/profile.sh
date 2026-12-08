@@ -6,13 +6,14 @@ PROFILE_ID="remnawave-extended"
 # shellcheck disable=SC2034
 PROFILE_TITLE="Remnawave + дополнительные компоненты"
 # shellcheck disable=SC2034
-PROFILE_DESCRIPTION="Расширенное развёртывание через eGamesAPI: Panel + локальная Node, сетевой адаптер, MTProxyL, HAProxy и опциональный WARP/MASQUE. Upstream не рекомендует объединённый Panel + Node режим для production. HAProxy адаптирует существующую конфигурацию MTProxyL и требует Xray на loopback."
+PROFILE_DESCRIPTION="Расширенное развёртывание через eGamesAPI: Panel + локальная Node, общий Remnawave API token, сетевой адаптер, MTProxyL, HAProxy и опциональный WARP/MASQUE. Upstream не рекомендует объединённый Panel + Node режим для production. HAProxy адаптирует существующую конфигурацию MTProxyL и требует Xray на loopback."
 # shellcheck disable=SC2034
 PROFILE_STAGES=(
   preflight
   backup
   system
   remnawave
+  api
   adapter
   mtproxyl
   haproxy
@@ -22,4 +23,4 @@ PROFILE_STAGES=(
 
 # These components are optional; the core eGamesAPI Panel + Node stage is mandatory.
 # shellcheck disable=SC2034
-PROFILE_OPTIONAL_STAGES=(mtproxyl haproxy warp-masque)
+PROFILE_OPTIONAL_STAGES=(api mtproxyl haproxy warp-masque)

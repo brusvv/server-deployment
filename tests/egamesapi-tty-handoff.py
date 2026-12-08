@@ -29,6 +29,11 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
+_ui_color() { printf '%s' "$2"; }
+_ui_heading() { printf 'HEADING: %s\\n' "$*"; }
+_ui_step() { shift; printf 'STEP: %s\\n' "$*"; }
+_ui_status() { shift; printf 'STATUS: %s\\n' "$*"; }
+_ui_note() { shift; printf 'NOTE: %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 confirm() { [[ "${TEST_CONFIRM:-yes}" == yes ]]; }
 """, encoding="utf-8")
@@ -173,8 +178,11 @@ def main():
 
         env["TEST_CONFIRM"] = "yes"
         env["FAKE_INSTALLER_EXIT"] = "0"
+        # Captured pipes do not detach the child from an interactive SSH
+        # session. Start a new session so /dev/tty is genuinely unavailable.
         no_tty = subprocess.run(
-            ["bash", str(module)], env=env, text=True, capture_output=True, check=False
+            ["bash", str(module)], env=env, text=True, capture_output=True,
+            check=False, start_new_session=True
         )
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
         assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr

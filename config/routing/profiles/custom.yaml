@@ -1,0 +1,22 @@
+schema_version: 1
+id: custom
+compatible_install_profiles:
+  - remnawave-standard
+  - remnawave-extended
+  - remnawave-extended-plus
+  - remnawave-cascade-entry
+  - remnawave-cascade-exit-panel
+
+client_whitelist:
+  enabled: false
+  proxy_lists: []
+
+server_ru_guard:
+  xray:
+    enabled: false
+  nftables:
+    enabled: false
+
+router_export:
+  enabled: false
+  include: []

@@ -1,0 +1,2191 @@
+#!/usr/bin/env python3
+"""Guarded Server Xray RU Guard for Remnawave Config Profiles.
+
+The implementation preserves every unowned rule/outbound, validates the
+outside-RU allowlist against a supplied current RU-zone snapshot and current
+A/AAAA DNS answers, and uses the shared Remnawave API token store.
+
+Only source-backed ALLOW, RU-domain BLOCK and geoip:ru BLOCK rules are
+generated. The runbook-only geoip:private and bittorrent rules are not added.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import ipaddress
+import json
+import os
+import re
+from pathlib import Path
+import socket
+import stat
+import sys
+import tempfile
+from typing import Any, Callable, Iterable
+import uuid as uuidlib
+
+import yaml
+
+_ROOT = Path(__file__).resolve().parents[2]
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+import remnawave_api  # noqa: E402
+from routing.common.models import normalize_domain  # noqa: E402
+
+DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
+DEFAULT_ZONE_FILE = Path("/etc/nftables.d/ru.zone")
+DEFAULT_IPV6_ZONE_FILE = Path(
+    os.environ.get("SD_RU_IPV6_ZONE_FILE", "/etc/nftables.d/ru6.zone")
+)
+DEFAULT_BACKUP_DIR = remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups"
+DEFAULT_PROFILE_SELECTOR_FILE = (
+    remnawave_api.DEFAULT_STATE_DIR / "routing" / "server-profile-selectors.json"
+)
+PROFILE_LIST_PATH = "/api/config-profiles"
+PROFILE_BY_UUID_PATH = "/api/config-profiles/"
+PROFILE_PATCH_PATH = "/api/config-profiles"
+_MIN_ZONE_RECORDS = 1000
+_MAX_ZONE_BYTES = 32 * 1024 * 1024
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+_BACKUP_FILENAME_RE = re.compile(r"^server-ru-guard-\d{8}T\d{6}Z(?:-\d+)?\.json$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MAX_PROFILE_BACKUP_BYTES = 64 * 1024 * 1024
+
+
+class ServerGuardError(ValueError):
+    """Server RU Guard source data, DNS preflight, or policy error."""
+
+
+class ServerGuardDNSNameNotFound(ServerGuardError):
+    """The system resolver reported that an ALLOW apex name does not exist."""
+
+
+class ServerGuardAPIError(RuntimeError):
+    """Server RU Guard Panel API operation failed."""
+
+
+class ServerGuardApplyCancelled(ServerGuardAPIError):
+    """The operator did not explicitly approve the live Config Profile update."""
+
+
+def _read_ascii_confirmation(prompt: str, expected: str) -> bool:
+    """Read an exact ASCII confirmation without decoding arbitrary terminal bytes as UTF-8."""
+    try:
+        expected_bytes = expected.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValueError("confirmation token must be ASCII") from exc
+
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is None:
+        # Test doubles and non-standard streams may not expose a binary buffer.
+        return input(prompt).strip() == expected
+
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    raw = binary_stdin.readline()
+    return isinstance(raw, bytes) and raw.strip() == expected_bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ZoneSnapshot:
+    path: str
+    sha256: str
+    raw_record_count: int
+    unique_network_count: int
+    networks: tuple[ipaddress.IPv4Network, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class IPv6ZoneSnapshot:
+    path: str
+    sha256: str
+    raw_record_count: int
+    unique_network_count: int
+    networks: tuple[ipaddress.IPv6Network, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AllowResolution:
+    domain_count: int
+    address_count: int
+    ipv4_address_count: int
+    ipv6_address_count: int
+    ipv6_zone_sha256: str | None
+    dns_sha256: str
+    ru_zone_overlaps: tuple[tuple[str, str, str, str], ...]
+    apex_without_addresses: tuple[str, ...]
+    apex_not_found: tuple[str, ...]
+    # (domain, DNS status, resolved addresses, addresses overlapping the RU-zone)
+    domain_diagnostics: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuardSource:
+    source_sha256: str
+    ru_domain_rules: tuple[str, ...]
+    allow_domains: tuple[str, ...]
+    block_ip_tags: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuardPlan:
+    profile_uuid: str
+    profile_name: str
+    before_config: dict[str, Any]
+    after_config: dict[str, Any]
+    before_sha256: str
+    after_sha256: str
+    source: GuardSource
+    zone: ZoneSnapshot
+    ipv6_zone: IPv6ZoneSnapshot | None
+    allow_resolution: AllowResolution
+    server_egress: dict[str, Any]
+
+    @property
+    def changed(self) -> bool:
+        return self.before_config != self.after_config
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "profile": {
+                "name": self.profile_name,
+                "uuid": self.profile_uuid,
+            },
+            "changed": self.changed,
+            "before_config_sha256": self.before_sha256,
+            "after_config_sha256": self.after_sha256,
+            "generated_rules": {
+                "allow_domains": len(self.source.allow_domains),
+                "ru_domain_rules": len(self.source.ru_domain_rules),
+                "ru_ip_rules": len(self.source.block_ip_tags),
+            },
+            "preserved_zone": {
+                "sha256": self.zone.sha256,
+                "raw_records": self.zone.raw_record_count,
+                "unique_ipv4_networks": self.zone.unique_network_count,
+            },
+            "preserved_ipv6_zone": (
+                {
+                    "path": self.ipv6_zone.path,
+                    "sha256": self.ipv6_zone.sha256,
+                    "raw_records": self.ipv6_zone.raw_record_count,
+                    "unique_ipv6_networks": self.ipv6_zone.unique_network_count,
+                }
+                if self.ipv6_zone is not None
+                else {
+                    "available": False,
+                    "expected_path": str(DEFAULT_IPV6_ZONE_FILE),
+                    "required_when_aaaa_answers_exist": True,
+                }
+            ),
+            "server_egress": self.server_egress,
+            "manual_allow_routing_policy": _manual_allow_routing_policy(),
+            "allow_match": {
+                "mode": "domain suffix",
+                "scope": "each of the 16 apex names and all of their subdomains",
+            },
+            "allow_dns_preflight": {
+                "domains": self.allow_resolution.domain_count,
+                "addresses": self.allow_resolution.address_count,
+                "ipv4_addresses": self.allow_resolution.ipv4_address_count,
+                "ipv6_addresses": self.allow_resolution.ipv6_address_count,
+                "ipv6_zone_sha256": self.allow_resolution.ipv6_zone_sha256,
+                "sha256": self.allow_resolution.dns_sha256,
+                "result": (
+                    "passed_with_warnings"
+                    if (
+                        self.allow_resolution.ru_zone_overlaps
+                        or self.allow_resolution.apex_without_addresses
+                        or self.allow_resolution.apex_not_found
+                    )
+                    else "passed"
+                ),
+                "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
+                "apex_without_addresses": list(self.allow_resolution.apex_without_addresses),
+                "apex_without_addresses_count": len(self.allow_resolution.apex_without_addresses),
+                "apex_not_found": list(self.allow_resolution.apex_not_found),
+                "apex_not_found_count": len(self.allow_resolution.apex_not_found),
+                "apex_not_found_policy": "EAI_NONAME is reported separately as a missing/unresolvable apex warning; keep the explicit suffix rule visible for review. Transient resolver errors remain blocking.",
+                "apex_without_addresses_policy": "EAI_NODATA / no A or AAAA at an existing apex is a warning, not a blocker: domain suffix rules also cover subdomains. Other resolver failures remain blocking.",
+                "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
+                "manual_allow_diagnostics": _manual_allow_diagnostic_rows(self.allow_resolution),
+                "manual_allow_ru_overlaps": [
+                    {"domain": domain, "address": address, "network": network, "family": family}
+                    for domain, address, network, family in self.allow_resolution.ru_zone_overlaps
+                ],
+                "manual_allow_ru_overlap_count": len(self.allow_resolution.ru_zone_overlaps),
+                "manual_allow_policy": "RU-zone overlaps are reported as warnings, not rejected: explicit ALLOW rules intentionally take precedence over geoip:ru BLOCK",
+            },
+            "restart_required": True,
+        }
+
+
+def _mapping(value: Any, label: str, required: set[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ServerGuardError(f"{label} must be a mapping")
+    missing = required - set(value)
+    if missing:
+        raise ServerGuardError(f"{label} is missing keys: {', '.join(sorted(missing))}")
+    return value
+
+
+def load_guard_source(path: str | Path = DEFAULT_SOURCE_FILE) -> GuardSource:
+    """Load the migrated server_bh.py source manifest, validating all entries."""
+    source_path = Path(path)
+    for component in (source_path, *source_path.parents):
+        if component.is_symlink():
+            raise ServerGuardError(f"symlink in Server Guard source path: {component}")
+    try:
+        if source_path.stat().st_size > 256 * 1024:
+            raise ServerGuardError("Server Guard source manifest exceeds 256 KiB")
+        document = yaml.safe_load(source_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ServerGuardError(f"cannot read Server Guard source manifest: {exc}") from exc
+
+    root = _mapping(document, "manifest", {"schema_version", "source", "xray_ru_guard"})
+    if type(root["schema_version"]) is not int or root["schema_version"] != 1:
+        raise ServerGuardError("unsupported Server Guard source manifest schema_version")
+    provenance = _mapping(root["source"], "source", {"file", "sha256"})
+    if provenance["file"] != "server_bh.py":
+        raise ServerGuardError("Server Guard provenance must identify server_bh.py")
+    source_hash = provenance["sha256"]
+    if (
+        not isinstance(source_hash, str)
+        or len(source_hash) != 64
+        or any(ch not in "0123456789abcdef" for ch in source_hash)
+    ):
+        raise ServerGuardError("server_bh.py source SHA-256 is invalid")
+
+    policy = _mapping(
+        root["xray_ru_guard"],
+        "xray_ru_guard",
+        {"ru_domain_rules", "allow_domains", "block_ip_tags", "legacy_runbook_only_rules"},
+    )
+    raw_domains = policy["ru_domain_rules"]
+    if not isinstance(raw_domains, list) or len(raw_domains) != 9:
+        raise ServerGuardError("Server Guard source must contain exactly 9 RU domain rules")
+    if raw_domains[0] != "geosite:category-ru":
+        raise ServerGuardError("the first RU domain rule must remain geosite:category-ru")
+    ru_rules = [raw_domains[0]]
+    for index, value in enumerate(raw_domains[1:], start=1):
+        if not isinstance(value, str) or not value.startswith("domain:"):
+            raise ServerGuardError(f"RU domain rule {index} must use domain: suffix syntax")
+        domain = normalize_domain(value[len("domain:"):])
+        ru_rules.append("domain:" + domain)
+
+    allow_values = policy["allow_domains"]
+    if not isinstance(allow_values, list) or len(allow_values) != 16:
+        raise ServerGuardError("Server Guard source must contain exactly 16 ALLOW domains")
+    allow_domains = [normalize_domain(value) for value in allow_values]
+    if len(allow_domains) != len(set(allow_domains)):
+        raise ServerGuardError("Server Guard ALLOW list contains duplicate domains")
+
+    block_tags = policy["block_ip_tags"]
+    if block_tags != ["geoip:ru"]:
+        raise ServerGuardError("Server Guard source must block only geoip:ru")
+
+    # Preserve the audit distinction: these were mentioned by the runbook,
+    # but the actual server_bh.py script does not add them.
+    runbook_only = policy["legacy_runbook_only_rules"]
+    if runbook_only != ["geoip:private", "bittorrent"]:
+        raise ServerGuardError("runbook-only Server Guard source markers changed")
+
+    return GuardSource(
+        source_sha256=source_hash,
+        ru_domain_rules=tuple(ru_rules),
+        allow_domains=tuple(allow_domains),
+        block_ip_tags=tuple(block_tags),
+    )
+
+
+def load_ru_zone(path: str | Path, *, minimum_records: int = _MIN_ZONE_RECORDS) -> ZoneSnapshot:
+    """Load a complete IPv4 RU-zone snapshot; reject malformed/IPv6/duplicate-only data."""
+    zone_path = Path(path)
+    for component in (zone_path, *zone_path.parents):
+        if component.is_symlink():
+            raise ServerGuardError(f"symlink in RU-zone path: {component}")
+    try:
+        info = zone_path.stat()
+        if not zone_path.is_file():
+            raise ServerGuardError("RU-zone source must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_ZONE_BYTES:
+            raise ServerGuardError("RU-zone source is empty or exceeds 32 MiB")
+        raw = zone_path.read_bytes()
+    except OSError as exc:
+        raise ServerGuardError(f"cannot read RU-zone source {zone_path}: {exc}") from exc
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ServerGuardError("RU-zone source is not UTF-8") from exc
+
+    networks: list[ipaddress.IPv4Network] = []
+    records = 0
+    for line_number, raw_line in enumerate(content.splitlines(), start=1):
+        token = raw_line.split("#", 1)[0].strip()
+        if not token:
+            continue
+        records += 1
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError as exc:
+            raise ServerGuardError(
+                f"RU-zone line {line_number} is not valid CIDR: {token!r}"
+            ) from exc
+        if network.version != 4:
+            raise ServerGuardError(
+                f"RU-zone line {line_number} is IPv6; this Guard source contains IPv4 only"
+            )
+        networks.append(network)
+
+    unique = set(networks)
+    if records < minimum_records or len(unique) < minimum_records:
+        raise ServerGuardError(
+            f"RU-zone source is incomplete: {records} records / {len(unique)} unique; "
+            f"at least {minimum_records} are required"
+        )
+    collapsed = tuple(ipaddress.collapse_addresses(unique))
+    return ZoneSnapshot(
+        path=str(zone_path),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        raw_record_count=records,
+        unique_network_count=len(unique),
+        networks=collapsed,
+    )
+
+
+def load_ru_ipv6_zone(
+    path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    *,
+    minimum_records: int = _MIN_ZONE_RECORDS,
+) -> IPv6ZoneSnapshot:
+    """Load a complete IPv6 RU-prefix snapshot used only by Server Xray Guard preflight."""
+    zone_path = Path(path)
+    for component in (zone_path, *zone_path.parents):
+        if component.is_symlink():
+            raise ServerGuardError(f"symlink in IPv6 RU-zone path: {component}")
+    try:
+        info = zone_path.stat()
+        if not zone_path.is_file():
+            raise ServerGuardError("IPv6 RU-zone source must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_ZONE_BYTES:
+            raise ServerGuardError("IPv6 RU-zone source is empty or exceeds 32 MiB")
+        raw = zone_path.read_bytes()
+    except OSError as exc:
+        raise ServerGuardError(f"cannot read IPv6 RU-zone source {zone_path}: {exc}") from exc
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ServerGuardError("IPv6 RU-zone source is not UTF-8") from exc
+
+    networks: list[ipaddress.IPv6Network] = []
+    records = 0
+    for line_number, raw_line in enumerate(content.splitlines(), start=1):
+        token = raw_line.split("#", 1)[0].strip()
+        if not token:
+            continue
+        records += 1
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError as exc:
+            raise ServerGuardError(
+                f"IPv6 RU-zone line {line_number} is not valid CIDR: {token!r}"
+            ) from exc
+        if network.version != 6:
+            raise ServerGuardError(
+                f"IPv6 RU-zone line {line_number} is IPv4; this source must contain IPv6 only"
+            )
+        networks.append(network)
+
+    unique = set(networks)
+    if records < minimum_records or len(unique) < minimum_records:
+        raise ServerGuardError(
+            f"IPv6 RU-zone source is incomplete: {records} records / {len(unique)} unique; "
+            f"at least {minimum_records} are required"
+        )
+    collapsed = tuple(ipaddress.collapse_addresses(unique))
+    return IPv6ZoneSnapshot(
+        path=str(zone_path),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        raw_record_count=records,
+        unique_network_count=len(unique),
+        networks=collapsed,
+    )
+
+
+def _default_resolver(domain: str) -> Iterable[str]:
+    try:
+        results = socket.getaddrinfo(
+            domain,
+            None,
+            family=socket.AF_UNSPEC,
+            type=socket.SOCK_STREAM,
+        )
+    except socket.gaierror as exc:
+        # Some suffix allowlist names are route matchers rather than hosts.
+        # EAI_NODATA means the apex has no A/AAAA; its subdomains may still
+        # resolve and match the Xray domain: suffix rule. Treat only this
+        # explicit no-address response as an empty answer; retain fail-closed
+        # behavior for timeouts, SERVFAIL and other resolver errors.
+        no_data = getattr(socket, "EAI_NODATA", None)
+        if no_data is not None and exc.errno == no_data:
+            return set()
+        name_not_found = getattr(socket, "EAI_NONAME", None)
+        if name_not_found is not None and exc.errno == name_not_found:
+            raise ServerGuardDNSNameNotFound(
+                f"ALLOW apex {domain} was not found by the system resolver (EAI_NONAME)"
+            ) from exc
+        raise ServerGuardError(f"DNS resolution failed for ALLOW domain {domain}: {exc}") from exc
+    return {entry[4][0] for entry in results}
+
+
+def validate_allow_domains(
+    domains: Iterable[str],
+    zone: ZoneSnapshot,
+    *,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone: IPv6ZoneSnapshot | None = None,
+) -> AllowResolution:
+    """Validate ALLOW DNS answers and report any matches in RU prefix snapshots.
+
+    IPv4 answers use ru.zone. AAAA answers require the separate ru6.zone source;
+    without it, their location is unknown and the preflight remains fail-closed.
+    RU-zone overlaps are warnings, because an explicit ALLOW route intentionally
+    takes precedence over the later geoip:ru BLOCK rule.
+    """
+    domain_list = tuple(domains)
+    digest_rows: list[str] = []
+    address_count = 0
+    ipv4_count = 0
+    ipv6_count = 0
+    ru_zone_overlaps: list[tuple[str, str, str, str]] = []
+    apex_without_addresses: list[str] = []
+    apex_not_found: list[str] = []
+    domain_diagnostics: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
+    for domain in domain_list:
+        try:
+            answers = sorted(set(resolver(domain)))
+        except ServerGuardDNSNameNotFound:
+            apex_not_found.append(domain)
+            domain_diagnostics.append((domain, "NAME_NOT_FOUND", (), ()))
+            digest_rows.append(f"{domain} <EAI_NONAME>")
+            continue
+        if not answers:
+            apex_without_addresses.append(domain)
+            domain_diagnostics.append((domain, "NO_ADDRESS", (), ()))
+            digest_rows.append(f"{domain} <NO_A_AAAA>")
+            continue
+        resolved_addresses: list[str] = []
+        domain_overlap_addresses: list[str] = []
+        for raw_address in answers:
+            try:
+                address = ipaddress.ip_address(raw_address)
+            except ValueError as exc:
+                raise ServerGuardError(
+                    f"DNS resolver returned an invalid address for {domain}: {raw_address!r}"
+                ) from exc
+            resolved_addresses.append(str(address))
+            if address.version == 6:
+                if ipv6_zone is None:
+                    raise ServerGuardError(
+                        f"ALLOW domain {domain} has AAAA address {address}; "
+                        f"IPv6 RU-zone data is required at {DEFAULT_IPV6_ZONE_FILE} "
+                        "or pass --ru-zone-ipv6"
+                    )
+                overlaps = [network for network in ipv6_zone.networks if address in network]
+                if overlaps:
+                    ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv6"))
+                    domain_overlap_addresses.append(str(address))
+                ipv6_count += 1
+            else:
+                overlaps = [network for network in zone.networks if address in network]
+                if overlaps:
+                    ru_zone_overlaps.append((domain, str(address), str(overlaps[0]), "IPv4"))
+                    domain_overlap_addresses.append(str(address))
+                ipv4_count += 1
+            address_count += 1
+            digest_rows.append(f"{domain} {address}")
+        domain_diagnostics.append((
+            domain,
+            "RESOLVES",
+            tuple(resolved_addresses),
+            tuple(domain_overlap_addresses),
+        ))
+    digest_rows.sort()
+    canonical = ("\n".join(digest_rows) + "\n").encode("utf-8")
+    return AllowResolution(
+        domain_count=len(domain_list),
+        address_count=address_count,
+        ipv4_address_count=ipv4_count,
+        ipv6_address_count=ipv6_count,
+        ipv6_zone_sha256=ipv6_zone.sha256 if ipv6_zone is not None and ipv6_count else None,
+        dns_sha256=hashlib.sha256(canonical).hexdigest(),
+        ru_zone_overlaps=tuple(ru_zone_overlaps),
+        apex_without_addresses=tuple(apex_without_addresses),
+        apex_not_found=tuple(apex_not_found),
+        domain_diagnostics=tuple(domain_diagnostics),
+    )
+
+
+def _manual_allow_routing_policy() -> dict[str, Any]:
+    """Describe the generated ALLOW priority without claiming a live profile check."""
+    return {
+        "priority": 1,
+        "rule_position": "routing.rules[0]",
+        "outbound_tag": "DIRECT",
+        "matcher": "domain suffix",
+        "precedes": ["RU domain BLOCK", "geoip:ru BLOCK", "preserved profile rules"],
+        "scope": "each listed apex and all matching subdomains",
+        "live_profile_verified": False,
+        "note": "This is the generated Server Guard policy; inspect/preview the selected Config Profile separately to verify deployed state.",
+    }
+
+
+def _manual_allow_diagnostic_rows(dns: AllowResolution) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for domain, dns_status, addresses, overlap_addresses in dns.domain_diagnostics:
+        if dns_status != "RESOLVES":
+            zone_status = "NOT_CHECKED"
+        else:
+            zone_status = "OVERLAP" if overlap_addresses else "NO_OVERLAP"
+        rows.append({
+            "domain": domain,
+            "source": "manual allow_domains",
+            "routing": {
+                "priority": 1,
+                "rule_position": "routing.rules[0]",
+                "outbound_tag": "DIRECT",
+                "matcher": "domain suffix",
+            },
+            "dns": {
+                "status": dns_status,
+                "addresses": list(addresses),
+            },
+            "ru_zone": {
+                "status": zone_status,
+                "overlap_addresses": list(overlap_addresses),
+            },
+        })
+    return rows
+
+
+def inspect_manual_allowlist(
+    source_path: str | Path = DEFAULT_SOURCE_FILE,
+    zone_path: str | Path = DEFAULT_ZONE_FILE,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    *,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+) -> dict[str, Any]:
+    """Inspect every manually curated ALLOW entry without contacting Panel or changing state."""
+    source = load_guard_source(source_path)
+    zone = load_ru_zone(zone_path)
+    ipv6_path = Path(ipv6_zone_path)
+    if ipv6_path.is_symlink():
+        raise ServerGuardError(f"symlink in IPv6 RU-zone path: {ipv6_path}")
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path) if ipv6_path.exists() else None
+    dns = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=resolver,
+        ipv6_zone=ipv6_zone,
+    )
+    warning_count = (
+        len(dns.ru_zone_overlaps)
+        + len(dns.apex_without_addresses)
+        + len(dns.apex_not_found)
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_ALLOWLIST",
+        "source_file": str(Path(source_path)),
+        "source_sha256": source.source_sha256,
+        "manual_allow_count": len(source.allow_domains),
+        "manual_allow_routing_policy": _manual_allow_routing_policy(),
+        "allow_dns_preflight": {
+            "result": "passed_with_warnings" if warning_count else "passed",
+            "domains": dns.domain_count,
+            "addresses": dns.address_count,
+            "ipv4_addresses": dns.ipv4_address_count,
+            "ipv6_addresses": dns.ipv6_address_count,
+            "ru_zone_sha256": zone.sha256,
+            "ru_ipv6_zone_sha256": ipv6_zone.sha256 if ipv6_zone is not None else None,
+            "manual_allow_diagnostics": _manual_allow_diagnostic_rows(dns),
+            "manual_allow_ru_overlaps": [
+                {"domain": domain, "address": address, "network": network, "family": family}
+                for domain, address, network, family in dns.ru_zone_overlaps
+            ],
+            "apex_without_addresses": list(dns.apex_without_addresses),
+            "apex_not_found": list(dns.apex_not_found),
+        },
+        "live_config_profile_inspected": False,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def _canonical_json(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ServerGuardError(f"Config Profile config is not JSON serializable: {exc}") from exc
+
+
+def _sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _rule_domains(rule: dict[str, Any]) -> set[str]:
+    value = rule.get("domain", [])
+    return set(value) if isinstance(value, list) and all(isinstance(item, str) for item in value) else set()
+
+
+def _rule_ips(rule: dict[str, Any]) -> set[str]:
+    value = rule.get("ip", [])
+    return set(value) if isinstance(value, list) and all(isinstance(item, str) for item in value) else set()
+
+
+def is_legacy_or_managed_guard_rule(rule: dict[str, Any], source: GuardSource) -> bool:
+    """Remove only exact source-generated signatures from old/new generations."""
+    if set(rule) not in (
+        {"type", "domain", "outboundTag"},
+        {"type", "ip", "outboundTag"},
+    ):
+        return False
+    if rule.get("type") != "field":
+        return False
+    outbound = rule.get("outboundTag")
+    domains = _rule_domains(rule)
+    ips = _rule_ips(rule)
+
+    allow_raw = set(source.allow_domains)
+    allow_suffix = {"domain:" + item for item in source.allow_domains}
+    if outbound == "DIRECT" and domains in (allow_raw, allow_suffix):
+        return True
+    if outbound == "BLOCK" and domains == set(source.ru_domain_rules):
+        return True
+    if outbound == "BLOCK" and ips == set(source.block_ip_tags):
+        return True
+    return False
+
+
+def build_xray_guard_config(
+    config: dict[str, Any],
+    source: GuardSource,
+) -> dict[str, Any]:
+    """Build RU allow/block rules while preserving every unowned Config Profile rule."""
+    if not isinstance(config, dict):
+        raise ServerGuardError("Config Profile config must be an object")
+    result = copy.deepcopy(config)
+    outbounds = result.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise ServerGuardError("Config Profile has no outbounds array")
+    tags: dict[str, dict[str, Any]] = {}
+    for index, outbound in enumerate(outbounds):
+        if not isinstance(outbound, dict):
+            raise ServerGuardError(f"Config Profile outbounds[{index}] is not an object")
+        tag = outbound.get("tag")
+        if not isinstance(tag, str) or not tag:
+            raise ServerGuardError(f"Config Profile outbounds[{index}] has no tag")
+        if tag in tags:
+            raise ServerGuardError(f"Config Profile has duplicate outbound tag {tag!r}")
+        tags[tag] = outbound
+    if "DIRECT" not in tags or tags["DIRECT"].get("protocol") != "freedom":
+        raise ServerGuardError("Config Profile must contain DIRECT outbound with protocol freedom")
+    if "BLOCK" not in tags or tags["BLOCK"].get("protocol") != "blackhole":
+        raise ServerGuardError("Config Profile must contain BLOCK outbound with protocol blackhole")
+
+    routing = result.setdefault("routing", {})
+    if not isinstance(routing, dict):
+        raise ServerGuardError("Config Profile routing must be an object")
+    original_rules = routing.setdefault("rules", [])
+    if not isinstance(original_rules, list):
+        raise ServerGuardError("Config Profile routing.rules must be an array")
+    kept: list[dict[str, Any]] = []
+    for index, rule in enumerate(original_rules):
+        if not isinstance(rule, dict):
+            raise ServerGuardError(f"Config Profile routing.rules[{index}] is not an object")
+        if not is_legacy_or_managed_guard_rule(rule, source):
+            kept.append(copy.deepcopy(rule))
+
+    allow_rule = {
+        "type": "field",
+        "domain": ["domain:" + domain for domain in source.allow_domains],
+        "outboundTag": "DIRECT",
+    }
+    domain_block_rule = {
+        "type": "field",
+        "domain": list(source.ru_domain_rules),
+        "outboundTag": "BLOCK",
+    }
+    ip_block_rule = {
+        "type": "field",
+        "ip": list(source.block_ip_tags),
+        "outboundTag": "BLOCK",
+    }
+    routing["rules"] = [allow_rule, domain_block_rule, ip_block_rule] + kept
+    result["routing"] = routing
+    return result
+
+
+def _api_call(
+    panel: dict[str, Any],
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    api_call_fn: Callable | None = None,
+) -> Any:
+    if api_call_fn is not None:
+        if body is None:
+            return api_call_fn(panel, method, path)
+        return api_call_fn(panel, method, path, body)
+    if body is None:
+        return remnawave_api.api_call(panel, method, path)
+    return remnawave_api.api_call(panel, method, path, body)
+
+
+def _load_panel_credentials(
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    *,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    panel = remnawave_api.get_managed_config(state_file, api_call_fn=api_call_fn)
+    if not isinstance(panel, dict) or not panel.get("token"):
+        raise ServerGuardAPIError(
+            "shared Remnawave API credentials are not configured; configure them from Manage server first"
+        )
+    return panel
+
+
+def _validate_profile_name(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ServerGuardAPIError("Config Profile name must be an exact non-empty string")
+    return value
+
+
+def _discover_profile(
+    panel: dict[str, Any],
+    profile_name: str,
+    *,
+    api_call_fn: Callable | None = None,
+) -> tuple[str, str]:
+    name = _validate_profile_name(profile_name)
+    response = _api_call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn)
+    if not isinstance(response, dict) or not isinstance(response.get("configProfiles"), list):
+        raise ServerGuardAPIError(
+            "Panel Config Profile list response is incompatible; expected response.configProfiles"
+        )
+    matches = [
+        item for item in response["configProfiles"]
+        if isinstance(item, dict) and item.get("name") == name
+    ]
+    if len(matches) != 1:
+        raise ServerGuardAPIError(
+            f"Config Profile name {name!r} matched {len(matches)} profiles; expected exactly one"
+        )
+    raw_uuid = matches[0].get("uuid")
+    if not isinstance(raw_uuid, str) or not _UUID_RE.fullmatch(raw_uuid):
+        raise ServerGuardAPIError("Panel returned an invalid Config Profile UUID")
+    canonical_uuid = str(uuidlib.UUID(raw_uuid))
+    if canonical_uuid != raw_uuid.lower():
+        raise ServerGuardAPIError("Panel returned a non-canonical Config Profile UUID")
+    return canonical_uuid, name
+
+
+def _get_profile(
+    panel: dict[str, Any],
+    profile_uuid: str,
+    profile_name: str,
+    *,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    result = _api_call(
+        panel,
+        "GET",
+        PROFILE_BY_UUID_PATH + profile_uuid,
+        api_call_fn=api_call_fn,
+    )
+    if not isinstance(result, dict):
+        raise ServerGuardAPIError("Panel returned an invalid Config Profile object")
+    if result.get("uuid") != profile_uuid or result.get("name") != profile_name:
+        raise ServerGuardAPIError("Config Profile UUID/name changed after discovery")
+    if not isinstance(result.get("config"), dict):
+        raise ServerGuardAPIError("Config Profile has no config object")
+    return result
+
+
+
+
+def _routing_references_for_outbound(
+    config: dict[str, Any],
+    outbound_tag: str,
+) -> dict[str, int]:
+    """Count direct routing references and balancer references resolving to an outbound."""
+    routing = config.get("routing", {})
+    if not isinstance(routing, dict):
+        raise ServerGuardError("Config Profile routing must be an object")
+
+    rules = routing.get("rules", [])
+    if not isinstance(rules, list):
+        raise ServerGuardError("Config Profile routing.rules must be an array")
+
+    # Xray evaluates the first matching rule. A universal catch-all therefore
+    # shadows any later direct/balancer references. A configured routing script
+    # takes over rule selection, so static rule references cannot be trusted.
+    match_fields = {
+        "domain", "ip", "port", "sourcePort", "localPort", "user",
+        "inboundTag", "protocol", "attrs", "process", "localIP",
+        "sourceIP", "vlessRoute", "sourceGeoIP", "geoip",
+        "networkInterface",
+    }
+
+    def is_universal_catch_all(rule: Any) -> bool:
+        return (
+            isinstance(rule, dict)
+            and rule.get("type", "field") == "field"
+            and all(rule.get(key) in (None, [], "", {}) for key in match_fields)
+            and rule.get("network") in (
+                None, "", [], "tcp,udp", "udp,tcp", ["tcp", "udp"], ["udp", "tcp"]
+            )
+        )
+
+    catch_all_index = next(
+        (index for index, rule in enumerate(rules) if is_universal_catch_all(rule)),
+        None,
+    )
+    script_managed = routing.get("script") not in (None, "")
+    reachable_rules = (
+        [] if script_managed
+        else rules if catch_all_index is None
+        else rules[:catch_all_index + 1]
+    )
+    direct_references = sum(
+        1 for rule in reachable_rules
+        if isinstance(rule, dict) and rule.get("outboundTag") == outbound_tag
+    )
+
+    balancers = routing.get("balancers", [])
+    if not isinstance(balancers, list):
+        raise ServerGuardError("Config Profile routing.balancers must be an array")
+    matching_balancer_tags: set[str] = set()
+    for index, balancer in enumerate(balancers):
+        if not isinstance(balancer, dict):
+            raise ServerGuardError(f"Config Profile routing.balancers[{index}] must be an object")
+        balancer_tag = balancer.get("tag")
+        selector = balancer.get("selector", [])
+        if not isinstance(selector, list) or any(not isinstance(item, str) for item in selector):
+            raise ServerGuardError(
+                f"Config Profile routing.balancers[{index}].selector must be an array of strings"
+            )
+        if (
+            isinstance(balancer_tag, str)
+            and balancer_tag
+            and any(outbound_tag == prefix or outbound_tag.startswith(prefix) for prefix in selector)
+        ):
+            matching_balancer_tags.add(balancer_tag)
+
+    balancer_references = sum(
+        1 for rule in reachable_rules
+        if isinstance(rule, dict)
+        and not rule.get("outboundTag")
+        and rule.get("balancerTag") in matching_balancer_tags
+    )
+
+    # Xray sends unmatched traffic through the first outbound by default.
+    # This applies only without a routing script or an earlier universal rule.
+    first_outbound_tag = None
+    outbounds = config.get("outbounds", [])
+    if isinstance(outbounds, list) and outbounds and isinstance(outbounds[0], dict):
+        first_outbound_tag = outbounds[0].get("tag")
+    default_references = int(
+        not script_managed
+        and catch_all_index is None
+        and first_outbound_tag == outbound_tag
+    )
+    return {
+        "outbound_tag": direct_references,
+        "balancer_tag": balancer_references,
+        "default_outbound": default_references,
+        "total": direct_references + balancer_references + default_references,
+    }
+
+
+def inspect_server_xray_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Describe server-node outbounds without expecting a client-side proxy tag."""
+    if not isinstance(config, dict):
+        raise ServerGuardError("Config Profile config must be an object")
+    outbounds = config.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise ServerGuardError("Config Profile has no outbounds array")
+
+    entries: list[dict[str, Any]] = []
+    tags: dict[str, dict[str, Any]] = {}
+    non_egress_protocols = {"freedom", "blackhole", "dns", "dokodemo-door"}
+    for index, outbound in enumerate(outbounds):
+        if not isinstance(outbound, dict):
+            raise ServerGuardError(f"Config Profile outbounds[{index}] is not an object")
+        tag = outbound.get("tag")
+        if not isinstance(tag, str) or not tag:
+            raise ServerGuardError(f"Config Profile outbounds[{index}] has no non-empty tag")
+        if tag in tags:
+            raise ServerGuardError(f"Config Profile has duplicate outbound tag {tag!r}")
+        tags[tag] = outbound
+        protocol = outbound.get("protocol")
+        entries.append({
+            "tag": tag,
+            "protocol": protocol if isinstance(protocol, str) else None,
+        })
+
+    def required_outbound(tag: str, protocol: str) -> dict[str, Any]:
+        outbound = tags.get(tag)
+        actual = outbound.get("protocol") if outbound else None
+        return {
+            "tag": tag,
+            "expected_protocol": protocol,
+            "present": outbound is not None,
+            "protocol": actual,
+            "valid": outbound is not None and actual == protocol,
+        }
+
+    candidates = [
+        item for item in entries
+        if isinstance(item["protocol"], str)
+        and item["protocol"] not in non_egress_protocols
+        and item["tag"] not in {"DIRECT", "BLOCK", "direct", "block", "direct-out", "block-out"}
+    ]
+    for item in candidates:
+        item["routing_references"] = _routing_references_for_outbound(
+            config, item["tag"]
+        )
+    return {
+        "role": "SERVER_NODE_CONFIG_PROFILE",
+        "proxy_tag_required": False,
+        "required_outbounds": {
+            "DIRECT": required_outbound("DIRECT", "freedom"),
+            "BLOCK": required_outbound("BLOCK", "blackhole"),
+        },
+        "outbounds": entries,
+        "vps_a_egress": {
+            "status": "NOT_SELECTED" if candidates else "NOT_FOUND",
+            "selected_tag": None,
+            "candidates": candidates,
+            "suggested_tags": [
+                item["tag"] for item in candidates
+                if re.search(r"vps[-_ ]?a(?:$|[-_ ])", item["tag"], re.IGNORECASE)
+            ],
+            "routing_rule_references": None,
+        },
+    }
+
+
+def _attach_vps_a_selection(
+    report: dict[str, Any],
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, Any]:
+    selection = load_server_profile_selector(selector_file)
+    if selection is None:
+        return report
+    result = copy.deepcopy(report)
+    egress = result["vps_a_egress"]
+    if (
+        selection["profile_uuid"] != profile_uuid
+        or selection["profile_name"] != profile_name
+    ):
+        egress["status"] = "PROFILE_MISMATCH"
+        egress["selection_profile"] = {
+            "name": selection["profile_name"],
+            "uuid": selection["profile_uuid"],
+        }
+        return result
+
+    selected_tag = selection["vps_a_outbound_tag"]
+    candidates = {item["tag"]: item for item in egress["candidates"]}
+    selected = candidates.get(selected_tag)
+    if selected is None:
+        egress["status"] = "SELECTED_OUTBOUND_UNAVAILABLE"
+        egress["selected_tag"] = selected_tag
+        return result
+
+    references = selected.get("routing_references", {"total": 0})
+    egress["status"] = "PASS" if references["total"] > 0 else "OUTBOUND_NOT_REFERENCED"
+    egress["selected_tag"] = selected_tag
+    egress["selected_protocol"] = selected["protocol"]
+    egress["routing_rule_references"] = references
+    return result
+
+
+def load_server_profile_selector(
+    path: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, str] | None:
+    """Load the operator-confirmed VPS-A outbound selector from private local state."""
+    target = Path(path)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
+    if not target.exists():
+        return None
+    try:
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ServerGuardAPIError("Config Profile selector must be a regular file")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise ServerGuardAPIError("Config Profile selector must have mode 0600")
+        if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
+            raise ServerGuardAPIError("Config Profile selector directory must be private (0700)")
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except ServerGuardAPIError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ServerGuardAPIError(f"cannot read Config Profile selector {target}: {exc}") from exc
+    if not isinstance(document, dict) or set(document) != {
+        "schema_version", "profile_uuid", "profile_name", "vps_a_outbound_tag"
+    }:
+        raise ServerGuardAPIError("Config Profile selector has unknown or missing keys")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise ServerGuardAPIError("unsupported Config Profile selector schema_version")
+    profile_uuid = document["profile_uuid"]
+    if not isinstance(profile_uuid, str) or not _UUID_RE.fullmatch(profile_uuid):
+        raise ServerGuardAPIError("Config Profile selector has an invalid profile UUID")
+    if str(uuidlib.UUID(profile_uuid)) != profile_uuid.lower():
+        raise ServerGuardAPIError("Config Profile selector UUID is not canonical")
+    profile_name = document["profile_name"]
+    tag = document["vps_a_outbound_tag"]
+    if not isinstance(profile_name, str) or not profile_name.strip() or profile_name != profile_name.strip():
+        raise ServerGuardAPIError("Config Profile selector has an invalid profile name")
+    if not isinstance(tag, str) or not tag.strip() or tag != tag.strip():
+        raise ServerGuardAPIError("Config Profile selector has an invalid VPS-A outbound tag")
+    return {
+        "profile_uuid": profile_uuid.lower(),
+        "profile_name": profile_name,
+        "vps_a_outbound_tag": tag,
+    }
+
+
+def _write_server_profile_selector(
+    path: str | Path,
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    vps_a_outbound_tag: str,
+) -> None:
+    target = Path(path)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
+    parent = target.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(parent, 0o700)
+        if target.exists() and not target.is_file():
+            raise ServerGuardAPIError("Config Profile selector destination is not a regular file")
+        descriptor, temporary = tempfile.mkstemp(
+            prefix="." + target.name + ".", dir=str(parent)
+        )
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump({
+                "schema_version": 1,
+                "profile_uuid": profile_uuid,
+                "profile_name": profile_name,
+                "vps_a_outbound_tag": vps_a_outbound_tag,
+            }, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, target)
+        os.chmod(target, 0o600)
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except ServerGuardAPIError:
+        raise
+    except OSError as exc:
+        raise ServerGuardAPIError(f"cannot save Config Profile selector {target}: {exc}") from exc
+
+
+def _server_profile_report(
+    config: dict[str, Any],
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+) -> dict[str, Any]:
+    report = inspect_server_xray_config(config)
+    return _attach_vps_a_selection(
+        report,
+        profile_uuid=profile_uuid,
+        profile_name=profile_name,
+        selector_file=selector_file,
+    )
+
+
+def inspect_server_xray_profile(
+    profile_name: str,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Read-only inspection of a Node Config Profile and its VPS-A egress."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    report = _server_profile_report(
+        profile["config"],
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        selector_file=selector_file,
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_CONFIG_PROFILE",
+        "profile": {"name": name, "uuid": profile_uuid},
+        **report,
+        "panel_changed": False,
+    }
+
+
+def select_vps_a_outbound(
+    profile_name: str,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    input_fn=input,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Let the operator identify which real server outbound connects to VPS-A."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    report = inspect_server_xray_config(profile["config"])
+    candidates = report["vps_a_egress"]["candidates"]
+    if not candidates:
+        raise ServerGuardAPIError(
+            "Config Profile has no VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP-style egress candidate. "
+            "The server-side VPS-A outbound must exist before Extended+ can validate it."
+        )
+
+    print(f"\nServer Config Profile: {name}")
+    print("Select the outbound that connects this server to VPS-A:")
+    for index, item in enumerate(candidates, start=1):
+        refs = item["routing_references"]
+        print(
+            f"  {index}. {item['tag']} ({item['protocol']}) "
+            f"[direct rules: {refs['outbound_tag']}, balancer rules: {refs['balancer_tag']}, "
+            f"default outbound: {refs['default_outbound']}]"
+        )
+    while True:
+        raw = input_fn(f"VPS-A outbound number [1-{len(candidates)}]: ").strip()
+        if raw.isdigit() and 1 <= int(raw) <= len(candidates):
+            selected = candidates[int(raw) - 1]
+            break
+        print(f"Enter a number from 1 to {len(candidates)}.")
+    answer = input_fn(
+        f"Confirm '{selected['tag']}' ({selected['protocol']}) connects to VPS-A. Type YES: "
+    ).strip()
+    if answer != "YES":
+        raise ServerGuardApplyCancelled("VPS-A outbound selection was not confirmed")
+    references = selected.get("routing_references", {"total": 0})
+    if references["total"] == 0:
+        raise ServerGuardAPIError(
+            f"Selected outbound {selected['tag']!r} is not referenced by routing.rules "
+            "directly or through a balancer; refusing to save it as VPS-A egress."
+        )
+
+    _write_server_profile_selector(
+        selector_file,
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        vps_a_outbound_tag=selected["tag"],
+    )
+    return {
+        "mode": "SERVER_VPS_A_OUTBOUND_SELECTED",
+        "profile": {"name": name, "uuid": profile_uuid},
+        "vps_a_egress": {
+            "status": (
+                "PASS"
+                if any(
+                    isinstance(rule, dict) and rule.get("outboundTag") == selected["tag"]
+                    for rule in profile["config"].get("routing", {}).get("rules", [])
+                )
+                else "OUTBOUND_NOT_REFERENCED"
+            ),
+            "selected_tag": selected["tag"],
+            "selected_protocol": selected["protocol"],
+            "routing_rule_references": references,
+            "candidates": candidates,
+        },
+        "selector_file": str(Path(selector_file)),
+        "selector_mode": "0600",
+        "panel_changed": False,
+    }
+
+
+def build_guard_plan(
+    panel: dict[str, Any],
+    profile_name: str,
+    zone_path: str | Path,
+    *,
+    source_path: str | Path = DEFAULT_SOURCE_FILE,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
+    api_call_fn: Callable | None = None,
+) -> GuardPlan:
+    source = load_guard_source(source_path)
+    zone = load_ru_zone(zone_path)
+    ipv6_path = Path(ipv6_zone_path)
+    if ipv6_path.is_symlink():
+        raise ServerGuardError(f"symlink in IPv6 RU-zone path: {ipv6_path}")
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path) if ipv6_path.exists() else None
+    dns = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=resolver,
+        ipv6_zone=ipv6_zone,
+    )
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    before = copy.deepcopy(profile["config"])
+    server_egress = _server_profile_report(
+        before,
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        selector_file=selector_file,
+    )
+    if require_vps_a and server_egress["vps_a_egress"]["status"] != "PASS":
+        status = server_egress["vps_a_egress"]["status"]
+        raise ServerGuardAPIError(
+            f"VPS-A outbound validation is {status}. Select the real upstream outbound first: "
+            f"python3 lib/routing/server_guard.py select-vps-a --profile-name {name!r}"
+        )
+    after = build_xray_guard_config(before, source)
+    return GuardPlan(
+        profile_uuid=profile_uuid,
+        profile_name=name,
+        before_config=before,
+        after_config=after,
+        before_sha256=_sha256(before),
+        after_sha256=_sha256(after),
+        source=source,
+        zone=zone,
+        ipv6_zone=ipv6_zone,
+        allow_resolution=dns,
+        server_egress=server_egress,
+    )
+
+
+def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
+    directory = Path(backup_dir)
+    for component in (directory, *directory.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in backup path: {component}")
+    try:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    except OSError as exc:
+        raise ServerGuardAPIError(f"cannot create Config Profile backup directory: {exc}") from exc
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = directory / f"server-ru-guard-{timestamp}.json"
+    suffix = 1
+    while path.exists():
+        path = directory / f"server-ru-guard-{timestamp}-{suffix}.json"
+        suffix += 1
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-xray-ru-guard",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile": {"uuid": plan.profile_uuid, "name": plan.profile_name},
+        "before_config_sha256": plan.before_sha256,
+        "after_config_sha256": plan.after_sha256,
+        "config": plan.before_config,
+        "source_sha256": plan.source.source_sha256,
+        "ru_zone_sha256": plan.zone.sha256,
+        "ru_ipv6_zone_sha256": plan.ipv6_zone.sha256 if plan.ipv6_zone is not None else None,
+        "allow_dns_sha256": plan.allow_resolution.dns_sha256,
+    }
+    descriptor, temporary = tempfile.mkstemp(prefix=".server-ru-guard.", dir=str(directory))
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(document, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+
+def _validate_private_backup_directory(directory: str | Path) -> Path:
+    target = Path(directory)
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile backup directory: {component}")
+    if not target.exists():
+        return target
+    try:
+        info = target.stat()
+    except OSError as exc:
+        raise ServerGuardAPIError(f"cannot inspect Config Profile backup directory {target}: {exc}") from exc
+    if not stat.S_ISDIR(info.st_mode):
+        raise ServerGuardAPIError(f"Config Profile backup path is not a directory: {target}")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise ServerGuardAPIError(
+            f"Config Profile backup directory must be private (0700): {target}"
+        )
+    return target
+
+
+def _load_private_server_guard_backup(
+    backup_path: str | Path,
+    *,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+) -> dict[str, Any]:
+    directory = _validate_private_backup_directory(backup_dir)
+    if not directory.is_dir():
+        raise ServerGuardAPIError(f"Config Profile backup directory does not exist: {directory}")
+    supplied = Path(backup_path)
+    if not supplied.is_absolute():
+        supplied = directory / supplied
+    directory_abs = Path(os.path.abspath(directory))
+    target = Path(os.path.abspath(supplied))
+    if target.parent != directory_abs:
+        raise ServerGuardAPIError(
+            "Config Profile backup must be a direct child of the configured backup directory"
+        )
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ServerGuardAPIError(f"symlink in Config Profile backup path: {component}")
+    if not _BACKUP_FILENAME_RE.fullmatch(target.name):
+        raise ServerGuardAPIError(
+            "backup filename is not a recognized server-ru-guard backup"
+        )
+    try:
+        info = target.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ServerGuardAPIError("Config Profile backup must be a regular file")
+        if info.st_size <= 0 or info.st_size > _MAX_PROFILE_BACKUP_BYTES:
+            raise ServerGuardAPIError("Config Profile backup is empty or exceeds 64 MiB")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise ServerGuardAPIError("Config Profile backup must have mode 0600")
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except ServerGuardAPIError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ServerGuardAPIError(f"cannot read Config Profile backup {target}: {exc}") from exc
+
+    required_keys = {
+        "schema_version",
+        "kind",
+        "created_at",
+        "profile",
+        "before_config_sha256",
+        "after_config_sha256",
+        "config",
+        "source_sha256",
+        "ru_zone_sha256",
+        "allow_dns_sha256",
+    }
+    optional_keys = {"ru_ipv6_zone_sha256"}
+    if (
+        not isinstance(document, dict)
+        or not required_keys.issubset(document)
+        or set(document) - required_keys - optional_keys
+    ):
+        raise ServerGuardAPIError("Config Profile backup has unknown or missing fields")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
+        raise ServerGuardAPIError("unsupported Config Profile backup schema_version")
+    if document["kind"] != "server-deployment-xray-ru-guard":
+        raise ServerGuardAPIError("backup is not a Server Deployment Xray RU Guard backup")
+    profile = document["profile"]
+    if not isinstance(profile, dict) or set(profile) != {"uuid", "name"}:
+        raise ServerGuardAPIError("Config Profile backup has invalid profile metadata")
+    profile_uuid = profile["uuid"]
+    if not isinstance(profile_uuid, str) or not _UUID_RE.fullmatch(profile_uuid):
+        raise ServerGuardAPIError("Config Profile backup contains an invalid profile UUID")
+    if str(uuidlib.UUID(profile_uuid)) != profile_uuid.lower():
+        raise ServerGuardAPIError("Config Profile backup UUID is not canonical")
+    profile_name = _validate_profile_name(profile["name"])
+    config = document["config"]
+    if not isinstance(config, dict):
+        raise ServerGuardAPIError("Config Profile backup config must be an object")
+    for field in (
+        "before_config_sha256",
+        "after_config_sha256",
+        "source_sha256",
+        "ru_zone_sha256",
+        "allow_dns_sha256",
+    ):
+        value = document[field]
+        if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+            raise ServerGuardAPIError(f"Config Profile backup has invalid {field}")
+    if "ru_ipv6_zone_sha256" in document:
+        value = document["ru_ipv6_zone_sha256"]
+        if value is not None and (
+            not isinstance(value, str) or not _SHA256_RE.fullmatch(value)
+        ):
+            raise ServerGuardAPIError("Config Profile backup has invalid ru_ipv6_zone_sha256")
+    if _sha256(config) != document["before_config_sha256"]:
+        raise ServerGuardAPIError("Config Profile backup config checksum does not match its contents")
+    created_at = document["created_at"]
+    if not isinstance(created_at, str):
+        raise ServerGuardAPIError("Config Profile backup created_at must be a timestamp")
+    try:
+        parsed_created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ServerGuardAPIError("Config Profile backup created_at is invalid") from exc
+    if parsed_created_at.tzinfo is None:
+        raise ServerGuardAPIError("Config Profile backup created_at must include a timezone")
+    return {
+        **document,
+        "profile": {"uuid": profile_uuid.lower(), "name": profile_name},
+        "_path": str(target),
+        "_created_at_sort": parsed_created_at.timestamp(),
+    }
+
+
+def list_server_guard_backups(
+    profile_name: str | None = None,
+    *,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+) -> dict[str, Any]:
+    """List validated private Xray Server Guard backups without contacting the Panel."""
+    directory = _validate_private_backup_directory(backup_dir)
+    if not directory.exists():
+        return {
+            "mode": "READ_ONLY_SERVER_GUARD_BACKUPS",
+            "backup_directory": str(directory),
+            "backups": [],
+            "panel_changed": False,
+        }
+    if profile_name is not None:
+        profile_name = _validate_profile_name(profile_name)
+    backups: list[dict[str, Any]] = []
+    for candidate in directory.glob("server-ru-guard-*.json"):
+        if not _BACKUP_FILENAME_RE.fullmatch(candidate.name):
+            continue
+        document = _load_private_server_guard_backup(candidate, backup_dir=directory)
+        if profile_name is not None and document["profile"]["name"] != profile_name:
+            continue
+        backups.append({
+            "path": document["_path"],
+            "created_at": document["created_at"],
+            "profile": document["profile"],
+            "before_config_sha256": document["before_config_sha256"],
+            "after_config_sha256": document["after_config_sha256"],
+        })
+    backups.sort(key=lambda item: (item["created_at"], item["path"]), reverse=True)
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_BACKUPS",
+        "backup_directory": str(directory),
+        "backups": backups,
+        "panel_changed": False,
+    }
+
+
+def _select_server_guard_backup(
+    profile_uuid: str,
+    profile_name: str,
+    *,
+    backup_path: str | Path | None,
+    backup_dir: str | Path,
+) -> dict[str, Any]:
+    if backup_path is not None:
+        selected = _load_private_server_guard_backup(backup_path, backup_dir=backup_dir)
+    else:
+        listing = list_server_guard_backups(profile_name, backup_dir=backup_dir)
+        candidates = [
+            item for item in listing["backups"]
+            if item["profile"]["uuid"] == profile_uuid
+        ]
+        if not candidates:
+            raise ServerGuardAPIError(
+                f"no saved Xray Server Guard backup exists for Config Profile {profile_name!r}"
+            )
+        selected = _load_private_server_guard_backup(
+            candidates[0]["path"],
+            backup_dir=backup_dir,
+        )
+    if (
+        selected["profile"]["uuid"] != profile_uuid
+        or selected["profile"]["name"] != profile_name
+    ):
+        raise ServerGuardAPIError(
+            "selected backup belongs to a different Config Profile; refusing cross-profile restore"
+        )
+    return selected
+
+
+def _prepare_server_guard_rollback(
+    profile_name: str,
+    *,
+    backup_path: str | Path | None,
+    state_file: str | Path,
+    backup_dir: str | Path,
+    api_call_fn: Callable | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    profile_uuid, name = _discover_profile(
+        panel,
+        profile_name,
+        api_call_fn=api_call_fn,
+    )
+    backup = _select_server_guard_backup(
+        profile_uuid,
+        name,
+        backup_path=backup_path,
+        backup_dir=backup_dir,
+    )
+    profile = _get_profile(
+        panel,
+        profile_uuid,
+        name,
+        api_call_fn=api_call_fn,
+    )
+    current_sha256 = _sha256(profile["config"])
+    if current_sha256 == backup["before_config_sha256"]:
+        state = "ALREADY_RESTORED"
+    elif current_sha256 == backup["after_config_sha256"]:
+        state = "READY_TO_ROLLBACK"
+    else:
+        raise ServerGuardAPIError(
+            "current Config Profile does not match the saved post-Guard checksum; "
+            "it may contain later operator changes, so rollback was refused"
+        )
+    return panel, backup, profile, state
+
+
+def preview_server_ru_guard_rollback(
+    profile_name: str,
+    *,
+    backup_path: str | Path | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Preview restoring a Config Profile from its exact pre-Guard backup."""
+    _panel, backup, profile, state = _prepare_server_guard_rollback(
+        profile_name,
+        backup_path=backup_path,
+        state_file=state_file,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+    return {
+        "mode": "READ_ONLY_SERVER_GUARD_ROLLBACK_PREVIEW",
+        "profile": backup["profile"],
+        "backup": {
+            "path": backup["_path"],
+            "created_at": backup["created_at"],
+            "before_config_sha256": backup["before_config_sha256"],
+            "after_config_sha256": backup["after_config_sha256"],
+        },
+        "current_config_sha256": _sha256(profile["config"]),
+        "restore_config_sha256": backup["before_config_sha256"],
+        "state": state,
+        "can_rollback": state == "READY_TO_ROLLBACK",
+        "restart_required": state == "READY_TO_ROLLBACK",
+        "panel_changed": False,
+    }
+
+
+def _write_rollback_recovery_backup(
+    backup_dir: str | Path,
+    *,
+    profile_uuid: str,
+    profile_name: str,
+    current_config: dict[str, Any],
+    restore_config: dict[str, Any],
+    original_backup: dict[str, Any],
+) -> Path:
+    directory = _validate_private_backup_directory(backup_dir)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = directory / f"server-ru-guard-recovery-{timestamp}.json"
+    suffix = 1
+    while path.exists():
+        path = directory / f"server-ru-guard-recovery-{timestamp}-{suffix}.json"
+        suffix += 1
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-xray-ru-guard-recovery",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile": {"uuid": profile_uuid, "name": profile_name},
+        "current_config_sha256": _sha256(current_config),
+        "restore_config_sha256": _sha256(restore_config),
+        "config": current_config,
+        "rollback_of": Path(original_backup["_path"]).name,
+    }
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".server-ru-guard-recovery.", dir=str(directory)
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(document, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def rollback_server_ru_guard(
+    profile_name: str,
+    *,
+    confirmed: bool = False,
+    backup_path: str | Path | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Restore the selected Config Profile to the exact config saved before Guard apply."""
+    if confirmed is not True:
+        raise ServerGuardApplyCancelled(
+            "Server RU Guard rollback requires explicit operator confirmation"
+        )
+    panel, backup, _preview_profile, state = _prepare_server_guard_rollback(
+        profile_name,
+        backup_path=backup_path,
+        state_file=state_file,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+    if state == "ALREADY_RESTORED":
+        return {
+            "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+            "rolled_back": False,
+            "profile": backup["profile"],
+            "backup": backup["_path"],
+            "restart_required": False,
+            "panel_changed": False,
+        }
+
+    # Re-read immediately before PATCH so a concurrent operator edit is never overwritten.
+    latest = _get_profile(
+        panel,
+        backup["profile"]["uuid"],
+        backup["profile"]["name"],
+        api_call_fn=api_call_fn,
+    )
+    latest_sha256 = _sha256(latest["config"])
+    if latest_sha256 == backup["before_config_sha256"]:
+        return {
+            "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+            "rolled_back": False,
+            "profile": backup["profile"],
+            "backup": backup["_path"],
+            "restart_required": False,
+            "panel_changed": False,
+        }
+    if latest_sha256 != backup["after_config_sha256"]:
+        raise ServerGuardAPIError(
+            "Config Profile changed after rollback preview; no stale overwrite was attempted"
+        )
+
+    restore_config = backup["config"]
+    recovery_backup = _write_rollback_recovery_backup(
+        backup_dir,
+        profile_uuid=backup["profile"]["uuid"],
+        profile_name=backup["profile"]["name"],
+        current_config=latest["config"],
+        restore_config=restore_config,
+        original_backup=backup,
+    )
+    body = {"uuid": backup["profile"]["uuid"], "config": restore_config}
+    response_lost = False
+    try:
+        _api_call(
+            panel,
+            "PATCH",
+            PROFILE_PATCH_PATH,
+            body,
+            api_call_fn=api_call_fn,
+        )
+    except Exception as original:  # noqa: BLE001 - response may be lost after Panel commit
+        try:
+            after_error = _get_profile(
+                panel,
+                backup["profile"]["uuid"],
+                backup["profile"]["name"],
+                api_call_fn=api_call_fn,
+            )
+        except Exception as read_error:  # noqa: BLE001
+            raise ServerGuardAPIError(
+                "rollback PATCH outcome is unknown because read-back failed; "
+                f"recovery backup: {recovery_backup}; PATCH error: {original}; "
+                f"read-back error: {read_error}"
+            ) from original
+        if after_error["config"] != restore_config:
+            raise ServerGuardAPIError(
+                "rollback PATCH failed and the saved Config Profile was not restored; "
+                f"recovery backup: {recovery_backup}; cause: {original}"
+            ) from original
+        response_lost = True
+
+    if not response_lost:
+        try:
+            restored = _get_profile(
+                panel,
+                backup["profile"]["uuid"],
+                backup["profile"]["name"],
+                api_call_fn=api_call_fn,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ServerGuardAPIError(
+                "rollback PATCH was sent but read-back verification failed; "
+                f"recovery backup: {recovery_backup}; cause: {exc}"
+            ) from exc
+        if restored["config"] != restore_config:
+            raise ServerGuardAPIError(
+                "rollback read-back mismatch; refusing to claim the profile was restored; "
+                f"recovery backup: {recovery_backup}"
+            )
+
+    return {
+        "mode": "SERVER_XRAY_GUARD_ROLLED_BACK",
+        "rolled_back": True,
+        "api_response_lost_but_restore_verified": response_lost,
+        "profile": backup["profile"],
+        "backup": backup["_path"],
+        "recovery_backup": str(recovery_backup),
+        "restored_config_sha256": backup["before_config_sha256"],
+        "restart_required": True,
+        "restart_note": (
+            "Restart/redeploy the affected RemnaNode so its active Xray process loads "
+            "the restored Config Profile."
+        ),
+        "panel_changed": True,
+    }
+
+def _rollback_profile(
+    panel: dict[str, Any],
+    plan: GuardPlan,
+    *,
+    api_call_fn: Callable | None,
+) -> list[str]:
+    errors: list[str] = []
+    body = {"uuid": plan.profile_uuid, "config": plan.before_config}
+    read_error: Exception | None = None
+    try:
+        current = _get_profile(
+            panel,
+            plan.profile_uuid,
+            plan.profile_name,
+            api_call_fn=api_call_fn,
+        )
+    except Exception as exc:  # noqa: BLE001 - attempt restore even after a read failure
+        current = None
+        read_error = exc
+    if current is not None and current["config"] == plan.before_config:
+        return errors
+    if current is not None and current["config"] != plan.after_config:
+        errors.append(
+            "Config Profile changed again after Guard PATCH; refusing to overwrite newer operator state"
+        )
+        return errors
+    try:
+        _api_call(
+            panel,
+            "PATCH",
+            PROFILE_PATCH_PATH,
+            body,
+            api_call_fn=api_call_fn,
+        )
+        restored = _get_profile(
+            panel,
+            plan.profile_uuid,
+            plan.profile_name,
+            api_call_fn=api_call_fn,
+        )
+        if restored["config"] != plan.before_config:
+            raise ServerGuardAPIError("Config Profile restore read-back mismatch")
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc)
+        if read_error is not None:
+            detail = f"pre-restore read failed ({read_error}); restore failed ({exc})"
+        errors.append(detail)
+    return errors
+
+
+def _apply_plan(
+    panel: dict[str, Any],
+    plan: GuardPlan,
+    *,
+    backup_dir: str | Path,
+    api_call_fn: Callable | None,
+) -> dict[str, Any]:
+    if not plan.changed:
+        return {**plan.summary(), "applied": False, "reason": "already_current"}
+    backup = _write_private_backup(backup_dir, plan)
+    attempted = False
+    try:
+        latest = _get_profile(
+            panel,
+            plan.profile_uuid,
+            plan.profile_name,
+            api_call_fn=api_call_fn,
+        )
+        if latest["config"] != plan.before_config:
+            raise ServerGuardAPIError(
+                "Config Profile changed after preview; no stale overwrite was attempted"
+            )
+        # Mark before the request because the Panel can commit and the client
+        # can still see a timeout/reset before receiving the response.
+        attempted = True
+        _api_call(
+            panel,
+            "PATCH",
+            PROFILE_PATCH_PATH,
+            {"uuid": plan.profile_uuid, "config": plan.after_config},
+            api_call_fn=api_call_fn,
+        )
+        read_back = _get_profile(
+            panel,
+            plan.profile_uuid,
+            plan.profile_name,
+            api_call_fn=api_call_fn,
+        )
+        if read_back["config"] != plan.after_config:
+            raise ServerGuardAPIError("Config Profile read-back did not match generated Guard")
+    except Exception as original:  # noqa: BLE001 - compensate any ambiguous update outcome
+        if not attempted:
+            raise ServerGuardAPIError(
+                f"Server RU Guard apply stopped before PATCH; concurrent profile state was preserved. "
+                f"Recovery backup: {backup}. Cause: {original}"
+            ) from original
+        rollback_errors = _rollback_profile(panel, plan, api_call_fn=api_call_fn)
+        if rollback_errors:
+            raise ServerGuardAPIError(
+                f"Server RU Guard apply failed and rollback was incomplete: {'; '.join(rollback_errors)}. "
+                f"Recovery backup: {backup}"
+            ) from original
+        raise ServerGuardAPIError(
+            f"Server RU Guard apply failed; original Config Profile was restored. "
+            f"Recovery backup: {backup}. Cause: {original}"
+        ) from original
+    return {
+        **plan.summary(),
+        "applied": True,
+        "backup": str(backup),
+        "restart_required": True,
+        "restart_note": "Restart/redeploy the affected RemnaNode so its active Xray process loads the updated Config Profile.",
+    }
+
+
+def preview_server_ru_guard(
+    profile_name: str,
+    zone_path: str | Path,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    source_path: str | Path = DEFAULT_SOURCE_FILE,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    plan = build_guard_plan(
+        panel,
+        profile_name,
+        zone_path,
+        source_path=source_path,
+        resolver=resolver,
+        ipv6_zone_path=ipv6_zone_path,
+        selector_file=selector_file,
+        require_vps_a=require_vps_a,
+        api_call_fn=api_call_fn,
+    )
+    return plan.summary()
+
+
+def apply_server_ru_guard(
+    profile_name: str,
+    zone_path: str | Path,
+    *,
+    confirmed: bool = False,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    source_path: str | Path = DEFAULT_SOURCE_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    resolver: Callable[[str], Iterable[str]] = _default_resolver,
+    ipv6_zone_path: str | Path = DEFAULT_IPV6_ZONE_FILE,
+    selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    require_vps_a: bool = False,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    if confirmed is not True:
+        raise ServerGuardApplyCancelled(
+            "Server RU Guard apply requires explicit operator confirmation"
+        )
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    plan = build_guard_plan(
+        panel,
+        profile_name,
+        zone_path,
+        source_path=source_path,
+        resolver=resolver,
+        ipv6_zone_path=ipv6_zone_path,
+        selector_file=selector_file,
+        require_vps_a=require_vps_a,
+        api_call_fn=api_call_fn,
+    )
+    return _apply_plan(
+        panel,
+        plan,
+        backup_dir=backup_dir,
+        api_call_fn=api_call_fn,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("allowlist-status", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
+    parser.add_argument("--profile-name", help="exact Remnawave Config Profile name (not required for allowlist-status)")
+    parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
+    parser.add_argument(
+        "--ru-zone-ipv6",
+        default=str(DEFAULT_IPV6_ZONE_FILE),
+        help="separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)",
+    )
+    parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
+    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
+    parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    parser.add_argument("--backup", help="exact saved Server Guard backup path or filename")
+    parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
+    parser.add_argument(
+        "--require-vps-a",
+        action="store_true",
+        help="require a validated upstream outbound to VPS-A (cascade topology only)",
+    )
+    args = parser.parse_args(argv)
+    if args.action != "allowlist-status" and not args.profile_name:
+        parser.error("--profile-name is required for this action")
+    try:
+        if args.action == "allowlist-status":
+            result = inspect_manual_allowlist(
+                source_path=args.source,
+                zone_path=args.ru_zone,
+                ipv6_zone_path=args.ru_zone_ipv6,
+            )
+        elif args.action == "inspect":
+            result = inspect_server_xray_profile(
+                args.profile_name,
+                state_file=args.state_file,
+                selector_file=args.selector_file,
+            )
+        elif args.action == "select-vps-a":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ServerGuardApplyCancelled("VPS-A outbound selection requires an interactive TTY")
+            result = select_vps_a_outbound(
+                args.profile_name,
+                state_file=args.state_file,
+                selector_file=args.selector_file,
+            )
+        elif args.action == "preview":
+            result = preview_server_ru_guard(
+                args.profile_name,
+                args.ru_zone,
+                state_file=args.state_file,
+                source_path=args.source,
+                ipv6_zone_path=args.ru_zone_ipv6,
+                selector_file=args.selector_file,
+                require_vps_a=args.require_vps_a,
+            )
+        elif args.action == "list-backups":
+            result = list_server_guard_backups(
+                args.profile_name,
+                backup_dir=args.backup_dir,
+            )
+        elif args.action == "rollback-preview":
+            result = preview_server_ru_guard_rollback(
+                args.profile_name,
+                backup_path=args.backup,
+                state_file=args.state_file,
+                backup_dir=args.backup_dir,
+            )
+        elif args.action == "rollback":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ServerGuardApplyCancelled("rollback requires an interactive TTY")
+            preview = preview_server_ru_guard_rollback(
+                args.profile_name,
+                backup_path=args.backup,
+                state_file=args.state_file,
+                backup_dir=args.backup_dir,
+            )
+            print("This will restore the entire Config Profile from its saved pre-Guard backup.")
+            print("The current profile must still match the exact post-Guard checksum; later edits are never overwritten.")
+            print("A private recovery backup of the current profile will be written before PATCH.")
+            print(json.dumps(preview, ensure_ascii=False, indent=2))
+            if not preview["can_rollback"]:
+                print("The selected backup is already restored; no changes are needed.")
+                result = {
+                    "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
+                    "rolled_back": False,
+                    "profile": preview["profile"],
+                    "backup": preview["backup"]["path"],
+                    "restart_required": False,
+                    "panel_changed": False,
+                }
+            else:
+                try:
+                    confirmed = _read_ascii_confirmation(
+                        "Type ROLLBACK to restore the saved Config Profile: ", "ROLLBACK"
+                    )
+                except KeyboardInterrupt:
+                    print(file=sys.stderr)
+                    print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                    return 130
+                if not confirmed:
+                    print("Cancelled before confirmation; no changes were applied.")
+                    return 130
+                result = rollback_server_ru_guard(
+                    args.profile_name,
+                    confirmed=True,
+                    backup_path=args.backup,
+                    state_file=args.state_file,
+                    backup_dir=args.backup_dir,
+                )
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ServerGuardApplyCancelled("apply requires an interactive TTY")
+            print("This will PATCH the selected Remnawave Config Profile.")
+            if args.require_vps_a:
+                print("Cascade check: the VPS-A outbound is validated; this operation does not rewrite it.")
+            else:
+                print("Single-server mode: no VPS-A/upstream outbound is required.")
+            print("A private full-config backup, optimistic concurrency check and read-back will run.")
+            print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
+            print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
+            print(
+                "AAAA answers require a separate IPv6 RU-zone source: "
+                f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU."
+            )
+            print(
+                "Explicit ALLOW domains that resolve into RU-zone are reported as warnings; "
+                "ALLOW takes precedence over geoip:ru BLOCK."
+            )
+            print("The target RemnaNode/Xray must then be restarted/redeployed.")
+            preflight = preview_server_ru_guard(
+                args.profile_name,
+                args.ru_zone,
+                state_file=args.state_file,
+                source_path=args.source,
+                ipv6_zone_path=args.ru_zone_ipv6,
+                selector_file=args.selector_file,
+                require_vps_a=args.require_vps_a,
+            )
+            dns_preflight = preflight["allow_dns_preflight"]
+            print("Read-only DNS preflight (no Panel changes):")
+            print(json.dumps({
+                "domains": dns_preflight["domains"],
+                "ipv4_addresses": dns_preflight["ipv4_addresses"],
+                "ipv6_addresses": dns_preflight["ipv6_addresses"],
+                "result": dns_preflight["result"],
+                "manual_allow_ru_overlaps": dns_preflight["manual_allow_ru_overlaps"],
+                "apex_without_addresses": dns_preflight["apex_without_addresses"],
+                "apex_not_found": dns_preflight["apex_not_found"],
+            }, ensure_ascii=False, indent=2))
+            if dns_preflight["manual_allow_ru_overlap_count"]:
+                print("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.")
+            if dns_preflight["apex_without_addresses_count"]:
+                print("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.")
+            if dns_preflight["apex_not_found_count"]:
+                print("Warning: these ALLOW apex names returned EAI_NONAME; review whether the manual suffix exceptions are still needed.")
+            try:
+                confirmed = _read_ascii_confirmation("Type APPLY to continue: ", "APPLY")
+            except KeyboardInterrupt:
+                print(file=sys.stderr)
+                print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                return 130
+            result = apply_server_ru_guard(
+                args.profile_name,
+                args.ru_zone,
+                confirmed=confirmed,
+                state_file=args.state_file,
+                source_path=args.source,
+                backup_dir=args.backup_dir,
+                ipv6_zone_path=args.ru_zone_ipv6,
+                selector_file=args.selector_file,
+                require_vps_a=args.require_vps_a,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except (
+        ServerGuardError,
+        ServerGuardAPIError,
+        ServerGuardApplyCancelled,
+        remnawave_api.RemnawaveAPIError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
