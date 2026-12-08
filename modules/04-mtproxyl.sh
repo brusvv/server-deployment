@@ -105,14 +105,26 @@ warn "MTProxyL may activate its own HAProxy frontend during Selfmask/WEB setup. 
 confirm "Run the resolved MTProxyL installer and continue its interactive setup?" || exit 10
 
 info "MTProxyL installer output is sent directly to the terminal and is not written to the Server Deployment run log."
-if bash "$installer" > /dev/tty 2>&1; then
+if [[ "$source_kind" == "official-upstream" ]]; then
+ if env -u MTPROXYL_VERSION -u MTPROXYL_BRANCH bash "$installer" > /dev/tty 2>&1; then
+  installer_status=0
+ else
+  installer_status=$?
+ fi
+else
+ if bash "$installer" > /dev/tty 2>&1; then
+  installer_status=0
+ else
+  installer_status=$?
+ fi
+fi
+if (( installer_status == 0 )); then
  info "MTProxyL upstream installer returned successfully."
 else
- status=$?
- err "MTProxyL installer failed with exit code $status; review terminal output (not stored in the run log)."
+ err "MTProxyL installer failed with exit code $installer_status; review terminal output (not stored in the run log)."
  # Exit 10 is reserved by the parent installer for an intentional optional-stage skip.
- if (( status == 10 )); then exit 11; fi
- exit "$status"
+ if (( installer_status == 10 )); then exit 11; fi
+ exit "$installer_status"
 fi
 
 [[ -x "$mtproxyl_bin" && -s "$mtproxyl_version_file" ]] ||
