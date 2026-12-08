@@ -358,7 +358,11 @@ def _unmanaged_template_view(
         i for i, line in enumerate(lines)
         if line.strip() == "# rw-whitelist-start"
     ]
-    if len(whitelist_starts) != 1:
+    whitelist_ends = [
+        i for i, line in enumerate(lines)
+        if line.strip() == "# rw-whitelist-end"
+    ]
+    if len(whitelist_starts) != 1 or len(whitelist_ends) != 1:
         raise ClientWhitelistLifecycleError(
             f"{fmt} template must contain exactly one Client Whitelist marker block"
         )
@@ -377,7 +381,7 @@ def _unmanaged_template_view(
         raise ClientWhitelistLifecycleError(
             f"{fmt} template is invalid after removing the Client Whitelist block: {exc}"
         ) from exc
-    return document, {"managed_rules": ends[0] - starts[0] - 1}
+    return document, {"managed_rules": whitelist_ends[0] - whitelist_starts[0] - 1}
 
 
 def _reconcile_snapshot(
