@@ -114,6 +114,7 @@ def status(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any]:
         "delivery_fingerprint": state.get("delivery_fingerprint"),
         "updated_at": state.get("updated_at"),
         "recovery_required": state["status"] == "RECOVERY_REQUIRED",
+        "last_reconciliation": state.get("last_reconciliation"),
         "panel_changed": False,
     }
 
