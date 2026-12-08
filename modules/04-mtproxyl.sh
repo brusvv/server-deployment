@@ -134,12 +134,27 @@ installed_version="$(tr -d '[:space:]' < "$mtproxyl_version_file")"
 [[ "$installed_version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] ||
  die "MTProxyL installed version file contains an invalid version: $installed_version."
 telemt_version=""
-if [[ -s "${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version" ]]; then
- telemt_version="$(tr -d '[:space:]' < "${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version")"
+mtproxyl_engine_backend=""
+if [[ -r "${MTProxyL_DIR:-/opt/mtproxyl}/settings.conf" ]]; then
+ mtproxyl_engine_backend="$(sed -nE "s/^[[:space:]]*ENGINE_BACKEND=['\"]([^'\"]+)['\"][[:space:]]*$/\1/p" "${MTProxyL_DIR:-/opt/mtproxyl}/settings.conf" | tail -n 1)"
+fi
+case "$mtproxyl_engine_backend" in
+ binary) telemt_version_file="${MTProxyL_DIR:-/opt/mtproxyl}/engine/.version" ;;
+ docker) telemt_version_file="${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version" ;;
+ *)
+  if [[ -s "${MTProxyL_DIR:-/opt/mtproxyl}/engine/.version" ]]; then
+   telemt_version_file="${MTProxyL_DIR:-/opt/mtproxyl}/engine/.version"
+  else
+   telemt_version_file="${MTProxyL_DIR:-/opt/mtproxyl}/.telemt_version"
+  fi
+  ;;
+esac
+if [[ -s "$telemt_version_file" ]]; then
+ telemt_version="$(tr -d '[:space:]' < "$telemt_version_file")"
 fi
 
 state_file="${STATE_DIR:-/var/lib/server-deployment}/components/mtproxyl.json"
-python3 - "$state_file" "$source_kind" "$source_commit" "$installer_sha256" "$installed_version" "$telemt_version" <<'PY'
+python3 - "$state_file" "$source_kind" "$source_commit" "$installer_sha256" "$installed_version" "$mtproxyl_engine_backend" "$telemt_version" <<'PY'
 import datetime
 import json
 import os
@@ -161,7 +176,8 @@ data = {
     "source_commit": sys.argv[3] or None,
     "installer_sha256": sys.argv[4],
     "installed_version": sys.argv[5],
-    "telemt_engine_version": sys.argv[6] or None,
+    "telemt_engine_backend": sys.argv[6] or None,
+    "telemt_engine_version": sys.argv[7] or None,
     "stage_status": "installed",
     "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
 }
@@ -187,5 +203,5 @@ except Exception:
         pass
     raise
 PY
-info "MTProxyL $installed_version installed; provenance saved to $state_file."
+info "MTProxyL $installed_version installed; Telemt engine backend=${mtproxyl_engine_backend:-unknown}, version=${telemt_version:-unknown}; provenance saved to $state_file."
 info "Next: run the MTProxyL WEB + Selfmask readiness check before enabling the HAProxy adapter."
