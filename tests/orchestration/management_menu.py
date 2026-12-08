@@ -192,13 +192,28 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n3\n2"):
             nft_labels = (
-                ["Preview nftables Guard"]
+                ["Preview nftables Guard", "Inspect nftables Guard state (read-only)"]
                 if language == "en"
-                else ["Предпросмотр nftables Guard"]
+                else ["Предпросмотр nftables Guard", "Проверить состояние nftables Guard (read-only)"]
             )
             assert all(label in plain for label in nft_labels), plain
+            if nft_state == "ACTIVE":
+                active_labels = (
+                    ["Update nftables Guard rules", "Preview nftables Guard disable",
+                     "Disable nftables Guard (remove only the owned table and files)"]
+                    if language == "en"
+                    else ["Обновить правила nftables Guard", "Предпросмотр отключения nftables Guard",
+                          "Отключить nftables Guard (удалить только собственную таблицу и файлы)"]
+                )
+                assert all(label in plain for label in active_labels), plain
+                assert ("Enable nftables Guard" if language == "en" else "Включить nftables Guard") not in plain, plain
+            elif nft_state == "OFF":
+                enable_label = "Enable nftables Guard" if language == "en" else "Включить nftables Guard"
+                disable_label = "Disable nftables Guard" if language == "en" else "Отключить nftables Guard"
+                assert enable_label in plain, plain
+                assert disable_label not in plain and "Update nftables Guard rules" not in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
-            assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
@@ -224,6 +239,8 @@ def run():
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
     print("Installer management menu tests passed.")
 
 
