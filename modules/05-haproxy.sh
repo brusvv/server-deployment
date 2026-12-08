@@ -224,8 +224,8 @@ for key in PUBLIC_HTTP_PORT PUBLIC_HTTPS_PORT XRAY_LOOPBACK_PORT MTPROTO_BACKEND
  info "  $key=${!key}"
 done
 
-# Public HTTP/HTTPS binds are intentionally retained from discovery. For
-# internal HAProxy-owned binds, a changed target must be free before reload.
+# Public binds remain unchanged unless an explicit target is configured.
+# Changed internal and public target ports must be free before reload.
 READY=1
 for key in WEB_TLS_PORT SELFSTEAL_PORT; do
  current="${DISCOVERED[$key]}"
