@@ -323,7 +323,7 @@ def _unmanaged_template_view(
     lines = raw.splitlines()
     rules_indices = [
         index for index, line in enumerate(lines)
-        if re.match(r"^rules\\s*:\\s*(?:#.*)?$", line)
+        if re.match(r"^rules\s*:\s*(?:#.*)?$", line)
     ]
     if len(rules_indices) != 1:
         raise ClientWhitelistLifecycleError(
@@ -337,7 +337,7 @@ def _unmanaged_template_view(
             line
             and not line[0].isspace()
             and not line.lstrip().startswith("#")
-            and re.match(r"^[A-Za-z_][A-Za-z0-9_-]*\\s*:", line)
+            and re.match(r"^[A-Za-z_][A-Za-z0-9_-]*\s*:", line)
         ):
             rules_end = index
             break
@@ -358,7 +358,7 @@ def _unmanaged_template_view(
     # Remove only the Client Whitelist block. Other managed-looking blocks,
     # including rw-ru-direct, remain part of the comparison and are preserved.
     unowned_lines = lines[:starts[0]] + lines[ends[0] + 1:]
-    unowned_yaml = "\\n".join(unowned_lines) + "\\n"
+    unowned_yaml = "\n".join(unowned_lines) + "\n"
     try:
         document = whitelist_renderers._load_yaml_mapping(unowned_yaml, fmt)
     except Exception as exc:
@@ -419,10 +419,12 @@ def _reconcile_snapshot(
     singbox_uuids = {item["uuid"] for item in singbox_records}
 
     conflicts: list[str] = []
+    sidecar_other_match = False
     try:
         old_other_sidecar = _without_sidecar_templates(old_sidecar, singbox_uuids)
         current_other_sidecar = _without_sidecar_templates(current_sidecar, singbox_uuids)
-        if old_other_sidecar != current_other_sidecar:
+        sidecar_other_match = old_other_sidecar == current_other_sidecar
+        if not sidecar_other_match:
             conflicts.append("Sing-box sidecar entries outside the managed template changed")
     except Exception as exc:
         conflicts.append(f"Sing-box sidecar cannot be safely reconciled: {exc}")
@@ -501,7 +503,7 @@ def _reconcile_snapshot(
                 "previous_managed_sha256": whitelist_api._sha256(old_sidecar),
                 "current_file_exists": current_sidecar_existed,
                 "previous_managed_file_exists": state_sidecar_existed,
-                "other_entries_match": old_other_sidecar == current_other_sidecar,
+                "other_entries_match": sidecar_other_match,
             },
             "conflicts": conflicts,
             "panel_changed": False,
