@@ -655,13 +655,15 @@ manage_network_services_menu() {
     _menu_title "$(_menu_t manage_network_services)" "$(_menu_t manage_network_services_notice)"
     _menu_option '1.' "$(_menu_t manage_warp)"
     _menu_option '2.' "$(_menu_t manage_bridge)"
+    _menu_option '3.' "$(_menu_t manage_mtproxyl_runtime)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
       2) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
+      3) manage_run "$(_menu_t manage_mtproxyl_runtime)" python3 "$ROOT_DIR/checks/mtproxyl-runtime-inspect.py" --settings "${MTPROXYL_SETTINGS:-$MTProxyL_DIR/settings.conf}" --config "$HAPROXY_CONFIG" --service "$HAPROXY_SERVICE" --binary "$HAPROXY_BIN" --target-public-port "${PUBLIC_HTTPS_PORT:-443}" ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

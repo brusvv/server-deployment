@@ -314,3 +314,14 @@ The current VPS audit (2026-12-08) found Xray still owns public TCP/443, and fou
 - The current adapter requires the MTProxyL HTTP frontend (`frontend mtproxyl_http`); its validated path is Let's Encrypt mode. Self-signed/no-HTTP-frontend mode is not yet supported by this adapter.
 
 No live service, listener, firewall rule, certificate or Remnawave Config Profile is changed by the read-only readiness gate. The MTProxyL installation/setup flows themselves are live operations and can change listeners, services and firewall rules as described above.
+
+
+## Runtime inspector — read-only gate
+
+The management menu exposes **MTProxyL / HAProxy runtime inspection (read-only)** under Network Services. It runs `checks/mtproxyl-runtime-inspect.py` and does not edit configuration, reload/restart units, alter firewall rules, or move listeners.
+
+The inspector checks MTProxyL frontend settings; the selected systemd unit's loaded/active/running state, enabled state, MainPID and ExecStart; active HAProxy syntax via `-c -f`; configured HTTP/public/WEB/Selfmask binds against `ss -lntp`; SNI routes and the MTProto fallback; the Remnawave SNI ACL/backend; the expected Xray loopback endpoint (default `127.0.0.1:1443`); and TCP reachability of loopback backend endpoints.
+
+Only loopback backend endpoints are actively probed. Non-loopback backend targets are reported as WARN and are not contacted. WARN also covers a bootstrap port that is not yet the final public 443, or an unenabled unit whose reboot persistence needs review. Any BLOCK produces a non-zero exit code.
+
+This remains a local runtime gate, not external acceptance. It does not verify DNS, public TLS certificates, external SNI traffic, MTProto protocol negotiation, REALITY fallback source-IP preservation, or client connectivity. The public 443 cutover remains a separate explicitly confirmed operation.

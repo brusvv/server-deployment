@@ -92,6 +92,7 @@ declare -gA MENU_TEXT=(
   [manage_warp]="Cloudflare WARP / MASQUE"
   [manage_audit]="Аудит сервера / каскада"
   [manage_bridge]="Настройка Shadowsocks Bridge"
+  [manage_mtproxyl_runtime]="Проверка MTProxyL / HAProxy (только чтение)"
   [manage_validate]="Проверка конфигурации и preflight"
   [manage_quick_checks]="Быстрые проверки маршрута"
   [manage_quick_route]="Проверить домен/IP (краткий результат)"

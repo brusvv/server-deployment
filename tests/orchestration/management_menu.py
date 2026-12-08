@@ -186,9 +186,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
-                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
+                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge",
+                 "MTProxyL / HAProxy runtime inspection (read-only)"]
                 if language == "en"
-                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
+                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge",
+                      "Проверка MTProxyL / HAProxy (только чтение)"]
             )
             assert all(label in plain for label in network_labels), plain
 

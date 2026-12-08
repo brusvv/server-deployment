@@ -601,6 +601,19 @@
         "python3"
       ],
       "notes": "Validates MTProxyL-managed HAProxy frontend flags, WEB shared layout, separate Selfmask/WEB/Remnawave SNI domains, Node hostname routing and required generated config sections. Reads settings as data and never sources them; does not verify live certificates, listeners, HAProxy reload or traffic."
+    },
+    {
+      "id": "mtproxyl-runtime-inspector",
+      "path": "tests/mtproxyl-runtime-inspect.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_runtime_and_local_tcp",
+      "requires": [
+        "python3",
+        "socket"
+      ],
+      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Verifies service state/ExecStart, HAProxy syntax, listener ownership, SNI routes, Xray loopback target, local backend reachability and no file changes. No live VPS or firewall/service changes."
     }
   ],
   "required_coverage": [
@@ -731,4 +744,4 @@
       "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
     }
   ]
-}
+}\n
