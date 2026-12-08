@@ -10,7 +10,7 @@ Its routing role is declared in `config/routing/profiles/foreign-single.yaml`, w
 
 ## Installer sequence
 
-The profile runs the normal Extended base sequence, then the required `routing-protection` stage, then the optional WARP/MASQUE stage. The shared Config Profile API token stage is mandatory for Extended+; MTProxyL, HAProxy and WARP/MASQUE remain optional.
+The profile runs the normal Extended base sequence, then the required `routing-protection` stage, then the optional WARP/MASQUE stage. The shared Config Profile API token stage is mandatory for Extended+; pre-install backup is attempted first and skipped only when no existing application paths are present; MTProxyL, HAProxy and WARP/MASQUE remain optional.
 
 During Routing & Protection the installer:
 
