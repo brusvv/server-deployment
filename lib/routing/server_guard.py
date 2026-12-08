@@ -101,6 +101,7 @@ class AllowResolution:
     ipv6_zone_sha256: str | None
     dns_sha256: str
     ru_zone_overlaps: tuple[tuple[str, str, str, str], ...]
+    apex_without_addresses: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +175,15 @@ class GuardPlan:
                 "ipv6_addresses": self.allow_resolution.ipv6_address_count,
                 "ipv6_zone_sha256": self.allow_resolution.ipv6_zone_sha256,
                 "sha256": self.allow_resolution.dns_sha256,
-                "result": "passed_with_warnings" if self.allow_resolution.ru_zone_overlaps else "passed",
+                "result": (
+                    "passed_with_warnings"
+                    if self.allow_resolution.ru_zone_overlaps or self.allow_resolution.apex_without_addresses
+                    else "passed"
+                ),
                 "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
+                "apex_without_addresses": list(self.allow_resolution.apex_without_addresses),
+                "apex_without_addresses_count": len(self.allow_resolution.apex_without_addresses),
+                "apex_without_addresses_policy": "No A/AAAA at an ALLOW apex is a warning, not a blocker: domain suffix rules also cover subdomains. Resolver failures other than EAI_NODATA remain blocking.",
                 "ipv6_policy": "AAAA answers are checked against the separate IPv6 RU-zone; if AAAA exists and that source is missing, preflight fails",
                 "manual_allow_ru_overlaps": [
                     {"domain": domain, "address": address, "network": network, "family": family}
@@ -389,6 +397,14 @@ def _default_resolver(domain: str) -> Iterable[str]:
             type=socket.SOCK_STREAM,
         )
     except socket.gaierror as exc:
+        # Some suffix allowlist names are route matchers rather than hosts.
+        # EAI_NODATA means the apex has no A/AAAA; its subdomains may still
+        # resolve and match the Xray domain: suffix rule. Treat only this
+        # explicit no-address response as an empty answer; retain fail-closed
+        # behavior for timeouts, SERVFAIL and other resolver errors.
+        no_data = getattr(socket, "EAI_NODATA", None)
+        if no_data is not None and exc.errno == no_data:
+            return set()
         raise ServerGuardError(f"DNS resolution failed for ALLOW domain {domain}: {exc}") from exc
     return {entry[4][0] for entry in results}
 
@@ -413,10 +429,13 @@ def validate_allow_domains(
     ipv4_count = 0
     ipv6_count = 0
     ru_zone_overlaps: list[tuple[str, str, str, str]] = []
+    apex_without_addresses: list[str] = []
     for domain in domain_list:
         answers = sorted(set(resolver(domain)))
         if not answers:
-            raise ServerGuardError(f"ALLOW domain {domain} has no A/AAAA answers")
+            apex_without_addresses.append(domain)
+            digest_rows.append(f"{domain} <NO_A_AAAA>")
+            continue
         for raw_address in answers:
             try:
                 address = ipaddress.ip_address(raw_address)
@@ -452,6 +471,7 @@ def validate_allow_domains(
         ipv6_zone_sha256=ipv6_zone.sha256 if ipv6_zone is not None and ipv6_count else None,
         dns_sha256=hashlib.sha256(canonical).hexdigest(),
         ru_zone_overlaps=tuple(ru_zone_overlaps),
+        apex_without_addresses=tuple(apex_without_addresses),
     )
 
 
@@ -1963,9 +1983,12 @@ def main(argv: list[str] | None = None) -> int:
                 "ipv6_addresses": dns_preflight["ipv6_addresses"],
                 "result": dns_preflight["result"],
                 "manual_allow_ru_overlaps": dns_preflight["manual_allow_ru_overlaps"],
+                "apex_without_addresses": dns_preflight["apex_without_addresses"],
             }, ensure_ascii=False, indent=2))
             if dns_preflight["manual_allow_ru_overlap_count"]:
                 print("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.")
+            if dns_preflight["apex_without_addresses_count"]:
+                print("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.")
             try:
                 answer = input("Type APPLY to continue: ").strip()
             except KeyboardInterrupt:
