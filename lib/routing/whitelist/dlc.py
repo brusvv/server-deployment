@@ -132,6 +132,12 @@ def _unique_strings(value: Any, label: str, *, allow_empty: bool = False) -> lis
     return result
 
 
+def _selected_dlc_tags_sha256(tags: list[str]) -> str:
+    """Stable digest of the selected DLC category set used for this artifact."""
+    payload = json.dumps(sorted(tags), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _load_tracked_rule_file(
     raw_path: Any,
     *,
@@ -244,33 +250,15 @@ def load_source_manifest(
     guide = _mapping(
         root["guide"],
         "guide",
-        {"file", "sha256", "target_counts", "expected_expansion"},
+        {"file", "sha256"},
     )
     if not isinstance(guide["file"], str) or not guide["file"].strip():
         raise DLCExpansionError("guide.file must be a non-empty string")
     if not isinstance(guide["sha256"], str) or not _SHA256_RE.fullmatch(guide["sha256"]):
         raise DLCExpansionError("guide.sha256 must be a lowercase SHA-256 digest")
-    target_counts = _mapping(
-        guide["target_counts"],
-        "guide.target_counts",
-        {"dlc_tags", "extra_domains", "extra_cidrs"},
-    )
-    for section_name, values in (("archive_baseline", baseline), ("guide.target_counts", target_counts)):
-        for count_name, count in values.items():
-            if type(count) is not int or count < 1:
-                raise DLCExpansionError(f"{section_name}.{count_name} must be a positive integer")
-    expected_expansion = _mapping(
-        root["guide"]["expected_expansion"],
-        "guide.expected_expansion",
-        {"dlc_suffix_domains", "combined_suffix_domains", "exact_domains", "total_domains", "cidrs"},
-    )
-    for count_name, count in expected_expansion.items():
+    for count_name, count in baseline.items():
         if type(count) is not int or count < 1:
-            raise DLCExpansionError(f"guide.expected_expansion.{count_name} must be a positive integer")
-    if expected_expansion["combined_suffix_domains"] + expected_expansion["exact_domains"] != expected_expansion["total_domains"]:
-        raise DLCExpansionError("guide expected domain counts are internally inconsistent")
-    if expected_expansion["cidrs"] != target_counts["extra_cidrs"]:
-        raise DLCExpansionError("guide expected CIDR count does not match the target input count")
+            raise DLCExpansionError(f"archive_baseline.{count_name} must be a positive integer")
     validation = _mapping(
         root["validation"],
         "validation",
@@ -296,11 +284,6 @@ def load_source_manifest(
     tags = _unique_strings(dlc["tags"], "dlc.tags")
     if any(not _TAG_RE.fullmatch(tag) for tag in tags):
         raise DLCExpansionError("DLC tag contains unsafe path characters")
-    if len(tags) != target_counts["dlc_tags"]:
-        raise DLCExpansionError(
-            f"DLC tag count mismatch: guide expects {target_counts['dlc_tags']}, manifest has {len(tags)}"
-        )
-
     client = _mapping(
         root["client_whitelist"],
         "client_whitelist",
@@ -573,19 +556,7 @@ def expand_client_whitelist(
         dlc["tags"], data_dir,
         reject_unsupported=manifest.get("_source_provider_id", "v2fly") != "v2fly",
     )
-    expected_counts = manifest["guide"]["expected_expansion"]
     has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
-    if not has_source_overrides:
-        if len(suffix) != expected_counts["dlc_suffix_domains"]:
-            raise DLCExpansionError(
-                f"DLC suffix count mismatch: guide expects {expected_counts['dlc_suffix_domains']}, "
-                f"pinned checkout produced {len(suffix)}"
-            )
-        if len(exact) != expected_counts["exact_domains"]:
-            raise DLCExpansionError(
-                f"DLC exact-domain count mismatch: guide expects {expected_counts['exact_domains']}, "
-                f"pinned checkout produced {len(exact)}"
-            )
 
     manual_domains = parse_rule_lines(
         client["extra_domains"],
@@ -608,18 +579,7 @@ def expand_client_whitelist(
     networks = parse_rule_lines(client["extra_cidrs"], expected="ipv4")
     if not suffix_set and not exact_set:
         raise DLCExpansionError("Client Whitelist sources produce an empty domain list")
-    if not has_source_overrides:
-        if len(suffix) != expected_counts["dlc_suffix_domains"]:
-            raise DLCExpansionError(
-                f"DLC suffix count mismatch: manifest expects {expected_counts['dlc_suffix_domains']}, "
-                f"pinned checkout produced {len(suffix)}"
-            )
-        if len(exact) != expected_counts["exact_domains"]:
-            raise DLCExpansionError(
-                f"DLC exact-domain count mismatch: manifest expects {expected_counts['exact_domains']}, "
-                f"pinned checkout produced {len(exact)}"
-            )
-    expected_counts = {
+    expansion_counts = {
         "dlc_suffix_domains": len(suffix),
         "combined_suffix_domains": len(suffix_set),
         "exact_domains": len(exact_set),
@@ -646,7 +606,7 @@ def expand_client_whitelist(
         "dlc_commit": manifest["dlc"]["commit"],
         "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
         "source_repository": manifest["dlc"]["repository"],
-        "target_counts": manifest["guide"]["target_counts"],
+        "dlc_tags_sha256": _selected_dlc_tags_sha256(dlc["tags"]),
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
         "generation_source": manifest.get("_generation_source", {
             "source": "local", "label": "Локальная копия",
@@ -659,7 +619,7 @@ def expand_client_whitelist(
             "suffix_domains": len(suffix),
             "exact_domains": len(exact),
         },
-        "expected_expansion": expected_counts,
+        "expected_expansion": expansion_counts,
         "ru_zone": ru_zone_metadata,
     }
     if has_source_overrides:
@@ -764,26 +724,18 @@ def _validate_expansion_provenance(
         "guide_sha256": current["guide"]["sha256"],
         "dlc_release": current["dlc"]["release"],
         "dlc_commit": current["dlc"]["commit"],
+        "dlc_tags_sha256": _selected_dlc_tags_sha256(current["dlc"]["tags"]),
         "manual_sources": current["client_whitelist"]["_manual_sources"],
         "renderer_tags": {
             "xray_proxy": current["client_whitelist"]["proxy_tag"],
             "xray_direct": current["client_whitelist"]["direct_tag"],
         },
     }
-    if source.get("target_counts") != current["guide"]["target_counts"]:
-        raise DLCExpansionError("generated whitelist provenance is stale or mismatched: target_counts")
     if has_overrides:
         if source.get("source_overrides_sha256") != current["_source_overrides_sha256"]:
             raise DLCExpansionError("generated whitelist is stale: operator domain sources changed")
-    else:
-        if source.get("source_overrides_sha256") is not None:
-            raise DLCExpansionError("generated whitelist was built with overrides that are no longer active")
-        expected_dlc = current["guide"]["expected_expansion"]
-        if source.get("dlc_expansion") != {
-            "suffix_domains": expected_dlc["dlc_suffix_domains"],
-            "exact_domains": expected_dlc["exact_domains"],
-        }:
-            raise DLCExpansionError("generated whitelist DLC expansion does not match the pinned source baseline")
+    elif source.get("source_overrides_sha256") is not None:
+        raise DLCExpansionError("generated whitelist was built with overrides that are no longer active")
     for key, expected_value in required_equal.items():
         if source.get(key) != expected_value:
             if key == "renderer_tags":
@@ -791,6 +743,11 @@ def _validate_expansion_provenance(
                     "generated whitelist renderer tags are stale or missing; rebuild the local "
                     "artifact with Manage → Routing & Protection → 5 (client-build) before "
                     "running template preview/apply"
+                )
+            if key == "dlc_tags_sha256":
+                raise DLCExpansionError(
+                    "generated whitelist is stale: selected DLC tags changed; rebuild it with "
+                    "Manage → Routing & Protection → Domain Sources & Whitelist → client-build"
                 )
             raise DLCExpansionError(
                 f"generated whitelist provenance is stale or mismatched: {key}"
@@ -926,6 +883,8 @@ def load_generated_expansion(
         raise DLCExpansionError("generated whitelist guide hash is missing or invalid")
     if not isinstance(source.get("dlc_commit"), str) or not _COMMIT_RE.fullmatch(source["dlc_commit"]):
         raise DLCExpansionError("generated whitelist DLC commit is missing or invalid")
+    if not isinstance(source.get("dlc_tags_sha256"), str) or not _SHA256_RE.fullmatch(source["dlc_tags_sha256"]):
+        raise DLCExpansionError("generated whitelist selected DLC tag hash is missing or invalid")
     expected = source.get("expected_expansion")
     required_expected_keys = {
         "dlc_suffix_domains", "combined_suffix_domains", "exact_domains",
