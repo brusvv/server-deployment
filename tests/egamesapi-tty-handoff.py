@@ -145,6 +145,7 @@ def main():
             HANDOFF_RESULT=str(result_file),
             GIT_CALL_LOG=str(tmp / "git-calls.log"),
             CHECKS_LOG=str(tmp / "checks.log"),
+            STATE_DIR=str(tmp / "state"),
             FAKE_INSTALLER_EXIT="0",
             TEST_CONFIRM="yes",
             SD_LANGUAGE="ru",
@@ -153,6 +154,17 @@ def main():
             SELFSTEAL_DOMAIN="node.example.com",
             PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""),
         )
+        # Check-only must not fetch upstream or execute the third-party installer.
+        check_env = env.copy()
+        check_env["SD_MODE"] = "check"
+        check_only = subprocess.run(
+            ["bash", str(module)], env=check_env, text=True, capture_output=True, check=False
+        )
+        assert check_only.returncode == 0, check_only.stdout + check_only.stderr
+        assert "no eGamesAPI source was fetched" in check_only.stderr
+        assert not (tmp / "git-calls.log").exists()
+        assert not result_file.exists()
+
         status, output = run_pty(module, env)
         assert status == 0, output
         assert "EGAMESAPI_HANDOFF_TTY_MARKER" in output, output
