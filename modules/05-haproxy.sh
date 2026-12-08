@@ -15,6 +15,16 @@ HTTP_REDIRECT_DOMAINS="${HTTP_REDIRECT_DOMAINS:-}"
 ACME_WEBROOT_HOST="${ACME_WEBROOT_HOST:-127.0.0.1}"
 ACME_WEBROOT_PORT="${ACME_WEBROOT_PORT:-18080}"
 XRAY_LISTENER_REQUIRED="${XRAY_LISTENER_REQUIRED:-0}"
+XRAY_SEND_PROXY="${XRAY_SEND_PROXY:-0}"
+XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}"
+
+case "$XRAY_SEND_PROXY" in 0|1) ;; *) die "XRAY_SEND_PROXY must be 0 or 1." ;; esac
+case "$XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED" in 0|1) ;; *) die "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED must be 0 or 1." ;; esac
+if [[ "$XRAY_SEND_PROXY" == 1 ]]; then
+ [[ "$XRAY_LISTENER_REQUIRED" == 1 ]] || die "XRAY_SEND_PROXY=1 requires XRAY_LISTENER_REQUIRED=1."
+ [[ "$XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED" == 1 ]] ||
+  die "XRAY_SEND_PROXY=1 requires confirmation that the loopback Xray inbound has acceptProxyProtocol=true and has been restarted."
+fi
 
 # This stage intentionally patches the active MTProxyL custom config.
 # It never renders or replaces the complete HAProxy configuration.
@@ -70,6 +80,11 @@ if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
  done
  if [[ "${DISCOVERED[XRAY_BACKEND_PRESENT]}" == false ]]; then
   warn "Remnawave backend is absent; using configured initial target ${DISCOVERED[XRAY_LOOPBACK_HOST]}:${DISCOVERED[XRAY_LOOPBACK_PORT]}."
+ fi
+ if [[ "$XRAY_SEND_PROXY" == 1 ]]; then
+  info "Remnawave backend PROXY protocol: enabled (Xray acceptProxyProtocol confirmation recorded)."
+ else
+  info "Remnawave backend PROXY protocol: disabled (safe default)."
  fi
  if [[ -n "${HTTP_REDIRECT_DOMAINS//[[:space:]]/}" ]]; then
   info "HTTP redirects enabled for: $HTTP_REDIRECT_DOMAINS"
@@ -235,6 +250,7 @@ python3 "$SD_ROOT/lib/haproxy_config.py" "$config" "$tmp" \
  --acme-host "${DISCOVERED[ACME_WEBROOT_HOST]}" --acme-port "${DISCOVERED[ACME_WEBROOT_PORT]}" \
  --http-port "$PUBLIC_HTTP_PORT" --https-port "$PUBLIC_HTTPS_PORT" \
  --xray-host "$XRAY_LOOPBACK_HOST" --xray-port "$XRAY_LOOPBACK_PORT" \
+ --xray-send-proxy "$XRAY_SEND_PROXY" \
  --mtproto-host "$MTPROTO_BACKEND_HOST" --mtproto-port "$MTPROTO_BACKEND_PORT" \
  --web-tls-host "$WEB_TLS_HOST" --web-tls-port "$WEB_TLS_PORT" \
  --web-http-host "$WEB_HTTP_HOST" --web-http-port "$WEB_HTTP_PORT" \
