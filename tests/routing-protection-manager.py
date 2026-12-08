@@ -331,6 +331,30 @@ source_spec = importlib.util.spec_from_file_location(
 source_auto_update = importlib.util.module_from_spec(source_spec)
 sys.modules[source_spec.name] = source_auto_update
 source_spec.loader.exec_module(source_auto_update)
+# The scheduled source updater verifies the exact provider origin, pinned SHA
+# and clean working tree before producing trusted provenance metadata.
+verified_data = Path("/tmp/dlc-checkout/data")
+expanded_fixture = object()
+with patch.object(source_auto_update, "verify_dlc_checkout", return_value=verified_data) as verify, \
+     patch.object(source_auto_update, "expand_client_whitelist", return_value=expanded_fixture) as expand:
+    result = source_auto_update.expand_verified_source(
+        {"dlc": {"commit": "a" * 40}},
+        Path("/tmp/dlc-checkout"),
+        Path("/tmp/ru.zone"),
+    )
+    verify.assert_called_once_with(
+        Path("/tmp/dlc-checkout"),
+        {"dlc": {"commit": "a" * 40}},
+    )
+    expand.assert_called_once_with(
+        {"dlc": {"commit": "a" * 40}},
+        verified_data,
+        ru_zone_path=Path("/tmp/ru.zone"),
+        pinned_checkout_verified=True,
+    )
+    assert result is expanded_fixture
+
+
 
 with patch.object(source_auto_update, "synchronize_active_client_templates", return_value={
     "mode": "SYNCHRONIZED",
