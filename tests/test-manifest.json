@@ -55,7 +55,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Covers explicit dry-run, SD_MODE=check and clean-host skip: neither preview creates a backup directory/archive, and a real pre-install backup with no existing application paths returns optional-skip exit 10."
+      "notes": "Covers explicit dry-run and SD_MODE=check (neither creates an archive), then verifies a clean host still gets a pre-install archive containing the local config/ports.env and services.env."
     },
     {
       "id": "backup-restore-safety",
