@@ -91,9 +91,51 @@ printf '%s\\n' '{command}' >> "$COMMAND_LOG"
         )
 
 
+def run_check_only() -> None:
+    with tempfile.TemporaryDirectory(prefix="installer-system-check-") as tmp:
+        fixture = pathlib.Path(tmp)
+        (fixture / "lib").mkdir()
+        (fixture / "modules").mkdir()
+        fake_bin = fixture / "bin"
+        fake_bin.mkdir()
+        shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
+        shutil.copy(ROOT / "modules" / "01-system.sh", fixture / "modules" / "01-system.sh")
+        command_log = fixture / "commands.log"
+        for command in ("apt-get", "install"):
+            executable = fake_bin / command
+            executable.write_text(
+                f"#!/usr/bin/env bash\\nprintf '%s\\\\n' '{command}' >> \"$COMMAND_LOG\"\\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+        env = os.environ.copy()
+        env.update(
+            SD_ROOT=str(fixture),
+            SD_MODE="check",
+            SD_DRY_RUN="0",
+            STATE_DIR=str(fixture / "state"),
+            BACKUP_DIR=str(fixture / "backups"),
+            COMMAND_LOG=str(command_log),
+            PATH=str(fake_bin) + os.pathsep + env.get("PATH", ""),
+        )
+        command = ["bash", str(fixture / "modules" / "01-system.sh")]
+        if os.geteuid() != 0:
+            command = ["sudo", "-n", "env", f"SD_ROOT={fixture}", "SD_MODE=check",
+                       "SD_DRY_RUN=0", f"STATE_DIR={fixture / 'state'}",
+                       f"BACKUP_DIR={fixture / 'backups'}", f"COMMAND_LOG={command_log}",
+                       f"PATH={env['PATH']}", *command]
+        result = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
+        rendered = result.stdout + result.stderr
+        assert result.returncode == 0, rendered
+        assert "Check-only: apt indexes, packages and directories were not changed." in rendered, rendered
+        assert not command_log.exists(), "check-only must not run apt-get or install"
+        assert not (fixture / "state").exists() and not (fixture / "backups").exists(), "check-only created system directories"
+
+
 def main() -> None:
     run_decline()
-    print("Mandatory system-stage decline regression passed.")
+    run_check_only()
+    print("Mandatory system-stage decline and check-only regressions passed.")
 
 
 if __name__ == "__main__":
