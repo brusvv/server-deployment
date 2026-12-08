@@ -1013,8 +1013,12 @@ def apply_nft_guard_disable(
 def _validate_single_table_snapshot(table_text: str) -> None:
     """Reject backup payloads that contain nft commands outside one owned table."""
     prefix = f"table {TABLE_FAMILY} {TABLE_NAME}"
-    if not table_text.lstrip().startswith(prefix):
+    declaration = table_text.lstrip()
+    if not declaration.startswith(prefix):
         raise NftGuardError("recovery backup must contain one RU Guard table declaration")
+    suffix = declaration[len(prefix):]
+    if suffix and not (suffix[0].isspace() or suffix[0] == "{"):
+        raise NftGuardError("recovery backup has an invalid nftables table name")
     depth = 0
     quoted = False
     escaped = False
