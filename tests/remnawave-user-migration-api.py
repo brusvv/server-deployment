@@ -12,6 +12,7 @@ import os
 import pathlib
 import pty
 import select
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -485,6 +486,72 @@ def main() -> None:
         assert [record["username"] for record in recovered_posts] == [
             "alice", "bob"
         ], recovered_posts
+
+        # If the remote POST succeeds but the local journal append fails,
+        # Apply must stop non-zero, explicitly warn that the remote user exists,
+        # and let the next run reconcile without posting that user again.
+        journal_failure_root = tmp / "journal-write-failure"
+        journal_failure_root.mkdir()
+        journal_failure_fx = prepare(journal_failure_root)
+        journal_failure_env = dict(journal_failure_fx["env"])
+        journal_failure_env["MIGRATION_FAIL_USERNAME"] = ""
+        journal_failure_env["MIGRATION_FAIL_JOURNAL_STATUS"] = "CREATED"
+        real_jq = shutil.which("jq")
+        assert real_jq, "jq is required for the journal failure fixture"
+        journal_failure_env["MIGRATION_REAL_JQ"] = real_jq
+        jq_wrapper = pathlib.Path(journal_failure_fx["tmp"]) / "bin" / "jq"
+        jq_wrapper.write_text(
+            """#!/usr/bin/env python3
+import os
+import sys
+args = sys.argv[1:]
+if os.environ.get("MIGRATION_FAIL_JOURNAL_STATUS") == "CREATED":
+    for index in range(len(args) - 2):
+        if args[index:index + 3] == ["--arg", "status", "CREATED"]:
+            sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *args])
+""",
+            encoding="utf-8",
+        )
+        jq_wrapper.chmod(0o755)
+        journal_failure_status, journal_failure_output = run_pty(
+            journal_failure_fx["wrapper"], journal_failure_env, lost_apply_steps
+        )
+        assert journal_failure_status == 1, journal_failure_output
+        assert "создан на целевой панели, но локальная запись журнала не подтверждена" in journal_failure_output, journal_failure_output
+        journal_failure_state = json.loads(
+            journal_failure_fx["state"].read_text(encoding="utf-8")
+        )
+        assert set(journal_failure_state["users"]) == {"alice"}, journal_failure_state
+        journal_failure_journal = (
+            journal_failure_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert journal_records(journal_failure_journal) == []
+        journal_failure_posts = [
+            json.loads(line)
+            for line in journal_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in journal_failure_posts] == [
+            "alice"
+        ], journal_failure_posts
+
+        journal_failure_env["MIGRATION_FAIL_JOURNAL_STATUS"] = ""
+        journal_recovery_status, journal_recovery_output = run_pty(
+            journal_failure_fx["wrapper"], journal_failure_env, lost_apply_steps
+        )
+        assert journal_recovery_status == 0, journal_recovery_output
+        journal_recovery_records = journal_records(journal_failure_journal)
+        assert [record["status"] for record in journal_recovery_records] == [
+            "RECONCILED", "CREATED"
+        ], journal_recovery_records
+        journal_recovery_posts = [
+            json.loads(line)
+            for line in journal_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in journal_recovery_posts] == [
+            "alice", "bob"
+        ], journal_recovery_posts
 
         # A 2xx response with invalid, empty, or ID-less JSON is not a
         # confirmed migration. The runtime must mark it CREATED_UNMAPPED,
