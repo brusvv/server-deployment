@@ -1135,13 +1135,14 @@ def restore_nft_guard_backup(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "preview", "apply", "disable-preview", "disable"))
+    parser.add_argument("action", choices=("status", "preview", "apply", "disable-preview", "disable", "restore-preview", "restore"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument("--nft-bin", default=DEFAULT_NFT_BIN)
     parser.add_argument("--rules-file", default=str(DEFAULT_RULES_FILE))
     parser.add_argument("--hook-file", default=str(DEFAULT_HOOK_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
     parser.add_argument("--state-dir", default=str(remnawave_api.DEFAULT_STATE_DIR))
+    parser.add_argument("--backup", help="disable-recovery backup path for restore actions")
     args = parser.parse_args(argv)
     try:
         if args.action == "status":
@@ -1163,12 +1164,26 @@ def main(argv: list[str] | None = None) -> int:
                 rules_file=args.rules_file,
                 hook_file=args.hook_file,
             )
+        elif args.action == "restore-preview":
+            if not args.backup:
+                raise NftGuardError("--backup is required for restore-preview")
+            result = preview_nft_guard_restore(
+                args.backup, nft_bin=args.nft_bin,
+                rules_file=args.rules_file, hook_file=args.hook_file,
+            )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise NftGuardError("mutating nftables Guard actions require an interactive TTY")
             if hasattr(os, "geteuid") and os.geteuid() != 0:
                 raise NftGuardError("nftables Guard actions must run as root")
-            if args.action == "apply":
+            if args.action == "restore":
+                if not args.backup:
+                    raise NftGuardError("--backup is required for restore")
+                print("This restores the saved RU Guard table and persistence files.")
+                print("Conflicting external nftables state is never overwritten.")
+                expected = "RESTORE"
+                answer_prompt = "Type RESTORE to continue: "
+            elif args.action == "apply":
                 print("This will replace only the owned inet rw-guard table.")
                 print("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.")
                 expected = "APPLY"
@@ -1184,7 +1199,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(file=sys.stderr)
                 print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
                 return 130
-            if args.action == "apply":
+            if args.action == "restore":
+                result = restore_nft_guard_backup(
+                    args.backup, confirmed=(answer == expected),
+                    nft_bin=args.nft_bin, rules_file=args.rules_file,
+                    hook_file=args.hook_file, state_dir=args.state_dir,
+                )
+            elif args.action == "apply":
                 result = apply_nft_guard(
                     args.ru_zone,
                     confirmed=(answer == expected),
