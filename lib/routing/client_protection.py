@@ -406,7 +406,11 @@ def sync_active_client_whitelist(
         )
 
     scope_mode = lifecycle_report.get("scope_mode")
-    if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS":
+    explicit_all_formats = scope_mode in {
+        "EXPLICIT_ALL_FIVE_FORMATS",
+        "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+    }
+    if explicit_all_formats:
         formats = lifecycle_report.get("formats")
         if (
             not isinstance(formats, list)
@@ -490,7 +494,7 @@ def sync_active_client_whitelist(
         "subscription_api_call_fn": subscription_api_call_fn,
         "template_api_call_fn": template_api_call_fn,
     }
-    if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS":
+    if explicit_all_formats:
         lifecycle_options["formats_override"] = formats
         lifecycle_options["scope_mode_override"] = scope_mode
     else:
@@ -509,7 +513,7 @@ def sync_active_client_whitelist(
         "notes": [
             (
                 "The explicitly managed template formats from Extended+ were synchronized."
-                if scope_mode == "EXPLICIT_ALL_FIVE_FORMATS"
+                if explicit_all_formats
                 else "Only template formats selected by the current verified Response Rules were synchronized."
             ),
             "The original pre-Whitelist template baseline was retained for exact disable/restore.",
