@@ -343,22 +343,33 @@ def _unmanaged_template_view(
             rules_end = index
             break
 
-    start_marker = "# rw-whitelist-start"
-    end_marker = "# rw-whitelist-end"
-    starts = [i for i, line in enumerate(lines) if line.strip() == start_marker]
-    ends = [i for i, line in enumerate(lines) if line.strip() == end_marker]
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+    for start_marker, end_marker in whitelist_renderers._YAML_MARKERS.items():
+        starts = [i for i, line in enumerate(lines) if line.strip() == start_marker]
+        ends = [i for i, line in enumerate(lines) if line.strip() == end_marker]
+        if len(starts) != len(ends) or len(starts) > 1:
+            raise ClientWhitelistLifecycleError(
+                f"{fmt} template contains unbalanced or duplicate reserved renderer markers"
+            )
+        if starts and not (rules_start < starts[0] < ends[0] < rules_end):
+            raise ClientWhitelistLifecycleError(
+                f"{fmt} reserved renderer marker block is outside the top-level rules array"
+            )
+    whitelist_starts = [
+        i for i, line in enumerate(lines)
+        if line.strip() == "# rw-whitelist-start"
+    ]
+    if len(whitelist_starts) != 1:
         raise ClientWhitelistLifecycleError(
-            f"{fmt} template must contain exactly one balanced Client Whitelist marker block"
-        )
-    if not (rules_start < starts[0] < ends[0] < rules_end):
-        raise ClientWhitelistLifecycleError(
-            f"{fmt} Client Whitelist marker block is outside the top-level rules array"
+            f"{fmt} template must contain exactly one Client Whitelist marker block"
         )
 
-    # Remove only the Client Whitelist block. Other managed-looking blocks,
-    # including rw-ru-direct, remain part of the comparison and are preserved.
-    unowned_lines = lines[:starts[0]] + lines[ends[0] + 1:]
+    # Match the renderer's ownership contract: remove the Client Whitelist
+    # block and the reserved legacy rw-ru-direct cleanup block, but retain all
+    # ordinary user rules outside those explicit marker ranges.
+    unowned_rules = whitelist_renderers._strip_managed_yaml_blocks(
+        lines[rules_start + 1:rules_end]
+    )
+    unowned_lines = lines[:rules_start] + ["rules:"] + unowned_rules + lines[rules_end:]
     unowned_yaml = "\n".join(unowned_lines) + "\n"
     try:
         document = whitelist_renderers._load_yaml_mapping(unowned_yaml, fmt)
