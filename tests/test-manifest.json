@@ -589,6 +589,18 @@
         "pty"
       ],
       "notes": "Tests real API-based user migration flow with mocked Docker and curl: dry-run without POST/journal, partial Apply, exact reconciliation/retry, conflict abort before POST, missing Internal Squad, token redaction and private temporary credential/journal permissions. Does not transfer traffic counters, HWID devices, metadata or history and does not prove live Panel API compatibility."
+    },
+    {
+      "id": "mtproxyl-web-selfmask-readiness",
+      "path": "tests/mtproxyl-readiness.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit_and_local_config_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates MTProxyL-managed HAProxy frontend flags, WEB shared layout, separate Selfmask/WEB/Remnawave SNI domains, Node hostname routing and required generated config sections. Reads settings as data and never sources them; does not verify live certificates, listeners, HAProxy reload or traffic."
     }
   ],
   "required_coverage": [
