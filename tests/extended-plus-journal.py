@@ -65,6 +65,18 @@ with tempfile.TemporaryDirectory() as temp:
     assert failed["status"] == "FAILED"
 
 with tempfile.TemporaryDirectory() as temp:
+    target = Path(temp) / "real-journal.json"
+    target.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+    link = Path(temp) / "journal.json"
+    link.symlink_to(target)
+    try:
+        journal.status(link)
+    except journal.JournalError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("journal symlink was followed")
+
+with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "journal.json"
     path.write_text(json.dumps({"schema_version": 9, "runs": []}), encoding="utf-8")
     try:
