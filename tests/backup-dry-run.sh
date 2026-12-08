@@ -37,14 +37,19 @@ else
 fi
 [[ ! -e "$tmp/backups" ]] || { echo "Check-only unexpectedly created backup directory" >&2; exit 1; }
 
-set +e
 if [[ "$EUID" == 0 ]]; then
   env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=run SD_ASSUME_YES=1 bash "$fixture/backup.sh"
 else
   sudo -n env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=run SD_ASSUME_YES=1 bash "$fixture/backup.sh"
 fi
-status=$?
-set -e
-[[ "$status" -eq 10 ]] || { echo "Clean-host backup should be skipped with exit 10, got $status" >&2; exit 1; }
-[[ ! -e "$tmp/backups" ]] || { echo "Clean-host backup skip unexpectedly created backup directory" >&2; exit 1; }
-echo "Backup dry-run, check-only and clean-host skip tests passed."
+archive="$(find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' -print -quit)"
+[[ -n "$archive" ]] || { echo "Pre-install backup must preserve the local config even on a clean host" >&2; exit 1; }
+tar -tzf "$archive" | grep -q '/fixture/config/ports.env' || {
+  echo "Pre-install backup did not include config/ports.env" >&2
+  exit 1
+}
+tar -tzf "$archive" | grep -q '/fixture/config/services.env' || {
+  echo "Pre-install backup did not include config/services.env" >&2
+  exit 1
+}
+echo "Backup dry-run, check-only and config-only pre-install backup tests passed."
