@@ -229,6 +229,21 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                 else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
             )
             assert all(label in plain for label in network_labels), plain
+            if inputs.startswith(b"4\\n3"):
+                if mtproxyl_state == "ACTIVE":
+                    labels = (
+                        ["MTProxyL / Telemt", "MTProxyL status", "Update MTProxyL to the latest stable release",
+                         "Roll back MTProxyL to the previous release", "Installed version: 1.8.19", "Settings file found"]
+                        if language == "en"
+                        else ["MTProxyL / Telemt", "Состояние MTProxyL", "Обновить MTProxyL до последней стабильной версии",
+                              "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден"]
+                    )
+                    assert all(label in plain for label in labels), plain
+                    assert ("Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt") not in plain, plain
+                else:
+                    install_label = "Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt"
+                    assert install_label in plain, plain
+                    assert ("Update MTProxyL to the latest stable release" if language == "en" else "Обновить MTProxyL до последней стабильной версии") not in plain, plain
 
 
 def run():
@@ -249,6 +264,8 @@ def run():
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
+        run_management_menu(language, b"4\\n3\\n0\\n0\\n0\\n", mtproxyl_state="OFF")
+        run_management_menu(language, b"4\\n3\\n0\\n0\\n0\\n", mtproxyl_state="ACTIVE")
     print("Installer management menu tests passed.")
 
 
