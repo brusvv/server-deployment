@@ -103,6 +103,7 @@ def status(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any]:
         "state_file": str(path),
         "managed_template_count": len(templates) if isinstance(templates, list) else 0,
         "formats": state.get("formats", []),
+        "scope_mode": state.get("scope_mode"),
         "artifact_sha256": state.get("artifact_sha256"),
         "delivery_fingerprint": state.get("delivery_fingerprint"),
         "updated_at": state.get("updated_at"),
