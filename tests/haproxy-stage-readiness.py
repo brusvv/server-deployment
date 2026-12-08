@@ -41,9 +41,9 @@ frontend mtproxyl_public
 frontend mtproxyl_web
  bind 127.0.0.1:8443 accept-proxy
 frontend mtproxyl_selfmask
- bind 127.0.0.1:8080
+ bind 127.0.0.1:8444
 backend mtproxyl_web_tls
- server web_tls 127.0.0.1:8443
+ server web_tls 127.0.0.1:8443 send-proxy
 backend mtproxyl_site
  server site 127.0.0.1:8081
 backend mtproxyl_static
