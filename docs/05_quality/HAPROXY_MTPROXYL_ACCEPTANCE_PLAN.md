@@ -39,7 +39,6 @@ MTProxyL backend нельзя угадывать по предполагаемо
 До переноса входящего TCP/443 зафиксируйте `docker inspect` network modes, `ss -lntp`, процессы внутри `remnanode`, UFW/nftables и Node online status. `XRAY_LOOPBACK_HOST=127.0.0.1` / `XRAY_LOOPBACK_PORT=1443` в проектных defaults — только ожидаемая цель будущего HAProxy backend: это **не** означает, что чистый eGamesAPI уже слушает `127.0.0.1:1443`. Сначала нужен отдельный поддерживаемый Xray/Remnawave listener и protocol-level probe на loopback, при этом Node должна оставаться online.
 
 - Проверить контейнеры Panel, DB, Redis/Valkey, reverse proxy, subscription, Node и health.
-- Проверить контейнеры Panel, DB, Redis/Valkey, reverse proxy, subscription, Node и health.
 - Проверить HTTPS Panel, subscription endpoint, регистрацию и online-состояние Node.
 - Проверить Xray и применение конфигурации, затем restart/reboot.
 - Не устанавливать HAProxy поверх существующего Xray listener на `*:443`.
