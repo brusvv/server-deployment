@@ -548,6 +548,7 @@ def expand_client_whitelist(
     data_dir: str | Path,
     *,
     ru_zone_path: str | Path | None = None,
+    pinned_checkout_verified: bool = False,
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
@@ -603,6 +604,7 @@ def expand_client_whitelist(
         "guide_sha256": manifest["guide"]["sha256"],
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
+        "dlc_checkout_verified": pinned_checkout_verified,
         "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
         "source_repository": manifest["dlc"]["repository"],
         "dlc_tags_sha256": _selected_dlc_tags_sha256(dlc["tags"]),
@@ -716,6 +718,10 @@ def _validate_expansion_provenance(
 ) -> None:
     if not isinstance(source, dict):
         raise DLCExpansionError("generated whitelist source provenance is not an object")
+    if source.get("dlc_checkout_verified") is not True:
+        raise DLCExpansionError(
+            "generated whitelist was not expanded from a verified pinned DLC checkout"
+        )
     current = expected_manifest or load_source_manifest(overrides_path=overrides_path)
     has_overrides = isinstance(current.get("_source_overrides_sha256"), str)
     required_equal = {
@@ -882,6 +888,8 @@ def load_generated_expansion(
         raise DLCExpansionError("generated whitelist guide hash is missing or invalid")
     if not isinstance(source.get("dlc_commit"), str) or not _COMMIT_RE.fullmatch(source["dlc_commit"]):
         raise DLCExpansionError("generated whitelist DLC commit is missing or invalid")
+    if source.get("dlc_checkout_verified") is not True:
+        raise DLCExpansionError("generated whitelist lacks verified pinned DLC checkout provenance")
     if not isinstance(source.get("dlc_tags_sha256"), str) or not _SHA256_RE.fullmatch(source["dlc_tags_sha256"]):
         raise DLCExpansionError("generated whitelist selected DLC tag hash is missing or invalid")
     expected = source.get("expected_expansion")
@@ -972,6 +980,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest,
             data_dir,
             ru_zone_path=args.ru_zone,
+            pinned_checkout_verified=True,
         )
         summary = {
             "dlc_release": manifest["dlc"]["release"],
