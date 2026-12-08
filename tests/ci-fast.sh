@@ -95,11 +95,12 @@ python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.
 python3 tests/domain-sources.py
-python3 tests/routing-source-data.py
+# Run lifecycle/protection regressions before the legacy curated-list checksum gate.
+python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
 python3 tests/subscription-settings.py
-python3 tests/client-protection.py
+python3 tests/routing-source-data.py
 python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/routing-protection-manager.py
