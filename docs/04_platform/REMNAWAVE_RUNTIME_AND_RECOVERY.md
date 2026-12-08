@@ -238,6 +238,25 @@ HTTP-код приложения (например, 200, 301, 302 или 401) с
 
 Текущий read-only срез не менял Config Profile, Node, listeners или firewall.
 
+### 3.6 Nginx PROXY protocol and real-IP configuration (2026-12-08)
+
+Read-only output from `docker exec remnawave-nginx nginx -T` was filtered for socket listeners, PROXY protocol, real-IP directives and virtual hosts. Findings:
+
+- Four HTTP virtual hosts use `listen unix:/dev/shm/nginx.sock ssl proxy_protocol`: `api.blockverse.pl`, `sync.blockverse.pl`, `storage.blockverse.pl`, and the default server.
+- Nginx was built with both `--with-http_realip_module` and `--with-stream_realip_module`.
+- The expanded Nginx configuration contained no `set_real_ip_from` and no `real_ip_header` directives.
+- In the `sync.blockverse.pl` server block, lines 287–288 explicitly set `X-Real-IP` and `X-Forwarded-For` to `$proxy_protocol_addr`.
+- The filtered output did not show equivalent explicit `proxy_set_header` directives in the other three virtual hosts. Their complete `proxy_pass` / header behavior must be checked from the relevant server-block context before drawing a conclusion about application-visible IP.
+
+Interpretation:
+
+- `listen ... proxy_protocol` makes Nginx parse the PROXY header and expose `$proxy_protocol_addr`. The HTTP real-IP module being compiled does not mean it is configured or active.
+- Without `set_real_ip_from` and `real_ip_header proxy_protocol`, do not assume `$remote_addr` is rewritten to the client address. An application can still receive the client IP when a specific proxy location explicitly forwards `$proxy_protocol_addr`, as seen in `sync.blockverse.pl`.
+- Nginx documents `set_real_ip_from unix:` as the trust declaration for Unix-domain socket peers. This should be evaluated only with the actual intended peer and full trust boundary, not applied blindly. Official references: [HTTP Real-IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [Nginx PROXY protocol guide](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [PROXY protocol configuration guide](https://github.com/nginx/documentation/blob/main/content/nginx/admin-guide/load-balancer/using-proxy-protocol.md).
+- The existing Xray REALITY `xver=1` → Unix socket path and Nginx `listen ... proxy_protocol` are structurally compatible, but the IP seen by each upstream application depends on the individual vhost's proxy headers and Nginx real-IP configuration.
+
+No Nginx configuration, Config Profile, Node, listener or firewall state was changed during this inspection.
+
 ## 4. Если Panel показывает Node disabled, а Xray остановлен
 
 ### Наблюдавшийся сценарий
