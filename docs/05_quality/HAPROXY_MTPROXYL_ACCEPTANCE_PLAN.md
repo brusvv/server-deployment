@@ -248,17 +248,33 @@ REMNAWAVE_SNI_DOMAINS="api.example.net sync.example.net storage.example.net"
 
 The new `SELFMASK_DOMAIN` variable is optional for existing non-MTProxyL configurations, but required by the WEB + Selfmask readiness gate. The project sample explicitly distinguishes it from `SELFSTEAL_DOMAIN`. The generic domain preflight checks syntax and case-insensitive duplicate names; the MTProxyL readiness gate additionally compares the project values with MTProxyL's saved `SELFMASK_DOMAIN` and effective `WEB_DOMAIN`.
 
-### MTProxyL wizard target
+### MTProxyL activation is a live cutover, not offline preparation
 
-For this single-host deployment, configure MTProxyL in this order:
+**Do not follow an enable-first sequence while Xray still owns public TCP/443.** Inspection of the pinned MTProxyL source shows that several seemingly preparatory actions activate or restart the frontend:
 
-1. Enable **Selfmask** with the dedicated `SELFMASK_DOMAIN`.
-2. Enable **WEB Proxy** and choose `shared` layout so WEB and MTProto share the one public port. Do not choose `split` for this topology.
-3. Set the separate `WEB_DOMAIN`; do not reuse the Selfmask hostname or any Remnawave SNI.
-4. Select the built-in **HAProxy MTProxyL** frontend, not External HAProxy.
-5. Generate/rewrite the complete custom HAProxy config from the saved MTProxyL settings, verify that MTProxyL created its backup, then enable Custom config. Make all MTProxyL settings changes before freezing the custom config; later settings changes require a deliberate regenerate/reset and a review of the resulting diff.
+- `selfmask setup` and `selfmask apply` finish by calling `_selfmask_configure_nginx`. When `FRONT_SERVER=haproxy`, this calls `front_configure_alt`, which writes the generated config and calls `_front_activate`.
+- `_front_activate` validates the config, writes the unit, stops the previous MTProxyL frontend units, frees the required ports and restarts `mtproxyl-haproxy.service`. It does not coordinate with Remnawave's Xray service.
+- WEB enable/apply goes through the same frontend configuration path when WEB uses the managed frontend.
+- `mtproxyl selfmask nginx-config reset` and `on` are **not offline file operations**. Reset calls the frontend configuration path to generate a fresh config; enabling the custom config validates and activates it.
+- With Let's Encrypt HTTP-01 and a non-nginx frontend, `_selfmask_obtain_cert` calls `_selfmask_open_public_ports` and `front_start_acme`. The upstream helper attempts to open TCP/80 and TCP/443 in UFW (or firewalld/raw iptables), then starts a temporary HAProxy config on TCP/80. This is an automatic firewall change, not a read-only certificate check.
 
-The upstream implementation explains the built-in HAProxy frontend, the Selfmask and WEB generated sections, and the shared/split behavior in the pinned source: [frontend generator](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/front.sh), [Selfmask lifecycle](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/selfmask.sh), and [WEB implementation](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/web.sh).
+Upstream references at the source revision reviewed:
+- [HAProxy activation and ACME frontend](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/front.sh)
+- [Selfmask setup, certificate flow and custom-config lifecycle](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/selfmask.sh)
+- [WEB shared/split layout and frontend settings](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/web.sh)
+- [WEB interactive menu](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/tui_web.sh)
+
+The safe operational sequence for the current VPS is therefore:
+
+1. **Before the maintenance window:** retain the current Xray public listener. Prepare the Remnawave loopback Xray inbound on `127.0.0.1:1443` with `acceptProxyProtocol=true`; preserve the REALITY parameters and the Nginx fallback socket/`xver=1`. Restart the Node only after saving a recoverable Config Profile backup, then prove that Xray is listening on the loopback endpoint and accepts the planned protocol.
+2. Confirm the MTProto/Telemt backend and all required WEB/static backend dependencies are ready, and record the intended ports. Prepare independent provider snapshot and database/volume backup. Project backup archives are not full VPS or database backups.
+3. Decide certificate issuance and firewall policy **before** invoking the MTProxyL wizard. For HTTP-01, verify that public TCP/80 is reachable at the provider firewall and that the planned UFW change is acceptable. Do not let the wizard's helper silently decide firewall policy. If using an existing certificate or a different challenge method, confirm the exact cert/key paths and renewal ownership first.
+4. **During the coordinated cutover only:** after the loopback Xray listener is proven and the maintenance/rollback plan is active, configure the built-in HAProxy MTProxyL frontend, enable Selfmask on the dedicated `SELFMASK_DOMAIN`, and enable WEB with `WEB_LAYOUT=shared` on the separate `WEB_DOMAIN`. These setup/apply actions may start HAProxy and take ownership of public TCP/443. Do not select External HAProxy.
+5. Generate the MTProxyL custom config from the final saved settings, review the backup and diff, then enable the custom-config mode. Treat `reset` and `on` as live frontend activations; use them only after HAProxy is already the intended public ingress owner.
+6. Once the MTProxyL service and backend listeners are active, run the Server Deployment HAProxy adapter. It has a hard readiness gate and only enables `send-proxy` to Xray after the loopback PROXY receiver has been explicitly confirmed.
+7. Run the full acceptance checks for `haproxy -c`, systemd unit, actual listeners, SNI routing, WEB, MTProto, Selfmask, Xray, IPv4/IPv6, original client IP, external reachability, reload, reboot and rollback.
+
+Do not run `selfmask setup/apply`, `web enable`, `mtproxyl front set haproxy` when a frontend is already in use, or `selfmask nginx-config reset/on` as an exploratory preparation step while Xray is bound to `*:443`. Do not stop Xray just to see whether HAProxy starts. There is no offline-only path in the reviewed setup/reset/enable workflows.
 
 ### Read-only readiness command
 
