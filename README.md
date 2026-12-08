@@ -45,6 +45,7 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - Pinned eGamesAPI installer execution for Remnawave Panel + local Node (and the subscription page/reverse proxy bundled by its combined mode), post-install container checks and guarded Nginx version hardening (`server_tokens off;`).
 - Remnawave network-adapter guidance for the intended Xray loopback listener; it does not mutate a Config Profile.
 - Explicit hand-off to a reviewed local MTProxyL installer.
+- Read-only MTProxyL WEB + Selfmask readiness validation: checks the separate `SELFSTEAL_DOMAIN` (Remnawave Node), `SELFMASK_DOMAIN` (MTProxyL FakeTLS), `WEB_DOMAIN` and Remnawave SNI allowlist before HAProxy apply.
 - A guarded HAProxy adapter that edits the active MTProxyL custom config, validates the candidate, backs up the active file and reloads the matching service.
 - The intended one-host ingress reuses MTProxyL's built-in **HAProxy MTProxyL** frontend (not its external-HAProxy option): MTProxyL owns the HAProxy binary/unit and base TCP/SNI mux; Server Deployment patches the MTProxyL custom config with Remnawave SNI routes.
 - Optional HTTP → HTTPS redirects and ACME HTTP-01 routing in the HAProxy adapter.
