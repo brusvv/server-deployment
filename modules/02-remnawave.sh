@@ -162,7 +162,6 @@ patched_installer_sha256="$(sha256sum "$installer" | awk '{print $1}')"
 write_component_state() {
   local stage_status="$1"
   local state_file="${STATE_DIR:-/var/lib/server-deployment}/components/egamesapi.json"
-  install -d -m 0700 "$(dirname -- "$state_file")"
   python3 - "$state_file" "$EGAMES_VERSION" "$EGAMES_BRANCH" "$actual_commit" \
     "$upstream_installer_sha256" "$patched_installer_sha256" "$stage_status" <<'PY'
 import datetime
@@ -178,6 +177,8 @@ path = Path(sys.argv[1])
 for component in (path, *path.parents):
     if component.is_symlink():
         raise SystemExit(f"Refusing to write eGamesAPI state through symlink: {component}")
+path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+os.chmod(path.parent, 0o700)
 data = {
     "schema_version": 1,
     "component": "eGamesAPI",
