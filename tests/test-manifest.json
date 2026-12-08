@@ -55,7 +55,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Stable safety regression; keep in CI."
+      "notes": "Covers explicit dry-run and SD_MODE=check; neither path creates the backup directory or archive."
     },
     {
       "id": "backup-restore-safety",
@@ -261,7 +261,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout that includes the exact language/reader anchors; verifies TTY attachment, configured language and all three domain prefill variables are passed without prompts, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
+      "notes": "Executes the real eGamesAPI stage in a PTY with a fake latest upstream branch checkout; verifies HEAD resolution, dynamic SCRIPT_VERSION detection, domain prefill, private provenance manifest (commit, script hashes and container image IDs/digests), check-only no-fetch behavior, final confirmation, headless refusal and exit propagation."
     },
     {
       "id": "mtproxyl-tty-handoff",
@@ -327,7 +327,7 @@
         "bash",
         "sudo"
       ],
-      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must exit non-zero before either command runs."
+      "notes": "Runs the real system stage with fake apt-get/install commands; declining and SD_MODE=check must exit before package commands or directory creation."
     },
     {
       "id": "installer-source-contracts",
@@ -365,7 +365,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Applies verified language/domain prefill patches to a disposable fixture; checks exact upstream anchors and fail-closed behavior. Live pinned-upstream PTY acceptance remains required."
+      "notes": "Applies verified language/domain prefill patches to a disposable latest-version fixture; accepts changing SCRIPT_VERSION but fails closed when version metadata or exact upstream anchors are missing."
     },
     {
       "id": "uninstall-contracts",
@@ -601,6 +601,20 @@
         "python3"
       ],
       "notes": "Validates MTProxyL-managed HAProxy frontend flags, WEB shared layout, separate Selfmask/WEB/Remnawave SNI domains, Node hostname routing and required generated config sections. Reads settings as data and never sources them; does not verify live certificates, listeners, HAProxy reload or traffic."
+    },
+    {
+      "id": "installer-check-only",
+      "path": "tests/install-check-only.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash",
+        "sudo"
+      ],
+      "notes": "Runs the real install.sh --check orchestrator against fake stage modules and asserts the complete route, including mandatory Extended+ Routing & Protection, is traversed in read-only mode without creating state or backup directories."
     }
   ],
   "required_coverage": [
@@ -644,7 +658,7 @@
       "area": "egamesapi",
       "priority": "P1",
       "evidence_level": "live_api_smoke",
-      "description": "Compatibility smoke against pinned eGamesAPI version."
+      "description": "Compatibility smoke against the latest eGamesAPI upstream commit resolved at install time; record installer version, commit, source/script hashes and actual Docker image IDs/digests."
     },
     {
       "id": "acceptance-mtproxyl-handoff",

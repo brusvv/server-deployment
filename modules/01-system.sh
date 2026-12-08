@@ -31,6 +31,33 @@ else
   ui_complete="System preparation completed."
 fi
 
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+  required_packages=(ca-certificates curl git jq openssl socat iproute2 dnsutils gettext-base python3 python3-yaml)
+  missing_packages=()
+  if command -v dpkg-query >/dev/null 2>&1; then
+    for package in "${required_packages[@]}"; do
+      package_status="$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)"
+      [[ "$package_status" == "installed" ]] || missing_packages+=("$package")
+    done
+  else
+    warn "dpkg-query is unavailable; package presence could not be inspected."
+  fi
+  if (("${#missing_packages[@]}" > 0)); then
+    warn "Missing base packages: ${missing_packages[*]}"
+  else
+    info "All required base packages are installed (or package inspection is unavailable)."
+  fi
+  for directory in "$STATE_DIR" "$BACKUP_DIR" /var/log/server-deployment; do
+    if [[ -d "$directory" ]]; then
+      info "Directory exists: $directory"
+    else
+      warn "Directory will be created during installation: $directory"
+    fi
+  done
+  info "Check-only: apt indexes, packages and directories were not changed."
+  exit 0
+fi
+
 _ui_heading "$ui_title"
 _ui_note info "$ui_note"
 confirm "$ui_confirm" || die "$ui_declined"

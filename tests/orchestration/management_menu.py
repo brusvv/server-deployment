@@ -14,10 +14,10 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
+def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "lib", "config", "modules", "checks"):
+        for directory in ("installer/lang", "lib", "lib/routing", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
@@ -27,12 +27,25 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
+        (fixture / "lib" / "remnawave_api.py").write_text(
+            "import sys\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'list-config-profiles':\n"
+            "    print('CONFIG PROFILES\\n  1. StealConfig\\n  2. Default')\n",
+            encoding="utf-8",
+        )
+        (fixture / "lib" / "routing" / "nft_guard.py").write_text(
+            "import json, os, sys\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'status':\n"
+            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n",
+            encoding="utf-8",
+        )
         env = os.environ.copy()
+        env["SD_TEST_NFT_GUARD_STATE"] = nft_state
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         os.write(fd, inputs)
         output = bytearray()
@@ -173,17 +186,31 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
+            assert "CONFIG PROFILES" in plain and "1. StealConfig" in plain, plain
+            assert ("Select the Config Profile used by the local RemnaNode" if language == "en" else "Выберите Config Profile локальной RemnaNode") in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n3\n2"):
-            nft_labels = (
-                ["Preview nftables Guard"]
-                if language == "en"
-                else ["Предпросмотр nftables Guard"]
-            )
-            assert all(label in plain for label in nft_labels), plain
+            if nft_state == "UNKNOWN":
+                unknown_label = "Inspect nftables Guard state (read-only)" if language == "en" else "Проверить состояние nftables Guard (read-only)"
+                assert unknown_label in plain, plain
+            if nft_state == "ACTIVE":
+                active_labels = (
+                    ["Update nftables Guard rules", "Preview nftables Guard disable",
+                     "Disable nftables Guard (remove only the owned table and files)"]
+                    if language == "en"
+                    else ["Обновить правила nftables Guard", "Предпросмотр отключения nftables Guard",
+                          "Отключить nftables Guard (удалить только собственную таблицу и файлы)"]
+                )
+                assert all(label in plain for label in active_labels), plain
+                assert ("Enable nftables Guard" if language == "en" else "Включить nftables Guard") not in plain, plain
+            elif nft_state == "OFF":
+                enable_label = "Enable nftables Guard" if language == "en" else "Включить nftables Guard"
+                disable_label = "Disable nftables Guard" if language == "en" else "Отключить nftables Guard"
+                assert enable_label in plain, plain
+                assert disable_label not in plain and "Update nftables Guard rules" not in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
-            assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
@@ -207,8 +234,10 @@ def run():
         run_management_menu(language, b"3\n7\n0\n0\n0\n")
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
-        run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\nYES\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
     print("Installer management menu tests passed.")
 
 

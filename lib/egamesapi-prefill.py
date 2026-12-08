@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply narrow, verified compatibility patches to the pinned eGamesAPI installer.
+"""Apply narrow, verified compatibility patches to the latest resolved eGamesAPI installer.
 
 The upstream checkout is temporary. This helper never edits the eGamesAPI
 repository or the user's installed copy; it only adjusts the fetched worktree.
@@ -7,6 +7,7 @@ repository or the user's installed copy; it only adjusts the fetched worktree.
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 
 
@@ -49,7 +50,7 @@ def replace_once(path: pathlib.Path, old: str, new: str) -> None:
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print("Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>", file=sys.stderr)
+        print("Usage: egamesapi-prefill.py <latest-eGamesAPI-checkout>", file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
@@ -59,9 +60,11 @@ def main() -> int:
         return 2
 
     source = installer.read_text(encoding="utf-8")
-    if 'SCRIPT_VERSION="3.8.4"' not in source:
-        print("Refusing to patch an unexpected eGamesAPI version", file=sys.stderr)
+    version_match = re.search(r"""(?m)^SCRIPT_VERSION\s*=\s*["']([^"']+)["']\s*$""", source)
+    if not version_match:
+        print("Refusing to patch eGamesAPI installer without a parseable SCRIPT_VERSION", file=sys.stderr)
         return 2
+    print(f"Detected eGamesAPI installer version {version_match.group(1)}.")
 
     # Verify the selected combined-install mode still asks for these exact
     # variable names. The generic reader only consumes variables we export.
@@ -80,7 +83,7 @@ def main() -> int:
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, READING_OLD, READING_NEW)
     except (OSError, RuntimeError) as exc:
-        print(f"Could not safely patch pinned eGamesAPI installer: {exc}", file=sys.stderr)
+        print(f"Could not safely patch latest eGamesAPI installer: {exc}", file=sys.stderr)
         return 1
 
     print("Applied verified eGamesAPI language/domain prefill compatibility patch.")

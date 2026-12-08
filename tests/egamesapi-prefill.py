@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATCHER = ROOT / "lib" / "egamesapi-prefill.py"
 
 INSTALLER = '''#!/bin/bash
-SCRIPT_VERSION="3.8.4"
+SCRIPT_VERSION="9.9.9"
 load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
@@ -64,6 +64,18 @@ def main() -> None:
         assert "Домен Node Selfsteal" in wrapper
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
         assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE" in wrapper
+
+        # The patcher accepts the version resolved from upstream; it does not pin 3.8.4.
+        assert "Detected eGamesAPI installer version 9.9.9." in result.stdout
+
+        # A missing version must still fail closed.
+        (root / "install_remnawave.sh").write_text(patched.replace('SCRIPT_VERSION="9.9.9"', "VERSION_UNAVAILABLE"), encoding="utf-8")
+        missing_version = subprocess.run(
+            [sys.executable, str(PATCHER), str(root)],
+            text=True, capture_output=True, check=False,
+        )
+        assert missing_version.returncode != 0
+        assert "without a parseable SCRIPT_VERSION" in missing_version.stderr
 
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(

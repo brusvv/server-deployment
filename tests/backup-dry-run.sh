@@ -29,4 +29,11 @@ run_backup_dry_run() {
 }
 run_backup_dry_run
 [[ ! -e "$tmp/backups" ]] || { echo "Dry-run unexpectedly created backup directory" >&2; exit 1; }
-echo "Backup dry-run tests passed."
+
+if [[ "$EUID" == 0 ]]; then
+  env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=check bash "$fixture/backup.sh"
+else
+  sudo -n env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=check bash "$fixture/backup.sh"
+fi
+[[ ! -e "$tmp/backups" ]] || { echo "Check-only unexpectedly created backup directory" >&2; exit 1; }
+echo "Backup dry-run and check-only tests passed."

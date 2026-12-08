@@ -49,7 +49,10 @@ def main() -> None:
     require("modules/02-remnawave.sh", 'confirm "$ui_confirm" || die "$ui_declined"', "eGamesAPI install must be confirmed")
     require("modules/02-remnawave.sh", 'ui_declined="eGamesAPI installation was not confirmed."', "English eGamesAPI decline message must remain available")
     require("modules/02-remnawave.sh", 'ui_declined="Установка eGamesAPI не подтверждена."', "Russian eGamesAPI decline message must remain available")
-    require("modules/02-remnawave.sh", 'EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"', "eGamesAPI revision must stay pinned")
+    require("modules/02-remnawave.sh", 'EGAMES_BRANCH="main"', "eGamesAPI must resolve the current upstream branch")
+    require("modules/02-remnawave.sh", 'fetch --quiet --depth 1 origin "refs/heads/$EGAMES_BRANCH"', "eGamesAPI must fetch latest upstream HEAD rather than a pinned commit")
+    require("modules/02-remnawave.sh", 'actual_commit="$(git -C "$work_dir" rev-parse HEAD)"', "resolved eGamesAPI commit must be captured")
+    require("modules/02-remnawave.sh", 'write_component_state "verified"', "resolved eGamesAPI version and image provenance must be persisted")
 
     # Post-install checks and TTY hand-off contracts.
     require("modules/02-remnawave.sh", "remnawave-container-audit.sh", "Remnawave container audit must be invoked")
