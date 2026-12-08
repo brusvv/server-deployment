@@ -68,6 +68,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             encoding="utf-8",
         )
         env = os.environ.copy()
+        test_home = fixture / "home"
+        test_home.mkdir()
+        env["HOME"] = str(test_home)
+        env.pop("SUDO_USER", None)
         env["SD_TEST_NFT_GUARD_STATE"] = nft_state
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
@@ -272,7 +276,8 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                               "Откатить MTProxyL на предыдущую версию", "Установленная версия: 1.8.19", "Файл настроек найден",
                               f"Тип движка: {mtproxyl_backend}", "Версия Telemt engine: 3.5.15"]
                     )
-                    assert all(label in plain for label in labels), plain
+                    missing = [label for label in labels if label not in plain]
+                    assert not missing, f"Missing labels: {missing!r}\\n{plain}"
                     assert ("Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt") not in plain, plain
                 else:
                     install_label = "Install latest MTProxyL / Telemt" if language == "en" else "Установить последнюю версию MTProxyL / Telemt"
