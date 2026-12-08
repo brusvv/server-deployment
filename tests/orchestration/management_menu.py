@@ -199,7 +199,7 @@ def run():
         run_management_menu(language, b"4\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
-        run_management_menu(language, b"3\n5\n1\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n5\n1\n2\n0\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n7\n0\n0\n0\n")
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
