@@ -172,15 +172,12 @@ info "Extended+ execution journal: $JOURNAL_FILE (run $RUN_ID)"
 
 run_tty "Client Whitelist" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
-applied_components+=("Client Whitelist")
 
 run_tty "Xray Server Guard" \
   python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
-applied_components+=("Xray Server Guard")
 
 run_tty "nftables Guard" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
-applied_components+=("nftables Guard")
 python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" finish "$RUN_ID" >/dev/null ||
   die "All three applies returned success, but the Extended+ journal could not be finalized. Inspect the journal before retrying."
 
