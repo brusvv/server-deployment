@@ -252,6 +252,7 @@ with tempfile.TemporaryDirectory() as temp:
         "guide_sha256": manifest["guide"]["sha256"],
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
+        "dlc_checkout_verified": True,
         "dlc_tags_sha256": expanded.source_metadata["dlc_tags_sha256"],
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
 "renderer_tags": {
@@ -335,8 +336,9 @@ with tempfile.TemporaryDirectory() as temp:
     write_expansion(output, trusted_artifact)
     assert output.read_bytes() == first
 
-    # A small or custom-count artifact must not pass the production provenance gate.
-    raises(DLCExpansionError, write_expansion, root / "state" / "untrusted-counts.txt", expanded)
+    # A fixture expansion without proof that its DLC checkout was pinned and verified
+    # must not pass the production artifact gate.
+    raises(DLCExpansionError, write_expansion, root / "state" / "unverified-fixture.txt", expanded)
     no_metadata = ExpandedClientList(("example.com",), (), ())
     raises(DLCExpansionError, write_expansion, root / "state" / "untrusted.txt", no_metadata)
 
