@@ -698,7 +698,8 @@ manage_mtproxyl_menu() {
       installed_version="$(tr -d '[:space:]' < "$version_file")"
       engine_backend=""
       if [[ -r "$mtproxyl_dir/settings.conf" ]]; then
-        engine_backend="$(sed -nE "s/^[[:space:]]*ENGINE_BACKEND=['\"]([^'\"]+)['\"][[:space:]]*$/\1/p" "$mtproxyl_dir/settings.conf" | tail -n 1)"
+      if [[ -r "$mtproxyl_dir/settings.conf" ]]; then
+        engine_backend="$(awk -F= '/^[[:space:]]*ENGINE_BACKEND=/ {gsub(/[\047\042[:space:]]/, "", $2); value=$2} END {print value}' "$mtproxyl_dir/settings.conf")"
       fi
       case "$engine_backend" in
         binary) engine_version_file="$mtproxyl_dir/engine/.version" ;;
