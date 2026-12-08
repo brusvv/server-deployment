@@ -55,7 +55,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Covers explicit dry-run and SD_MODE=check; neither path creates the backup directory or archive."
+      "notes": "Covers explicit dry-run, SD_MODE=check and clean-host skip: neither preview creates a backup directory/archive, and a real pre-install backup with no existing application paths returns optional-skip exit 10."
     },
     {
       "id": "backup-restore-safety",
