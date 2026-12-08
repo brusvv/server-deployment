@@ -89,6 +89,21 @@ status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
 
+# Default installation resolves the latest official main commit and does not run it after decline.
+git_log="$tmp/git.log"
+curl_log="$tmp/curl.log"
+installer_ran="$tmp/official-installer-ran"
+set +e
+PATH="$fixture/bin:$PATH" GIT_LOG="$git_log" CURL_LOG="$curl_log" FAKE_INSTALLER_SOURCE="$fake_official" \
+ MTPROXYL_INSTALLER_RAN="$installer_ran" SD_ROOT="$fixture" bash "$fixture/mtproxyl.sh" >"$tmp/latest.out" 2>&1
+status=$?
+set -e
+[[ "$status" -eq 10 ]] || { cat "$tmp/latest.out" >&2; echo "Latest MTProxyL installer should stop on operator decline, got $status" >&2; exit 1; }
+grep -q "refs/heads/main" "$git_log" || { cat "$git_log" >&2; echo "Latest MTProxyL main was not resolved" >&2; exit 1; }
+grep -q "0123456789abcdef0123456789abcdef01234567/install.sh" "$curl_log" || { cat "$curl_log" >&2; echo "MTProxyL installer was not fetched by resolved commit" >&2; exit 1; }
+grep -q "Resolved latest MTProxyL upstream main commit" "$tmp/latest.out" || { cat "$tmp/latest.out" >&2; echo "Resolved MTProxyL commit was not reported" >&2; exit 1; }
+[[ ! -e "$installer_ran" ]] || { echo "Upstream installer ran after operator decline" >&2; exit 1; }
+
 # Existing public ingress must be detected before running a third-party installer.
 occupied_marker="$tmp/occupied-installer-ran"
 occupied_installer="$tmp/occupied-installer.sh"
