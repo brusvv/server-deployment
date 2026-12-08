@@ -573,7 +573,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply, delivery-fingerprint concurrency checks, and safe synchronization of an already-active whitelist. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
+      "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply, delivery-fingerprint concurrency checks, safe synchronization, and drift reconciliation that strips only reserved Client Whitelist rules while preserving original disable baselines. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
     },
     {
       "id": "remnawave-user-migration-api",
