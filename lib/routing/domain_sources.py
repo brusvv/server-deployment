@@ -216,11 +216,6 @@ def apply_source_document(
     effective["client_whitelist"]["extra_cidrs"] = list(
         document["client_whitelist"]["extra_cidrs"]
     )
-    effective["guide"]["target_counts"] = {
-        "dlc_tags": len(document["dlc"]["tags"]),
-        "extra_domains": len(document["client_whitelist"]["extra_domains"]),
-        "extra_cidrs": len(document["client_whitelist"]["extra_cidrs"]),
-    }
     if digest is not None:
         if not _SHA256_RE.fullmatch(digest):
             raise DomainSourceError("operator source override SHA-256 is invalid")
