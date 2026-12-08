@@ -726,14 +726,14 @@ manage_mtproxyl_menu() {
         ;;
       2)
         if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
-          manage_run "$(_menu_t manage_mtproxyl_update)" "$mtproxyl_bin" update
+          manage_run "$(_menu_t manage_mtproxyl_update)" env -u MTPROXYL_VERSION -u MTPROXYL_BRANCH "$mtproxyl_bin" update
         else
           _menu_warn "$(_menu_t manage_mtproxyl_not_installed)"
         fi
         ;;
       3)
         if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
-          manage_run "$(_menu_t manage_mtproxyl_rollback)" "$mtproxyl_bin" update --rollback
+          manage_run "$(_menu_t manage_mtproxyl_rollback)" env -u MTPROXYL_VERSION -u MTPROXYL_BRANCH "$mtproxyl_bin" update --rollback
         else
           _menu_warn "$(_menu_t manage_mtproxyl_not_installed)"
         fi
