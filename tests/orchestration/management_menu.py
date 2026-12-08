@@ -131,6 +131,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Выбрать провайдер доменных списков (v2fly / RoscomVPN / Custom)"]
             )
             assert all(label in plain for label in domain_labels), plain
+        if inputs.startswith(b"3\n3\n7"):
+            generation_labels = (
+                ["GitHub — current files from the active branch",
+                 "Local copy — files already on this server"]
+                if language == "en"
+                else ["GitHub — актуальные файлы из текущей ветки",
+                      "Локальная копия — файлы на сервере"]
+            )
+            assert all(label in plain for label in generation_labels), plain
         if inputs.startswith(b"3\n4"):
             subscription_labels = (
                 ["Manage Response Rules, HWID and subscription delivery settings",
@@ -207,6 +216,7 @@ def run():
         run_management_menu(language, b"6\n0\n0\n")
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n7\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n4\n3\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")

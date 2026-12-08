@@ -203,6 +203,25 @@ manage_quick_checks_menu() {
   done
 }
 
+manage_generation_source_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_routing_generation_source)" "$(_menu_t manage_routing_generation_source_notice)"
+    _menu_option '1.' "$(_menu_t manage_routing_generation_source_github)"
+    _menu_option '2.' "$(_menu_t manage_routing_generation_source_local)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1) manage_run "$(_menu_t manage_routing_generation_source_github)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set github ;;
+      2) manage_run "$(_menu_t manage_routing_generation_source_local)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set local ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_domain_sources_menu() {
   local choice
   while true; do
@@ -216,7 +235,7 @@ manage_domain_sources_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–6/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
       2) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
@@ -224,6 +243,7 @@ manage_domain_sources_menu() {
       4) manage_run "$(_menu_t manage_routing_sources_show)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show ;;
       5) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
       6) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
+      7) manage_generation_source_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

@@ -378,3 +378,79 @@ with tempfile.TemporaryDirectory() as temp:
 
 print("Source auto-update rollback and fail-closed tests passed.")
 
+
+
+# Generation source defaults to Local and stores its choice in a private file.
+from routing import generation_source as generation
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = root / "state"
+    config_path = state / "routing" / "generation-source.yaml"
+    assert generation.read_source_config(config_path)["source"] == "local"
+    generation.write_source_selection("github", config_path)
+    assert generation.read_source_config(config_path)["source"] == "github"
+    assert config_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.parent.stat().st_mode & 0o777 == 0o700
+    try:
+        generation.write_source_selection("invalid", config_path)
+    except generation.GenerationSourceError:
+        pass
+    else:
+        raise AssertionError("invalid generation source was accepted")
+
+# GitHub mode syncs an isolated snapshot at the active deployment branch.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    remote = root / "origin.git"
+    working = root / "installed"
+    state = root / "state"
+    config_path = state / "routing" / "generation-source.yaml"
+
+    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "feature/test-source", str(working)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(working), "config", "user.email", "test@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(working), "remote", "add", "origin", str(remote)], check=True)
+    source_file = working / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("generation: first\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(working), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(working), "commit", "-m", "first source"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "push", "-u", "origin", "feature/test-source"], check=True, capture_output=True)
+
+    generation.write_source_selection("github", config_path)
+    first = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert first["source"] == "github" and first["branch"] == "feature/test-source"
+    snapshot_file = Path(first["repository_root"]) / "config/routing/sources/client-whitelist.yaml"
+    assert snapshot_file.read_text(encoding="utf-8") == "generation: first\n"
+
+    source_file.write_text("generation: second\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(working), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(working), "commit", "-m", "second source"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(working), "push"], check=True, capture_output=True)
+    second = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert second["commit"] != first["commit"]
+    assert snapshot_file.read_text(encoding="utf-8") == "generation: second\n"
+
+    snapshot_file.write_text("operator edit\n", encoding="utf-8")
+    try:
+        generation.prepare_generation_source(
+            config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+        )
+    except generation.GenerationSourceError as exc:
+        assert "local changes" in str(exc)
+    else:
+        raise AssertionError("dirty GitHub snapshot was overwritten")
+
+    generation.write_source_selection("local", config_path)
+    local = generation.prepare_generation_source(
+        config_path=config_path, state_dir=state, repository_root=working, repository_url=str(remote),
+    )
+    assert local["source"] == "local" and Path(local["repository_root"]) == working.resolve()
+    assert snapshot_file.read_text(encoding="utf-8") == "operator edit\n"
+
+print("Generation source selection and isolated snapshot tests passed.")

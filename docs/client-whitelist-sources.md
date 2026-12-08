@@ -275,3 +275,15 @@ sudo python3 lib/routing/whitelist/api.py preview \
 - Текущий GitHub Actions workflow `ci.yml` запускает проверки при push, pull request и вручную (`workflow_dispatch`); расписания `schedule` для обновления DLC нет.
 
 Безопасная модель будущего автообновления — периодически проверять новый upstream commit и создавать Pull Request с обновлением pin, изменением DLC-count baseline, diff списков и результатами тестов. Не следует автоматически менять production-подписки: новый DLC может расширить список доменов или изменить маршрутизацию. Сначала review PR, затем явная пересборка и отдельное применение.
+
+
+## Источник данных для генерации: GitHub или локальная копия
+
+В меню Manage → Routing & Protection → Domain Sources & Whitelist → Client Whitelist generation data source выбирается, откуда генератор читает `client-whitelist.yaml` и перечисленные в нём ручные файлы:
+
+- **GitHub** — перед подготовкой DLC, предпросмотром источников и сборкой артефакта обновляется отдельная копия репозитория из GitHub. Используется ветка, на которой установлен текущий checkout `/opt/server-deployment` (при необходимости её можно явно задать через `SD_GENERATION_GITHUB_BRANCH`). Источник фиксируется полным commit SHA в метаданных генерации.
+- **Локальная копия** — генератор читает YAML и ручные файлы из текущего `/opt/server-deployment`, не обращаясь к GitHub.
+
+GitHub snapshot находится в `/var/lib/server-deployment/routing/sources/generation-source-checkout`. Он изолирован от исполняемого checkout: выбор GitHub не выполняет `git pull` в `/opt/server-deployment` и не обновляет код сервера. При обнаружении локальных изменений в snapshot синхронизация прекращается, а изменения не перезаписываются. Первоначальный режим — `Локальная копия`, что сохраняет прежнее поведение.
+
+Этот параметр не заменяет выбор DLC-провайдера `v2fly / RoscomVPN / Custom` и не меняет runtime overrides: он выбирает только Git/YAML-дерево, из которого читаются manifest и tracked ручные списки.

@@ -67,6 +67,12 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
+from routing.generation_source import (  # noqa: E402
+    GenerationSourceError,
+    generation_source_summary,
+    prepare_generation_source,
+    write_source_selection,
+)
 from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_REPOSITORY,
     ROSCOMVPN_PROXY_TAGS,
@@ -96,6 +102,41 @@ class ProtectionManagerError(RuntimeError):
     """Routing & Protection preflight or preview failed."""
 
 
+def _generation_source_details(context: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: context.get(key)
+        for key in ("source", "label", "repository", "branch", "commit", "snapshot_path")
+        if context.get(key) is not None
+    }
+
+
+def _load_generation_manifest(
+    *,
+    overrides_path: str | Path | None = DEFAULT_DOMAIN_SOURCE_FILE,
+    manifest_path: str | Path = DEFAULT_MANIFEST,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load manifest and manual lists from the configured generation source."""
+    if Path(manifest_path) == Path(DEFAULT_MANIFEST):
+        try:
+            context = prepare_generation_source()
+        except GenerationSourceError as exc:
+            raise ProtectionManagerError(str(exc)) from exc
+        selected_manifest = Path(context["manifest_path"])
+        repository_root = Path(context["repository_root"])
+    else:
+        selected_manifest = Path(manifest_path)
+        repository_root = selected_manifest.parent.parent.parent.parent
+        context = {
+            "source": "local", "label": "Локальная копия",
+            "repository_root": str(repository_root), "manifest_path": str(selected_manifest),
+        }
+    manifest = load_source_manifest(
+        selected_manifest, overrides_path=overrides_path, repository_root=repository_root,
+    )
+    manifest["_generation_source"] = _generation_source_details(context)
+    return manifest, context
+
+
 def _reject_symlink_components(path: Path, label: str) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
@@ -117,7 +158,7 @@ def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
 
 
 def _active_dlc_repo_dir(manifest: dict[str, Any] | None = None) -> Path:
-    effective = manifest or load_source_manifest()
+    effective = manifest or _load_generation_manifest()[0]
     return checkout_path(
         effective.get("_source_provider_id", "v2fly"),
         effective["dlc"]["commit"],
@@ -127,10 +168,12 @@ def _active_dlc_repo_dir(manifest: dict[str, Any] | None = None) -> Path:
 
 def show_domain_source_provider() -> dict[str, Any]:
     """Read-only active-provider report."""
+    manifest, generation_context = _load_generation_manifest()
     return {
         "mode": "READ_ONLY_DOMAIN_SOURCE_PROVIDER",
         **provider_summary(),
-        "checkout": str(_active_dlc_repo_dir()),
+        "generation_source": _generation_source_details(generation_context),
+        "checkout": str(_active_dlc_repo_dir(manifest)),
         "tracked_manifest_changed": False,
         "panel_changed": False,
         "firewall_changed": False,
@@ -249,9 +292,10 @@ def ensure_pinned_dlc_checkout(
     repo_dir: str | Path | None = None,
     *,
     manifest_path: str | Path = DEFAULT_MANIFEST,
+    repository_root: str | Path | None = None,
 ) -> Path:
     """Prepare the exact manifest pin; safely fast-forward only a clean verified checkout."""
-    manifest = load_source_manifest(manifest_path)
+    manifest = load_source_manifest(manifest_path, repository_root=repository_root)
     source = manifest["dlc"]
     target = Path(repo_dir or _active_dlc_repo_dir(manifest)).expanduser().absolute()
     _reject_symlink_components(target, "DLC checkout")
@@ -374,13 +418,14 @@ def domain_source_summary(
     override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
 ) -> dict[str, Any]:
     """Show the active Client Whitelist domain sources without changing state."""
-    manifest = load_source_manifest(overrides_path=override_file)
+    manifest, generation_context = _load_generation_manifest(overrides_path=override_file)
     override, digest = load_source_override(override_file)
     return {
         "mode": "READ_ONLY_DOMAIN_SOURCE_SUMMARY",
         "override_active": override is not None,
         "override_file": str(override_file),
         "override_sha256": digest,
+        "generation_source": _generation_source_details(generation_context),
         "provider": provider_summary(),
         "checkout": str(_active_dlc_repo_dir(manifest)),
         "base_manifest": str(DEFAULT_MANIFEST),
@@ -459,7 +504,7 @@ def save_domain_source_overrides(
     except DomainSourceError as exc:
         raise ProtectionManagerError(str(exc)) from exc
 
-    base_manifest = load_source_manifest(overrides_path=None)
+    base_manifest, generation_context = _load_generation_manifest(overrides_path=None)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(base_manifest)
     data_dir = verify_dlc_checkout(selected_repo, base_manifest)
     try:
@@ -501,9 +546,10 @@ def save_domain_source_overrides(
     except DomainSourceError as exc:
         raise ProtectionManagerError(f"could not save domain source overrides: {exc}") from exc
 
-    effective = load_source_manifest(overrides_path=target)
+    effective, _ = _load_generation_manifest(overrides_path=target)
     return {
         "mode": "DOMAIN_SOURCE_OVERRIDES_SAVED",
+        "generation_source": _generation_source_details(generation_context),
         "override_file": str(target),
         "override_sha256": digest,
         "backup": str(backup) if backup else None,
@@ -529,7 +575,7 @@ def edit_domain_source_overrides(
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ProtectionManagerError("domain source editing requires an interactive TTY")
 
-    current_manifest = load_source_manifest(overrides_path=override_file)
+    current_manifest, _ = _load_generation_manifest(overrides_path=override_file)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(current_manifest)
     current_document = render_source_document(current_manifest)
     editor_header = (
@@ -636,12 +682,13 @@ def source_preview(
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
-    manifest = load_source_manifest(manifest_path)
+    manifest, generation_context = _load_generation_manifest(manifest_path=manifest_path)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
     data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
     return {
         "mode": "READ_ONLY_SOURCE_PREVIEW",
+        "generation_source": _generation_source_details(generation_context),
         "dlc_release": manifest["dlc"]["release"],
         "dlc_commit": manifest["dlc"]["commit"],
         "suffix_domains": len(expanded.suffix_domains),
@@ -662,13 +709,14 @@ def build_whitelist_artifact(
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
     """Write the generated list and provenance sidecar locally; no Panel request is made."""
-    manifest = load_source_manifest(manifest_path)
+    manifest, generation_context = _load_generation_manifest(manifest_path=manifest_path)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
     data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
     digest = write_expansion(output, expanded)
     return {
         "mode": "LOCAL_ARTIFACT_BUILT",
+        "generation_source": _generation_source_details(generation_context),
         "output": str(Path(output)),
         "sha256": digest,
         "suffix_domains": len(expanded.suffix_domains),
@@ -693,6 +741,7 @@ def status_report(
         "mode": "READ_ONLY_STATUS",
         "ru_zone": {"path": str(ru_zone), "status": "BLOCKED"},
         "client_whitelist": {
+            "generation_source": generation_source_summary(),
             "manifest": "BLOCKED",
             "dlc_checkout": "NOT_PREPARED",
             "generated_artifact": "NOT_BUILT",
@@ -850,6 +899,8 @@ def main(argv: list[str] | None = None) -> int:
             "sources-edit",
             "source-provider-show",
             "source-provider-select",
+            "generation-source-show",
+            "generation-source-set",
             "prepare-dlc",
             "client-source-preview",
             "client-build",
@@ -858,6 +909,7 @@ def main(argv: list[str] | None = None) -> int:
             "nftables-guard-preview",
         ),
     )
+    parser.add_argument("generation_source", nargs="?", choices=("github", "local"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_RU_ZONE))
     parser.add_argument("--repo-dir", default=None)
     parser.add_argument("--output", default=str(DEFAULT_WHITELIST_OUTPUT))
@@ -882,11 +934,22 @@ def main(argv: list[str] | None = None) -> int:
             result = show_domain_source_provider()
         elif args.action == "source-provider-select":
             result = select_domain_source_provider()
+        elif args.action == "generation-source-show":
+            result = generation_source_summary()
+        elif args.action == "generation-source-set":
+            if not args.generation_source:
+                raise ProtectionManagerError("generation-source-set requires github or local")
+            write_source_selection(args.generation_source)
+            result = generation_source_summary()
         elif args.action == "prepare-dlc":
-            manifest = load_source_manifest()
-            data_dir = ensure_pinned_dlc_checkout(args.repo_dir)
+            manifest, generation_context = _load_generation_manifest()
+            data_dir = ensure_pinned_dlc_checkout(
+                args.repo_dir, manifest_path=generation_context["manifest_path"],
+                repository_root=generation_context["repository_root"],
+            )
             result = {
                 "mode": "PINNED_DLC_READY",
+                "generation_source": _generation_source_details(generation_context),
                 "provider_id": manifest.get("_source_provider_id", "v2fly"),
                 "repository": manifest["dlc"]["repository"],
                 "commit": manifest["dlc"]["commit"],

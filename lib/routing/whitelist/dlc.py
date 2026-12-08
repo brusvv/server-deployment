@@ -137,20 +137,22 @@ def _load_tracked_rule_file(
     *,
     label: str,
     expected: str,
+    repository_root: str | Path = _ROOT,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Load a reviewed text list from inside the repository with a content digest."""
+    """Load a reviewed text list from inside the selected source repository."""
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise DLCExpansionError(f"{label} path must be a non-empty repository-relative path")
     relative = Path(raw_path)
     if relative.is_absolute() or ".." in relative.parts:
         raise DLCExpansionError(f"{label} path must stay inside the repository")
-    candidate = _ROOT / relative
+    source_root = Path(repository_root)
+    candidate = source_root / relative
     for component in (candidate, *candidate.parents):
         if component.is_symlink():
             raise DLCExpansionError(f"symlink in {label} path is not allowed: {component}")
     try:
         resolved = candidate.resolve(strict=True)
-        resolved.relative_to(_ROOT.resolve(strict=True))
+        resolved.relative_to(source_root.resolve(strict=True))
         info = resolved.stat()
         if not stat.S_ISREG(info.st_mode):
             raise DLCExpansionError(f"{label} source must be a regular file")
@@ -186,9 +188,11 @@ def load_source_manifest(
     *,
     overrides_path: str | Path | None = DEFAULT_OVERRIDE_FILE,
     provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    repository_root: str | Path | None = None,
 ) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
+    source_root = Path(repository_root or _ROOT)
     if manifest_path.is_symlink():
         raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
     try:
@@ -314,16 +318,19 @@ def load_source_manifest(
         manual_lists["suffix_domains"],
         label="manual suffix-domain list",
         expected="suffix",
+        repository_root=source_root,
     )
     exact_tokens, exact_meta = _load_tracked_rule_file(
         manual_lists["exact_domains"],
         label="manual exact-domain list",
         expected="exact",
+        repository_root=source_root,
     )
     cidr_tokens, cidr_meta = _load_tracked_rule_file(
         manual_lists["ipv4_cidrs"],
         label="manual IPv4 CIDR list",
         expected="ipv4",
+        repository_root=source_root,
     )
     extra_domains = suffix_tokens + exact_tokens
     extra_cidrs = cidr_tokens
@@ -641,6 +648,9 @@ def expand_client_whitelist(
         "source_repository": manifest["dlc"]["repository"],
         "target_counts": manifest["guide"]["target_counts"],
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+        "generation_source": manifest.get("_generation_source", {
+            "source": "local", "label": "Локальная копия",
+        }),
         "renderer_tags": {
             "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
             "xray_direct": manifest["client_whitelist"]["direct_tag"],
