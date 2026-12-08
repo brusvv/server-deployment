@@ -1009,6 +1009,51 @@ def apply_nft_guard_disable(
     }
 
 
+
+def _validate_single_table_snapshot(table_text: str) -> None:
+    """Reject backup payloads that contain nft commands outside one owned table."""
+    prefix = f"table {TABLE_FAMILY} {TABLE_NAME}"
+    if not table_text.lstrip().startswith(prefix):
+        raise NftGuardError("recovery backup must contain one RU Guard table declaration")
+    depth = 0
+    quoted = False
+    escaped = False
+    comment = False
+    opened = False
+    closed_at: int | None = None
+    for index, char in enumerate(table_text):
+        if comment:
+            if char == "\n":
+                comment = False
+            continue
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+            continue
+        if char == '"':
+            quoted = True
+        elif char == "#":
+            comment = True
+        elif char == "{":
+            depth += 1
+            opened = True
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                raise NftGuardError("recovery backup has unbalanced nftables braces")
+            if opened and depth == 0:
+                closed_at = index
+                break
+    if quoted or not opened or depth != 0 or closed_at is None:
+        raise NftGuardError("recovery backup has an incomplete nftables table")
+    if table_text[closed_at + 1:].strip():
+        raise NftGuardError("recovery backup contains nft commands outside the RU Guard table")
+
+
 def _load_disable_backup(path: str | Path) -> NftState:
     """Load and validate a disable-recovery snapshot without applying it."""
     backup_path = Path(path)
@@ -1061,7 +1106,8 @@ def _load_disable_backup(path: str | Path) -> NftState:
             table_text = table_bytes.decode("utf-8")
         except (ValueError, UnicodeError, base64.binascii.Error) as exc:
             raise NftGuardError("invalid nftables table data in recovery backup") from exc
-        if f"table {TABLE_FAMILY} {TABLE_NAME}" not in table_text or OWNER_PREFIX not in table_text:
+        _validate_single_table_snapshot(table_text)
+        if OWNER_PREFIX not in table_text:
             raise NftGuardError("backup table lacks the expected RU Guard ownership marker")
     elif encoded_table is not None:
         raise NftGuardError("unexpected nftables table data in recovery backup")
