@@ -78,12 +78,32 @@ def normalized_domain(value: str, label: str, result: Readiness) -> str:
     return value.lower() if valid else ""
 
 
+def extract_section(lines: list[str], kind: str, name: str) -> list[str]:
+    starts = [
+        index for index, line in enumerate(lines)
+        if (match := SECTION_RE.match(line))
+        and match.group(1) == kind and match.group(2) == name
+    ]
+    if len(starts) != 1:
+        return []
+    start = starts[0]
+    end = next(
+        (
+            index for index in range(start + 1, len(lines))
+            if SECTION_RE.match(lines[index])
+        ),
+        len(lines),
+    )
+    return lines[start:end]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", required=True, type=pathlib.Path)
     parser.add_argument("--config", required=True, type=pathlib.Path)
     parser.add_argument("--web-domain", required=True)
     parser.add_argument("--selfmask-domain", required=True)
+    parser.add_argument("--selfmask-port", default="8444")
     parser.add_argument("--remnawave-sni-domains", default="")
     parser.add_argument("--panel-domain", default="")
     parser.add_argument("--subscription-domain", default="")
@@ -209,6 +229,70 @@ def main() -> int:
             else "missing sections: "
             + ", ".join(f"{kind} {name}" for kind, name in missing + ([("backend", "mtproxyl_web|mtproxyl_web_backend")] if missing_web_backend else [])),
         )
+
+        port_valid = args.selfmask_port.isdigit() and 1 <= int(args.selfmask_port) <= 65535
+        result.check(
+            port_valid,
+            "Selfmask bind port",
+            args.selfmask_port if port_valid else "must be a TCP port from 1 to 65535",
+        )
+        if port_valid:
+            lines = config_text.splitlines()
+            selfmask_frontend = extract_section(lines, "frontend", "mtproxyl_selfmask")
+            selfmask_binds = [
+                line for line in selfmask_frontend if re.match(r"^\\s*bind\\s+", line)
+            ]
+            expected_selfmask_bind = re.compile(
+                rf"^\\s*bind\\s+127\\.0\\.0\\.1:{int(args.selfmask_port)}(?:\\s|$)"
+            )
+            result.check(
+                any(expected_selfmask_bind.search(line) for line in selfmask_binds)
+                and all("0.0.0.0:" not in line and " *:" not in line for line in selfmask_binds),
+                "Selfmask loopback-only bind",
+                f"frontend mtproxyl_selfmask binds only to 127.0.0.1:{int(args.selfmask_port)}",
+            )
+
+            public_frontend = extract_section(lines, "frontend", "mtproxyl_public")
+            web_sni_route = any(
+                "use_backend mtproxyl_web_tls" in line
+                and "req.ssl_sni" in line
+                and configured_web
+                and configured_web in line.lower()
+                for line in public_frontend
+            )
+            result.check(
+                web_sni_route,
+                "Public WEB SNI route",
+                f"mtproxyl_public routes {configured_web or '<invalid>'} to mtproxyl_web_tls",
+            )
+            result.check(
+                any(re.match(r"^\\s*default_backend\\s+mtproxyl_mtproto\\b", line)
+                    for line in public_frontend),
+                "Public MTProto fallback",
+                "unknown/non-WEB SNI falls through to mtproxyl_mtproto",
+            )
+
+            web_frontend = extract_section(lines, "frontend", "mtproxyl_web")
+            web_bind = any(
+                re.search(r"\\bbind\\s+127\\.0\\.0\\.1:\\d+\\s+accept-proxy\\b", line)
+                for line in web_frontend
+            )
+            result.check(
+                web_bind,
+                "WEB TLS PROXY receiver",
+                "shared WEB TLS frontend accepts PROXY protocol on loopback",
+            )
+
+            web_tls_backend = extract_section(lines, "backend", "mtproxyl_web_tls")
+            web_tls_send_proxy = any(
+                re.search(r"^\\s*server\\s+web_tls\\s+\\S+\\s+send-proxy(?:-v2)?(?:\\s|$)", line)
+                for line in web_tls_backend
+            )
+            result.check(
+                web_tls_send_proxy,
+                "WEB TLS PROXY sender",
+                "public SNI frontend sends PROXY protocol to WEB TLS frontend",
+            )
     except (OSError, UnicodeError) as exc:
         result.check(False, "MTProxyL HAProxy config", str(exc))
 
