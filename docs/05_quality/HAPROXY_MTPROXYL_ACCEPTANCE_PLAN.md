@@ -308,3 +308,4 @@ The current VPS audit (2026-12-08) found Xray still owns public TCP/443, and fou
 - If using a non-HTTP-01 certificate method or already issued certificates, separately confirm the correct certificate paths and renewal lifecycle before activating the custom config.
 
 No live service, listener, firewall rule, certificate or Remnawave Config Profile is changed by this readiness gate.
+The Server Deployment MTProxyL installer hand-off also checks the configured public TCP/80 and TCP/443 listeners with `ss` immediately before running the supplied installer. If either port is occupied, the hand-off fails closed and does not stop, disable or reconfigure the existing owner. This prevents the project stage from blindly launching a third-party installer into a known listener conflict; it does not make the subsequent MTProxyL wizard offline-safe.
