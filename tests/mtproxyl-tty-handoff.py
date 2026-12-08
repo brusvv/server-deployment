@@ -16,6 +16,7 @@ def fixture(tmp: pathlib.Path):
     root = tmp / "repo"
     (root / "lib").mkdir(parents=True)
     (root / "modules").mkdir()
+    (root / "bin").mkdir()
     (root / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -28,13 +29,21 @@ confirm() { return 0; }
 """, encoding="utf-8")
     module = root / "modules" / "04-mtproxyl.sh"
     module.write_bytes((ROOT / "modules" / "04-mtproxyl.sh").read_bytes())
+    (root / "bin" / "ss").write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    (root / "bin" / "ss").chmod(0o700)
     installer = tmp / "fake-mtproxyl-installer.sh"
     installer.write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
 printf 'MTProxyL_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
-exit "${HANDOFF_EXIT_CODE:-0}"
+status="${HANDOFF_EXIT_CODE:-0}"
+if (( status != 0 )); then exit "$status"; fi
+mkdir -p "$MTProxyL_DIR" "$(dirname -- "$MTPROXYL_BIN")"
+printf '1.8.19\\n' > "$MTProxyL_DIR/version"
+printf '#!/usr/bin/env bash\\nexit 0\\n' > "$MTPROXYL_BIN"
+chmod 0700 "$MTPROXYL_BIN"
+exit 0
 """, encoding="utf-8")
     installer.chmod(0o700)
     return root, module, installer
@@ -73,16 +82,30 @@ def main():
         root, module, installer = fixture(tmp)
         result_file = tmp / "handoff-result"
         env = os.environ.copy()
+        mtproxyl_dir = tmp / "mtproxyl"
+        mtproxyl_bin = tmp / "bin" / "mtproxyl"
+        state_dir = tmp / "state"
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
-                   MTPROXYL_INSTALLER_LOCAL=str(installer), HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
+                   PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""),
+                   MTProxyL_DIR=str(mtproxyl_dir), MTPROXYL_BIN=str(mtproxyl_bin),
+                   STATE_DIR=str(state_dir), MTPROXYL_INSTALLER_LOCAL=str(installer),
+                   HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
         status, output = run_in_pty(module, env)
         assert status == 0, output
         assert "MTProxyL_HANDOFF_TTY_MARKER" in output, output
         assert result_file.read_text(encoding="utf-8") == "tty"
+        import json
+        manifest = json.loads((state_dir / "components" / "mtproxyl.json").read_text(encoding="utf-8"))
+        assert manifest["installed_version"] == "1.8.19", manifest
+        assert manifest["source_kind"] == "local", manifest
+        assert manifest["stage_status"] == "installed", manifest
 
         # Exit 10 is reserved for an intentional optional-stage skip by the parent
         # installer. An external installer returning 10 is a failure, not a decline.
         result_file.unlink()
+        (mtproxyl_dir / "version").unlink()
+        mtproxyl_bin.unlink()
+        (state_dir / "components" / "mtproxyl.json").unlink()
         env["HANDOFF_EXIT_CODE"] = "10"
         failed_status, failed_output = run_in_pty(module, env)
         assert failed_status == 11, failed_output
@@ -91,12 +114,18 @@ def main():
 
         # Other external installer failures retain their original exit code.
         result_file.unlink()
+        (mtproxyl_dir / "version").unlink(missing_ok=True)
+        mtproxyl_bin.unlink(missing_ok=True)
+        (state_dir / "components" / "mtproxyl.json").unlink(missing_ok=True)
         env["HANDOFF_EXIT_CODE"] = "37"
         failed_status, failed_output = run_in_pty(module, env)
         assert failed_status == 37, failed_output
         assert "failed with exit code 37" in failed_output, failed_output
         assert "completed; interactive output was not persisted" not in failed_output
         result_file.unlink()
+        (mtproxyl_dir / "version").unlink(missing_ok=True)
+        mtproxyl_bin.unlink(missing_ok=True)
+        (state_dir / "components" / "mtproxyl.json").unlink(missing_ok=True)
         env["HANDOFF_EXIT_CODE"] = "0"
 
         # Captured pipes do not detach the child from an interactive SSH
