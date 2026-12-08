@@ -1060,7 +1060,7 @@ def main(argv: list[str] | None = None) -> int:
                     "client-reconcile-state requires an interactive TTY for explicit confirmation"
                 )
             print(
-                "\\nThis operation updates only the local Lifecycle checkpoint. "
+                "\nThis operation updates only the local Lifecycle checkpoint. "
                 "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
                 "or change nftables. The original pre-enable template baseline is preserved."
             )
