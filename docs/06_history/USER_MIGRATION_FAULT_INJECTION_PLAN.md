@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01 remains unimplemented. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 has an initial lock guard and lock-contention test, but not yet the full process-race and kill/restart acceptance coverage. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-01 now runs two actual migration processes: the first pauses after acquiring the lock, while the second fails closed without issuing a POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 has an initial lock guard and lock-contention test, but not yet the full process-race and kill/restart acceptance coverage. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -192,4 +192,16 @@ The migration implementation and baseline API fixture test already had identical
 - The next run discovers the username, compares all fields sent to CreateUser and Internal Squad membership, and fails with a conflict.
 - The fixture asserts that the record is not silently adopted and that no replacement POST is sent.
 
-**Coverage added:** deterministic ambiguous-result mismatch fixture. CI result is pending for the current PR head.
+**Coverage added:** deterministic ambiguous-result mismatch fixture. The dedicated fixture workflow passed on commit `fc5b92c25b720daa8c209a1adde5731cb1fa0b0c`.
+
+
+## 15. MIG-FI-01 — two concurrent Apply processes
+
+- Added a fixture mode that pauses the first process inside its first POST, after the Apply lock has been acquired but before the fake API persists the user.
+- The test starts a second real migration process against the same target and journal while the first process remains paused.
+- The second process completes preflight and operator confirmation, then fails closed on the same per-target lock.
+- The test asserts that the second process emits no POST, the first process resumes and creates both users, and the journal contains exactly one `CREATED` record per source user.
+
+**Coverage added:** deterministic two-process concurrency fixture passed on commit `fc5b92c25b720daa8c209a1adde5731cb1fa0b0c`.
+
+**Remaining MIG-FI-06 work:** kill the lock owner while it is paused, then verify that the kernel releases the lock and a fresh process can safely resume without deleting the persistent lock file.
