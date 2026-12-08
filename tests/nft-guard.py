@@ -23,9 +23,12 @@ from routing.nft_guard import (  # noqa: E402
     TABLE_FAMILY,
     TABLE_NAME,
     apply_nft_guard,
+    apply_nft_guard_disable,
     build_nft_plan,
     inspect_nft_state,
     preview_nft_guard,
+    preview_nft_guard_disable,
+    status_nft_guard,
     render_ifup_hook,
     render_nft_table,
 )
@@ -46,6 +49,14 @@ with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdou
 assert cancel_code == 130
 assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
 assert "Traceback" not in _cancel_stderr.getvalue()
+
+_disable_cancel_stdout = _InteractiveBuffer()
+_disable_cancel_stderr = io.StringIO()
+with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _disable_cancel_stdout), patch("sys.stderr", _disable_cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch("os.geteuid", return_value=0):
+    disable_cancel_code = nft_guard_cli.main(["disable"])
+assert disable_cancel_code == 130
+assert "Cancelled before confirmation; no changes were applied." in _disable_cancel_stderr.getvalue()
+assert "Traceback" not in _disable_cancel_stderr.getvalue()
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -501,5 +512,111 @@ with tempfile.TemporaryDirectory() as temp:
         assert "newer external state" in str(exc)
     else:
         raise AssertionError("external nftables edit was overwritten")
+
+
+# Disable is transactional: it removes only the owned table and recognized
+# persistence files, backs up the previous state, and preserves other tables.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    backups = root / "backups"
+    applied = apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
+    assert applied["applied"] is True
+    status = status_nft_guard(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    assert status["status"] == "ACTIVE"
+    preview = preview_nft_guard_disable(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    assert preview["changed"] is True
+    assert preview["other_nftables_tables"] == "preserved"
+    disabled = apply_nft_guard_disable(
+        confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )
+    assert disabled["disabled"] is True
+    assert fake.table_text is None
+    assert not rules.exists() and not hook.exists()
+    assert status_nft_guard(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )["status"] == "OFF"
+    backup = Path(disabled["backup"])
+    assert backup.is_file() and stat.S_IMODE(backup.stat().st_mode) == 0o600
+    saved = json.loads(backup.read_text(encoding="utf-8"))
+    assert saved["kind"] == "server-deployment-nft-ru-guard-disable"
+    assert saved["table_existed"] is True
+    assert saved["rules_file_existed"] is True and saved["hook_file_existed"] is True
+    assert apply_nft_guard_disable(
+        confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+    )["reason"] == "already_disabled"
+
+
+# A failure after the live table and first persistence file are removed restores
+# the exact prior table, rules file and hook rather than leaving a partial disable.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    before_table = fake.table_text
+    before_rules = rules.read_bytes()
+    before_hook = hook.read_bytes()
+    original_remove = nft_guard_cli._remove_managed_file
+    remove_calls = 0
+
+    def fail_second_remove(*args, **kwargs):
+        nonlocal_placeholder = None
+        global remove_calls
+        remove_calls += 1
+        if remove_calls == 2:
+            raise NftGuardError("simulated persistence removal failure")
+        return original_remove(*args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard._remove_managed_file", side_effect=fail_second_remove):
+            apply_nft_guard_disable(
+                confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+                hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+            )
+    except NftGuardError as exc:
+        assert "previous state was restored" in str(exc)
+    else:
+        raise AssertionError("partial nftables disable unexpectedly succeeded")
+    assert fake.table_text == before_table
+    assert rules.read_bytes() == before_rules and hook.read_bytes() == before_hook
+    assert status_nft_guard(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )["status"] == "ACTIVE"
+
+
+# Residual persistence files without the live table require recovery review,
+# not a misleading OFF state or an unsafe enable/disable action.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fake = FakeNft()
+    rules = root / "rules" / "ru-guard.nft"
+    hook = root / "hook" / "ru-guard"
+    rules.parent.mkdir(parents=True)
+    hook.parent.mkdir(parents=True)
+    rules.write_text("table inet rw-guard { comment \"server-deployment:ru-guard:v1\"; }\\n", encoding="utf-8")
+    hook.write_text("#!/bin/sh\\n# ru-guard.nft persistence hook\\n", encoding="utf-8")
+    assert status_nft_guard(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )["status"] == "RECOVERY_REQUIRED"
 
 print("Transactional nftables RU Guard tests passed.")
