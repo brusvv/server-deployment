@@ -31,11 +31,17 @@ grep -Fq -- "$config" <<< "$unit_definition" ||
  die "Systemd unit $service does not reference $config; refusing to reload a different config."
 grep -Fq -- "$binary" <<< "$unit_definition" ||
  die "Systemd unit $service does not use $binary; configure HAPROXY_BIN to match the active service."
-systemctl is-active --quiet "$service" ||
- { [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]] && warn "$service is not active; reload will require an active service." || die "$service is not active."; }
+if ! systemctl is-active --quiet "$service"; then
+ if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
+  warn "$service is not active; reload will require an active service."
+ else
+  die "$service is not active."
+ fi
+fi
 
 have python3 || die "python3 is required for safe HAProxy config editing."
 tmp="$(mktemp "${config}.server-deployment.XXXXXX")"
+# shellcheck disable=SC2329
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
