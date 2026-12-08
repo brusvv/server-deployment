@@ -40,6 +40,7 @@ python3 -m py_compile \
   scripts/update-dlc-pin.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
+  checks/mtproxyl-readiness.py \
   checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
@@ -83,6 +84,7 @@ bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
+python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
