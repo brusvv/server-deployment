@@ -718,10 +718,8 @@ manage_mtproxyl_menu() {
       0) return 0 ;;
       1)
         if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
-          manage_run "$(_menu_t manage_mtproxyl_status)" bash -c '
-            printf "MTProxyL version: %s\n" "$(tr -d "[:space:]" < "$1")"
-            [[ ! -f "$2/settings.conf" ]] || printf "MTProxyL settings: present\n"
-          ' _ "$version_file" "$mtproxyl_dir"
+          printf '\n  %s: %s\n' "$(_menu_t manage_mtproxyl_version)" "$installed_version"
+          [[ ! -f "$mtproxyl_dir/settings.conf" ]] || printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_found)"
         else
           manage_run "$(_menu_t manage_mtproxyl_install)" bash "$ROOT_DIR/install.sh" --run --stage mtproxyl
         fi
