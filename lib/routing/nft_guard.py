@@ -1366,7 +1366,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = restore_nft_guard_backup(
                     args.backup, confirmed=(answer == expected),
                     nft_bin=args.nft_bin, rules_file=args.rules_file,
-                    hook_file=args.hook_file, state_dir=args.state_dir,
+                    hook_file=args.hook_file, backup_dir=args.backup_dir,
+                    state_dir=args.state_dir,
                 )
             elif args.action == "apply":
                 result = apply_nft_guard(
