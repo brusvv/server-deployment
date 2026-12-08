@@ -84,8 +84,8 @@ def main() -> None:
     require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
     require_order(
         "install.sh",
-        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_stage adapter 03-network-adapter.sh"],
-        "shared API setup must run after Panel readiness and before optional adapters",
+        ["run_stage remnawave 02-remnawave.sh", "run_stage api 11-remnawave-api.sh", "run_stage adapter 03-network-adapter.sh"],
+        "required API authorization must run after Panel readiness and before optional adapters",
     )
     require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
