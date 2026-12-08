@@ -6,6 +6,7 @@ import os
 import pathlib
 import pty
 import shutil
+import subprocess
 import tempfile
 import time
 
