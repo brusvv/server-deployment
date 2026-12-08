@@ -128,21 +128,13 @@ def update_manifest_text(
     *,
     commit: str,
     release: str,
-    counts: dict[str, int],
-    tag_count: int,
 ) -> str:
     if not _COMMIT_RE.fullmatch(commit):
         raise UpdateError("new DLC commit is not a full SHA")
     if not re.fullmatch(r"[0-9]{14}", release):
         raise UpdateError("new DLC release timestamp must be YYYYMMDDHHMMSS")
-    if type(tag_count) is not int or tag_count < 1:
-        raise UpdateError("DLC tag count must be a positive integer")
     updated = replace_unique_line(
-        text, r"^    dlc_tags: [0-9]+$",
-        f"    dlc_tags: {tag_count}", "target_counts.dlc_tags",
-    )
-    updated = replace_unique_line(
-        updated, r"^  release: '[0-9]{14}'$",
+        text, r"^  release: '[0-9]{14}'$",
         f"  release: '{release}'", "DLC release",
     )
     updated = replace_unique_line(
@@ -168,12 +160,8 @@ def update_manifest_text(
         raise UpdateError(f"updated manifest is invalid YAML: {exc}") from exc
     if parsed["dlc"]["commit"] != commit:
         raise UpdateError("updated manifest did not retain the requested DLC commit")
-    if parsed["guide"]["target_counts"]["dlc_tags"] != tag_count:
-        raise UpdateError("updated manifest tag count does not match the selected DLC tag list")
-    if len(parsed["dlc"]["tags"]) != tag_count:
-        raise UpdateError("updated manifest selected tag list does not match target_counts.dlc_tags")
-    if parsed["guide"]["expected_expansion"] != counts:
-        raise UpdateError("updated manifest counts do not match the calculated values")
+    if set(parsed["guide"]) != {"file", "sha256"}:
+        raise UpdateError("guide metadata must not contain generated domain-count baselines")
     return updated
 
 
@@ -283,8 +271,6 @@ def propose_update(
         original,
         commit=new_commit,
         release=release,
-        counts=counts,
-        tag_count=len(tags),
     )
     generated = generated_at or datetime.now(timezone.utc).isoformat()
     report = render_report(
