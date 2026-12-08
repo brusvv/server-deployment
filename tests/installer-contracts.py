@@ -104,7 +104,7 @@ def main() -> None:
     require("modules/01-system.sh", "Check-only: apt indexes, packages and directories were not changed.", "system check mode must not install packages or create directories")
     require("modules/02-remnawave.sh", "no eGamesAPI source was fetched", "eGamesAPI check mode must not fetch or execute upstream code")
     require("modules/07-backup.sh", "Backup restore is not available in check/dry-run mode.", "backup restore must be blocked in check-only mode")
-    require_order("install.sh", ["run_stage preflight 00-preflight.sh", "run_stage backup 07-backup.sh", "run_stage system 01-system.sh", "run_stage remnawave 02-remnawave.sh", "run_check_stage routing-protection 12-routing-protection.sh"], "full check path must include all stages including required server protection")
+    require_order("install.sh", ["run_stage preflight 00-preflight.sh", "run_optional_stage backup 07-backup.sh", "run_stage system 01-system.sh", "run_stage remnawave 02-remnawave.sh", "run_check_stage routing-protection 12-routing-protection.sh"], "full check path must include all stages including required server protection")
 
     # HAProxy optionality and backend safety.
     require("installer/main.sh", "PROFILE_OPTIONAL_STAGES", "profile optional-stage contract must be consumed")
