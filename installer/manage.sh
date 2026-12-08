@@ -422,10 +422,10 @@ manage_select_local_config_profile() {
   _menu_title "$(_menu_t manage_routing_profile_select)"
   printf '%s\n\\n' "$output"
   choice="$(installer_menu_read "  $(_menu_t choice) [1–$count]: ")" || return 1
-  [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= count )) || {
+  if [[ ! "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > count )); then
     _menu_warn "$(_menu_t manage_invalid)"
     return 1
-  }
+  fi
   selected="$(printf '%s\n' "$output" | awk -v selected="$choice" '$1 == selected "." { $1=""; sub(/^[[:space:]]+/, ""); print; exit }')"
   [[ -n "$selected" ]] || {
     _menu_warn "$(_menu_t manage_routing_profile_list_failed)"
