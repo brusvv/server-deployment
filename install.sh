@@ -251,7 +251,20 @@ if [[ "$STAGE" == all ]]; then
   run_optional_stage mtproxyl 04-mtproxyl.sh
   run_optional_stage haproxy 05-haproxy.sh
   run_stage validate 06-validation.sh
+  run_optional_stage routing-protection 12-routing-protection.sh
   run_optional_stage warp-masque 08-warp-masque.sh
+ else
+  info "CHECK-ONLY: inspecting the complete installation path; no stage may mutate the VPS."
+  run_stage backup 07-backup.sh
+  run_stage system 01-system.sh
+  run_stage remnawave 02-remnawave.sh
+  run_stage api 11-remnawave-api.sh
+  run_stage adapter 03-network-adapter.sh
+  run_stage mtproxyl 04-mtproxyl.sh
+  run_stage haproxy 05-haproxy.sh
+  run_stage validate 06-validation.sh
+  run_stage routing-protection 12-routing-protection.sh
+  run_stage warp-masque 08-warp-masque.sh
  fi
 else
  case "$STAGE" in
