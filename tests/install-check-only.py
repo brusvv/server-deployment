@@ -46,7 +46,8 @@ def main() -> None:
                 f'#!/usr/bin/env bash\n'
                 f'set -Eeuo pipefail\n'
                 f'printf \'%s|%s\\n\' \'{stage}\' "$SD_MODE" >> "$CHECK_LOG"\n'
-                f'[[ "$SD_MODE" == "check" ]] || exit 90\n',
+                f'[[ "$SD_MODE" == "check" ]] || exit 90\n'
+                f'[[ "${CHECK_FAIL_STAGE:-}" != "{stage}" ]] || exit 42\n',
                 encoding="utf-8",
             )
         (fixture / "install.sh").write_bytes((ROOT / "install.sh").read_bytes())
@@ -67,6 +68,7 @@ def main() -> None:
                 "sudo", "-n", "env",
                 f"SD_ROOT={fixture}", f"CHECK_LOG={log}",
                 "SD_MODE=check", "SD_DRY_RUN=0",
+                f"CHECK_FAIL_STAGE={env.get('CHECK_FAIL_STAGE', '')}",
                 *command,
             ]
         result = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
@@ -78,6 +80,18 @@ def main() -> None:
         assert actual == expected, (actual, expected, rendered)
         assert not (fixture / "state").exists(), "check-only created state directory"
         assert not (fixture / "backups").exists(), "check-only created backup directory"
+
+        # A failed read-only stage must not prevent later diagnostics from running.
+        log.unlink()
+        env["CHECK_FAIL_STAGE"] = "api"
+        failed = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
+        failed_rendered = failed.stdout + failed.stderr
+        assert failed.returncode == 1, failed_rendered
+        assert "api:42" in failed_rendered, failed_rendered
+        actual_after_failure = log.read_text(encoding="utf-8").splitlines()
+        assert actual_after_failure == expected, (actual_after_failure, expected, failed_rendered)
+        assert "CHECK-ONLY complete; all installation stages were inspected" not in failed_rendered
+        assert not (fixture / "state").exists() and not (fixture / "backups").exists()
 
     print("Complete installation path check-only regression passed.")
 
