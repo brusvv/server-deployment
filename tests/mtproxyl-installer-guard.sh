@@ -17,6 +17,15 @@ err(){ printf 'ERROR: %s\n' "$*" >&2; }
 confirm(){ return 1; }
 EOF
 
+mkdir -p "$fixture/checks"
+cat > "$fixture/checks/mtproxyl-readiness.py" <<'EOF'
+#!/usr/bin/env python3
+from pathlib import Path
+import os
+Path(os.environ["READINESS_MARKER"]).write_text("called", encoding="utf-8")
+raise SystemExit(1)
+EOF
+
 valid="$tmp/valid-installer.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
@@ -41,5 +50,16 @@ SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh"
 status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
+
+# Check-only invokes the read-only checker, but never executes the supplied installer.
+marker="$tmp/readiness-called"
+installer_marker="$tmp/installer-ran"
+check_installer="$tmp/check-installer.sh"
+printf '#!/usr/bin/env bash\ntouch "%s"\n' "$installer_marker" > "$check_installer"
+chmod 0700 "$check_installer"
+READINESS_MARKER="$marker" SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
+ MTPROXYL_INSTALLER_LOCAL="$check_installer" bash "$fixture/mtproxyl.sh" >"$tmp/check.out" 2>&1
+[[ -f "$marker" ]] || { echo "Readiness checker was not invoked in check-only mode" >&2; exit 1; }
+[[ ! -e "$installer_marker" ]] || { echo "Installer ran during check-only mode" >&2; exit 1; }
 
 echo "MTProxyL local installer guard tests passed."
