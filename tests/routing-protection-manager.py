@@ -323,4 +323,51 @@ with patch.object(pm, "build_whitelist_artifact", return_value={
     assert result["panel_changed"] is True
     assert result["firewall_changed"] is False
 
+
+# Source auto-update promotion records the result of active template synchronization.
+source_spec = importlib.util.spec_from_file_location(
+    "routing_source_auto_update", ROOT / "lib" / "routing" / "source_auto_update.py"
+)
+source_auto_update = importlib.util.module_from_spec(source_spec)
+sys.modules[source_spec.name] = source_auto_update
+source_spec.loader.exec_module(source_auto_update)
+
+with patch.object(source_auto_update, "synchronize_active_client_templates", return_value={
+    "mode": "SYNCHRONIZED",
+    "status": "ACTIVE",
+    "changed_templates": 3,
+    "panel_changed": True,
+}):
+    result = source_auto_update.attach_template_sync({"mode": "PREPARED"})
+    assert result["mode"] == "PREPARED"
+    assert result["panel_changed"] is True
+    assert result["template_sync"]["changed_templates"] == 3
+
+with patch.object(source_auto_update, "synchronize_active_client_templates", return_value={
+    "mode": "SKIPPED_INACTIVE",
+    "status": "OFF",
+    "changed_templates": 0,
+    "panel_changed": False,
+}):
+    result = source_auto_update.attach_template_sync({"mode": "NO_CHANGE"})
+    assert result["mode"] == "NO_CHANGE"
+    assert result["panel_changed"] is False
+    assert result["template_sync"]["status"] == "OFF"
+
+with patch.object(source_auto_update, "synchronize_active_client_templates", return_value={
+    "mode": "FAILED",
+    "status": "RECOVERY_REQUIRED",
+    "error": "template read-back mismatch",
+    "panel_changed": None,
+}):
+    result = source_auto_update.attach_template_sync({"mode": "PREPARED"})
+    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["source_update_mode"] == "PREPARED"
+    assert result["panel_changed"] is None
+    assert result["template_sync_required"] is True
+    assert "client-update" in result["follow_up"]
+    report = source_auto_update.make_report(result)
+    assert "Template synchronization failed" in report
+    assert "Panel changed: None" in report
+
 print("Routing Protection manager read-only and local preparation tests passed.")
