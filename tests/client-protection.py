@@ -488,7 +488,7 @@ else:
     raise AssertionError("Sing-box sidecar with missing owned rules must be rejected")
 
 # YAML reconciliation removes only the Client Whitelist marker block, not RU-direct content.
-def encoded_yaml(domain, ru_domain="ru.example"):
+def encoded_yaml(domain, ru_domain="ru.example", user_target="DIRECT"):
     raw = (
         'mode: rule\n'
         'proxy-groups:\n'
@@ -502,7 +502,7 @@ def encoded_yaml(domain, ru_domain="ru.example"):
         '# rw-ru-direct-start\n'
         f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\n'
         '# rw-ru-direct-end\n'
-        '  - MATCH,DIRECT\n'
+        f'  - MATCH,{user_target}\n'
     )
     return base64.b64encode(raw.encode("utf-8")).decode("ascii")
 
@@ -515,7 +515,10 @@ yaml_current = {"encodedTemplateYaml": encoded_yaml("new.example")}
 yaml_old_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_old, empty_sidecar)
 yaml_current_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_current, empty_sidecar)
 assert yaml_old_view == yaml_current_view
-yaml_user_change = {"encodedTemplateYaml": encoded_yaml("new.example", "changed-ru.example")}
+yaml_ru_marker_change = {"encodedTemplateYaml": encoded_yaml("new.example", "changed-ru.example")}
+yaml_ru_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_ru_marker_change, empty_sidecar)
+assert yaml_ru_view == yaml_old_view
+yaml_user_change = {"encodedTemplateYaml": encoded_yaml("new.example", "ru.example", "OtherGroup")}
 yaml_changed_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_user_change, empty_sidecar)
 assert yaml_changed_view != yaml_old_view
 
