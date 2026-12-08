@@ -1,0 +1,1101 @@
+#!/usr/bin/env python3
+"""Unit tests for the shared Remnawave Panel API token manager."""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "remnawave_api", ROOT / "lib" / "remnawave_api.py"
+)
+api = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = api
+SPEC.loader.exec_module(api)
+
+ADMIN_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiQURNSU4ifQ.sig"
+USER_JWT = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
+API_URL = "http://127.0.0.1:3000"
+REMOTE_API_URL = "https://panel.example.com"
+TOKEN_UUID = "550e8400-e29b-41d4-a716-446655440000"
+SCOPE_CATALOG = {
+    "response": {
+        "wildcard": "*",
+        "resources": [{
+            "resource": "config-profiles",
+            "resourceScopes": ["config-profiles:*", "config-profiles:read", "config-profiles:write"],
+            "endpoints": [
+                {"key": "config-profiles:list", "kind": "read", "method": "GET", "path": "/config-profiles", "description": "List profiles"},
+                {"key": "config-profiles:get", "kind": "read", "method": "GET", "path": "/config-profiles/{uuid}", "description": "Get profile"},
+                {"key": "config-profiles:update", "kind": "write", "method": "PATCH", "path": "/config-profiles", "description": "Update profile"},
+            ],
+        }, {
+            "resource": "subscription-template",
+            "resourceScopes": ["subscription-template:*", "subscription-template:read", "subscription-template:write"],
+            "endpoints": [
+                {"key": "subscription-template:list", "kind": "read", "method": "GET", "path": "/subscription-templates", "description": "List subscription templates"},
+                {"key": "subscription-template:get", "kind": "read", "method": "GET", "path": "/subscription-templates/{uuid}", "description": "Get subscription template"},
+                {"key": "subscription-template:update", "kind": "write", "method": "PATCH", "path": "/subscription-templates", "description": "Update subscription template"},
+            ],
+        }, {
+            "resource": "hosts",
+            "resourceScopes": ["hosts:*", "hosts:read", "hosts:write"],
+            "endpoints": [
+                {"key": "hosts:list", "kind": "read", "method": "GET", "path": "/hosts", "description": "List hosts"},
+            ],
+        }, {
+            "resource": "subscription-settings",
+            "resourceScopes": ["subscription-settings:*", "subscription-settings:read", "subscription-settings:write"],
+            "endpoints": [
+                {"key": "subscription-settings:get", "kind": "read", "method": "GET", "path": "/subscription-settings", "description": "Get Subscription Settings"},
+                {"key": "subscription-settings:update", "kind": "write", "method": "PATCH", "path": "/subscription-settings", "description": "Update Subscription Settings"},
+            ],
+        }]
+    }
+}
+EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
+TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
+HOST_INSPECTOR_SCOPES = ["hosts:list"]
+SUBSCRIPTION_SETTINGS_SCOPES = ["subscription-settings:get", "subscription-settings:update"]
+
+
+# Invalid success bodies report the endpoint and content metadata,
+# never the response body (which may contain the one-time token).
+class _InvalidJsonResponse:
+    status = 200
+    headers = {"Content-Type": "text/html; charset=utf-8"}
+
+    def __init__(self, body, final_url):
+        self.body = body
+        self.final_url = final_url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return self.body
+
+    def geturl(self):
+        return self.final_url
+
+
+with patch.object(
+    api.urllib.request,
+    "urlopen",
+    return_value=_InvalidJsonResponse(
+        b"<html>secret-one-time-token</html>",
+        API_URL + "/api/tokens",
+    ),
+):
+    try:
+        api.http_json(
+            API_URL + "/api/tokens", "POST", api.api_headers(API_URL),
+            {"name": api.ROUTE_INSPECTOR_TOKEN_NAME},
+        )
+    except api.RemnawaveAPIError as exc:
+        error = str(exc)
+        assert "POST /api/tokens" in error
+        assert "HTTP 200" in error
+        assert "text/html" in error
+        assert "final path: /api/tokens" in error
+        assert "may have reached the Panel" in error
+        assert "secret-one-time-token" not in error
+    else:
+        raise AssertionError("an HTML response was accepted as API JSON")
+
+# URL and proxy-header rules are shared by every Remnawave integration.
+assert api.normalize_api_url(API_URL) == (API_URL, True)
+assert api.normalize_api_url("http://localhost:3000")[1] is True
+assert api.normalize_api_url("http://[::1]:3000")[1] is True
+assert api.normalize_api_url("https://panel.example.com")[1] is False
+for invalid in (
+    "http://panel.example.com",
+    "ftp://127.0.0.1:3000",
+    "https://user:pass@panel.example.com",
+    "https://panel.example.com/path",
+    "https://panel.example.com/?token=secret",
+    "http://localhost.evil.example:3000",
+):
+    try:
+        api.normalize_api_url(invalid)
+    except api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError(f"unsafe API URL accepted: {invalid}")
+
+local_headers = api.api_headers(API_URL, "secret-token")
+assert local_headers["Authorization"] == "Bearer secret-token"
+assert local_headers["X-Forwarded-For"] == "127.0.0.1"
+assert local_headers["X-Forwarded-Proto"] == "https"
+assert local_headers["X-Remnawave-Client-Type"] == "browser"
+remote_headers = api.api_headers("https://panel.example.com", "secret-token")
+assert remote_headers["Authorization"] == "Bearer secret-token"
+assert "X-Forwarded-For" not in remote_headers
+assert "X-Forwarded-Proto" not in remote_headers
+assert "X-Remnawave-Client-Type" not in remote_headers
+remote_admin_headers = api.admin_api_headers(REMOTE_API_URL, ADMIN_JWT)
+assert remote_admin_headers["Authorization"] == "Bearer " + ADMIN_JWT
+assert remote_admin_headers["X-Remnawave-Client-Type"] == "browser"
+assert "X-Forwarded-For" not in remote_admin_headers
+assert "X-Forwarded-Proto" not in remote_admin_headers
+assert api.jwt_role(ADMIN_JWT) == "ADMIN"
+assert api.jwt_role(USER_JWT) == "USER"
+assert api.jwt_role("not-a-jwt") is None
+
+
+def fake_responses(calls):
+    def request(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "new-shared-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": [{"uuid": "template-1"}]}}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"version": "1", "rules": []}, "hwidSettings": {"enabled": False, "fallbackDeviceLimit": 3}, "serveJsonAtBaseSubscription": False}}
+        if url.endswith("/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/users"):
+            return {"response": {"users": []}}
+        raise AssertionError((url, method))
+    return request
+
+
+# HTTP 400 diagnostics expose only safe, typed fields from the Panel response.
+validation_error = {
+    "message": "Bad Request Exception",
+    "statusCode": 400,
+    "errors": [{
+        "validation": "isEnum",
+        "code": "invalid_enum_value",
+        "message": "token=do-not-print-this",
+        "path": ["scopes"],
+    }],
+}
+detail = api._panel_http_error_detail(json.dumps(validation_error).encode("utf-8"))
+assert "Bad Request Exception" in detail
+assert "scopes (isEnum)" in detail
+assert "do-not-print-this" not in detail
+business_error = {
+    "message": "Rejected Bearer top.secret.value; password=hunter2",
+    "errorCode": "API_TOKEN_REJECTED",
+}
+detail = api._panel_http_error_detail(json.dumps(business_error).encode("utf-8"))
+assert "API_TOKEN_REJECTED" in detail
+assert "Bearer [redacted]" in detail
+assert "hunter2" not in detail
+assert "top.secret.value" not in detail
+assert api._panel_http_error_detail(b"<html>proxy error</html>") == ""
+
+# Scope resolution uses the exact endpoint catalog and refuses wildcard fallback.
+assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("subscription-templates",)
+) == TEMPLATE_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("subscription-settings",)
+) == SUBSCRIPTION_SETTINGS_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("config-profiles", "subscription-templates")
+) == EXPECTED_SCOPES + TEMPLATE_SCOPES
+try:
+    api.resolve_token_scopes({"wildcard": "*", "resources": [{"resource": "config-profiles", "endpoints": []}]})
+except api.RemnawaveAPIError as exc:
+    assert "refusing" in str(exc)
+else:
+    raise AssertionError("missing fine-grained scopes accepted")
+try:
+    api.resolve_token_scopes({"resources": SCOPE_CATALOG["response"]["resources"]})
+except api.RemnawaveAPIError as exc:
+    assert "catalog" in str(exc)
+else:
+    raise AssertionError("scope catalog without wildcard contract accepted")
+duplicate_catalog = json.loads(json.dumps(SCOPE_CATALOG))
+duplicate_catalog["response"]["resources"].append(duplicate_catalog["response"]["resources"][0])
+try:
+    api.resolve_token_scopes(duplicate_catalog)
+except api.RemnawaveAPIError as exc:
+    assert "uniquely" in str(exc)
+else:
+    raise AssertionError("duplicate Config Profiles resource groups accepted")
+broad_catalog = json.loads(json.dumps(SCOPE_CATALOG))
+broad_catalog["response"]["resources"][0]["endpoints"][0]["key"] = "config-profiles:read"
+try:
+    api.resolve_token_scopes(broad_catalog)
+except api.RemnawaveAPIError as exc:
+    assert "config-profiles:list" in str(exc)
+else:
+    raise AssertionError("resource-wide read scope accepted in place of fine-grained list scope")
+
+
+# A new token is created only after administrator login and is not saved until
+# the newly issued token can successfully read Config Profiles.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved == {
+        "url": API_URL,
+        "token": "new-shared-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "scopes": EXPECTED_SCOPES,
+        "consumers": ["config-profiles"],
+    }
+    assert calls[0][0].endswith("/api/auth/login")
+    assert calls[0][1] == "POST"
+    scope_request = next(call for call in calls if call[0].endswith("/api/tokens/scopes"))
+    assert scope_request[1] == "GET"
+    assert scope_request[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert scope_request[2]["X-Remnawave-Client-Type"] == "browser"
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[1] == "POST"
+    assert mint[3] == {
+        "name": "server-deployment-api",
+        "expiresInDays": 365,
+        "scopes": EXPECTED_SCOPES,
+    }
+    assert mint[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert calls[-1][0].endswith("/api/config-profiles")
+    assert json.loads(state.read_text(encoding="utf-8")) == saved
+    assert os.stat(state).st_mode & 0o777 == 0o600
+    assert os.stat(state.parent).st_mode & 0o777 == 0o700
+    assert "new-shared-token" not in output.getvalue()
+    assert all(scope in output.getvalue() for scope in EXPECTED_SCOPES)
+    assert "365 days" in output.getvalue()
+
+    # A still-valid token is reused: no admin login and no token mint.
+    calls.clear()
+    reused = api.configure_api(
+        API_URL, state, http_json_fn=fake_responses(calls)
+    )
+    assert reused == saved
+    assert len(calls) == 1
+    assert calls[0][0].endswith("/api/config-profiles")
+
+
+# A separate Client Whitelist credential receives only exact Subscription Template
+# list/get/update permissions; it does not inherit Config Profile or wildcard scopes.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "client-whitelist-api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            consumers=("subscription-templates",),
+            token_name=api.CLIENT_WHITELIST_TOKEN_NAME,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved["consumers"] == ["subscription-templates"]
+    assert saved["scopes"] == TEMPLATE_SCOPES
+    assert saved["tokenUuid"] == TOKEN_UUID
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[3] == {
+        "name": api.CLIENT_WHITELIST_TOKEN_NAME,
+        "expiresInDays": 365,
+        "scopes": TEMPLATE_SCOPES,
+    }
+    assert len(mint[3]["name"]) <= 32
+    assert calls[-1][0].endswith("/api/subscription-templates")
+    assert "config-profiles:list" not in mint[3]["scopes"]
+    assert "*" not in mint[3]["scopes"]
+    assert api.get_managed_config(
+        state, consumers=("subscription-templates",),
+        api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+    ) == saved
+    # The same token cannot be repurposed as a Config Profiles token.
+    try:
+        api.get_managed_config(
+            state, consumers=("config-profiles",),
+            api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "not authorized" in str(exc)
+    else:
+        raise AssertionError("template-only API token was accepted for Config Profiles")
+
+    # The token store is not trusted as a scope source if the persisted scope
+    # list has been broadened or the exact granular metadata is missing.
+    api.save_config({**saved, "scopes": TEMPLATE_SCOPES + ["*"]}, state)
+    try:
+        api.get_managed_config(
+            state, consumers=("subscription-templates",),
+            api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "exactly match" in str(exc)
+    else:
+        raise AssertionError("broadened template token scopes were accepted")
+
+    api.save_config(
+        {key: value for key, value in saved.items() if key != "scopes"},
+        state,
+    )
+    try:
+        api.get_managed_config(
+            state, consumers=("subscription-templates",),
+            api_call_fn=lambda panel, method, path, body=None: {"templates": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "exactly match" in str(exc)
+    else:
+        raise AssertionError("template token without stored exact scopes was accepted")
+
+
+# Subscription Settings gets its own GET/PATCH-only token, separate from template write access.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "subscription-settings-api.json"
+    calls = []
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL,
+            state,
+            consumers=("subscription-settings",),
+            token_name=api.SUBSCRIPTION_SETTINGS_TOKEN_NAME,
+            http_json_fn=fake_responses(calls),
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert saved["consumers"] == ["subscription-settings"]
+    assert saved["scopes"] == SUBSCRIPTION_SETTINGS_SCOPES
+    assert saved["tokenUuid"] == TOKEN_UUID
+    mint = next(call for call in calls if call[0].endswith("/api/tokens"))
+    assert mint[3] == {
+        "name": "sd-subscription-settings",
+        "expiresInDays": 365,
+        "scopes": SUBSCRIPTION_SETTINGS_SCOPES,
+    }
+    assert calls[-1][0].endswith("/api/subscription-settings")
+    assert "*" not in mint[3]["scopes"]
+    assert "subscription-template:update" not in mint[3]["scopes"]
+    assert "config-profiles:update" not in mint[3]["scopes"]
+    api._assert_token_consumers(saved, ("subscription-settings",))
+    try:
+        api._assert_token_consumers(saved, ("subscription-templates",))
+    except api.RemnawaveAPIError as exc:
+        assert "not authorized" in str(exc)
+    else:
+        raise AssertionError("Subscription Settings token was reused as a template token")
+
+# A newly minted token is revoked with the admin JWT when validation fails.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def validation_failure(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
+        if url.endswith("/api/config-profiles"):
+            raise api.RemnawaveAPIError("profile endpoint unavailable")
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {}
+        raise AssertionError((url, method))
+
+    try:
+        api.configure_api(REMOTE_API_URL, state, http_json_fn=validation_failure,
+                          input_fn=lambda prompt: "admin",
+                          password_fn=lambda prompt: "password")
+    except api.RemnawaveAPIError as exc:
+        assert "profile endpoint unavailable" in str(exc)
+    else:
+        raise AssertionError("validation failure was swallowed")
+    mint = next(item for item in calls if item[0].endswith("/api/tokens") and item[1] == "POST")
+    assert mint[2]["X-Remnawave-Client-Type"] == "browser"
+    assert "X-Forwarded-For" not in mint[2]
+    deletion = next(item for item in calls if item[1] == "DELETE")
+    assert deletion[0].endswith("/api/tokens/" + TOKEN_UUID)
+    assert deletion[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert deletion[2]["X-Remnawave-Client-Type"] == "browser"
+    assert "X-Forwarded-For" not in deletion[2]
+    assert not state.exists(), "failed setup left a local token file"
+
+
+
+# A local persistence failure also triggers remote token revocation.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def successful_api(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "not-persisted"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {}
+        raise AssertionError((url, method))
+
+    with patch.object(api, "save_config", side_effect=OSError("disk full")):
+        try:
+            api.configure_api(API_URL, state, http_json_fn=successful_api,
+                              input_fn=lambda prompt: "admin",
+                              password_fn=lambda prompt: "password")
+        except api.RemnawaveAPIError as exc:
+            assert "disk full" in str(exc)
+        else:
+            raise AssertionError("persistence failure was swallowed")
+    deletion = next(item for item in calls if item[1] == "DELETE")
+    assert deletion[2]["Authorization"] == "Bearer " + ADMIN_JWT
+    assert not state.exists()
+
+# Failed cleanup is reported without replacing the original setup error or
+# printing the one-time token secret.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    calls = []
+
+    def failed_cleanup(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "orphan-candidate"}}
+        if url.endswith("/api/config-profiles"):
+            raise api.RemnawaveAPIError("validation failed")
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            raise api.RemnawaveAPIError("delete forbidden")
+        raise AssertionError((url, method))
+
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        try:
+            api.configure_api(API_URL, state, http_json_fn=failed_cleanup,
+                              input_fn=lambda prompt: "admin",
+                              password_fn=lambda prompt: "password")
+        except api.RemnawaveAPIError as exc:
+            assert "validation failed" in str(exc)
+        else:
+            raise AssertionError("validation failure was swallowed")
+    assert TOKEN_UUID in errors.getvalue()
+    assert "may still be active" in errors.getvalue()
+    assert "orphan-candidate" not in errors.getvalue()
+
+
+
+# An explicit 401/403 permits re-authentication; a transient failure does not.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    api.save_config(
+        {"url": API_URL, "token": "expired-token", "tokenSource": "server-deployment"},
+        state,
+    )
+    calls = []
+
+    def auth_then_reissue(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/config-profiles") and len(calls) == 1:
+            raise api.RemnawaveAuthError("HTTP 401")
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "replacement-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    replacement = api.configure_api(
+        API_URL,
+        state,
+        http_json_fn=auth_then_reissue,
+        input_fn=lambda prompt: "admin",
+        password_fn=lambda prompt: "password",
+    )
+    assert replacement["token"] == "replacement-token"
+    assert any(item[0].endswith("/api/auth/login") for item in calls)
+
+    calls.clear()
+
+    def temporary_failure(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        raise api.RemnawaveAPIError("connection timeout")
+
+    try:
+        api.configure_api(API_URL, state, http_json_fn=temporary_failure)
+    except api.RemnawaveAPIError as exc:
+        assert "timeout" in str(exc)
+    else:
+        raise AssertionError("transient API failure was swallowed")
+    assert not any(item[0].endswith("/api/auth/login") for item in calls)
+
+
+# Only project-managed legacy WARP credentials can be migrated to shared state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    legacy = root / "warp-masque" / "panel-api.json"
+    legacy.parent.mkdir(mode=0o700)
+    legacy_config = {
+        "url": API_URL,
+        "token": "legacy-managed-token",
+        "tokenSource": "server-deployment",
+    }
+    api.save_config(legacy_config, legacy)
+    validated = api.get_managed_config(
+        shared,
+        legacy_paths=[legacy],
+        api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+    )
+    assert validated == legacy_config
+    assert json.loads(shared.read_text(encoding="utf-8")) == legacy_config
+    assert not legacy.exists()
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    manual = root / "warp-masque" / "panel-api.json"
+    manual.parent.mkdir(mode=0o700)
+    api.save_config({"url": API_URL, "token": "manual-token"}, manual)
+    assert api.get_managed_config(shared, legacy_paths=[manual]) is None
+    assert not shared.exists()
+    assert manual.exists()
+
+
+# A malformed terminal input must safely skip optional first-run setup.
+class _TestTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    captured = _TestTTY()
+    malformed_input = UnicodeDecodeError("utf-8", b"\xd0", 0, 1, "invalid continuation byte")
+    with patch.object(api.sys, "stdin", _TestTTY("")), \
+         patch.object(api.sys, "stdout", captured), \
+         patch("builtins.input", side_effect=malformed_input):
+        result = api.initial_setup(state)
+    assert result == 10
+    assert "could not be decoded" in captured.getvalue()
+    assert not state.exists()
+
+# A manually managed canonical credential file is never silently overwritten.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    manual = {"url": API_URL, "token": "operator-managed-token"}
+    api.save_config(manual, state)
+    calls = []
+    try:
+        api.configure_api(
+            API_URL,
+            state,
+            http_json_fn=lambda *args: calls.append(args),
+            input_fn=lambda prompt: "must-not-be-called",
+            password_fn=lambda prompt: "must-not-be-called",
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "unmanaged credentials" in str(exc)
+    else:
+        raise AssertionError("unmanaged canonical credentials were overwritten")
+    assert json.loads(state.read_text(encoding="utf-8")) == manual
+    assert calls == []
+
+# A manual canonical store also blocks migration from an old managed WARP file.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    shared = root / "remnawave" / "api.json"
+    legacy = root / "warp-masque" / "panel-api.json"
+    legacy.parent.mkdir(mode=0o700)
+    manual = {"url": API_URL, "token": "operator-managed-token"}
+    api.save_config(manual, shared)
+    api.save_config(
+        {"url": API_URL, "token": "legacy-managed-token", "tokenSource": "server-deployment"},
+        legacy,
+    )
+    try:
+        api.get_managed_config(
+            shared,
+            legacy_paths=[legacy],
+            api_call_fn=lambda panel, method, path, body=None: {"configProfiles": []},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "unmanaged credentials" in str(exc)
+    else:
+        raise AssertionError("legacy migration overwrote canonical operator credentials")
+    assert json.loads(shared.read_text(encoding="utf-8")) == manual
+    assert legacy.exists()
+
+# Unsafe permissions and symlinked state files are rejected.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    state.write_text(json.dumps({"token": "not-safe"}), encoding="utf-8")
+    os.chmod(state, 0o644)
+    try:
+        api.read_config(state)
+    except api.RemnawaveAPIError as exc:
+        assert "0600" in str(exc)
+    else:
+        raise AssertionError("group-readable API state accepted")
+
+    link = Path(temp) / "api-link.json"
+    link.symlink_to(state)
+    try:
+        api.read_config(link)
+    except api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError("symlinked API state accepted")
+
+
+# Headless installation safely skips optional API setup.
+not_tty_in = io.StringIO()
+not_tty_out = io.StringIO()
+with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout", not_tty_out):
+    assert api.initial_setup(Path("/tmp/unused-remnawave-api.json")) == 10
+
+
+# Route Inspector requires only Node/Profile list scopes. Profile detail and
+# user listing are included only when the Panel advertises their exact GET scopes.
+ROUTE_INSPECTOR_SCOPES = [
+    "nodes:list",
+    "config-profiles:list",
+    "config-profiles:get",
+    "config-profiles:get-computed",
+]
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    calls = []
+    output = io.StringIO()
+
+    def route_responses(url, method, headers, body=None):
+        calls.append((url, method, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            resources = [
+                {"resource": "nodes", "endpoints": [
+                    {"method": "GET", "path": "/nodes", "key": "nodes:list"}
+                ]},
+                {"resource": "config-profiles", "endpoints": [
+                    {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
+                ]},
+            ]
+            return {"response": {"wildcard": "*", "resources": resources}}
+        if url.endswith("/api/tokens"):
+            return {"response": {"uuid": TOKEN_UUID, "token": "route-inspector-token"}}
+        if url.endswith("/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_api(
+            API_URL, state, consumers=("route-inspector",),
+            token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
+            http_json_fn=route_responses,
+            input_fn=lambda prompt: "admin",
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert any(url.endswith("/api/nodes") and method == "GET" for url, method, _ in calls)
+    token_request = next(item for item in calls if item[0].endswith("/api/tokens"))
+    assert token_request[2]["name"] == api.ROUTE_INSPECTOR_TOKEN_NAME
+    assert len(token_request[2]["name"]) <= 32
+    assert token_request[2]["scopes"] == ROUTE_INSPECTOR_SCOPES
+    assert saved["consumers"] == ["route-inspector"]
+    assert not any(item[0].endswith("/users") for item in calls)
+    assert "route-inspector-token" not in output.getvalue()
+
+    # The newly stored token can be read again with the same mandatory scopes;
+    # optional user/profile-detail scopes do not alter Node/Profile selection.
+    reuse_calls = []
+    def route_catalog_reads(panel, method, path, body=None):
+        reuse_calls.append(path)
+        if path == "/api/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=route_catalog_reads
+    )
+    assert reused == saved
+    assert reuse_calls == ["/api/nodes", "/api/config-profiles"]
+
+# User listing is an optional fine-grained permission. If the Panel
+# advertises precisely GET /users -> users:list, grant it; if absent, keep the
+# required Node/Profile-only scope set.
+scope_catalog_with_optional_users = {
+    "response": {
+        "wildcard": "*",
+        "resources": [
+            {"resource": "nodes", "endpoints": [
+                {"method": "GET", "path": "/nodes", "key": "nodes:list"}
+            ]},
+            {"resource": "config-profiles", "endpoints": [
+                {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
+            ]},
+            {"resource": "users", "endpoints": [
+                {"method": "GET", "path": "/users", "key": "users:list"}
+            ]},
+        ],
+    }
+}
+assert api.resolve_token_scopes(
+    scope_catalog_with_optional_users, consumers=("route-inspector",)
+) == [
+    "nodes:list", "config-profiles:list", "config-profiles:get",
+    "config-profiles:get-computed", "users:list",
+]
+scope_catalog_without_users = {
+    "response": {
+        "wildcard": "*",
+        "resources": scope_catalog_with_optional_users["response"]["resources"][:2],
+    }
+}
+assert api.resolve_token_scopes(
+    scope_catalog_without_users, consumers=("route-inspector",)
+) == [
+    "nodes:list", "config-profiles:list",
+    "config-profiles:get", "config-profiles:get-computed",
+]
+
+# Reconfiguring an existing list-only Route Inspector token asks before
+# replacement. Declining preserves the working token without minting anything.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    calls = []
+
+    def existing_token_reads(url, method, headers, body=None):
+        calls.append((url, method, headers.get("Authorization"), body))
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        raise AssertionError((url, method))
+
+    declined = api.configure_api(
+        API_URL, state, consumers=("route-inspector",),
+        token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
+        http_json_fn=existing_token_reads,
+        input_fn=lambda prompt: "n",
+        password_fn=lambda prompt: "unused",
+    )
+    assert declined == existing
+    assert not any(url.endswith("/api/tokens") for url, *_ in calls)
+    assert api.read_config(state) == existing
+
+# Accepting the upgrade mints and validates the expanded read-only token first,
+# stores it, then attempts to revoke the previous token.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "route-inspector-api.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    new_uuid = "550e8400-e29b-41d4-a716-446655440001"
+    upgrade_calls = []
+
+    def upgraded_responses(url, method, headers, body=None):
+        upgrade_calls.append((url, method, body))
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
+            return {"response": {"wildcard": "*", "resources": [
+                {"resource": "nodes", "endpoints": [
+                    {"method": "GET", "path": "/nodes", "key": "nodes:list"},
+                ]},
+                {"resource": "config-profiles", "endpoints": [
+                    {"method": "GET", "path": "/config-profiles", "key": "config-profiles:list"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}", "key": "config-profiles:get"},
+                    {"method": "GET", "path": "/config-profiles/{uuid}/computed-config", "key": "config-profiles:get-computed"},
+                ]},
+                {"resource": "users", "endpoints": [
+                    {"method": "GET", "path": "/users", "key": "users:list"},
+                ]},
+            ]}}
+        if url.endswith("/api/tokens") and method == "POST":
+            return {"response": {"uuid": new_uuid, "token": "new-route-token"}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE":
+            return {"response": {"isDeleted": True}}
+        raise AssertionError((url, method, body))
+
+    def upgrade_inputs(prompt):
+        if "Recreate it" in prompt:
+            return "y"
+        if "administrator login" in prompt:
+            return "admin"
+        raise AssertionError(prompt)
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        upgraded = api.configure_api(
+            API_URL, state, consumers=("route-inspector",),
+            token_name=api.ROUTE_INSPECTOR_TOKEN_NAME,
+            http_json_fn=upgraded_responses,
+            input_fn=upgrade_inputs,
+            password_fn=lambda prompt: "admin-password",
+        )
+    assert upgraded["tokenUuid"] == new_uuid
+    assert upgraded["scopes"] == [
+        "nodes:list", "config-profiles:list", "config-profiles:get",
+        "config-profiles:get-computed", "users:list",
+    ]
+    assert api.read_config(state) == upgraded
+    assert any(url.endswith("/api/tokens/" + TOKEN_UUID) and method == "DELETE"
+               for url, method, _ in upgrade_calls)
+
+# Previously issued tokens can carry any subset of the advertised optional scopes.
+# Arbitrary write scopes are still rejected.
+# A token issued before profile-detail support with only the three scopes
+# shown in the operator's current token remains usable for list-based selection.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "existing-list-only-route-token.json"
+    existing = {
+        "url": API_URL,
+        "token": "existing-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": ["nodes:list", "config-profiles:list", "users:list"],
+    }
+    api.save_config(existing, state)
+    calls = []
+    def existing_route_api(panel, method, path, body=None):
+        calls.append(path)
+        if path == "/api/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused_existing = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=existing_route_api
+    )
+    assert reused_existing == existing
+    assert calls == ["/api/nodes", "/api/config-profiles"]
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "legacy-route-inspector-api.json"
+    legacy = {
+        "url": API_URL,
+        "token": "legacy-route-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": TOKEN_UUID,
+        "consumers": ["route-inspector"],
+        "scopes": [
+            "nodes:list",
+            "config-profiles:list",
+            "config-profiles:get",
+            "users:list",
+        ],
+    }
+    api.save_config(legacy, state)
+    calls = []
+    def legacy_route_api(panel, method, path, body=None):
+        calls.append(path)
+        if path == "/api/nodes":
+            return {"nodes": []}
+        if path == "/api/config-profiles":
+            return {"configProfiles": []}
+        raise AssertionError(path)
+    reused_legacy = api.get_managed_config(
+        state, consumers=("route-inspector",), api_call_fn=legacy_route_api
+    )
+    assert reused_legacy == legacy
+    assert calls == ["/api/nodes", "/api/config-profiles"]
+    api.save_config({**legacy, "scopes": legacy["scopes"] + ["config-profiles:update"]}, state)
+    try:
+        api.get_managed_config(
+            state, consumers=("route-inspector",),
+            api_call_fn=lambda *args: {},
+        )
+    except api.RemnawaveAPIError as exc:
+        assert "scopes" in str(exc)
+    else:
+        raise AssertionError("a broadened legacy Route Inspector token was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    # status-route-inspector must behave exactly like the other read-only status
+    # actions and must not require a controlling TTY.
+    state = Path(temp) / "missing-route-inspector.json"
+    assert api.main(["status-route-inspector", "--state-file", str(state)]) == 10
+
+# Extended+ creates three long-lived tokens after one administrator sign-in,
+# while keeping each token confined to its own exact endpoint scopes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / 'remnawave'
+    config_state = root / 'api.json'
+    whitelist_state = root / 'client-whitelist-api.json'
+    host_state = root / 'client-host-inspector-api.json'
+    calls = []
+    minted = {
+        api.TOKEN_NAME: (TOKEN_UUID, 'config-profile-token'),
+        api.CLIENT_WHITELIST_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440001', 'template-token'),
+        api.CLIENT_HOST_INSPECTOR_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440002', 'host-inspector-token'),
+    }
+
+    def bundle_http(url, method, headers, body=None):
+        nonlocal_unused = None
+        calls.append((url, method, headers, body))
+        if url.endswith('/api/auth/login'):
+            return {'response': {'accessToken': ADMIN_JWT}}
+        if url.endswith('/api/tokens/scopes'):
+            return SCOPE_CATALOG
+        if url.endswith('/api/tokens') and method == 'POST':
+            token_uuid, token = minted[body['name']]
+            return {'response': {'uuid': token_uuid, 'token': token}}
+        if url.endswith('/api/config-profiles'):
+            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
+        if url.endswith('/api/subscription-templates'):
+            return {'response': {'templates': [{'uuid': 'template-1'}]}}
+        if url.endswith('/api/hosts'):
+            return {'response': []}
+        if '/api/tokens/' in url and method == 'DELETE':
+            return {'response': {'isDeleted': True}}
+        raise AssertionError((url, method, body))
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        saved = api.configure_extended_plus_tokens(
+            config_state_file=config_state,
+            whitelist_state_file=whitelist_state,
+            host_inspector_state_file=host_state,
+            url=API_URL,
+            http_json_fn=bundle_http,
+            input_fn=lambda _prompt: 'admin',
+            password_fn=lambda _prompt: 'admin-password',
+        )
+    assert set(saved) == {'config-profiles', 'subscription-templates', 'client-host-inspector'}
+    assert len([call for call in calls if call[0].endswith('/api/auth/login')]) == 1
+    assert len([call for call in calls if call[0].endswith('/api/tokens/scopes')]) == 1
+    token_posts = [call for call in calls if call[0].endswith('/api/tokens') and call[1] == 'POST']
+    assert len(token_posts) == 3
+    posted_scopes = {call[3]['name']: call[3]['scopes'] for call in token_posts}
+    assert posted_scopes[api.TOKEN_NAME] == EXPECTED_SCOPES
+    assert posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME] == TEMPLATE_SCOPES
+    assert posted_scopes[api.CLIENT_HOST_INSPECTOR_TOKEN_NAME] == HOST_INSPECTOR_SCOPES
+    assert 'subscription-template:update' not in posted_scopes[api.TOKEN_NAME]
+    assert 'config-profiles:update' not in posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME]
+    assert api.read_config(config_state)['token'] == 'config-profile-token'
+    assert api.read_config(whitelist_state)['token'] == 'template-token'
+    assert 'admin-password' not in config_state.read_text(encoding='utf-8')
+    assert 'admin-password' not in whitelist_state.read_text(encoding='utf-8')
+    assert os.stat(config_state).st_mode & 0o777 == 0o600
+    assert os.stat(whitelist_state).st_mode & 0o777 == 0o600
+    assert os.stat(host_state).st_mode & 0o777 == 0o600
+    assert os.stat(root).st_mode & 0o777 == 0o700
+    assert 'config-profile-token' not in output.getvalue()
+    assert 'template-token' not in output.getvalue()
+    assert 'host-inspector-token' not in output.getvalue()
+    assert api.read_config(host_state)['scopes'] == HOST_INSPECTOR_SCOPES
+    profiles = api.list_config_profiles(config_state, http_json_fn=bundle_http)
+    assert profiles == [{'name': 'Production', 'uuid': 'profile-1'}]
+
+    # Re-running setup reuses both validated tokens and does not prompt for admin credentials.
+    calls.clear()
+    reused = api.configure_extended_plus_tokens(
+        config_state_file=config_state,
+        whitelist_state_file=whitelist_state,
+        host_inspector_state_file=host_state,
+        url=API_URL,
+        http_json_fn=bundle_http,
+        input_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected admin prompt')),
+        password_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected password prompt')),
+    )
+    assert reused == saved
+    assert not any(call[0].endswith('/api/auth/login') for call in calls)
+    assert not any(call[0].endswith('/api/tokens') and call[1] == 'POST' for call in calls)
+
+# If the second Extended+ token cannot be minted, the first is revoked and
+# no partial credential bundle is left on disk.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / 'remnawave'
+    config_state = root / 'api.json'
+    whitelist_state = root / 'client-whitelist-api.json'
+    host_state = root / 'client-host-inspector-api.json'
+    calls = []
+    mint_count = 0
+
+    def failing_bundle_http(url, method, headers, body=None):
+        nonlocal_dummy = None
+        calls.append((url, method, body))
+        if url.endswith('/api/auth/login'):
+            return {'response': {'accessToken': ADMIN_JWT}}
+        if url.endswith('/api/tokens/scopes'):
+            return SCOPE_CATALOG
+        if url.endswith('/api/tokens') and method == 'POST':
+            if body['name'] == api.CLIENT_WHITELIST_TOKEN_NAME:
+                raise api.RemnawaveAPIError('simulated second token failure')
+            return {'response': {'uuid': TOKEN_UUID, 'token': 'temporary-config-token'}}
+        if url.endswith('/api/config-profiles'):
+            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
+        if url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE':
+            return {'response': {'isDeleted': True}}
+        raise AssertionError((url, method, body))
+
+    try:
+        api.configure_extended_plus_tokens(
+            config_state_file=config_state, whitelist_state_file=whitelist_state,
+            host_inspector_state_file=host_state,
+            url=API_URL, http_json_fn=failing_bundle_http,
+            input_fn=lambda _prompt: 'admin', password_fn=lambda _prompt: 'admin-password',
+        )
+    except api.RemnawaveAPIError as exc:
+        assert 'simulated second token failure' in str(exc)
+    else:
+        raise AssertionError('partial Extended+ token setup was accepted')
+    assert not config_state.exists() and not whitelist_state.exists() and not host_state.exists()
+    assert any(url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE' for url, method, _ in calls)
+
+print("Shared Remnawave API tests passed.")

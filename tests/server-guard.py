@@ -1,0 +1,1097 @@
+#!/usr/bin/env python3
+"""Mocked Remnawave API and fixtures for Server Xray RU Guard."""
+from __future__ import annotations
+
+import copy
+import io
+import ipaddress
+import json
+from pathlib import Path
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid as uuidlib
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import remnawave_api  # noqa: E402
+import routing.server_guard as server_guard_cli  # noqa: E402
+import routing.source_auto_update as source_auto_update  # noqa: E402
+from routing.server_guard import (  # noqa: E402
+    DEFAULT_SOURCE_FILE,
+    PROFILE_LIST_PATH,
+    PROFILE_PATCH_PATH,
+    ServerGuardAPIError,
+    ServerGuardApplyCancelled,
+    ServerGuardError,
+    ServerGuardDNSNameNotFound,
+    apply_server_ru_guard,
+    build_xray_guard_config,
+    inspect_server_xray_config,
+    inspect_server_xray_profile,
+    inspect_manual_allowlist,
+    load_guard_source,
+    load_ru_ipv6_zone,
+    load_ru_zone,
+    load_server_profile_selector,
+    list_server_guard_backups,
+    preview_server_ru_guard_rollback,
+    rollback_server_ru_guard,
+    preview_server_ru_guard,
+    select_vps_a_outbound,
+    validate_allow_domains,
+)
+
+
+
+# EAI_NODATA for an allowlist apex is not a DNS outage: the suffix rule may
+# still match resolvable subdomains. Other resolver errors remain blocking.
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_NODATA, "No address associated with hostname"),
+):
+    assert server_guard_cli._default_resolver("ggpht.ru") == set()
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+):
+    try:
+        server_guard_cli._default_resolver("googleapis.ru")
+    except ServerGuardDNSNameNotFound:
+        pass
+    else:
+        raise AssertionError("EAI_NONAME must be classified as a missing apex warning")
+with patch(
+    "routing.server_guard.socket.getaddrinfo",
+    side_effect=socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution"),
+):
+    try:
+        server_guard_cli._default_resolver("ggpht.ru")
+    except ServerGuardError as exc:
+        assert not isinstance(exc, ServerGuardDNSNameNotFound)
+    else:
+        raise AssertionError("EAI_AGAIN must remain a blocking DNS error")
+
+
+# APPLY/ROLLBACK confirmations are read as raw terminal bytes. Malformed UTF-8
+# must cancel safely instead of raising UnicodeDecodeError from input().
+class _RawTerminalInput:
+    def __init__(self, value: bytes):
+        self.buffer = io.BytesIO(value)
+
+_saved_stdin, _saved_stdout = server_guard_cli.sys.stdin, server_guard_cli.sys.stdout
+try:
+    server_guard_cli.sys.stdin = _RawTerminalInput(b"APPLY" + bytes([10]))
+    server_guard_cli.sys.stdout = io.StringIO()
+    assert server_guard_cli._read_ascii_confirmation("", "APPLY") is True
+    server_guard_cli.sys.stdin = _RawTerminalInput(b"APPLY" + bytes([0xD0, 10]))
+    assert server_guard_cli._read_ascii_confirmation("", "APPLY") is False
+finally:
+    server_guard_cli.sys.stdin, server_guard_cli.sys.stdout = _saved_stdin, _saved_stdout
+
+
+# Ctrl+C while waiting for APPLY is a clean cancellation, not a traceback.
+class _InteractiveBuffer(io.StringIO):
+    def isatty(self):
+        return True
+
+
+_cancel_stdout = _InteractiveBuffer()
+_cancel_stderr = io.StringIO()
+with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch(
+    "routing.server_guard.preview_server_ru_guard",
+    return_value={
+        "allow_dns_preflight": {
+            "domains": 16, "ipv4_addresses": 16, "ipv6_addresses": 0,
+            "result": "passed", "manual_allow_ru_overlaps": [],
+            "manual_allow_ru_overlap_count": 0,
+            "apex_without_addresses": [], "apex_without_addresses_count": 0,
+            "apex_not_found": [], "apex_not_found_count": 0,
+        }
+    },
+):
+    cancel_code = server_guard_cli.main(["apply", "--profile-name", "StealConfig"])
+assert cancel_code == 130
+assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
+assert "Traceback" not in _cancel_stderr.getvalue()
+
+
+# The public CLI must build its argument parser even for --help; this catches
+# undefined defaults and import-time/argument-registration regressions.
+cli_help = subprocess.run(
+    [sys.executable, str(ROOT / "lib" / "routing" / "server_guard.py"), "--help"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+assert cli_help.returncode == 0, cli_help.stderr
+assert "--backup-dir" in cli_help.stdout
+assert "select-vps-a" in cli_help.stdout
+assert "--require-vps-a" in cli_help.stdout
+assert "rollback-preview" in cli_help.stdout
+assert "list-backups" in cli_help.stdout
+assert "--backup" in cli_help.stdout
+assert "--ru-zone-ipv6" in cli_help.stdout
+assert "allowlist-status" in cli_help.stdout
+
+
+def raises(error_type, function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except error_type:
+        return
+    raise AssertionError(f"expected {error_type.__name__} from {function.__name__}")
+
+
+def write_zone(path: Path, count: int = 1100) -> None:
+    # Private/test-only RFC6598 networks, disjoint from the allow resolver fixture.
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, count + 1)
+    ]
+    path.write_text("# test RU zone\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def write_ipv6_zone(path: Path, count: int = 1100) -> None:
+    rows = [f"2001:db8:{index:x}::/48" for index in range(1, count + 1)]
+    path.write_text("# test IPv6 RU zone\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def fake_resolver(domain: str):
+    # Unique globally-disjoint test-only documentation/benchmark addresses.
+    last = (sum(domain.encode("utf-8")) % 200) + 1
+    return [f"198.18.0.{last}", f"198.18.1.{last}"]
+
+
+def profile_config() -> dict:
+    return {
+        "log": {"loglevel": "warning"},
+        "inbounds": [
+            {
+                "tag": "vless-in",
+                "protocol": "vless",
+                "settings": {
+                    "clients": [{"id": "PRIVATE-CLIENT-UUID"}]
+                },
+            }
+        ],
+        "outbounds": [
+            {"tag": "DIRECT", "protocol": "freedom", "settings": {}},
+            {"tag": "BLOCK", "protocol": "blackhole", "settings": {}},
+            {"tag": "custom-out", "protocol": "freedom", "settings": {}},
+            {"tag": "VPS-A", "protocol": "vless", "settings": {}},
+        ],
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": [
+                {
+                    "type": "field",
+                    "ip": ["geoip:private"],
+                    "protocol": ["bittorrent"],
+                    "outboundTag": "BLOCK",
+                },
+                {
+                    "type": "field",
+                    "domain": ["domain:operator.example"],
+                    "outboundTag": "custom-out",
+                },
+                {
+                    "type": "field",
+                    "domain": ["domain:upstream.example"],
+                    "outboundTag": "VPS-A",
+                },
+                {
+                    "type": "field",
+                    "network": "tcp,udp",
+                    "outboundTag": "DIRECT",
+                },
+            ],
+        },
+    }
+
+
+class FakePanel:
+    def __init__(self):
+        self.profile_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile"))
+        self.profile_name = "Production Foreign Node"
+        self.config = profile_config()
+        self.original_config = copy.deepcopy(self.config)
+        self.calls = []
+        self.profile_get_count = 0
+        self.concurrent_change_on_second_get = False
+        self.concurrent_change_done = False
+        self.fail_after_commit = False
+        self.fail_after_commit_used = False
+        self.fail_rollback = False
+
+    def __call__(self, panel, method, path, body=None):
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if method == "GET" and path == "/api/config-profiles":
+            return {
+                "configProfiles": [
+                    {"uuid": self.profile_uuid, "name": self.profile_name}
+                ]
+            }
+        if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
+            self.profile_get_count += 1
+            if self.concurrent_change_on_second_get and self.profile_get_count == 2:
+                self.config["routing"]["rules"].append({
+                    "type": "field",
+                    "domain": ["domain:operator-added.example"],
+                    "outboundTag": "custom-out",
+                })
+                self.concurrent_change_done = True
+            return {
+                "uuid": self.profile_uuid,
+                "name": self.profile_name,
+                "config": copy.deepcopy(self.config),
+            }
+        if method == "PATCH" and path == PROFILE_PATCH_PATH:
+            if not isinstance(body, dict) or set(body) != {"uuid", "config"}:
+                raise AssertionError("Config Profile PATCH must contain only uuid/config")
+            if body["uuid"] != self.profile_uuid or not isinstance(body["config"], dict):
+                raise AssertionError("Config Profile PATCH UUID/config mismatch")
+            if self.fail_rollback and self.fail_after_commit_used and body["config"] == self.original_config:
+                raise remnawave_api.RemnawaveAPIError("simulated Config Profile rollback failure")
+            self.config = copy.deepcopy(body["config"])
+            if self.fail_after_commit and not self.fail_after_commit_used:
+                self.fail_after_commit_used = True
+                raise remnawave_api.RemnawaveAPIError("simulated timeout after Panel commit")
+            return {"response": {"updated": True}}
+        raise AssertionError((method, path, body))
+
+
+def setup_state(root: Path) -> Path:
+    path = root / "state" / "remnawave" / "api.json"
+    remnawave_api.save_config(
+        {
+            "url": "http://127.0.0.1:3000",
+            "token": "test-token-not-a-real-secret",
+            "tokenSource": "server-deployment",
+        },
+        path,
+    )
+    return path
+
+
+# Source migration and exact rule contract.
+source = load_guard_source(DEFAULT_SOURCE_FILE)
+assert len(source.ru_domain_rules) == 9
+assert source.ru_domain_rules[0] == "geosite:category-ru"
+assert "domain:xn--p1ai" in source.ru_domain_rules
+assert len(source.allow_domains) == 16
+assert "google.ru" in source.allow_domains
+assert "lordserial.su" in source.allow_domains
+assert "geoip:ru" in source.block_ip_tags
+
+# A profile keeps user rules, inbound secrets and non-Guard outbounds. Only
+# exact signatures from previous server_bh generations are replaced.
+legacy_allow = {
+    "type": "field",
+    "domain": list(source.allow_domains),  # old source emitted bare domains
+    "outboundTag": "DIRECT",
+}
+legacy_domain_block = {
+    "type": "field",
+    "domain": list(source.ru_domain_rules),
+    "outboundTag": "BLOCK",
+}
+legacy_ip_block = {
+    "type": "field",
+    "ip": ["geoip:ru"],
+    "outboundTag": "BLOCK",
+}
+legacy_similar_user_rule = {
+    "type": "field",
+    "domain": ["google.ru", "domain:operator.example"],
+    "outboundTag": "DIRECT",
+}
+original = profile_config()
+original["routing"]["rules"] = [
+    legacy_allow,
+    legacy_domain_block,
+    legacy_ip_block,
+    legacy_similar_user_rule,
+    original["routing"]["rules"][0],
+    original["routing"]["rules"][1],
+    original["routing"]["rules"][2],
+]
+updated = build_xray_guard_config(original, source)
+rules = updated["routing"]["rules"]
+assert rules[0]["outboundTag"] == "DIRECT"
+assert rules[0]["domain"] == ["domain:" + item for item in source.allow_domains]
+assert rules[1]["domain"] == list(source.ru_domain_rules)
+assert rules[1]["outboundTag"] == "BLOCK"
+assert rules[2]["ip"] == ["geoip:ru"]
+assert rules[2]["outboundTag"] == "BLOCK"
+assert legacy_similar_user_rule in rules
+assert original["routing"]["rules"][4] in rules  # geoip:private + bittorrent
+assert original["routing"]["rules"][5] in rules  # user custom route
+assert rules[-1] == original["routing"]["rules"][-1]  # DIRECT catch-all remains last
+assert updated["inbounds"] == original["inbounds"]
+assert updated["outbounds"] == original["outbounds"]
+assert updated["routing"]["domainStrategy"] == "IPIfNonMatch"
+assert build_xray_guard_config(updated, source) == updated
+
+# Outbounds required by source policy must already exist and have safe protocols.
+bad_outbounds = copy.deepcopy(original)
+bad_outbounds["outbounds"][0]["protocol"] = "blackhole"
+raises(ServerGuardError, build_xray_guard_config, bad_outbounds, source)
+missing_block = copy.deepcopy(original)
+missing_block["outbounds"] = [item for item in missing_block["outbounds"] if item["tag"] != "BLOCK"]
+raises(ServerGuardError, build_xray_guard_config, missing_block, source)
+
+# Dual-stack RU-zone and live DNS preflight: all 16 allow names must resolve;
+# A answers are checked against ru.zone and AAAA answers against ru6.zone.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    zone = load_ru_zone(zone_path)
+    assert zone.raw_record_count == 1100
+    assert zone.unique_network_count == 1100
+    resolved = validate_allow_domains(source.allow_domains, zone, resolver=fake_resolver)
+    assert resolved.domain_count == 16
+    assert resolved.address_count == 32
+    assert resolved.ipv4_address_count == 32
+    assert resolved.ipv6_address_count == 0
+    assert resolved.ipv6_zone_sha256 is None
+    assert len(resolved.dns_sha256) == 64
+    assert all(item[1] == "RESOLVES" for item in resolved.domain_diagnostics)
+
+    # Explicit ALLOW entries may resolve into RU-zone. Keep the exception,
+    # but surface every overlap in the preflight report for operator review.
+    ipv6_path = root / "ru6.zone"
+    write_ipv6_zone(ipv6_path)
+    ipv6_zone = load_ru_ipv6_zone(ipv6_path)
+    assert ipv6_zone.raw_record_count == 1100
+    assert ipv6_zone.unique_network_count == 1100
+    dual_stack = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["198.18.0.7", "2606:4700:4700::1111"],
+        ipv6_zone=ipv6_zone,
+    )
+    assert dual_stack.domain_count == 16
+    assert dual_stack.address_count == 32
+    assert dual_stack.ipv4_address_count == 16
+    assert dual_stack.ipv6_address_count == 16
+    assert dual_stack.ipv6_zone_sha256 == ipv6_zone.sha256
+
+    ipv6_overlap = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["2001:db8:1::1"],
+        ipv6_zone=ipv6_zone,
+    )
+    assert len(ipv6_overlap.ru_zone_overlaps) == 16
+    assert ipv6_overlap.ru_zone_overlaps[0][2] == "2001:db8:1::/48"
+    ipv4_overlap = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["100.64.0.1"],
+    )
+    assert len(ipv4_overlap.ru_zone_overlaps) == 16
+    assert ipv4_overlap.ru_zone_overlaps[0][2] == "100.64.0.1/32"
+
+    # A missing apex A/AAAA answer is reported but does not stop evaluation of
+    # the remaining domains. This is important for suffix rules such as ggpht.ru.
+    def apex_nodata(domain):
+        return [] if domain == "ggpht.ru" else fake_resolver(domain)
+    nodata = validate_allow_domains(source.allow_domains, zone, resolver=apex_nodata)
+    assert nodata.domain_count == 16
+    assert len(nodata.apex_without_addresses) == 1
+    assert nodata.apex_without_addresses[0] == "ggpht.ru"
+    assert nodata.address_count == 30
+    assert next(item for item in nodata.domain_diagnostics if item[0] == "ggpht.ru")[1] == "NO_ADDRESS"
+    all_nodata = validate_allow_domains(source.allow_domains, zone, resolver=lambda domain: [])
+    assert len(all_nodata.apex_without_addresses) == 16
+    assert all_nodata.address_count == 0
+
+    # EAI_NONAME is kept distinct from EAI_NODATA and timeouts. It becomes a
+    # visible missing-apex warning without hiding errors for other domains.
+    def apex_nxdomain(domain):
+        if domain == "googleapis.ru":
+            raise ServerGuardDNSNameNotFound("googleapis.ru is not found")
+        return fake_resolver(domain)
+    missing_apex = validate_allow_domains(
+        source.allow_domains,
+        zone,
+        resolver=apex_nxdomain,
+    )
+    assert missing_apex.apex_not_found == ("googleapis.ru",)
+    assert missing_apex.apex_without_addresses == ()
+    assert missing_apex.address_count == 30
+    googleapis_diagnostic = next(item for item in missing_apex.domain_diagnostics if item[0] == "googleapis.ru")
+    assert googleapis_diagnostic[1] == "NAME_NOT_FOUND"
+    assert googleapis_diagnostic[2:] == ((), ())
+
+    allowlist_status = inspect_manual_allowlist(
+        source_path=DEFAULT_SOURCE_FILE,
+        zone_path=zone_path,
+        ipv6_zone_path=root / "missing-ru6.zone",
+        resolver=apex_nxdomain,
+    )
+    assert allowlist_status["mode"] == "READ_ONLY_SERVER_GUARD_ALLOWLIST"
+    assert allowlist_status["manual_allow_count"] == 16
+    assert allowlist_status["manual_allow_routing_policy"]["priority"] == 1
+    assert allowlist_status["manual_allow_routing_policy"]["outbound_tag"] == "DIRECT"
+    assert allowlist_status["manual_allow_routing_policy"]["live_profile_verified"] is False
+    assert allowlist_status["live_config_profile_inspected"] is False
+    assert allowlist_status["panel_changed"] is False
+    googleapis_row = next(
+        row for row in allowlist_status["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert googleapis_row["routing"]["priority"] == 1
+    assert googleapis_row["routing"]["outbound_tag"] == "DIRECT"
+    assert googleapis_row["dns"]["status"] == "NAME_NOT_FOUND"
+    assert googleapis_row["ru_zone"]["status"] == "NOT_CHECKED"
+
+    # The scheduled updater uses the same validated IPv6 parser and includes
+    # ru6.zone in the new backup schema while retaining the legacy target set.
+    download_path = root / "downloaded-ru6.zone"
+    def fake_curl(command, **kwargs):
+        assert source_auto_update.IPVERSE_IPV6 in command
+        write_ipv6_zone(Path(command[-1]))
+        return subprocess.CompletedProcess(command, 0, "", "")
+    with patch("routing.source_auto_update.subprocess.run", side_effect=fake_curl):
+        downloaded = source_auto_update.download_ipv6_zone(download_path)
+    assert downloaded["records"] == 1100
+    assert downloaded["unique_networks"] == 1100
+    assert len(downloaded["sha256"]) == 64
+    assert "ru6.zone" in source_auto_update._rollback_targets()
+    assert "ru6.zone" not in source_auto_update._rollback_targets(include_ipv6=False)
+
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=lambda domain: ["2001:db8::1"],
+    )
+    # Temporary resolver failures must remain fatal rather than being silently
+    # interpreted as missing apex records.
+    def resolver_failure(domain):
+        raise ServerGuardError(f"DNS resolution failed for ALLOW domain {domain}: temporary failure")
+    raises(
+        ServerGuardError,
+        validate_allow_domains,
+        source.allow_domains,
+        zone,
+        resolver=resolver_failure,
+    )
+    short = root / "short.zone"
+    write_zone(short, count=10)
+    raises(ServerGuardError, load_ru_zone, short)
+    invalid = root / "invalid.zone"
+    write_zone(invalid, count=1099)
+    with invalid.open("a", encoding="utf-8") as handle:
+        handle.write("not-a-cidr\n")
+    raises(ServerGuardError, load_ru_zone, invalid)
+    duplicate_only = root / "duplicate.zone"
+    duplicate_only.write_text("100.64.0.1/32\n" * 1100, encoding="utf-8")
+    raises(ServerGuardError, load_ru_zone, duplicate_only)
+
+# Read-only preview discovers the exact Config Profile by name and does not PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert preview["profile"]["name"] == fake.profile_name
+    assert preview["generated_rules"] == {
+        "allow_domains": 16,
+        "ru_domain_rules": 9,
+        "ru_ip_rules": 1,
+    }
+    assert preview["allow_dns_preflight"]["result"] == "passed"
+    assert preview["allow_dns_preflight"]["manual_allow_ru_overlap_count"] == 0
+    assert preview["allow_dns_preflight"]["apex_without_addresses_count"] == 0
+    assert preview["allow_dns_preflight"]["ipv6_addresses"] == 0
+    assert preview["preserved_ipv6_zone"]["available"] is False
+    assert preview["allow_dns_preflight"]["scope"] == (
+        "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
+    )
+    assert preview["allow_match"]["mode"] == "domain suffix"
+    assert preview["manual_allow_routing_policy"]["priority"] == 1
+    assert preview["manual_allow_routing_policy"]["outbound_tag"] == "DIRECT"
+    preview_googleapis = next(
+        row for row in preview["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert preview_googleapis["routing"]["priority"] == 1
+    assert preview_googleapis["dns"]["status"] == "RESOLVES"
+    assert preview_googleapis["ru_zone"]["status"] == "NO_OVERLAP"
+    assert preview["restart_required"] is True
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    overlap_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: ["100.64.0.1"],
+        api_call_fn=fake,
+    )
+    assert overlap_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert overlap_preview["allow_dns_preflight"]["manual_allow_ru_overlap_count"] == 16
+    assert overlap_preview["allow_dns_preflight"]["manual_allow_ru_overlaps"][0]["domain"] == "google.ru"
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    nodata_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: [] if domain == "ggpht.ru" else fake_resolver(domain),
+        api_call_fn=fake,
+    )
+    assert nodata_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert nodata_preview["allow_dns_preflight"]["apex_without_addresses"] == ["ggpht.ru"]
+    assert nodata_preview["allow_dns_preflight"]["apex_without_addresses_count"] == 1
+    assert nodata_preview["allow_dns_preflight"]["addresses"] == 30
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    def preview_nxdomain(domain):
+        if domain == "googleapis.ru":
+            raise ServerGuardDNSNameNotFound("googleapis.ru is not found")
+        return fake_resolver(domain)
+    nxdomain_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=preview_nxdomain,
+        api_call_fn=fake,
+    )
+    assert nxdomain_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert nxdomain_preview["allow_dns_preflight"]["apex_not_found"] == ["googleapis.ru"]
+    assert nxdomain_preview["allow_dns_preflight"]["apex_not_found_count"] == 1
+    assert nxdomain_preview["allow_dns_preflight"]["addresses"] == 30
+    preview_missing_row = next(
+        row for row in nxdomain_preview["allow_dns_preflight"]["manual_allow_diagnostics"]
+        if row["domain"] == "googleapis.ru"
+    )
+    assert preview_missing_row["routing"]["priority"] == 1
+    assert preview_missing_row["routing"]["outbound_tag"] == "DIRECT"
+    assert preview_missing_row["dns"]["status"] == "NAME_NOT_FOUND"
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    # The full preview path also loads and records the explicit IPv6 snapshot.
+    ipv6_path = root / "ru6-preview.zone"
+    write_ipv6_zone(ipv6_path)
+    dual_fake = FakePanel()
+    dual_preview = preview_server_ru_guard(
+        dual_fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: ["198.18.0.5", "2606:4700:4700::1111"],
+        ipv6_zone_path=ipv6_path,
+        api_call_fn=dual_fake,
+    )
+    assert dual_preview["allow_dns_preflight"]["ipv4_addresses"] == 16
+    assert dual_preview["allow_dns_preflight"]["ipv6_addresses"] == 16
+    assert dual_preview["preserved_ipv6_zone"]["sha256"] == load_ru_ipv6_zone(ipv6_path).sha256
+    assert not any(call[0] == "PATCH" for call in dual_fake.calls)
+
+
+
+
+
+# Xray balancers reference outbound tags through prefix selectors. A rule's
+# balancerTag counts as a reference only when outboundTag is not also set,
+# because Xray gives outboundTag precedence in that case.
+balancer_config = profile_config()
+vps_rule = next(
+    rule for rule in balancer_config["routing"]["rules"]
+    if rule.get("outboundTag") == "VPS-A"
+)
+vps_rule.pop("outboundTag")
+vps_rule["balancerTag"] = "vps-a-pool"
+balancer_config["routing"]["balancers"] = [
+    {"tag": "vps-a-pool", "selector": ["VPS-"]}
+]
+balancer_candidate = next(
+    item for item in inspect_server_xray_config(balancer_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert balancer_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 1, "default_outbound": 0, "total": 1
+}
+
+precedence_config = copy.deepcopy(balancer_config)
+vps_rule = next(
+    rule for rule in precedence_config["routing"]["rules"]
+    if rule.get("balancerTag") == "vps-a-pool"
+)
+vps_rule["outboundTag"] = "DIRECT"
+precedence_candidate = next(
+    item for item in inspect_server_xray_config(precedence_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert precedence_candidate["routing_references"]["balancer_tag"] == 0
+assert precedence_candidate["routing_references"]["total"] == 0
+
+# Xray implicitly uses the first outbound if no routing rule matches. It is
+# a valid default egress only when there is no universal catch-all or script.
+default_config = profile_config()
+default_config["outbounds"] = [
+    item for item in default_config["outbounds"] if item["tag"] == "VPS-A"
+] + [
+    item for item in default_config["outbounds"] if item["tag"] != "VPS-A"
+]
+default_config["routing"]["rules"] = [
+    {"type": "field", "domain": ["domain:specific.example"], "outboundTag": "DIRECT"}
+]
+default_candidate = next(
+    item for item in inspect_server_xray_config(default_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert default_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
+}
+
+# A catch-all rule shadows later entries; a routing script overrides the
+# static rule list entirely. Neither may be accepted as evidence for VPS-A.
+shadowed_config = profile_config()
+shadowed_config["routing"]["rules"] = [
+    {"type": "field", "network": "tcp,udp", "outboundTag": "DIRECT"},
+    {"type": "field", "domain": ["domain:late.example"], "outboundTag": "VPS-A"},
+]
+shadowed_candidate = next(
+    item for item in inspect_server_xray_config(shadowed_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert shadowed_candidate["routing_references"]["total"] == 0
+
+script_config = copy.deepcopy(default_config)
+script_config["routing"]["script"] = "routing.lua"
+script_config["routing"]["rules"] = [
+    {"type": "field", "domain": ["domain:scripted.example"], "outboundTag": "VPS-A"}
+]
+script_candidate = next(
+    item for item in inspect_server_xray_config(script_config)["vps_a_egress"]["candidates"]
+    if item["tag"] == "VPS-A"
+)
+assert script_candidate["routing_references"]["total"] == 0
+
+# A profile without a routing section also uses its first outbound by default.
+no_routing_config = {
+    "outbounds": [
+        {"tag": "VPS-A", "protocol": "vless"},
+        {"tag": "DIRECT", "protocol": "freedom"},
+        {"tag": "BLOCK", "protocol": "blackhole"},
+    ]
+}
+no_routing_candidate = inspect_server_xray_config(no_routing_config)["vps_a_egress"]["candidates"][0]
+assert no_routing_candidate["routing_references"] == {
+    "outbound_tag": 0, "balancer_tag": 0, "default_outbound": 1, "total": 1
+}
+
+# A candidate that is neither routed directly, selected by a balancer, nor
+# the implicit default outbound cannot be recorded as the VPS-A path.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.config["routing"]["rules"] = [
+        rule for rule in fake.config["routing"]["rules"]
+        if rule.get("outboundTag") != "VPS-A"
+    ]
+    selector = root / "state" / "routing" / "server-profile-selectors.json"
+    raw_answers = iter(["1", "YES"])
+    raises(
+        ServerGuardAPIError,
+        select_vps_a_outbound,
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        input_fn=lambda prompt: next(raw_answers),
+        api_call_fn=fake,
+    )
+    assert not selector.exists()
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Server-side inspection is independent from Client Subscription Template proxy
+# resolution. VPS-A is selected from real transport outbounds, not from a tag
+# named "proxy"; selection is persisted locally and does not PATCH the Panel.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    selector = root / "state" / "routing" / "server-profile-selectors.json"
+
+    raw_answers = iter(["1", "YES"])
+    selected = select_vps_a_outbound(
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        input_fn=lambda prompt: next(raw_answers),
+        api_call_fn=fake,
+    )
+    assert selected["mode"] == "SERVER_VPS_A_OUTBOUND_SELECTED"
+    assert selected["vps_a_egress"]["status"] == "PASS"
+    assert selected["vps_a_egress"]["selected_tag"] == "VPS-A"
+    assert selected["vps_a_egress"]["routing_rule_references"] == {
+        "outbound_tag": 1, "balancer_tag": 0, "default_outbound": 0, "total": 1
+    }
+    assert selected["panel_changed"] is False
+    assert stat.S_IMODE(selector.stat().st_mode) == 0o600
+    assert stat.S_IMODE(selector.parent.stat().st_mode) == 0o700
+    saved_selector = load_server_profile_selector(selector)
+    assert saved_selector["vps_a_outbound_tag"] == "VPS-A"
+
+    server_report = inspect_server_xray_profile(
+        fake.profile_name,
+        state_file=state,
+        selector_file=selector,
+        api_call_fn=fake,
+    )
+    assert server_report["role"] == "SERVER_NODE_CONFIG_PROFILE"
+    assert server_report["proxy_tag_required"] is False
+    assert server_report["required_outbounds"]["DIRECT"]["valid"] is True
+    assert server_report["required_outbounds"]["BLOCK"]["valid"] is True
+    assert server_report["vps_a_egress"]["status"] == "PASS"
+    assert server_report["vps_a_egress"]["selected_tag"] == "VPS-A"
+    assert not any(item["tag"] == "proxy" for item in server_report["outbounds"])
+
+    # The strict CLI preview path requires a selected VPS-A egress; the public
+    # library API remains backward-compatible for non-cascade test callers.
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        selector_file=root / "state" / "missing-selector.json",
+        require_vps_a=True,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    strict_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        selector_file=selector,
+        require_vps_a=True,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert strict_preview["server_egress"]["vps_a_egress"]["status"] == "PASS"
+    assert strict_preview["server_egress"]["vps_a_egress"]["routing_rule_references"] == {
+        "outbound_tag": 1, "balancer_tag": 0, "default_outbound": 0, "total": 1
+    }
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Duplicate profile names are ambiguous and cannot reach PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_list = fake.__call__
+
+    def duplicate_name_api(panel, method, path, body=None):
+        if method == "GET" and path == PROFILE_LIST_PATH:
+            response = original_list(panel, method, path, body)
+            response["configProfiles"].append({
+                "uuid": str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "duplicate-profile")),
+                "name": fake.profile_name,
+            })
+            return response
+        return original_list(panel, method, path, body)
+
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=duplicate_name_api,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Explicit confirmation required. Apply writes only config, makes a private
+# full-config backup, and the next invocation is idempotent.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    raises(
+        ServerGuardApplyCancelled,
+        apply_server_ru_guard,
+        fake.profile_name,
+        zone_path,
+        confirmed=False,
+        state_file=state,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    assert applied["applied"] is True
+    assert applied["restart_required"] is True
+    assert fake.config["routing"]["rules"][:3] == build_xray_guard_config(
+        original_config, source
+    )["routing"]["rules"][:3]
+    assert original_config["routing"]["rules"] == profile_config()["routing"]["rules"]
+    assert fake.config["routing"]["rules"][-1] == {
+        "type": "field", "network": "tcp,udp", "outboundTag": "DIRECT"
+    }
+    assert fake.config["inbounds"] == original_config["inbounds"]
+    backup = Path(applied["backup"])
+    assert backup.is_file()
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backup.parent.stat().st_mode) == 0o700
+    saved = json.loads(backup.read_text(encoding="utf-8"))
+    assert saved["config"] == original_config
+    assert "test-token-not-a-real-secret" not in backup.read_text(encoding="utf-8")
+    patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
+    second = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert second["applied"] is False
+    assert second["reason"] == "already_current"
+    assert patches_after == patches_before
+
+# If another operator changes the profile after preview, do not overwrite or rollback them.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.concurrent_change_on_second_get = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "concurrent profile state was preserved" in str(exc)
+    else:
+        raise AssertionError("concurrent Config Profile edit was overwritten")
+    assert fake.concurrent_change_done is True
+    assert any(
+        rule.get("domain") == ["domain:operator-added.example"]
+        for rule in fake.config["routing"]["rules"]
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# A timeout after Panel commit is treated as ambiguous; old config is PATCHed back.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    fake.fail_after_commit = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "original Config Profile was restored" in str(exc)
+    else:
+        raise AssertionError("ambiguous Config Profile PATCH timeout was swallowed")
+    assert fake.config == original_config
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 2
+
+# If compensation itself fails, report incomplete rollback and point to recovery backup.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    fake.fail_after_commit = True
+    fake.fail_rollback = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "rollback was incomplete" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("incomplete Config Profile rollback was swallowed")
+
+
+# Manual rollback restores the full exact Config Profile snapshot from the
+# private pre-apply backup, writes a recovery snapshot of the guarded config,
+# and refuses to overwrite later operator changes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    backup_path = applied["backup"]
+
+    listed = list_server_guard_backups(
+        fake.profile_name,
+        backup_dir=backup_dir,
+    )
+    assert listed["mode"] == "READ_ONLY_SERVER_GUARD_BACKUPS"
+    assert len(listed["backups"]) == 1
+    assert listed["backups"][0]["path"] == backup_path
+    assert listed["panel_changed"] is False
+
+    rollback_preview = preview_server_ru_guard_rollback(
+        fake.profile_name,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert rollback_preview["state"] == "READY_TO_ROLLBACK"
+    assert rollback_preview["can_rollback"] is True
+    assert rollback_preview["backup"]["path"] == backup_path
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+
+    raises(
+        ServerGuardApplyCancelled,
+        rollback_server_ru_guard,
+        fake.profile_name,
+        confirmed=False,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+
+    restored = rollback_server_ru_guard(
+        fake.profile_name,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert restored["mode"] == "SERVER_XRAY_GUARD_ROLLED_BACK"
+    assert restored["rolled_back"] is True
+    assert restored["restart_required"] is True
+    assert restored["api_response_lost_but_restore_verified"] is False
+    assert fake.config == original_config
+    assert Path(restored["recovery_backup"]).is_file()
+    assert stat.S_IMODE(Path(restored["recovery_backup"]).stat().st_mode) == 0o600
+    recovery_doc = json.loads(Path(restored["recovery_backup"]).read_text(encoding="utf-8"))
+    assert recovery_doc["kind"] == "server-deployment-xray-ru-guard-recovery"
+    assert recovery_doc["config"] != original_config
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 2
+
+    already_restored = preview_server_ru_guard_rollback(
+        fake.profile_name,
+        backup_path=backup_path,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert already_restored["state"] == "ALREADY_RESTORED"
+    assert already_restored["can_rollback"] is False
+    listing_after = list_server_guard_backups(
+        fake.profile_name,
+        backup_dir=backup_dir,
+    )
+    assert len(listing_after["backups"]) == 1  # Recovery backups are not auto-selected as Guard backups.
+
+# Manual rollback is fail-closed when the live profile diverges from the
+# post-apply checksum, preserving operator edits rather than replacing them.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    backup_dir = root / "backups"
+    applied = apply_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        confirmed=True,
+        state_file=state,
+        backup_dir=backup_dir,
+        resolver=fake_resolver,
+        api_call_fn=fake,
+    )
+    fake.config["routing"]["rules"].append({
+        "type": "field",
+        "domain": ["domain:operator-added-after-guard.example"],
+        "outboundTag": "custom-out",
+    })
+    raises(
+        ServerGuardAPIError,
+        preview_server_ru_guard_rollback,
+        fake.profile_name,
+        backup_path=applied["backup"],
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert any(
+        rule.get("domain") == ["domain:operator-added-after-guard.example"]
+        for rule in fake.config["routing"]["rules"]
+    )
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+
+print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")

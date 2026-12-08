@@ -7,13 +7,16 @@ manage = (ROOT / "installer/manage.sh").read_text()
 components = (ROOT / "modules/09-uninstall-components.sh").read_text()
 self_remove = (ROOT / "modules/10-uninstall-self.sh").read_text()
 
-assert "_menu_option '8.' \"$(_menu_t manage_uninstall)\"" in manage
+assert "_menu_option '7.' \"$(_menu_t manage_uninstall)\"" in manage
+assert manage.index("_menu_option '4.' \"$(_menu_t manage_network_services)\"") < manage.index("_menu_option '7.' \"$(_menu_t manage_uninstall)\"")
 assert "manage_uninstall_menu()" in manage
 assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
 assert 'docker compose down --volumes --remove-orphans' in components
 assert 'docker-compose down --volumes --remove-orphans' in components
 assert 'Type REMOVE to permanently destroy' in components
+assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
+assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
 assert 'Type DELETE to remove only Server Deployment files:' in self_remove
 assert '/var/backups/server-deployment' in self_remove
 assert 'Installed services and Docker data will NOT be touched.' in self_remove

@@ -154,3 +154,34 @@
 | Batch | Дефекты | Commit | Регрессия | Статус |
 |---|---|---|---|---|
 | Пока не запущен | UI-001 | — | — | OPEN |
+
+
+## Installer audit findings — AUD-01–AUD-14
+
+The consolidated source-review record is maintained in [INSTALLER_AUDIT_FINDINGS.md](INSTALLER_AUDIT_FINDINGS.md). It includes evidence boundaries, required follow-up and the proposed Latest/Pinned/Custom dependency version policy.
+
+The following items remain open for implementation or acceptance; they are not closed by documentation:
+
+| ID | Priority | Summary | Status |
+|---|---|---|---|
+| AUD-01 | P1 | Network adapter is a manual hand-off but can appear as a successful mandatory stage | OPEN |
+| AUD-02 | P1 | Final validation may pass with required services inactive/missing | OPEN |
+| AUD-03 | P1 | Backup is configuration/file-only; restore is not full application recovery | OPEN |
+| AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
+| AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
+| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | DESIGN RECORDED; IMPLEMENTATION OPEN |
+| AUD-07 | P2 | Review archive validation/extraction race assumptions; not a confirmed vulnerability | REVIEW REQUIRED |
+| AUD-08 | P2 | HAProxy parser supports a constrained config structure | OPEN |
+| AUD-09 | P2 | MTProxyL installer is operator-supplied hand-off | OPEN |
+| AUD-10 | P1 | Verify Nginx hardening directive against effective include context | ACCEPTANCE REQUIRED |
+| AUD-11 | P1 | Verify API token creation against a disposable live Remnawave Panel | ACCEPTANCE REQUIRED |
+| AUD-12 | P1 | WARP profile PATCH/read-back failure may leave ambiguous remote state | OPEN |
+| AUD-13 | P1 | WARP local managed state may fail after remote Panel mutation | OPEN |
+| AUD-14 | P1 | Panel profile update does not prove Node rollout | ACCEPTANCE REQUIRED |
+| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS leaves previously generated HAProxy redirect/ACME rules in place | OPEN |
+| AUD-16 | P2 | HAProxy patcher can raise uncaught IndexError if expected default backend is absent | OPEN |
+
+| AUD-17 | P2 | Cloudflare device registration can be orphaned after a partial failure before local credentials are committed | OPEN — confirmed source sequence; failure-injection tests required |
+
+
+These entries are tracked in the consolidated audit document to avoid duplicating implementation detail here. Close an item only after its required regression or acceptance evidence is attached to the exact source SHA.
