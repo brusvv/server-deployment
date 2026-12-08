@@ -404,13 +404,13 @@ Optional overrides can be placed in `config/warp-masque.env`; start from `config
 | File | Purpose |
 |---|---|
 | `config/domains.env` | Remnawave Panel / Subscription / Node domains, separate MTProxyL Selfmask and WEB domains, Xray SNI routing list and HTTP redirect policy; create locally from the example |
-
-`PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are consumed by the eGamesAPI Panel + Node installer; their values are not automatically added to Xray SNI routing. `REMNAWAVE_SNI_DOMAINS` is the explicit allowlist of hostnames that the HAProxy ingress sends to Xray. For the MTProxyL WEB + Selfmask single-host ingress, include all three application hostnames that should reach Xray (Panel, Subscription and Node), plus any additional Xray SNI names. Do not include `WEB_DOMAIN` or `SELFMASK_DOMAIN` in that list. `WEB_DOMAIN` has its own SNI route to the WEB TLS frontend. `SELFMASK_DOMAIN` is the MTProxyL Selfmask / FakeTLS hostname and is distinct from the Node's `SELFSTEAL_DOMAIN`. The allowlist may remain empty only on deployments that do not need a separate Remnawave SNI route through this HAProxy adapter.
 | `config/ports.env` | Public/internal ports, optional A/B bridge settings and the opt-in `HAPROXY_TARGET_PUBLIC_HTTPS_PORT` cutover target |
-
-For a coordinated MTProxyL HAProxy migration, `HAPROXY_TARGET_PUBLIC_HTTPS_PORT` is empty by default, so normal adapter runs preserve the active public bind. Set it explicitly to `443` only after Xray has stopped listening on public TCP/443; the adapter refuses to apply the move while any process still occupies the target port and saves a pending plan instead.
 | `config/services.env` | Service paths, systemd unit, binary/process hints and temporary MTProxyL bootstrap port (`MTPROXYL_BOOTSTRAP_PORT`) |
 | `config/warp-masque.env` | Optional WARP overrides; create locally from the example |
+
+`PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN` and `SELFSTEAL_DOMAIN` are consumed by the eGamesAPI Panel + Node installer; their values are not automatically added to Xray SNI routing. `REMNAWAVE_SNI_DOMAINS` is the explicit allowlist of hostnames that the HAProxy ingress sends to Xray. For the MTProxyL WEB + Selfmask single-host ingress, include all three application hostnames that should reach Xray (Panel, Subscription and Node), plus any additional Xray SNI names. Do not include `WEB_DOMAIN` or `SELFMASK_DOMAIN` in that list. `WEB_DOMAIN` has its own SNI route to the WEB TLS frontend. `SELFMASK_DOMAIN` is the MTProxyL Selfmask / FakeTLS hostname and is distinct from the Node's `SELFSTEAL_DOMAIN`. The allowlist may remain empty only on deployments that do not need a separate Remnawave SNI route through this HAProxy adapter.
+
+For a coordinated MTProxyL HAProxy migration, `HAPROXY_TARGET_PUBLIC_HTTPS_PORT` is empty by default, so normal adapter runs preserve the active public bind. Set it explicitly to `443` only after Xray has stopped listening on public TCP/443; the adapter refuses to apply the move while any process still occupies the target port and saves a pending plan instead.
 
 Do not commit live `.env` files, domain inventories that reveal infrastructure, public IPs, credentials, UUIDs, Shadowsocks passwords, Telegram secrets, API tokens, private keys or certificates.
 
