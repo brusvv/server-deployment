@@ -93,6 +93,8 @@ class NftPlan:
             "nft_table_sha256": self.table_sha256,
             "existing_table": self.current.table_exists,
             "existing_table_owned": self.current.table_owned,
+            "rules_file_exists": self.current.rules_file_exists,
+            "hook_file_exists": self.current.hook_file_exists,
         }
 
 
