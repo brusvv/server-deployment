@@ -426,6 +426,10 @@ def sync_active_client_whitelist(
             sidecar_file=sidecar_file,
             api_call_fn=template_api_call_fn,
         )
+        if plan.get("total_templates") != len(formats):
+            raise ClientProtectionError(
+                "not every explicitly managed Extended+ template could be previewed; no update was attempted"
+            )
         preview = {
             "status": "READY",
             "delivery_fingerprint": "EXPLICIT_ALL_FIVE_FORMATS",
