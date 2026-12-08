@@ -336,7 +336,7 @@ remnawave_users_migrate() (
             --arg status "$result_status" --arg http_code "$http_code" \
             --arg source_user_id "$source_user_id" \
             --argjson target_user_id "$target_user_id_json" \
-            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
             journal_errors=$((journal_errors+1))
             if [ "$result_status" = "CREATED" ]; then
                 warn "Пользователь $username создан на целевой панели, но локальная запись журнала не подтверждена. Не повторяйте создание вручную: следующий запуск должен выполнить точную сверку."
