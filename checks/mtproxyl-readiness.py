@@ -17,6 +17,7 @@ SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
 SECTION_RE = re.compile(r"^\s*(frontend|backend)\s+(\S+)\s*(?:#.*)?$")
 
 REQUIRED_SECTIONS = {
+    ("frontend", "mtproxyl_http"),
     ("frontend", "mtproxyl_public"),
     ("frontend", "mtproxyl_selfmask"),
     ("frontend", "mtproxyl_web"),
