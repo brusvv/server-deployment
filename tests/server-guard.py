@@ -468,6 +468,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert overlap_preview["allow_dns_preflight"]["manual_allow_ru_overlaps"][0]["domain"] == "google.ru"
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
+    nodata_preview = preview_server_ru_guard(
+        fake.profile_name,
+        zone_path,
+        state_file=state,
+        resolver=lambda domain: [] if domain == "ggpht.ru" else fake_resolver(domain),
+        api_call_fn=fake,
+    )
+    assert nodata_preview["allow_dns_preflight"]["result"] == "passed_with_warnings"
+    assert nodata_preview["allow_dns_preflight"]["apex_without_addresses"] == ["ggpht.ru"]
+    assert nodata_preview["allow_dns_preflight"]["apex_without_addresses_count"] == 1
+    assert nodata_preview["allow_dns_preflight"]["addresses"] == 30
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
     # The full preview path also loads and records the explicit IPv6 snapshot.
     ipv6_path = root / "ru6-preview.zone"
     write_ipv6_zone(ipv6_path)
