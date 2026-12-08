@@ -119,7 +119,9 @@ exit 0
 
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
-        return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
+        journal_path = state / "routing" / "extended-plus-journal.json"
+        journal = json.loads(journal_path.read_text(encoding="utf-8")) if journal_path.exists() else None
+        return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status), journal
 
 def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
     output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
@@ -139,6 +141,8 @@ def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_
         (fixture / "lib").mkdir()
         (fixture / "modules").mkdir()
         (fixture / "fakebin").mkdir()
+        (fixture / "lib" / "routing").mkdir()
+        shutil.copy(ROOT / "lib" / "routing" / "extended_plus_journal.py", fixture / "lib" / "routing" / "extended_plus_journal.py")
         shutil.copy(ROOT / "modules" / "12-routing-protection.sh", fixture / "modules" / "12-routing-protection.sh")
         common = fixture / "lib" / "common.sh"
         common.write_text(
@@ -154,6 +158,9 @@ warn() { printf 'WARN: %s\\n' "$*"; }
         fake_python = fixture / "fakebin" / "python3"
         fake_python.write_text(
             """#!/usr/bin/env bash
+if [[ "${1:-}" == "$SD_ROOT/lib/routing/extended_plus_journal.py" ]]; then
+  exec "$REAL_PYTHON" "$@"
+fi
 printf '%s\\n' "$*" >> "$FAKE_PY_LOG"
 case "$*" in
   *"list-config-profiles"*)
@@ -223,6 +230,7 @@ exit 2
             "STATE_DIR": str(state),
             "SD_RU_ZONE_FILE": str(zone),
             "FAKE_PY_LOG": str(log),
+            "REAL_PYTHON": sys.executable,
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
@@ -395,19 +403,24 @@ def run():
         [],
         output_contains=("Установщик закрыт",),
     )
-    disabled_output, disabled_commands = run_routing_protection_module("n")
+    disabled_output, disabled_commands, disabled_journal = run_routing_protection_module("n")
+    assert disabled_journal["runs"][-1]["status"] == "APPLIED"
+    assert all(item["status"] == "APPLIED" for item in disabled_journal["runs"][-1]["components"].values())
     assert not any("source_auto_update.py configure --enable" in item for item in disabled_commands)
     assert "auto-update remains disabled" in disabled_output
 
-    weekly_output, weekly_commands = run_routing_protection_module("y", "1")
+    weekly_output, weekly_commands, weekly_journal = run_routing_protection_module("y", "1")
+    assert weekly_journal["runs"][-1]["status"] == "APPLIED"
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in weekly_commands)
     assert "auto-update enabled (weekly)" in weekly_output
 
-    daily_output, daily_commands = run_routing_protection_module("y", "2")
+    daily_output, daily_commands, daily_journal = run_routing_protection_module("y", "2")
+    assert daily_journal["runs"][-1]["status"] == "APPLIED"
     assert any("source_auto_update.py configure --enable --schedule daily" in item for item in daily_commands)
     assert "auto-update enabled (daily)" in daily_output
 
-    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True)
+    failed_output, failed_commands, failed_journal = run_routing_protection_module("y", "1", fail_auto_update=True)
+    assert failed_journal["runs"][-1]["status"] == "APPLIED"
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
     assert "Could not enable the source auto-update timer" in failed_output
 
