@@ -13,6 +13,7 @@ import pathlib
 import pty
 import select
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -561,6 +562,63 @@ def main() -> None:
             / "remnawave-users-panel.example.test.jsonl"
         )
         assert [record["status"] for record in journal_records(concurrent_journal)] == [
+            "CREATED", "CREATED"
+        ]
+
+        # Kill the lock owner and its child process group while the fake
+        # POST is paused. The kernel must release flock; a fresh process must
+        # continue without deleting or replacing the persistent lock file.
+        killed_root = tmp / "killed-lock-owner"
+        killed_root.mkdir()
+        killed_fx = prepare(killed_root)
+        killed_env = dict(killed_fx["env"])
+        killed_env["MIGRATION_FAIL_USERNAME"] = ""
+        killed_env["MIGRATION_BLOCK_POST_USERNAME"] = "alice"
+        killed_pid, killed_fd, killed_output = start_pty(
+            killed_fx["wrapper"], killed_env
+        )
+        for prompt, response in apply_steps:
+            send_pty_step(
+                killed_pid, killed_fd, killed_output, prompt, response
+            )
+        killed_block_marker = pathlib.Path(killed_env["MIGRATION_BLOCK_MARKER"])
+        killed_deadline = time.monotonic() + 10
+        while not killed_block_marker.exists() and time.monotonic() < killed_deadline:
+            time.sleep(0.02)
+        assert killed_block_marker.exists(), (
+            "lock owner did not reach the paused POST",
+            killed_output.decode(errors="replace"),
+        )
+        killed_lock_file = (
+            killed_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl.lock"
+        )
+        assert killed_lock_file.is_file()
+        os.killpg(killed_pid, signal.SIGKILL)
+        os.waitpid(killed_pid, 0)
+        os.close(killed_fd)
+
+        killed_env["MIGRATION_BLOCK_POST_USERNAME"] = ""
+        resumed_status, resumed_output = run_pty(
+            killed_fx["wrapper"], killed_env, apply_steps
+        )
+        assert resumed_status == 0, resumed_output
+        assert killed_lock_file.is_file(), "persistent lock file was deleted during recovery"
+        assert stat.S_IMODE(killed_lock_file.stat().st_mode) == 0o600
+        resumed_state = json.loads(killed_fx["state"].read_text(encoding="utf-8"))
+        assert set(resumed_state["users"]) == {"alice", "bob"}, resumed_state
+        resumed_posts = [
+            json.loads(line)
+            for line in killed_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in resumed_posts] == [
+            "alice", "bob"
+        ], resumed_posts
+        resumed_journal = (
+            killed_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert [record["status"] for record in journal_records(resumed_journal)] == [
             "CREATED", "CREATED"
         ]
 
