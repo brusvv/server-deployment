@@ -698,11 +698,11 @@ manage_mtproxyl_menu() {
       installed_version="$(tr -d '[:space:]' < "$version_file")"
       _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
       _menu_option '1.' "$(_menu_t manage_mtproxyl_status)"
-      printf '  %s: %s\\n' "$(_menu_t manage_mtproxyl_version)" "$installed_version"
+      printf '  %s: %s\n' "$(_menu_t manage_mtproxyl_version)" "$installed_version"
       if [[ -f "$mtproxyl_dir/settings.conf" ]]; then
-        printf '  %s\\n' "$(_menu_t manage_mtproxyl_settings_found)"
+        printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_found)"
       else
-        printf '  %s\\n' "$(_menu_t manage_mtproxyl_settings_missing)"
+        printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_missing)"
       fi
       _menu_option '2.' "$(_menu_t manage_mtproxyl_update)"
       _menu_option '3.' "$(_menu_t manage_mtproxyl_rollback)"
@@ -710,17 +710,17 @@ manage_mtproxyl_menu() {
       _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
       _menu_option '1.' "$(_menu_t manage_mtproxyl_install)"
     fi
-    printf '\\n  ──────────────────────────────────────────────────────\\n'
+    printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
-    printf '\\n'
+    printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
     case "$choice" in
       0) return 0 ;;
       1)
         if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
           manage_run "$(_menu_t manage_mtproxyl_status)" bash -c '
-            printf "MTProxyL version: %s\\n" "$(tr -d "[:space:]" < "$1")"
-            [[ ! -f "$2/settings.conf" ]] || printf "MTProxyL settings: present\\n"
+            printf "MTProxyL version: %s\n" "$(tr -d "[:space:]" < "$1")"
+            [[ ! -f "$2/settings.conf" ]] || printf "MTProxyL settings: present\n"
           ' _ "$version_file" "$mtproxyl_dir"
         else
           manage_run "$(_menu_t manage_mtproxyl_install)" bash "$ROOT_DIR/install.sh" --run --stage mtproxyl
