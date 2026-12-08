@@ -2,6 +2,27 @@
 set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
 require_root
+
+run_layout_check() {
+ python3 "$SD_ROOT/checks/mtproxyl-readiness.py" \
+  --settings "${MTPROXYL_SETTINGS:-/opt/mtproxyl/settings.conf}" \
+  --config "${HAPROXY_CONFIG:-/opt/mtproxyl/haproxy-custom.cfg}" \
+  --web-domain "${WEB_DOMAIN:-}" \
+  --selfmask-domain "${SELFMASK_DOMAIN:-}" \
+  --remnawave-sni-domains "${REMNAWAVE_SNI_DOMAINS:-}" \
+  --panel-domain "${PANEL_DOMAIN:-}" \
+  --subscription-domain "${SUBSCRIPTION_DOMAIN:-}" \
+  --selfsteal-domain "${SELFSTEAL_DOMAIN:-}"
+}
+
+# --check / --dry-run must never start an operator-supplied third-party installer.
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+ if ! run_layout_check; then
+  warn "MTProxyL integration is not ready; this was a read-only inspection."
+ fi
+ info "Read-only MTProxyL check complete; no installer or service was started."
+ exit 0
+fi
 cat <<'EOF'
 MTProxyL hand-off. Pin and review its installer before execution.
 Configure internal loopback listeners first; do not bind public 80/443 until HAProxy is ready.
