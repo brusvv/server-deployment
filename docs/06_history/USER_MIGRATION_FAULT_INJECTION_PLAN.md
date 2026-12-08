@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01, MIG-FI-02, MIG-FI-04, MIG-FI-05 and MIG-FI-07 remain unimplemented. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior, but this does not complete the broader ambiguous-outcome matrix. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-01, MIG-FI-02, MIG-FI-05 and MIG-FI-07 remain unimplemented. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -145,3 +145,15 @@ The migration implementation and baseline API fixture test already had identical
 **Coverage:** deterministic fixture test passed in GitHub Actions on commit `475423329a831ce85019caaf21a92dd3d9ea4141`.
 
 **Limitations:** this covers a lost response after fixture-side persistence. It does not simulate all real network failure modes, API version differences, or concurrent requests against a live Panel.
+
+
+## 11. MIG-FI-04 — malformed successful responses
+
+- Added fixture modes for a 2xx response with invalid JSON, an empty body, and valid JSON without `response.id`.
+- The fixture persists the target user before returning the malformed 2xx response, so the test exercises the dangerous case where creation may already have happened.
+- The runtime records `CREATED_UNMAPPED`, emits a warning, and stops the current batch rather than treating the response as confirmed or continuing with more POSTs.
+- On the next run, the existing preflight checks the target user by username, compares all fields sent to CreateUser and Internal Squad membership, and records `RECONCILED` without issuing a duplicate POST.
+
+**Coverage added:** all three malformed-response modes are asserted independently, including no duplicate POST and successful continuation for the next source user after reconciliation. CI result is pending for the current PR head.
+
+**Safety note:** `CREATED_UNMAPPED` means the API claimed success but did not provide a usable ID. It is not a success state and must remain visible in the journal until exact target reconciliation succeeds.
