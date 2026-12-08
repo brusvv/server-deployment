@@ -1108,6 +1108,71 @@ def preview_nft_guard_restore(
     }
 
 
+
+def _rollback_restore_attempt(
+    before: NftState,
+    target: NftState,
+    *,
+    nft_bin: str,
+    rules_file: Path,
+    hook_file: Path,
+    runner: Callable[..., Any],
+    temp_dir: Path,
+) -> None:
+    """Undo only changes that still exactly match the snapshot being restored."""
+    current = inspect_nft_state(
+        nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner
+    )
+    if before.table_exists:
+        if current.table_exists and current.table_text == before.table_text:
+            pass
+        elif target.table_exists and current.table_exists and current.table_text == target.table_text:
+            if before.table_text is None:
+                raise NftGuardError("pre-recovery table snapshot is missing")
+            _apply_nft_batch(
+                _table_batch(before.table_text, table_exists=True),
+                nft_bin=nft_bin, runner=runner, temp_dir=temp_dir,
+            )
+        else:
+            raise NftGuardError("nftables table changed independently during recovery rollback")
+    else:
+        if not current.table_exists:
+            pass
+        elif target.table_exists and current.table_text == target.table_text and current.table_owned:
+            _run(runner, [nft_bin, "delete", "table", TABLE_FAMILY, TABLE_NAME])
+        else:
+            raise NftGuardError("refusing to remove an nftables table not created by this recovery")
+
+    for path, existed, content, mode, target_existed, target_content, target_mode, label in (
+        (rules_file, before.rules_file_exists, before.rules_file_bytes, before.rules_file_mode,
+         target.rules_file_exists, target.rules_file_bytes, target.rules_file_mode, "RU Guard rules file"),
+        (hook_file, before.hook_file_exists, before.hook_file_bytes, before.hook_file_mode,
+         target.hook_file_exists, target.hook_file_bytes, target.hook_file_mode, "RU Guard if-up hook"),
+    ):
+        if path.is_symlink():
+            raise NftGuardError(f"symlink appeared during recovery rollback: {path}")
+        if existed:
+            if content is None or mode is None:
+                raise NftGuardError(f"pre-recovery snapshot for {label} is incomplete")
+            if path.is_file() and path.read_bytes() == content and stat.S_IMODE(path.stat().st_mode) == mode:
+                continue
+            if target_existed and path.is_file() and path.read_bytes() == target_content and stat.S_IMODE(path.stat().st_mode) == target_mode:
+                _write_atomic(path, content, mode=mode)
+                continue
+            raise NftGuardError(f"{label} changed independently during recovery rollback")
+        if not path.exists():
+            continue
+        if target_existed and path.is_file() and path.read_bytes() == target_content and stat.S_IMODE(path.stat().st_mode) == target_mode:
+            path.unlink()
+            continue
+        raise NftGuardError(f"refusing to remove {label} not created by this recovery")
+
+    if inspect_nft_state(
+        nft_bin=nft_bin, rules_file=rules_file, hook_file=hook_file, runner=runner
+    ) != before:
+        raise NftGuardError("pre-recovery state read-back failed after rollback")
+
+
 def restore_nft_guard_backup(
     backup: str | Path, *, confirmed: bool = False, nft_bin: str = DEFAULT_NFT_BIN,
     rules_file: str | Path = DEFAULT_RULES_FILE, hook_file: str | Path = DEFAULT_HOOK_FILE,
@@ -1136,12 +1201,10 @@ def restore_nft_guard_backup(
             raise NftGuardError("recovery read-back did not match the saved nftables state")
     except Exception as original:  # noqa: BLE001 - restore the pre-recovery state on partial failure
         try:
-            _restore_disable_state(
-                current, nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path,
-                runner=runner, temp_dir=temp_dir,
+            _rollback_restore_attempt(
+                current, target, nft_bin=nft_bin, rules_file=rules_path,
+                hook_file=hook_path, runner=runner, temp_dir=temp_dir,
             )
-            if inspect_nft_state(nft_bin=nft_bin, rules_file=rules_path, hook_file=hook_path, runner=runner) != current:
-                raise NftGuardError("pre-recovery state read-back failed")
         except Exception as rollback_error:  # noqa: BLE001
             raise NftGuardError(
                 f"recovery failed and pre-recovery rollback was incomplete: {rollback_error}. "
