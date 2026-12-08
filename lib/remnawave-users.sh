@@ -268,6 +268,23 @@ remnawave_users_migrate() (
         err "Не удалось подготовить журнал миграции"; return 1
     fi
 
+    # Never append to a damaged JSONL journal. Validate every existing line and
+    # require a terminating newline so an incomplete tail cannot be hidden by
+    # a later append. Do not truncate or repair operator data automatically.
+    local journal_line
+    if [ -s "$journal" ]; then
+        if [ "$(tail -c 1 "$journal" | wc -l | tr -d ' ')" != "1" ]; then
+            err "Журнал миграции повреждён: последняя запись неполная (нет завершающего перевода строки). Файл не изменён; требуется ручная проверка."
+            return 1
+        fi
+        while IFS= read -r journal_line; do
+            if [ -z "$journal_line" ] || ! printf '%s\\n' "$journal_line" | jq -e 'type == "object"' >/dev/null 2>&1; then
+                err "Журнал миграции повреждён: обнаружена некорректная JSONL-запись. Файл не изменён; требуется ручная проверка."
+                return 1
+            fi
+        done < "$journal"
+    fi
+
     local created=0 skipped=0 errors=0 journal_errors=0 timestamp result_status
     while IFS= read -r line; do
         printf '%s\n' "$line" | jq 'del(.sourceUserId)' > "$body"
