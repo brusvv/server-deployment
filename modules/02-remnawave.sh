@@ -9,6 +9,22 @@ readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
 readonly EGAMES_VERSION="3.8.4"
 
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "Docker is not installed; eGamesAPI/Remnawave is not ready on this host."
+  else
+    containers="$(docker ps -a --format '{{.Names}} {{.Status}}' 2>/dev/null)" ||
+      die "Could not inspect Docker containers in check-only mode."
+    if [[ -n "$containers" ]]; then
+      printf '%s\n' "$containers" | grep -E '^(remnawave-db|remnawave-redis|remnawave|remnawave-nginx|remnawave-subscription-page|remnanode) ' || true
+    else
+      warn "No Docker containers found; eGamesAPI/Remnawave has not been installed."
+    fi
+  fi
+  info "Check-only: no eGamesAPI source was fetched, no installer was run and no containers or files were changed."
+  exit 0
+fi
+
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
   ui_title="Установка Remnawave"
   ui_source="Источник: eGamesAPI $EGAMES_VERSION."
