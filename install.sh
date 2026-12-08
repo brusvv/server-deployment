@@ -39,14 +39,18 @@ export SD_ROOT="$ROOT_DIR"
 source "$SD_ROOT/lib/common.sh"
 source "$SD_ROOT/lib/config.sh"
 MODE=check STAGE=all DRY_RUN=0
-usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--stage preflight|system|remnawave|adapter|mtproxyl|haproxy|validate|backup]"; }
+usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--menu] [--dry-run] [--stage preflight|system|remnawave|adapter|mtproxyl|haproxy|validate|backup]"; }
 while (($#)); do
  case "$1" in
-  --check) MODE=check;; --run) MODE=run;; --dry-run) DRY_RUN=1;;
+  --check) MODE=check;; --run) MODE=run;; --dry-run) DRY_RUN=1;; --menu) MENU=1;;
   --stage) shift; (($#)) || die "--stage needs a value"; STAGE="$1";;
   -h|--help) usage; exit 0;; *) die "Unknown argument: $1";;
  esac; shift
 done
+if [[ "$MENU" == 1 || ( "$ORIGINAL_ARGC" == 0 && -t 0 ) ]]; then
+ [[ -t 0 ]] || die "Interactive menu requires a terminal."
+ exec bash "$ROOT_DIR/installer/menu.sh"
+fi
 export SD_MODE="$MODE" SD_DRY_RUN="$DRY_RUN"
 set -a
 load_config
