@@ -1,6 +1,7 @@
 # client-direct
-domain:1c-bitrix.ru
+
 regexp:^(.+\\.)?1?sweb\\.(ru|tech|com)$
+domain:1c-bitrix.ru
 domain:1c.ru
 domain:1cfresh.com
 domain:1cloud.ru
@@ -329,8 +330,10 @@ domain:youla-web-static.mrgcdn.ru
 domain:youla.io
 domain:youla.ru
 domain:zentotem.net
+
 full:st-ok-pts.cdn-vk.ru
 full:st-ok.cdn-vk.ru
+
 regexp:(^|\\.)2gis\\.(ae|am|az|by|com|com.cy|cz|ge|kg|kz|ru|tj|ua|uz)$
 regexp:(^|\\.)dzen[a-z0-9-]\\*\\.(ru)$
 regexp:(^|\\.)ozon[a-z0-9-]\\*\\.(by|com|pro|ru)$
