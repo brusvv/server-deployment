@@ -712,7 +712,12 @@ def build_whitelist_artifact(
     manifest, generation_context = _load_generation_manifest(manifest_path=manifest_path)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
     data_dir = verify_dlc_checkout(selected_repo, manifest)
-    expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
+    expanded = expand_client_whitelist(
+        manifest,
+        data_dir,
+        ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
+    )
     digest = write_expansion(output, expanded)
     return {
         "mode": "LOCAL_ARTIFACT_BUILT",
