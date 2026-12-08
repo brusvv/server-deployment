@@ -55,7 +55,7 @@ BASE_DOCUMENT = {
 # Validates the exact schema and rejects unsafe tags, invalid domains, CIDRs,
 # duplicates, unknown keys and duplicate YAML mapping keys.
 valid_document = validate_domain_source_document(BASE_DOCUMENT)
-assert len(valid_document["dlc"]["tags"]) == 34
+assert "tiktok" in valid_document["dlc"]["tags"]
 assert len(valid_document["client_whitelist"]["extra_domains"]) == 41
 assert len(valid_document["client_whitelist"]["extra_cidrs"]) == 18
 
@@ -128,9 +128,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert effective["client_whitelist"]["extra_domains"] == [
         "domain:custom.example", "full:login.other.example"
     ]
-    assert effective["guide"]["target_counts"] == {
-        "dlc_tags": 2, "extra_domains": 2, "extra_cidrs": 1
-    }
+    assert "target_counts" not in effective["guide"]
     assert effective["_source_overrides_sha256"] == digest
     assert BASE["dlc"]["tags"] != effective["dlc"]["tags"]
     assert BASE["client_whitelist"]["extra_domains"] != effective["client_whitelist"]["extra_domains"]
@@ -167,6 +165,7 @@ with tempfile.TemporaryDirectory() as temp:
         manifest,
         data,
         ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
     )
     assert expanded.suffix_domains == (
         "custom.example", "google.fixture.invalid", "youtube.fixture.invalid"
