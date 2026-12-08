@@ -24,4 +24,4 @@ PROFILE_STAGES=(
 
 # Panel API auth and Routing & Protection are required. Proxy extras and WARP remain optional.
 # shellcheck disable=SC2034
-PROFILE_OPTIONAL_STAGES=(mtproxyl haproxy warp-masque)
+PROFILE_OPTIONAL_STAGES=(backup mtproxyl haproxy warp-masque)
