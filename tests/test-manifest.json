@@ -648,7 +648,7 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_filesystem_and_state_machine",
+      "evidence_level": "local_filesystem",
       "requires": [
         "python3",
         "fcntl",
