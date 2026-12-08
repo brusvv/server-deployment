@@ -18,9 +18,12 @@ done
 
 # Pass localized action text and a menu path assembled from stable translation keys.
 # Python diagnostics never need to duplicate or hard-code menu labels.
-export SD_CLIENT_WHITELIST_REBUILD_MENU_PATH="$(_menu_t manage) → $(_menu_t manage_routing) → $(_menu_t manage_domain_sources) → $(_menu_t manage_routing_update_whitelist)"
-export SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE="$(_menu_t client_whitelist_stale_dlc_tags)"
-export SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE="$(_menu_t client_whitelist_stale_renderer_tags)"
+SD_CLIENT_WHITELIST_REBUILD_MENU_PATH="$(_menu_t manage) → $(_menu_t manage_routing) → $(_menu_t manage_domain_sources) → $(_menu_t manage_routing_update_whitelist)"
+SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE="$(_menu_t client_whitelist_stale_dlc_tags)"
+SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE="$(_menu_t client_whitelist_stale_renderer_tags)"
+export SD_CLIENT_WHITELIST_REBUILD_MENU_PATH
+export SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE
+export SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE
 
 if [[ "${EUID:-$(id -u)}" != 0 ]]; then
   _menu_warn "$(_menu_t manage_root_required)"
