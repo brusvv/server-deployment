@@ -30,6 +30,31 @@ Socket доступен и Nginx, и `remnanode`; публичный 443 обс�
 
 Такие изменения ломают ожидаемую связку Xray → Unix socket.
 
+### Сетевые режимы контейнеров в eGamesAPI 3.8.4
+
+В закреплённом проектом eGamesAPI commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` (версия `3.8.4`) Compose задаёт `network_mode: host` для **обоих** контейнеров `remnanode` и `remnawave-nginx`. Остальные основные компоненты используют bridge-сеть `remnawave-network` (с отдельными loopback-публикациями портов там, где они нужны).
+
+Практические последствия host network:
+- контейнер разделяет сетевое пространство имён хоста; процесс внутри него может непосредственно слушать `*:443` или `*:2222` на хосте;
+- в `docker ps` у `remnanode` и `remnawave-nginx` поле `PORTS` обычно пустое. Это **ожидаемо** для `network_mode: host`: Docker не создаёт отдельные `host-port:container-port` mappings и `docker-proxy` для этих контейнеров;
+- `ss -lntp` на хосте показывает реальные процессы из этих контейнеров (`rw-core`, `rw-node`), а не `docker-proxy`;
+- `systemctl status <PID>` может показать transient scope вида `docker-<container-id>.scope`. Это подтверждает принадлежность процесса контейнеру, а не наличие отдельного host systemd unit `rw-core.service`.
+
+В Compose для Node явно задано `NODE_PORT=2222`. Поэтому в обычной свежей установке `rw-node` может слушать `*:2222`, а `rw-core` после включения Xray — публичный `*:443`. eGamesAPI также добавляет UFW allow rule для TCP/2222 от Docker subnet `172.30.0.0/16`; однако наличие этой команды в установщике **не заменяет проверку фактического firewall**. Перед изменениями проверьте `ufw status numbered` и активный nftables/iptables ruleset. Не открывайте Node control port всему интернету.
+
+Для read-only проверки сетевого режима используйте:
+
+```bash
+sudo docker inspect -f '{{.Name}} network_mode={{.HostConfig.NetworkMode}}' \\
+  remnanode remnawave-nginx remnawave remnawave-db remnawave-redis remnawave-subscription-page
+```
+
+Ожидается `host` у `remnanode` и `remnawave-nginx`, а у Panel/DB/Valkey/subscription — bridge-сеть `remnawave-network` (или её фактическое Compose-имя). Сверяйте вывод с реально установленным `/opt/remnawave/docker-compose.yml`: после ручных изменений он может отличаться от закреплённого upstream шаблона.
+
+### Контейнеры bridge-сети и локальные публикации
+
+В том же eGamesAPI шаблоне Panel API и metrics публикуются только на `127.0.0.1:3000` и `127.0.0.1:3001`, PostgreSQL — на `127.0.0.1:6767`, Subscription Page — на `127.0.0.1:3010`. Valkey использует Unix socket и запускается без TCP-порта (`--port 0`). Эти loopback mappings объясняют появление `docker-proxy` на хосте; они не означают, что компоненты доступны с публичных интерфейсов.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
@@ -39,7 +64,7 @@ Socket доступен и Nginx, и `remnanode`; публичный 443 обс�
 | TCP/443 | `rw-core` внутри `remnanode` | Публичный вход Xray / клиентский трафик | В инциденте после включения Node появился listener `*:443` |
 | TCP/80 | Зависит от установленного web/ACME flow | HTTP / HTTP-01 | Нужен только если используется соответствующий сценарий |
 | TCP/3000 на `127.0.0.1` | Remnawave Panel API | Локальный API для helper-скриптов | Значение по умолчанию `DEFAULT_API_URL` в `lib/remnawave_api.py`; проверьте реальную сетевую конфигурацию |
-| Node control port | `remnanode` | Внутренние запросы Panel → Node | В eGamesAPI-помощниках встречается default TCP/2222; фактическое значение смотрите в Node settings/compose. Не открывайте всему интернету |
+| TCP/2222 | `rw-node` внутри `remnanode` (`network_mode: host`) | Node API / control plane | В закреплённом eGamesAPI Compose `NODE_PORT=2222`; в текущем аудите listener отображался как `*:2222`. Установщик добавляет UFW allow для `172.30.0.0/16`, но фактические firewall rules нужно проверить отдельно; не открывайте порт всему интернету |
 
 ### Остальные значения проекта
 
@@ -55,7 +80,9 @@ Socket доступен и Nginx, и `remnanode`; публичный 443 обс�
 | `SS_BRIDGE_PORT` | `9999/tcp+udp` | Необязательный Shadowsocks bridge; `SS_BRIDGE_ENABLED=0` по умолчанию |
 | `ACME_WEBROOT_HOST:ACME_WEBROOT_PORT` | `127.0.0.1:18080` | Необязательный ACME webroot backend из `config/services.env` |
 
-**Не путайте TCP/443 и loopback TCP/1443.** Порт 1443 — проектный HAProxy → Xray backend default. Публичный listener проверенной RemnaNode находился на 443. Порт 15443 — MTProto backend, а не Shadowsocks bridge.
+**Не путайте TCP/443 и loopback TCP/1443.** Порт 1443 — проектный HAProxy → Xray backend default, но он не создаётся автоматически и в текущем чистом eGamesAPI baseline не слушает. Публичный listener `rw-core` находится на `*:443`. Порт 15443 — исторический MTProto backend, а не Shadowsocks bridge.
+
+Чтобы HAProxy мог принять публичный TCP/443, сначала требуется отдельным, поддерживаемым способом изменить Xray listener в Remnawave Node так, чтобы `rw-core` слушал согласованный loopback endpoint (например, `127.0.0.1:1443`). После redeploy Node нужно подтвердить точный bind через `ss` и проверить backend протокольно. Одного значения `XRAY_LOOPBACK_HOST/PORT` в `config/ports.env` недостаточно: это конфигурационная цель адаптера, не перенастройка Xray. До фактического переноса не останавливайте `rw-core` и не запускайте HAProxy на занятом `*:443`.
 
 ## 3. Диагностика без изменений
 
@@ -74,17 +101,25 @@ sudo docker ps -a \
 
 Ожидаемые имена перечислены в разделе 1. Для `remnawave-db`, `remnawave-redis` и `remnawave` container audit отдельно ожидает Docker health `healthy`.
 
+Проверьте сетевые режимы: `remnanode` и `remnawave-nginx` должны быть `host` в исходной схеме eGamesAPI 3.8.4. Пустой столбец `PORTS` у них не является ошибкой. Если сетевые режимы отличаются, ориентируйтесь на фактический Compose и повторно проверьте bind addresses и firewall до применения HAProxy.
+
 ### 3.2 Xray и Node
 
 ```bash
 # Процессы внутри контейнера; не печатаем environment variables.
 sudo docker top remnanode -eo pid,comm
 
+# Для найденного host PID можно проверить принадлежность контейнеру:
+# замените PID без вывода полного command line.
+sudo cat /proc/PID/cgroup
+
 # Последние сообщения Node, отфильтрованные по lifecycle/error-событиям.
 sudo docker logs --since 30m remnanode 2>&1 \
   | grep -Ei 'XrayController|XrayService|s6|error|warn|failed' \
   | tail -n 120
 ```
+
+PID в `/proc/PID/cgroup`, содержащий `docker-<container-id>.scope`, принадлежит соответствующему контейнеру, даже если процесс виден в host `ss` и `ps`. Не публикуйте полный `ps auxww` или `/proc/PID/cmdline`: аргументы `rw-core` могут содержать внутренний URL получения конфига и authentication token. Для диагностики достаточно PID, имени процесса, cgroup и socket list.
 
 Особенно важны сообщения:
 - `XrayController ... requested to stop Xray` — Panel/Node control plane запросил остановку Xray;
