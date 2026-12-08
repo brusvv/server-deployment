@@ -45,7 +45,7 @@ Socket доступен и Nginx, и `remnanode`; публичный 443 обс�
 Для read-only проверки сетевого режима используйте:
 
 ```bash
-sudo docker inspect -f '{{.Name}} network_mode={{.HostConfig.NetworkMode}}' \\
+sudo docker inspect -f '{{.Name}} network_mode={{.HostConfig.NetworkMode}}' \
   remnanode remnawave-nginx remnawave remnawave-db remnawave-redis remnawave-subscription-page
 ```
 
