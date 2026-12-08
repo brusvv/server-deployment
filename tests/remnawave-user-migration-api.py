@@ -68,6 +68,8 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     fail_marker = fixture_dir / "fail-once.marker"
     lost_response_marker = fixture_dir / "lost-response-once.marker"
     malformed_response_marker = fixture_dir / "malformed-response-once.marker"
+    block_marker = fixture_dir / "block-post.marker"
+    release_marker = fixture_dir / "release-post.marker"
     journal_dir = tmp / "journal"
     write_json(
         source_json,
@@ -102,6 +104,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             import pathlib
             import stat
             import sys
+            import time
             import urllib.parse
 
             args = sys.argv[1:]
@@ -173,6 +176,17 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                     sys.exit(96)
                 payload = json.loads(pathlib.Path(data_arg[1:]).read_text(encoding="utf-8"))
                 username = payload["username"]
+                block_username = os.environ.get("MIGRATION_BLOCK_POST_USERNAME", "")
+                if username == block_username:
+                    pathlib.Path(os.environ["MIGRATION_BLOCK_MARKER"]).write_text(
+                        "POST paused while Apply lock is held", encoding="utf-8"
+                    )
+                    release_path = pathlib.Path(os.environ["MIGRATION_RELEASE_MARKER"])
+                    deadline = time.monotonic() + 15
+                    while not release_path.exists():
+                        if time.monotonic() >= deadline:
+                            sys.exit(95)
+                        time.sleep(0.02)
                 fail_username = os.environ.get("MIGRATION_FAIL_USERNAME", "")
                 marker = pathlib.Path(os.environ["MIGRATION_FAIL_MARKER"])
                 if username == fail_username and not marker.exists():
@@ -262,6 +276,9 @@ remnawave_users_migrate
         MIGRATION_MALFORMED_RESPONSE_MARKER=str(malformed_response_marker),
         MIGRATION_MALFORMED_2XX_USERNAME="",
         MIGRATION_MALFORMED_2XX_MODE="",
+        MIGRATION_BLOCK_POST_USERNAME="",
+        MIGRATION_BLOCK_MARKER=str(block_marker),
+        MIGRATION_RELEASE_MARKER=str(release_marker),
         PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
     )
     return {
@@ -314,6 +331,73 @@ def run_pty(
         _, status = os.waitpid(pid, 0)
         raise AssertionError("migration PTY test timed out")
     return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+
+def start_pty(wrapper: pathlib.Path, env: dict[str, str]) -> tuple[int, int, bytearray]:
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe("bash", ["bash", str(wrapper)], env)
+    return pid, fd, bytearray()
+
+
+def send_pty_step(
+    pid: int,
+    fd: int,
+    output: bytearray,
+    prompt: str,
+    response: str,
+    timeout: float = 20,
+) -> None:
+    deadline = time.monotonic() + timeout
+    while prompt not in output.decode(errors="replace"):
+        ready, _, _ = select.select([fd], [], [], 0.1)
+        if ready:
+            try:
+                chunk = os.read(fd, 8192)
+                if chunk:
+                    output.extend(chunk)
+            except OSError:
+                pass
+        waited, _ = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            raise AssertionError(
+                f"migration exited before prompt {prompt!r}: "
+                + output.decode(errors="replace")
+            )
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"timed out waiting for prompt {prompt!r}: "
+                + output.decode(errors="replace")
+            )
+    os.write(fd, response.encode())
+
+
+def finish_pty(
+    pid: int,
+    fd: int,
+    output: bytearray,
+    timeout: float = 20,
+) -> tuple[int, str]:
+    deadline = time.monotonic() + timeout
+    status = None
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.1)
+        if ready:
+            try:
+                chunk = os.read(fd, 8192)
+                if chunk:
+                    output.extend(chunk)
+            except OSError:
+                pass
+        waited, child_status = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            status = child_status
+            break
+    if status is None:
+        os.kill(pid, 9)
+        _, status = os.waitpid(pid, 0)
+        raise AssertionError("concurrent migration PTY test timed out")
+    return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+
 
 def journal_records(path: pathlib.Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
