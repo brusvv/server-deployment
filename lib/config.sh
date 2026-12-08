@@ -16,6 +16,7 @@ load_config(){
  # Additional Xray SNI names are independent from Panel, subscription,
  # Selfsteal and WEB hostnames. Empty is a supported configuration.
  REMNAWAVE_SNI_DOMAINS="${REMNAWAVE_SNI_DOMAINS:-}"
+ SELFMASK_DOMAIN="${SELFMASK_DOMAIN:-}"
  # HTTP redirects are opt-in to preserve the existing strict behavior.
  HTTP_REDIRECT_DOMAINS="${HTTP_REDIRECT_DOMAINS:-}"
  ACME_WEBROOT_HOST="${ACME_WEBROOT_HOST:-127.0.0.1}"
