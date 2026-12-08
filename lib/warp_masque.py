@@ -56,6 +56,15 @@ _RU = {
     "Configure Remnawave API": "Настроить API Remnawave",
     "Register / re-register WARP device": "Зарегистрировать / перерегистрировать WARP",
     "Enable / update WARP in Config Profile": "Включить / обновить WARP в Config Profile",
+    "Register WARP device": "Зарегистрировать устройство WARP",
+    "Replace WARP device registration": "Заменить регистрацию устройства WARP",
+    "Add WARP to Config Profile": "Добавить WARP в Config Profile",
+    "Manage active WARP profiles": "Управление активными профилями WARP",
+    "WARP profile: {name}": "Профиль WARP: {name}",
+    "State: {state}": "Состояние: {state}",
+    "Enabled": "Включён",
+    "Changed outside this manager": "Изменён вне этого менеджера",
+    "Inspect selected Config Profile": "Проверить выбранный Config Profile",
     "Change routing policy": "Изменить политику маршрутизации",
     "Switch transport (HTTP/2 / HTTP/3)": "Переключить транспорт (HTTP/2 / HTTP/3)",
     "Disable WARP in Config Profile": "Отключить WARP в Config Profile",
@@ -595,6 +604,100 @@ def managed_profile(panel,cfg):
     if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError("Invalid selection")
     return rows[int(value)-1][0]
 
+def managed_profile_state(panel, uuid, cfg):
+    """Return ACTIVE only while the live Config Profile still matches our saved WARP ownership record."""
+    managed = read_json(paths(cfg)["managed"], {})
+    record = managed.get(uuid)
+    if not isinstance(record, dict):
+        raise WarpError("Profile is not managed by this tool")
+    profile = get_profile(panel, uuid)
+    config = profile.get("config") if isinstance(profile, dict) else None
+    if not isinstance(config, dict):
+        raise WarpError("Unexpected Config Profile response")
+    tag = cfg["WARP_MASQUE_TAG"]
+    outbounds = config.get("outbounds", [])
+    routing = config.get("routing", {})
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    if not isinstance(outbounds, list) or not isinstance(rules, list):
+        return "DRIFT", profile
+    found = [item for item in outbounds if isinstance(item, dict) and item.get("tag") == tag]
+    expected_rule = record.get("rule")
+    references = [
+        item for item in rules
+        if isinstance(item, dict) and item.get("outboundTag") == tag
+    ]
+    outbound_ok = len(found) == 1 and found[0] == record.get("outbound")
+    if expected_rule is None:
+        rule_ok = not references
+    else:
+        rule_ok = expected_rule in rules and references == [expected_rule]
+    return ("ACTIVE" if outbound_ok and rule_ok else "DRIFT"), profile
+
+
+def manage_active_warp_profiles(cfg):
+    """Manage a selected WARP profile; destructive actions stay inside this profile-specific submenu."""
+    panel = get_panel(cfg)
+    uuid = managed_profile(panel, cfg)
+    managed = read_json(paths(cfg)["managed"], {})
+    record = managed.get(uuid) or {}
+    while True:
+        state, profile = managed_profile_state(panel, uuid, cfg)
+        heading(tr("Managed WARP profiles"))
+        print(tr("WARP profile: {name}", name=profile.get("name") or record.get("profileName") or uuid))
+        state_label = tr("Enabled") if state == "ACTIVE" else tr("Changed outside this manager")
+        print(tr("State: {state}", state=state_label))
+        if state == "ACTIVE":
+            menu_option(1, tr("Change routing policy"))
+            menu_option(2, tr("Switch transport (HTTP/2 / HTTP/3)"))
+            menu_option(3, tr("Disable WARP in Config Profile"), "1;31")
+            menu_option(4, tr("Inspect selected Config Profile"), "1;36")
+        else:
+            menu_option(1, tr("Inspect selected Config Profile"), "1;36")
+        menu_option(0, tr("Back"))
+        choice = menu_prompt(tr("Select: ")).strip()
+        if choice == "0":
+            return
+        if state != "ACTIVE":
+            if choice == "1":
+                inspect_profile(panel, uuid)
+            else:
+                print(tr("Unknown selection."))
+            continue
+        if choice == "4":
+            inspect_profile(panel, uuid)
+            continue
+        if choice == "3":
+            if input(tr("Remove WARP outbound and managed route? Type DISABLE: ")).strip() == "DISABLE":
+                disable_profile(panel, uuid, cfg)
+                return
+            print(tr("Cancelled."))
+            continue
+        if choice not in ("1", "2"):
+            print(tr("Unknown selection."))
+            continue
+        creds = read_json(paths(cfg)["creds"], {})
+        current = read_json(paths(cfg)["managed"], {}).get(uuid, {})
+        mode, domains = current.get("routeMode", "none"), current.get("domains", [])
+        cfg["WARP_MASQUE_TRANSPORT"] = current.get("transport", "h2")
+        if choice == "1":
+            pick = input(tr("Routing: 0=outbound only, 1=unmatched traffic, 2=selected domains: ")).strip()
+            if pick == "0":
+                mode, domains = "none", []
+            elif pick == "1":
+                mode, domains = "all", []
+            elif pick == "2":
+                mode, domains = "domains", validate_domains(input(tr("Domains: ")))
+            else:
+                raise WarpError(tr("Invalid routing choice"))
+        else:
+            pick = input(tr("Transport h2/h3 [{value}]: ", value=current.get("transport", "h2"))).strip().lower()
+            if pick and pick not in ("h2", "h3"):
+                raise WarpError("Transport must be h2 or h3")
+            if pick:
+                cfg["WARP_MASQUE_TRANSPORT"] = pick
+        update_profile(panel, uuid, creds, cfg, mode, domains)
+
+
 def probe(cfg):
     creds=read_json(paths(cfg)["creds"],{})
     if not creds: raise WarpError(tr("No WARP registration"))
@@ -635,56 +738,54 @@ def probe(cfg):
 
 def menu(cfg):
     while True:
-        heading(tr("Cloudflare WARP / MASQUE manager"))
-        menu_option(1, tr("Configure Remnawave API"))
-        menu_option(2, tr("Register / re-register WARP device"))
-        menu_option(3, tr("Enable / update WARP in Config Profile"))
-        menu_option(4, tr("Change routing policy"))
-        menu_option(5, tr("Switch transport (HTTP/2 / HTTP/3)"))
-        menu_option(6, tr("Disable WARP in Config Profile"), "1;31")
-        menu_option(7, tr("Status / endpoint probe"), "1;32")
-        menu_option(8, tr("Inspect Config Profile (read-only)"), "1;36")
-        menu_option(0, tr("Back"))
-        choice=menu_prompt(tr("Select: ")).strip()
         try:
-            if choice=="0": return
-            if choice=="1": configure_panel(cfg)
-            elif choice=="2": register_or_replace(cfg)
-            elif choice=="3": enable_flow(cfg)
-            elif choice in ("4","5"):
-                panel=get_panel(cfg); uuid=managed_profile(panel,cfg)
-                creds=read_json(paths(cfg)["creds"],{}); record=read_json(paths(cfg)["managed"],{})[uuid]
-                mode,domains=record.get("routeMode","none"),record.get("domains",[])
-                cfg["WARP_MASQUE_TRANSPORT"]=record.get("transport","h2")
-                if choice=="4":
-                    pick=input(tr("Routing: 0=outbound only, 1=unmatched traffic, 2=domains: ")).strip()
-                    if pick=="0": mode,domains="none",[]
-                    elif pick=="1": mode,domains="all",[]
-                    elif pick=="2": mode,domains="domains",validate_domains(input(tr("Domains: ")))
-                    else: raise WarpError("Invalid routing choice")
-                else:
-                    pick=input(tr("Transport h2/h3 [{value}]: ", value=record.get("transport", "h2"))).strip().lower()
-                    if pick:
-                        if pick not in ("h2","h3"): raise WarpError("Transport must be h2 or h3")
-                        cfg["WARP_MASQUE_TRANSPORT"]=pick
-                update_profile(panel,uuid,creds,cfg,mode,domains)
-            elif choice=="6":
-                panel=get_panel(cfg); uuid=managed_profile(panel,cfg)
-                if input(tr("Remove WARP outbound and managed route? Type DISABLE: ")).strip()=="DISABLE":
-                    disable_profile(panel,uuid,cfg)
-                else: print(tr("Cancelled."))
-            elif choice=="7":
-                creds=read_json(paths(cfg)["creds"],{}); managed=read_json(paths(cfg)["managed"],{})
+            p = paths(cfg)
+            creds = read_json(p["creds"], {})
+            managed = read_json(p["managed"], {})
+            has_managed_profiles = bool(managed)
+            heading(tr("Cloudflare WARP / MASQUE manager"))
+            menu_option(1, tr("Configure Remnawave API"))
+            registration_action = "Replace WARP device registration" if creds else "Register WARP device"
+            menu_option(2, tr(registration_action))
+            menu_option(3, tr("Add WARP to Config Profile"))
+            if has_managed_profiles:
+                menu_option(4, tr("Manage active WARP profiles"))
+            status_choice = 5 if has_managed_profiles else 4
+            inspect_choice = status_choice + 1
+            menu_option(status_choice, tr("Status / endpoint probe"), "1;32")
+            menu_option(inspect_choice, tr("Inspect Config Profile (read-only)"), "1;36")
+            menu_option(0, tr("Back"))
+            choice = menu_prompt(tr("Select: ")).strip()
+            if choice == "0":
+                return
+            if choice == "1":
+                configure_panel(cfg)
+            elif choice == "2":
+                register_or_replace(cfg)
+            elif choice == "3":
+                enable_flow(cfg)
+            elif has_managed_profiles and choice == "4":
+                manage_active_warp_profiles(cfg)
+            elif choice == str(status_choice):
+                creds = read_json(p["creds"], {})
+                managed = read_json(p["managed"], {})
                 registration = color("1;32", tr("present")) if creds else color("1;33", tr("not registered"))
                 print(tr("Registration: {state}", state=registration))
                 print(tr("Managed Config Profiles: {count}", count=color("1;36", str(len(managed)))))
-                if creds: print(tr("Endpoint: {endpoint}:{port}; addresses: {addresses}", endpoint=creds.get("endpoint"), port=cfg["WARP_MASQUE_ENDPOINT_PORT"], addresses=", ".join(creds.get("address", []))))
-                if creds: probe(cfg)
-            elif choice=="8":
-                panel=get_panel(cfg); profile=select_profile(panel)
+                if creds:
+                    print(tr("Endpoint: {endpoint}:{port}; addresses: {addresses}",
+                             endpoint=creds.get("endpoint"), port=cfg["WARP_MASQUE_ENDPOINT_PORT"],
+                             addresses=", ".join(creds.get("address", []))))
+                    probe(cfg)
+            elif choice == str(inspect_choice):
+                panel = get_panel(cfg)
+                profile = select_profile(panel)
                 inspect_profile(panel, profile["uuid"])
-            else: print(tr("Unknown selection."))
-        except (WarpError,OSError,ValueError,KeyError) as exc: print(f"ERROR: {exc}",file=sys.stderr)
+            else:
+                print(tr("Unknown selection."))
+        except (WarpError, OSError, ValueError, KeyError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+
 
 def initial(cfg):
     if not sys.stdin.isatty():

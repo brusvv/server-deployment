@@ -252,6 +252,61 @@ with patch.object(wm, "main", side_effect=KeyboardInterrupt), \
     assert wm.cli() == 130
 assert wm.tr("Cancelled by Ctrl+C. Returning to the shell.") in cancel_output.getvalue()
 
+
+# WARP manager actions are contextual: Disable is only available after selecting
+# a live, manager-owned profile, not in the top-level menu alongside Add/Enable.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    wm.save_json(wm.paths(local_cfg)["creds"], {
+        "privateKey": "PRIVATE", "publicKey": "PUBLIC",
+        "address": ["172.16.0.2/32"], "endpoint": "162.159.198.2"
+    })
+    route_rule = {"type": "field", "outboundTag": local_cfg["WARP_MASQUE_TAG"]}
+    outbound = wm.build_outbound(wm.read_json(wm.paths(local_cfg)["creds"], {}), local_cfg, "h2")
+    wm.save_json(wm.paths(local_cfg)["managed"], {
+        "profile-1": {
+            "profileName": "Managed profile", "outbound": outbound,
+            "rule": route_rule, "transport": "h2", "routeMode": "all", "domains": []
+        }
+    })
+    live_profile = {
+        "uuid": "profile-1", "name": "Managed profile",
+        "config": {"outbounds": [outbound], "routing": {"rules": [route_rule]}},
+        "nodes": [{"name": "Node A", "uuid": "node-a"}]
+    }
+    output = _TTYOutput()
+    with patch.object(wm.sys, "stdout", output):
+        with patch.object(wm, "get_panel", return_value={"url": "http://127.0.0.1:3000", "token": "test"}):
+            with patch.object(wm, "get_profile", return_value=live_profile):
+                with patch.dict(wm.os.environ, {"SD_LANGUAGE": "en"}, clear=True):
+                    with patch("builtins.input", side_effect=["4", "1", "0", "0"]):
+                        wm.menu(local_cfg)
+    rendered = output.getvalue()
+    top_menu, profile_menu = rendered.split("Managed WARP profiles", 1)
+    assert "Add WARP to Config Profile" in top_menu
+    assert "Manage active WARP profiles" in top_menu
+    assert "Disable WARP in Config Profile" not in top_menu
+    assert "Disable WARP in Config Profile" in profile_menu
+    assert "Changed outside this manager" not in profile_menu
+
+# A drifted profile is read-only in the manager submenu: it must not offer Disable.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    wm.save_json(wm.paths(local_cfg)["managed"], {
+        "profile-1": {"profileName": "Drifted profile", "outbound": {"tag": "warp-masque"}, "rule": None}
+    })
+    drift_profile = {
+        "uuid": "profile-1", "name": "Drifted profile",
+        "config": {"outbounds": [{"tag": "warp-masque", "protocol": "manual"}], "routing": {"rules": []}}
+    }
+    with patch.object(wm, "get_profile", return_value=drift_profile):
+        state, _ = wm.managed_profile_state({"url": "unused"}, "profile-1", local_cfg)
+        assert state == "DRIFT"
+
 # The selected language is shared with the installer and can be found from a direct sudo launch.
 with tempfile.TemporaryDirectory() as temp:
     language_dir = Path(temp) / ".config" / "server-deployment"
@@ -262,11 +317,17 @@ with tempfile.TemporaryDirectory() as temp:
 
 # The complete WARP menu uses the saved Russian language and colors both heading rules.
 localized_output = _TTYOutput()
-with patch.object(wm.sys, "stdout", localized_output), \
-     patch.dict(wm.os.environ, {"SD_LANGUAGE": "ru"}, clear=True), \
-     patch("builtins.input", return_value="0"):
-    wm.menu(dict(wm.DEFAULTS))
+with tempfile.TemporaryDirectory() as temp:
+    localized_cfg = dict(wm.DEFAULTS)
+    localized_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    localized_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    with patch.object(wm.sys, "stdout", localized_output):
+        with patch.dict(wm.os.environ, {"SD_LANGUAGE": "ru"}, clear=True):
+            with patch("builtins.input", return_value="0"):
+                wm.menu(localized_cfg)
 localized = localized_output.getvalue()
 assert "Управление Cloudflare WARP / MASQUE" in localized
+assert "Добавить WARP в Config Profile" in localized
+assert "Отключить WARP в Config Profile" not in localized
 assert "Назад" in localized and "Back" not in localized
 assert f"{chr(27)}[1;36m╰" in localized
