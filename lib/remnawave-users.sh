@@ -246,6 +246,9 @@ remnawave_users_migrate() (
     command -v flock >/dev/null 2>&1 || {
         err "Для безопасного Apply требуется утилита flock (util-linux)"; return 1;
     }
+    command -v sync >/dev/null 2>&1 || {
+        err "Для подтверждения записи журнала требуется утилита sync (coreutils)"; return 1;
+    }
     if ! install -d -m 700 "$journal_dir"; then
         err "Не удалось создать каталог журнала миграции"; return 1
     fi
@@ -305,7 +308,7 @@ remnawave_users_migrate() (
             if ! jq -cn --arg timestamp "$timestamp" --arg username "$username" \
                 --arg status "$result_status" --arg http_code "$http_code" \
                 --arg source_user_id "$source_user_id" --argjson target_user_id "$target_user_id_json" \
-                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
                 journal_errors=$((journal_errors+1)); warn "Не удалось записать сверенное соответствие в журнал; дальнейшая обработка остановлена"; break
             fi
             continue
