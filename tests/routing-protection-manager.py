@@ -370,4 +370,26 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert "Template synchronization failed" in report
     assert "Panel changed: None" in report
 
+
+# A locally generated artifact is reported separately from an unsuccessful Panel sync.
+with patch.object(pm, "build_whitelist_artifact", return_value={
+    "mode": "LOCAL_ARTIFACT_BUILT",
+    "output": "/tmp/generated/client-whitelist.txt",
+    "sha256": "b" * 64,
+    "panel_changed": False,
+}), \
+     patch.object(pm.client_protection, "sync_active_client_whitelist",
+                  side_effect=RuntimeError("Panel read-back failed")), \
+     patch.object(pm.client_whitelist_lifecycle, "status",
+                  return_value={"status": "RECOVERY_REQUIRED"}):
+    result = pm.update_whitelist_and_templates(
+        output="/tmp/generated/client-whitelist.txt",
+    )
+    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
+    assert result["template_sync"]["status"] == "RECOVERY_REQUIRED"
+    assert result["panel_changed"] is None
+    assert result["firewall_changed"] is False
+    assert "rerun client-update" in result["follow_up"]
+
 print("Routing Protection manager read-only and local preparation tests passed.")
