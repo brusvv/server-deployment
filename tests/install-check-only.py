@@ -45,7 +45,7 @@ def main() -> None:
             (fixture / "modules" / filename).write_text(
                 f'#!/usr/bin/env bash\n'
                 f'set -Eeuo pipefail\n'
-                f'printf \'%s\\n\' \'{stage}|$SD_MODE\' >> "$CHECK_LOG"\n'
+                f'printf \'%s|%s\\n\' \'{stage}\' "$SD_MODE" >> "$CHECK_LOG"\n'
                 f'[[ "$SD_MODE" == "check" ]] || exit 90\n',
                 encoding="utf-8",
             )
