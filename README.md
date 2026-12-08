@@ -7,7 +7,7 @@ Safety-first Remnawave deployment helpers for the Extended+ Foreign Single host 
 ## Branch and scope
 ### Remote bootstrap behavior
 
-The bootstrap defaults to `main`. To install the Extended+ integration candidate, request `feature/domain-route-inspector-mvp` explicitly. An existing checkout on a different branch is rejected; bootstrap does not silently switch branches.
+The bootstrap defaults to `main`. To install the Extended+ integration candidate, request `feature/installer-menu-routing-protection` explicitly. An existing checkout on a different branch is rejected; bootstrap does not silently switch branches.
 
 The remote bootstrap supports both a local checkout and `curl | bash`. When the script is read from standard input, there is no usable local `BASH_SOURCE[0]` path; it clones the requested ref and re-executes the local checkout. Configuration loaded by the top-level installer is exported to child stage processes so modules receive the configured domains, ports and service paths.
 
@@ -109,14 +109,14 @@ Before changing an existing server, save the audit output and make an independen
 - Python 3 (installed by the System stage), Bash and the other utilities installed by the System stage.
 - DNS records for the configured domains.
 - Public TCP 80/443 available when deploying the B-side web/HAProxy stack.
-- Network access to GitHub for the pinned eGamesAPI source; an operator-reviewed local MTProxyL installer if that optional component is selected.
+- Network access to GitHub for resolving the current eGamesAPI upstream branch and the latest stable MTProxyL release; an operator-reviewed local MTProxyL installer may be supplied as an explicit override.
 - For the A → B bridge: verified A source/egress address, B listener port availability and provider/firewall support for TCP and UDP.
 
 Do not assume A and B have a private network. Verify provider support, routes and MTU before choosing private addressing. If using public addresses, identify A's actual source address as seen by B (including NAT).
 
 ## Install this branch
 
-The bootstrap defaults to `main`. For Extended+ clone `feature/domain-route-inspector-mvp` explicitly as shown below. The bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
+The bootstrap defaults to `main`. For Extended+ clone `feature/installer-menu-routing-protection` explicitly as shown below. The bootstrap validates that an existing checkout is already on the requested branch and will not switch it automatically. For a reproducible deployment, prefer a reviewed local checkout pinned to a commit.
 
 Install this development branch on each VPS explicitly. Bootstrap needs Git before the project can run its own System stage:
 
@@ -125,7 +125,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
 sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
-  --branch feature/domain-route-inspector-mvp \
+  --branch feature/installer-menu-routing-protection \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
@@ -150,7 +150,7 @@ sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!
 Future updates can use the filtered `origin` remote:
 
 ```bash
-sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/installer-menu-routing-protection
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 ```
 
@@ -219,7 +219,7 @@ The repository stages are deliberately separated:
 
 Run logs are stored under `/var/log/server-deployment` with a `0700` directory and `0600` files; child-stage output and exit failures are captured. eGamesAPI and MTProxyL interactive installer output is sent directly to the controlling terminal and excluded from persistent logs because it may contain generated credentials.
 
-The direct command `sudo ./install.sh --run` retains the legacy bridge-settings prompt and saves the selected settings locally. Its full stage sequence now creates the project backup immediately after preflight and before system/package changes. The menu-driven profiles do not toggle this setting automatically. Run `sudo ./install.sh --configure-bridge` separately when preparing the B-side bridge configuration. That wizard does **not** create or remove live bridge components.
+The direct command `sudo ./install.sh --run` runs the complete Extended+ route: Remnawave API authorization and Routing & Protection are mandatory; MTProxyL, HAProxy integration and WARP are optional. It retains the legacy bridge-settings prompt and saves the selected settings locally. Its full stage sequence creates the project backup immediately after preflight and before system/package changes. The menu-driven profiles do not toggle bridge settings automatically. Run `sudo ./install.sh --configure-bridge` separately when preparing the B-side bridge configuration. That wizard does **not** create or remove live bridge components.
 
 ### Run modes and individual stages
 
@@ -245,13 +245,13 @@ sudo ./install.sh --run --stage warp-masque
 
 Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`, `routing-protection`. Extended+ coordinates the full required stage sequence through the interactive profile menu; do not run `routing-protection` as a substitute for Panel/API setup.
 
-The eGamesAPI stage checks out the pinned commit listed above and uses its bundled `src/` files when present. The pinned upstream script sets `SOURCE_BRANCH=main` for missing-module/language fallbacks and may download external runtime scripts; the commit pin therefore does not freeze every dependency. The optional MTProxyL stage still accepts a reviewed local installer:
+The eGamesAPI stage resolves the current upstream `main` commit at execution time, validates the expected installer structure, shows the resolved script version/commit before confirmation and records source hashes plus observed container image IDs/digests after health checks. MTProxyL resolves the current upstream `main` commit, then its official installer selects the latest stable MTProxyL release and its default latest Telemt engine. No fixed upstream version is imposed; the actual versions and provenance are recorded. A reviewed local MTProxyL installer remains available as an explicit operator override:
 
 ```bash
 export MTPROXYL_INSTALLER_LOCAL=/root/installers/reviewed-mtproxyl-installer.sh
 ```
 
-If an optional component is declined or not available, it is reported as **skipped**. If an optional integration fails, the profile continues but records it as **not completed**. Neither status is reported as a successful installation. Declining required system preparation or eGamesAPI installation stops the profile.
+If an optional component is declined or not available, it is reported as **skipped**. If an optional integration fails, the profile continues but records it as **not completed**. Neither status is reported as a successful installation. Declining required system preparation, eGamesAPI installation, Remnawave API authorization or Extended+ Routing & Protection stops the corresponding profile. MTProxyL, HAProxy integration and WARP remain optional in Extended+.
 
 ## A/B Shadowsocks bridge
 
