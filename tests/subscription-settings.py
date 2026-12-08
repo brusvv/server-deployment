@@ -110,7 +110,7 @@ assert v2rayn_rule["responseModifications"] == {
     "ignoreServeJsonAtBaseSubscription": True,
     "disableHwidCheck": True,
 }
-assert "v2rayN" not in strict_v2rayn["rules"][4]["conditions"][0]["value"]
+assert strict_v2rayn["rules"][4]["conditions"][0]["value"].startswith("^(v2rayNG|")
 assert strict_v2rayn["rules"][-1]["responseType"] == "STATUS_CODE_404"
 
 allow_all = module.build_preset(fake.settings, "allow_all", language="en")
