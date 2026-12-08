@@ -195,13 +195,12 @@ sudo python3 lib/routing/protection_manager.py prepare-dlc
 sudo python3 lib/routing/protection_manager.py client-source-preview \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Пересобрать generated artifact и provenance sidecar
-sudo python3 lib/routing/protection_manager.py client-build \
+# Собрать новый список и синхронизировать уже активные шаблоны
+sudo python3 lib/routing/protection_manager.py client-update \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Посмотреть будущие изменения пяти шаблонов
-sudo python3 lib/routing/whitelist/api.py preview \
-  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+# При необходимости — отдельно посмотреть план без применения
+sudo python3 lib/routing/protection_manager.py client-templates-preview
 ```
 
 `prepare-dlc` теперь может продвинуть существующий DLC checkout только при одновременном выполнении всех условий: origin совпадает с выбранным provider, рабочее дерево чистое, новый commit из manifest является fast-forward от текущего. При локальных изменениях, чужом origin или переписанной истории команда остановится и не будет делать reset/pull поверх неизвестного состояния.
