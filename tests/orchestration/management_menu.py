@@ -257,6 +257,19 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
                 disable_label = "Disable nftables Guard" if language == "en" else "Отключить nftables Guard"
                 assert enable_label in plain, plain
                 assert disable_label not in plain and "Update nftables Guard rules" not in plain, plain
+            elif nft_state == "RECOVERY_REQUIRED":
+                recovery_labels = (
+                    ["Inspect nftables Guard state (read-only)", "Preview nftables Guard disable",
+                     "Disable nftables Guard (remove only the owned table and files)",
+                     "Restore nftables Guard from recovery backup"]
+                    if language == "en"
+                    else ["Проверить состояние nftables Guard (read-only)", "Предпросмотр отключения nftables Guard",
+                          "Отключить nftables Guard (удалить только собственную таблицу и файлы)",
+                          "Восстановить nftables Guard из recovery backup"]
+                )
+                assert all(label in plain for label in recovery_labels), plain
+                assert ("Enable nftables Guard" if language == "en" else "Включить nftables Guard") not in plain, plain
+                assert ("Update nftables Guard rules" if language == "en" else "Обновить правила nftables Guard") not in plain, plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' in manage_source
         if inputs.startswith(b"4"):
@@ -306,6 +319,7 @@ def run():
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="RECOVERY_REQUIRED")
         run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="OFF")
         run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="ACTIVE")
         run_management_menu(language, b"4\n3\n0\n0\n0\n", mtproxyl_state="ACTIVE", mtproxyl_backend="binary")
