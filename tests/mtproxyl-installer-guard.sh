@@ -31,7 +31,8 @@ cat > "$fixture/bin/ss" <<'EOF'
 #!/usr/bin/env bash
 case "${SS_FAKE_OCCUPIED:-0}:$*" in
   80:*:80*) printf 'LISTEN 0 4096 *:80 *:* users:(("web",pid=124,fd=4))\n' ;;
-  443:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
+  24443:*:24443*) printf 'LISTEN 0 4096 *:24443 *:* users:(("other-service",pid=125,fd=4))\n' ;;
+  *:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\n' ;;
 esac
 EOF
 chmod 0700 "$fixture/bin/ss"
@@ -56,32 +57,32 @@ expect_failure "Symlink installer" "$symlink"
 expect_failure "Invalid Bash installer" "$invalid"
 
 set +e
-PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
 status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
 
-# Existing public ingress must be detected before running a third-party installer.
+# Existing Xray on :443 is expected during bootstrap and must not block the hand-off.
 occupied_marker="$tmp/occupied-installer-ran"
 occupied_installer="$tmp/occupied-installer.sh"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
-SS_FAKE_OCCUPIED=443 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
- MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied.out" 2>&1
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" \
+ MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied443.out" 2>&1
 status=$?
 set -e
-[[ "$status" -ne 0 ]] || { echo "Occupied public port unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
-grep -q "Public TCP port 443 is already occupied" "$tmp/occupied.out" || {
-  cat "$tmp/occupied.out" >&2
-  echo "Expected occupied 443 safety guard was not reported" >&2
+[[ "$status" -eq 10 ]] || { echo "Existing Xray :443 should allow the declined bootstrap hand-off" >&2; cat "$tmp/occupied443.out" >&2; exit 1; }
+grep -q "Public TCP/443 is occupied; this is allowed during bootstrap" "$tmp/occupied443.out" || {
+  cat "$tmp/occupied443.out" >&2
+  echo "Expected safe bootstrap advisory for occupied 443 was not reported" >&2
   exit 1
 }
-[[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 443 was occupied" >&2; exit 1; }
+[[ ! -e "$occupied_marker" ]] || { echo "Installer ran before the explicit operator confirmation" >&2; exit 1; }
 
 # HTTP-01's listener must not silently collide with an existing service either.
 set +e
-SS_FAKE_OCCUPIED=80 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
+SS_FAKE_OCCUPIED=80 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" \
  MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied80.out" 2>&1
 status=$?
 set -e
@@ -92,6 +93,20 @@ grep -q "Public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
   exit 1
 }
 [[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 80 was occupied" >&2; exit 1; }
+
+# The temporary public port must also be free.
+set +e
+SS_FAKE_OCCUPIED=24443 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" \
+ MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/bootstrap-busy.out" 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || { echo "Occupied bootstrap port unexpectedly passed" >&2; exit 1; }
+grep -q "MTProxyL bootstrap port 24443 is already occupied" "$tmp/bootstrap-busy.out" || {
+  cat "$tmp/bootstrap-busy.out" >&2
+  echo "Expected occupied bootstrap port guard was not reported" >&2
+  exit 1
+}
+[[ ! -e "$occupied_marker" ]] || { echo "Installer ran while bootstrap port was occupied" >&2; exit 1; }
 
 # Check-only invokes the read-only checker, but never executes the supplied installer.
 marker="$tmp/readiness-called"
