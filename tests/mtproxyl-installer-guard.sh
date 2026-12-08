@@ -94,7 +94,7 @@ SS_FAKE_OCCUPIED=80 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTST
 status=$?
 set -e
 [[ "$status" -ne 0 ]] || { echo "Occupied public port 80 unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
-grep -q "Public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
+grep -q "Public HTTP port 80 is already occupied" "$tmp/occupied80.out" || {
   cat "$tmp/occupied80.out" >&2
   echo "Expected occupied 80 safety guard was not reported" >&2
   exit 1
