@@ -381,7 +381,7 @@ with patch.object(lifecycle, "status", return_value={
     response_rules_preview.assert_not_called()
     _, kwargs = update.call_args
     assert kwargs["formats_override"] == explicit_formats
-    assert kwargs["scope_mode_override"] == "EXPLICIT_ALL_FIVE_FORMATS"
+    assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
     assert kwargs["expected_plan_fingerprint"] == "f" * 64
     assert "expected_delivery_fingerprint" not in kwargs
 
