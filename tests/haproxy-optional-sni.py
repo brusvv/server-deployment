@@ -14,7 +14,12 @@ HAPROXY = ROOT / "lib" / "haproxy_config.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "haproxy.cfg"
 
 
-def config_args(source: pathlib.Path, target: pathlib.Path, domains: str) -> list[str]:
+def config_args(
+    source: pathlib.Path,
+    target: pathlib.Path,
+    domains: str,
+    xray_send_proxy: str = "0",
+) -> list[str]:
     return [
         sys.executable, str(HAPROXY), str(source), str(target),
         "--domains", domains,
@@ -23,6 +28,7 @@ def config_args(source: pathlib.Path, target: pathlib.Path, domains: str) -> lis
         "--acme-host", "127.0.0.1", "--acme-port", "18080",
         "--http-port", "80", "--https-port", "443",
         "--xray-host", "127.0.0.1", "--xray-port", "1443",
+        "--xray-send-proxy", xray_send_proxy,
         "--mtproto-host", "127.0.0.1", "--mtproto-port", "15443",
         "--web-tls-host", "127.0.0.1", "--web-tls-port", "15444",
         "--web-http-host", "127.0.0.1", "--web-http-port", "15080",
@@ -75,6 +81,8 @@ def main() -> None:
         patched = target.read_text(encoding="utf-8")
         public = patched.split("frontend mtproxyl_public", 1)[1].split("\nbackend ", 1)[0]
         assert "acl remnawave_sni" not in public
+        assert "server remnawave 127.0.0.1:1443" in patched
+        assert "server remnawave 127.0.0.1:1443 send-proxy" not in patched
         assert "use_backend remnawave_xray if remnawave_sni" not in public
         assert "req.ssl_sni -i cdn.example.com" in public
 
@@ -90,7 +98,45 @@ def main() -> None:
         for app_domain in ("panel.example.com", "sub.example.com", "node.example.com"):
             assert app_domain not in patched
 
-    print("Optional Xray SNI and independent app-domain regression passed.")
+        # The PROXY option is opt-in and is scoped to the Remnawave backend.
+        source.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+        result = subprocess.run(
+            config_args(source, target, "extra.example.com", "1"),
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        proxy_enabled = target.read_text(encoding="utf-8")
+        assert "server remnawave 127.0.0.1:1443 send-proxy" in proxy_enabled
+        assert "server mtproto 127.0.0.1:15443 send-proxy" in proxy_enabled
+        assert "server web_tls 127.0.0.1:15444 send-proxy" in proxy_enabled
+
+        # Reapplying the same option is idempotent.
+        source.write_text(proxy_enabled, encoding="utf-8")
+        result = subprocess.run(
+            config_args(source, target, "extra.example.com", "1"),
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert target.read_text(encoding="utf-8") == proxy_enabled
+
+        # Turning the managed option off removes PROXY v1/v2 tokens only
+        # from the Remnawave backend, without touching MTProxyL backends.
+        source.write_text(proxy_enabled.replace(
+            "server remnawave 127.0.0.1:1443 send-proxy",
+            "server remnawave 127.0.0.1:1443 send-proxy-v2",
+        ), encoding="utf-8")
+        result = subprocess.run(
+            config_args(source, target, "extra.example.com", "0"),
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        proxy_disabled = target.read_text(encoding="utf-8")
+        assert "server remnawave 127.0.0.1:1443 send-proxy" not in proxy_disabled
+        assert "server remnawave 127.0.0.1:1443 send-proxy-v2" not in proxy_disabled
+        assert "server mtproto 127.0.0.1:15443 send-proxy" in proxy_disabled
+        assert "server web_tls 127.0.0.1:15444 send-proxy" in proxy_disabled
+
+    print("Optional Xray SNI and PROXY protocol regressions passed.")
 
 
 if __name__ == "__main__":
