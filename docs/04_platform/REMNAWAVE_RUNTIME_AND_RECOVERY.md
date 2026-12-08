@@ -93,7 +93,7 @@ Default: deny (incoming), allow (outgoing), deny (routed)
 ```bash
 sudo ufw status verbose
 sudo ufw status numbered
-sudo nft list ruleset | grep -n -C 3 -E '2222|172\\.30\\.0\\.0/16' || true
+sudo nft list ruleset | grep -n -C 3 -E '2222|172\.30\.0\.0/16' || true
 sudo test -S /dev/shm/nginx.sock && echo 'PASS: nginx socket exists' || echo 'FAIL: nginx socket missing'
 sudo ss -4 -lntp
 sudo ss -6 -lntp
