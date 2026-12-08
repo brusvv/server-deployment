@@ -414,4 +414,185 @@ with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
     update.assert_not_called()
 
 
+
+# Managed-state reconciliation strips only reserved Client Whitelist-owned rules.
+import base64
+
+xray_uuid = "11111111-1111-4111-8111-111111111111"
+xray_record = {
+    "format": "xray", "name": "Default", "uuid": xray_uuid,
+    "template_type": "XRAY_JSON", "field": "templateJson",
+}
+xray_old_owned = {
+    "type": "field", "domain": ["domain:old.example"],
+    "outboundTag": "proxy",
+    "ruleTag": "server-deployment:client-whitelist:v1:domains",
+}
+xray_current_owned = copy.deepcopy(xray_old_owned)
+xray_current_owned["domain"] = ["domain:old.example", "domain:new.example"]
+xray_user_rule = {"type": "field", "domain": ["domain:internal.example"], "outboundTag": "direct"}
+xray_old_payload = {"templateJson": {"routing": {
+    "domainStrategy": "IPOnDemand", "rules": [xray_old_owned, xray_user_rule]
+}}}
+xray_current_payload = {"templateJson": {"routing": {
+    "domainStrategy": "IPOnDemand", "rules": [xray_current_owned, xray_user_rule]
+}}}
+empty_sidecar = {"schema_version": 1, "templates": {}}
+old_view, _ = lifecycle._unmanaged_template_view(
+    xray_record, xray_old_payload, empty_sidecar
+)
+current_view, _ = lifecycle._unmanaged_template_view(
+    xray_record, xray_current_payload, empty_sidecar
+)
+assert old_view == current_view
+xray_with_user_change = copy.deepcopy(xray_current_payload)
+xray_with_user_change["templateJson"]["routing"]["rules"].append(
+    {"type": "field", "domain": ["manual.example"], "outboundTag": "direct"}
+)
+changed_view, _ = lifecycle._unmanaged_template_view(
+    xray_record, xray_with_user_change, empty_sidecar
+)
+assert changed_view != old_view
+
+# Sing-box reconciliation uses its sidecar to identify exact owned rule instances.
+singbox_uuid = "22222222-2222-4222-8222-222222222222"
+singbox_record = {
+    "format": "singbox", "name": "Default", "uuid": singbox_uuid,
+    "template_type": "SINGBOX", "field": "templateJson",
+}
+singbox_old_owned = {"action": "route", "outbound": "proxy", "domain_suffix": ["old.example"]}
+singbox_current_owned = {"action": "route", "outbound": "proxy", "domain_suffix": ["old.example", "new.example"]}
+singbox_user_rule = {"action": "route", "outbound": "direct", "domain_suffix": ["internal.example"]}
+singbox_old_sidecar = {"schema_version": 1, "templates": {singbox_uuid: [singbox_old_owned]}}
+singbox_current_sidecar = {"schema_version": 1, "templates": {singbox_uuid: [singbox_current_owned]}}
+singbox_old_payload = {"templateJson": {"route": {
+    "rules": [singbox_old_owned, singbox_user_rule], "final": "direct"
+}}}
+singbox_current_payload = {"templateJson": {"route": {
+    "rules": [singbox_current_owned, singbox_user_rule], "final": "direct"
+}}}
+old_view, _ = lifecycle._unmanaged_template_view(
+    singbox_record, singbox_old_payload, singbox_old_sidecar
+)
+current_view, _ = lifecycle._unmanaged_template_view(
+    singbox_record, singbox_current_payload, singbox_current_sidecar
+)
+assert old_view == current_view
+try:
+    lifecycle._unmanaged_template_view(
+        singbox_record, singbox_current_payload, singbox_old_sidecar
+    )
+except lifecycle.ClientWhitelistLifecycleError as exc:
+    assert "missing from its template" in str(exc)
+else:
+    raise AssertionError("Sing-box sidecar with missing owned rules must be rejected")
+
+# YAML reconciliation removes only the Client Whitelist marker block, not RU-direct content.
+def encoded_yaml(domain, ru_domain="ru.example"):
+    raw = (
+        'mode: rule\\n'
+        'proxy-groups:\\n'
+        '  - name: "→ Remnawave"\\n'
+        '    type: select\\n'
+        '    proxies: [DIRECT]\\n'
+        'rules:\\n'
+        '# rw-whitelist-start\\n'
+        f'  - DOMAIN-SUFFIX,{domain},→ Remnawave\\n'
+        '# rw-whitelist-end\\n'
+        '# rw-ru-direct-start\\n'
+        f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\\n'
+        '# rw-ru-direct-end\\n'
+        '  - MATCH,DIRECT\\n'
+    )
+    return base64.b64encode(raw.encode("utf-8")).decode("ascii")
+
+yaml_record = {
+    "format": "mihomo", "name": "Default", "uuid": "33333333-3333-4333-8333-333333333333",
+    "template_type": "MIHOMO", "field": "encodedTemplateYaml",
+}
+yaml_old = {"encodedTemplateYaml": encoded_yaml("old.example")}
+yaml_current = {"encodedTemplateYaml": encoded_yaml("new.example")}
+yaml_old_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_old, empty_sidecar)
+yaml_current_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_current, empty_sidecar)
+assert yaml_old_view == yaml_current_view
+yaml_user_change = {"encodedTemplateYaml": encoded_yaml("new.example", "changed-ru.example")}
+yaml_changed_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_user_change, empty_sidecar)
+assert yaml_changed_view != yaml_old_view
+
+# Full reconciliation is read-only against Panel and preserves the original disable baseline.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_path = root / "routing" / "client-whitelist-lifecycle.json"
+    sidecar_path = root / "routing" / "client-whitelist-sidecar.json"
+    state_path.parent.mkdir(mode=0o700)
+    state_path.parent.chmod(0o700)
+
+    lifecycle_document = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "updated_at": "2026-12-07T00:00:00+00:00",
+        "scope_mode": "ALL_FIVE_FORMATS_CONSERVATIVE",
+        "formats": ["xray"],
+        "templates": [{
+            **xray_record,
+            "original_payload": {"templateJson": {"routing": {"rules": [xray_user_rule]}}},
+            "original_sha256": api._sha256({"templateJson": {"routing": {"rules": [xray_user_rule]}}}),
+            "managed_payload": xray_old_payload,
+            "managed_sha256": api._sha256(xray_old_payload),
+        }],
+        "artifact_sha256": "a" * 64,
+        "delivery_fingerprint": "b" * 64,
+        "plan_sha256": "c" * 64,
+        "baseline_sidecar": empty_sidecar,
+        "baseline_sidecar_existed": False,
+        "managed_sidecar": empty_sidecar,
+        "managed_sidecar_existed": False,
+    }
+    lifecycle._write_state(state_path, lifecycle_document)
+
+    with patch.object(
+        lifecycle.whitelist_api, "_load_panel_credentials",
+        return_value={"token": "hidden"},
+    ), patch.object(
+        lifecycle, "_read_payload", return_value=xray_with_user_change
+    ):
+        conflict_preview = lifecycle.preview_managed_state_reconcile(
+            sidecar_file=sidecar_path, state_file=state_path
+        )
+        assert conflict_preview["status"] == "CONFLICT"
+        assert any("non-Whitelist" in item for item in conflict_preview["conflicts"])
+
+    with patch.object(
+        lifecycle.whitelist_api, "_load_panel_credentials",
+        return_value={"token": "hidden"},
+    ), patch.object(
+        lifecycle, "_read_payload", return_value=xray_current_payload
+    ):
+        preview = lifecycle.preview_managed_state_reconcile(
+            sidecar_file=sidecar_path, state_file=state_path
+        )
+        assert preview["status"] == "READY"
+        assert preview["can_reconcile"] is True
+        result = lifecycle.reconcile_managed_state(
+            confirmed=True,
+            expected_state_sha256=preview["state_sha256"],
+            expected_reconcile_sha256=preview["reconcile_sha256"],
+            sidecar_file=sidecar_path,
+            state_file=state_path,
+            backup_dir=root / "backups",
+        )
+
+    assert result["mode"] == "CLIENT_WHITELIST_LIFECYCLE_RECONCILED"
+    assert result["panel_changed"] is False
+    assert Path(result["backup"]).is_file()
+    reconciled_state = lifecycle._load_state(state_path)
+    assert reconciled_state["status"] == "ACTIVE"
+    assert reconciled_state["templates"][0]["managed_payload"] == xray_current_payload
+    assert reconciled_state["templates"][0]["original_payload"] == lifecycle_document["templates"][0]["original_payload"]
+    assert reconciled_state["baseline_sidecar"] == empty_sidecar
+    assert reconciled_state["baseline_sidecar_existed"] is False
+    assert reconciled_state["last_reconciliation"]["backup"] == result["backup"]
+
 print("Response Rules-aware Client Whitelist scope, concurrency and lifecycle state tests passed.")
