@@ -271,6 +271,7 @@ with patch.object(module, "_load_settings_snapshot", side_effect=racing_snapshot
 
 # Lifecycle state is private, checksummed, and defaults to OFF without a state file.
 from routing import client_whitelist_lifecycle as lifecycle
+from routing.whitelist import api
 
 with tempfile.TemporaryDirectory() as temp:
     state_path = Path(temp) / "routing" / "client-whitelist-lifecycle.json"
