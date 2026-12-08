@@ -257,6 +257,34 @@ Interpretation:
 
 No Nginx configuration, Config Profile, Node, listener or firewall state was changed during this inspection.
 
+### 3.7 Nginx vhost forwarding and Unix socket permissions (2026-12-08)
+
+A fuller read-only `nginx -T` inspection showed the relevant upstream behavior:
+
+| Virtual host | Upstream behavior / client-IP header |
+|---|---|
+| `api.blockverse.pl` | `proxy_pass http://remnawave`; `X-Real-IP $remote_addr`; `X-Forwarded-For $proxy_add_x_forwarded_for` |
+| `sync.blockverse.pl` | `proxy_pass http://json`; `X-Real-IP $proxy_protocol_addr`; `X-Forwarded-For $proxy_protocol_addr` |
+| `storage.blockverse.pl` | No `proxy_pass` was present in the captured vhost excerpt; no upstream client-IP forwarding was evidenced |
+| default `server_name _` | `ssl_reject_handshake on`; returns 444 |
+
+The shared socket metadata on the host was:
+
+```text
+mode=666 owner=root group=root type=socket path=/dev/shm/nginx.sock
+```
+
+Interpretation:
+
+- Nginx's PROXY listener exposes the source address in `$proxy_protocol_addr`. The HTTP real-IP module only changes `$remote_addr` when explicitly configured with `set_real_ip_from` and `real_ip_header proxy_protocol`; merely compiling the module or setting `listen ... proxy_protocol` does not configure this rewrite. Official reference: [ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
+- Therefore `api.blockverse.pl` currently does not explicitly pass the PROXY-derived address: its configured `X-Real-IP` uses `$remote_addr`, and its `X-Forwarded-For` appends that same variable to any incoming XFF. Since no real-IP rewrite directives were found, the config does not establish that either header contains the original client address.
+- `sync.blockverse.pl` explicitly passes `$proxy_protocol_addr`, so its upstream headers use the address parsed from the PROXY preamble without depending on `$remote_addr` rewriting.
+- Do not globally add `set_real_ip_from unix:` just to repair API headers. Nginx defines `unix:` as trusting **all** UNIX-domain sockets, not only `/dev/shm/nginx.sock`. The observed socket has mode `0666`, making it potentially connectable by any local process that can see the path and is permitted by the surrounding mount/namespace boundary. A local peer able to connect could provide a forged PROXY header. Verify the actual trust boundary and restrict socket access before considering global Unix-socket trust.
+- A narrower candidate is to use `$proxy_protocol_addr` explicitly in the intended upstream headers for the affected vhost, matching the established `sync` pattern. This is a design candidate only; do not edit the generated eGamesAPI Nginx configuration by hand without identifying its source/template and update lifecycle.
+- The captured output does not show what IP the Remnawave backend actually logs or trusts. A backend-side controlled probe/log check is still required to confirm runtime behavior. No request was made to change headers or permissions.
+
+No Nginx configuration, socket permissions, Config Profile, Node, listeners or firewall state were changed during this inspection.
+
 ## 4. Если Panel показывает Node disabled, а Xray остановлен
 
 ### Наблюдавшийся сценарий
