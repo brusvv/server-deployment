@@ -44,7 +44,7 @@ create_backup() {
     (( covered == 1 )) && continue
     relative_paths+=("$relative")
   done
-  if (("${#relative_paths[@]}")) == 0; then
+  if ((${#relative_paths[@]} == 0)); then
     if [[ "$SD_DRY_RUN" == "1" ]]; then
       warn "No configured application paths exist yet; a backup will become available after components are installed."
       return 0
