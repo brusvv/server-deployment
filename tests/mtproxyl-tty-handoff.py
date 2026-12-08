@@ -41,6 +41,7 @@ status="${HANDOFF_EXIT_CODE:-0}"
 if (( status != 0 )); then exit "$status"; fi
 mkdir -p "$MTProxyL_DIR" "$(dirname -- "$MTPROXYL_BIN")"
 printf '1.8.19\\n' > "$MTProxyL_DIR/version"
+printf '2.4.0\\n' > "$MTProxyL_DIR/.telemt_version"
 printf '#!/usr/bin/env bash\\nexit 0\\n' > "$MTPROXYL_BIN"
 chmod 0700 "$MTPROXYL_BIN"
 exit 0
@@ -98,6 +99,7 @@ def main():
         import json
         manifest = json.loads((state_dir / "components" / "mtproxyl.json").read_text(encoding="utf-8"))
         assert manifest["installed_version"] == "1.8.19", manifest
+        assert manifest["telemt_engine_version"] == "2.4.0", manifest
         assert manifest["source_kind"] == "local-operator-supplied", manifest
         assert manifest["stage_status"] == "installed", manifest
 
