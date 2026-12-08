@@ -43,7 +43,7 @@
         "python3",
         "pty"
       ],
-      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/: profiles, language selector, management menu and bridge wizard. Management-menu coverage includes state-aware Client Whitelist, Xray Server Guard, nftables Guard and MTProxyL / Telemt actions in English and Russian."
     },
     {
       "id": "backup-dry-run",
@@ -615,6 +615,19 @@
         "sudo"
       ],
       "notes": "Runs the real install.sh --check orchestrator against fake stage modules and asserts the complete route, including mandatory Extended+ Routing & Protection, is traversed in read-only mode without creating state or backup directories."
+    },
+    {
+      "id": "installer-run-policy",
+      "path": "tests/install-run-policy.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the real direct install.sh --run orchestrator against fake stage modules. Verifies API authorization and Extended+ Routing & Protection are mandatory, while MTProxyL, HAProxy and WARP may be skipped."
     }
   ],
   "required_coverage": [
