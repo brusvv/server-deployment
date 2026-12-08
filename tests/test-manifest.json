@@ -275,7 +275,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the MTProxyL stage with a fake local installer in a PTY; confirms installer stdout is attached to the TTY, headless execution fails closed before side effects, and a failing installer exit code is propagated unchanged."
+      "notes": "Executes the MTProxyL stage with a fake local installer in a PTY; verifies TTY-bound output, actual MTProxyL version and optional Telemt engine version provenance, headless refusal, and propagation of installer failure exit codes."
     },
     {
       "id": "bootstrap-refresh",
@@ -665,7 +665,7 @@
       "area": "mtproxyl",
       "priority": "P1",
       "evidence_level": "disposable_vm",
-      "description": "Full official latest-stable MTProxyL installer hand-off, Telemt engine resolution, WEB/Selfmask selection, port ownership and rollback validation on a disposable VM."
+      "description": "Full official latest-stable MTProxyL installer hand-off, actual Telemt engine version, WEB/Selfmask selection, port ownership and rollback validation on a disposable VM."
     },
     {
       "id": "acceptance-warp-panel-egress",
