@@ -16,7 +16,7 @@ guide:
   file: vpn-rebuild-guide.md
   sha256: fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a
   target_counts:
-    dlc_tags: 34
+    dlc_tags: 35
     extra_domains: 41
     extra_cidrs: 18
   expected_expansion:
