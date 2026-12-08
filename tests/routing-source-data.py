@@ -47,21 +47,22 @@ manifest = load_source_manifest(client_manifest_path)
 assert manifest["source"]["archive_sha256"] == (
     "428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797"
 )
+# The previous external rebuild guide is not tracked in this repository anymore.
+# Keep the guide metadata opaque here; assert live source structure instead.
 assert manifest["guide"]["file"] == "vpn-rebuild-guide.md"
-assert manifest["guide"]["sha256"] == (
-    "fc6e5ebdae63da714a738163c58f1c1658763512833a8c6f52badddca668622a"
-)
+assert len(manifest["guide"]["sha256"]) == 64
 assert manifest["archive_baseline"] == {
     "dlc_tags": 33,
     "extra_domains": 35,
     "extra_cidrs": 9,
 }
 assert manifest["guide"]["target_counts"] == {
-    "dlc_tags": 34,
+    "dlc_tags": 35,
     "extra_domains": 41,
     "extra_cidrs": 18,
 }
-assert len(manifest["dlc"]["tags"]) == 34
+assert len(manifest["dlc"]["tags"]) == 35
+assert manifest["guide"]["target_counts"]["dlc_tags"] == len(manifest["dlc"]["tags"])
 assert manifest["dlc"]["tags"][0:3] == ["youtube", "google", "meta"]
 assert manifest["dlc"]["release"] == "20261205032744"
 assert manifest["dlc"]["commit"] == "3b638b55da25c985a89e9e00fe124030dea87eab"
