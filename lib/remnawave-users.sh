@@ -9,7 +9,6 @@ remnawave_users_reconcile_target() {
     # Exact protocol identifiers are required; username-only matches are never treated as migrated users.
     info "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления..."
     : > "$target_matches"
-    local value check_code line source_id target_id
     while IFS= read -r line; do
         value=$(printf '%s' "$line" | jq -r '.username | @uri')
         check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
