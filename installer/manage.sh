@@ -383,6 +383,119 @@ manage_client_subscriptions_menu() {
   done
 }
 
+manage_xray_server_guard_state() {
+  local profile="$1" list count rollback state preview changed
+  list="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" 2>/dev/null)" || { printf UNKNOWN; return; }
+  count="$(manage_json_field "$list" backups.length 2>/dev/null || true)"
+  rollback="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" 2>/dev/null)" || rollback=""
+  if [[ -n "$rollback" ]]; then
+    state="$(manage_json_field "$rollback" state 2>/dev/null || true)"
+    case "$state" in READY_TO_ROLLBACK) printf ACTIVE; return ;; ALREADY_RESTORED) printf OFF; return ;; esac
+  fi
+  if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 0 )); then printf DRIFT; return; fi
+  preview="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" preview --profile-name "$profile" 2>/dev/null)" || preview=""
+  changed="$(manage_json_field "$preview" changed 2>/dev/null || true)"
+  case "$changed" in true) printf OFF ;; false) printf UNTRACKED_ACTIVE ;; *) printf UNKNOWN ;; esac
+}
+
+manage_xray_server_guard_menu() {
+  local choice profile state backup
+  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+  profile="${profile:-StealConfig}"
+  while true; do
+    state="$(manage_xray_server_guard_state "$profile")"
+    _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
+    printf '  %s: %s\n' "$(_menu_t manage_routing_profile_name)" "$profile"
+    manage_component_status_line "$state"
+    case "$state" in
+      ACTIVE)
+        _menu_option '1.' "$(_menu_t manage_routing_server_guard_inspect)"
+        _menu_option '2.' "$(_menu_t manage_routing_server_guard_preview)"
+        _menu_option '3.' "$(_menu_t manage_routing_server_guard_update)"
+        _menu_option '4.' "$(_menu_t manage_routing_server_guard_rollback_preview)"
+        _menu_option '5.' "$(_menu_t manage_routing_server_guard_rollback)"
+        _menu_option '6.' "$(_menu_t manage_routing_server_guard_backups)"
+        _menu_option '7.' "$(_menu_t manage_routing_server_guard_allowlist_status)"
+        ;;
+      OFF)
+        _menu_option '1.' "$(_menu_t manage_routing_server_guard_inspect)"
+        _menu_option '2.' "$(_menu_t manage_routing_server_guard_preview)"
+        _menu_option '3.' "$(_menu_t manage_routing_server_guard_apply)"
+        _menu_option '4.' "$(_menu_t manage_routing_server_guard_backups)"
+        _menu_option '5.' "$(_menu_t manage_routing_server_guard_allowlist_status)"
+        ;;
+      *)
+        _menu_option '1.' "$(_menu_t manage_routing_server_guard_inspect)"
+        _menu_option '2.' "$(_menu_t manage_routing_server_guard_preview)"
+        _menu_option '3.' "$(_menu_t manage_routing_server_guard_backups)"
+        _menu_option '4.' "$(_menu_t manage_routing_server_guard_allowlist_status)"
+        ;;
+    esac
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    backup=""
+    case "$state:$choice" in
+      ACTIVE:1|OFF:1|DRIFT:1|UNTRACKED_ACTIVE:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_server_guard_inspect)" python3 "$ROOT_DIR/lib/routing/server_guard.py" inspect --profile-name "$profile" ;;
+      ACTIVE:2|OFF:2|DRIFT:2|UNTRACKED_ACTIVE:2|UNKNOWN:2) manage_run "$(_menu_t manage_routing_server_guard_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" preview --profile-name "$profile" ;;
+      OFF:3) manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
+      ACTIVE:3) manage_run "$(_menu_t manage_routing_server_guard_update)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
+      ACTIVE:4)
+        backup="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" --backup "$backup"
+        else manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile"; fi ;;
+      ACTIVE:5)
+        backup="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile" --backup "$backup"
+        else manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile"; fi ;;
+      ACTIVE:6|OFF:4|DRIFT:3|UNTRACKED_ACTIVE:3|UNKNOWN:3) manage_run "$(_menu_t manage_routing_server_guard_backups)" python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" ;;
+      ACTIVE:7|OFF:5|DRIFT:4|UNTRACKED_ACTIVE:4|UNKNOWN:4) manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status ;;
+      *:0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
+manage_nftables_guard_menu() {
+  local choice data table rules hook state
+  while true; do
+    data="$(python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview 2>/dev/null)" || data=""
+    table="$(manage_json_field "$data" existing_table 2>/dev/null || true)"
+    rules="$(manage_json_field "$data" rules_file_exists 2>/dev/null || true)"
+    hook="$(manage_json_field "$data" hook_file_exists 2>/dev/null || true)"
+    if [[ -z "$data" ]]; then state=UNKNOWN
+    elif [[ "$table" == true ]]; then state=ACTIVE
+    elif [[ "$table" == false && "$rules" == false && "$hook" == false ]]; then state=OFF
+    else state=UNKNOWN; fi
+    _menu_title "$(_menu_t manage_nftables_guard)" "$(_menu_t manage_nftables_guard_notice)"
+    manage_component_status_line "$state"
+    case "$state" in
+      ACTIVE)
+        _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)"
+        _menu_option '2.' "$(_menu_t manage_routing_nft_guard_update)"
+        printf '  %s\n' "$(_menu_t manage_nft_guard_disable_unavailable)"
+        ;;
+      OFF)
+        _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)"
+        _menu_option '2.' "$(_menu_t manage_routing_nft_guard_apply)"
+        ;;
+      *) _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)" ;;
+    esac
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    case "$state:$choice" in
+      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
+      ACTIVE:2) manage_run "$(_menu_t manage_routing_nft_guard_update)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
+      OFF:2) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
+      *:0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_server_protection_menu() {
   local choice
   while true; do
@@ -490,9 +603,9 @@ manage_routing_menu() {
     _menu_option '5.' "$(_menu_t manage_domain_sources)"
     _menu_option '6.' "$(_menu_t manage_source_updates)"
     _menu_option '7.' "$(_menu_t manage_client_subscriptions)"
-    printf '\\n  ──────────────────────────────────────────────────────\\n'
+    printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
-    printf '\\n'
+    printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
