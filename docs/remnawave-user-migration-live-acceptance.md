@@ -1,6 +1,25 @@
 # Remnawave User Migration — Live Acceptance Runbook
 
 **Статус:** подготовка сценария; live acceptance ещё не выполнялся.  
+
+> **Текущий статус на 2026-12-08: BLOCKED / NOT RUN.** Сейчас нет доступной изолированной тестовой инфраструктуры для live acceptance. Это не ошибка тестов и не PASS: проверка отложена до появления disposable Remnawave Panel environment. До этого момента не запускать Apply и не подменять live acceptance mock fixtures.
+
+### Отложенная проверка — возобновить при появлении тестовой среды
+
+- [ ] Подготовить изолированную source Remnawave Panel с отдельной БД и только синтетическими пользователями.
+- [ ] Подготовить изолированную target Remnawave Panel с отдельной БД и зафиксировать точную версию Panel.
+- [ ] Подтвердить, что обе панели, домены, БД, API tokens и учётные записи не связаны с production.
+- [ ] Сделать и проверить восстанавливаемые snapshots/backup обеих тестовых БД.
+- [ ] Выполнить Gate A: сверить реальные endpoints, token scopes, JSON response envelope и типы полей с текущим migration client.
+- [ ] Выполнить Gate B: Dry-run, убедиться в отсутствии POST, journal и изменений target.
+- [ ] Только после PASS предыдущих gates выполнить Gate C: Apply на disposable target.
+- [ ] Выполнить Gate D: сверить все поля пользователей, Internal Squad membership, подписки и фактическое подключение тестовых клиентов.
+- [ ] Выполнить Gate E: повторный запуск без дублей и негативную проверку конфликтующего пользователя.
+- [ ] Выполнить Gate F: отсутствие соответствующей Internal Squad должно остановить миграцию до первого POST.
+- [ ] Сохранить redacted evidence, версии и commit SHA; отозвать тестовый API token и уничтожить/восстановить disposable target.
+
+**Критерий снятия BLOCKED:** тестовая среда действительно изолирована и доступна, все перечисленные gates выполнены, результаты зафиксированы. До этого итоговый статус остаётся `INCOMPLETE — environment or evidence missing`.
+
 **Целевая ветка:** `feature/remnawave-user-migration`.  
 **Область:** проверка совместимости миграционного клиента с конкретной версией Remnawave Panel на изолированной тестовой среде.
 
