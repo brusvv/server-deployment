@@ -362,7 +362,7 @@ explicit_plan = {
 }
 with patch.object(lifecycle, "status", return_value={
     "status": "ACTIVE",
-    "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+    "scope_mode": "ALL_FIVE_FORMATS_INSTALL_PROFILE",
     "formats": explicit_formats,
 }), \
      patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
