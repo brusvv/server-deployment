@@ -105,6 +105,7 @@ declare -gA MENU_TEXT=(
   [manage_mtproxyl_rollback]="Откатить MTProxyL на предыдущую версию"
   [manage_mtproxyl_version]="Установленная версия"
   [manage_mtproxyl_engine_version]="Версия Telemt engine"
+  [manage_mtproxyl_engine_backend]="Тип движка"
   [manage_mtproxyl_settings_found]="Файл настроек найден"
   [manage_mtproxyl_settings_missing]="Файл настроек не найден"
   [manage_mtproxyl_not_installed]="MTProxyL не установлен"
