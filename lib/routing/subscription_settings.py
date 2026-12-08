@@ -391,6 +391,7 @@ def build_preset(
             )
             v2rayn_rule["responseModifications"] = {
                 "ignoreServeJsonAtBaseSubscription": True,
+                "disableHwidCheck": True,
             }
             rules.append(v2rayn_rule)
             known_apps_pattern = "^(v2rayNG|v2raytun|V2Box|Streisand|Shadowrocket|sing-box|Karing|FlClash|Flowvy|prizrak-box|koala-clash|rabbit|clash-?mi|inhive|renoarx|throne|deskbox|sfa|sfi|sfm|sft|ktor-client|ClodClash)"

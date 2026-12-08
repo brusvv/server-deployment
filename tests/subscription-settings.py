@@ -108,6 +108,7 @@ assert v2rayn_rule["conditions"][0]["headerName"] == "user-agent"
 assert v2rayn_rule["conditions"][0]["value"] == "^v2rayN/"
 assert v2rayn_rule["responseModifications"] == {
     "ignoreServeJsonAtBaseSubscription": True,
+    "disableHwidCheck": True,
 }
 assert "v2rayN" not in strict_v2rayn["rules"][4]["conditions"][0]["value"]
 assert strict_v2rayn["rules"][-1]["responseType"] == "STATUS_CODE_404"
@@ -331,7 +332,7 @@ try:
     module.sys.stdin = _RawInput(b"APPLY" + bytes([0xD0, 10]))
     assert module._read_confirmation("", "APPLY") is False
     module.sys.stdin = _RawInput(b"bad" + bytes([0xD0, 10]))
-    assert "\\ufffd" in module._read_line("")
+    assert "\ufffd" in module._read_line("")
 finally:
     module.sys.stdin, module.sys.stdout = old_stdin, old_stdout
 
