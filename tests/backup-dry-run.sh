@@ -36,4 +36,15 @@ else
   sudo -n env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=check bash "$fixture/backup.sh"
 fi
 [[ ! -e "$tmp/backups" ]] || { echo "Check-only unexpectedly created backup directory" >&2; exit 1; }
-echo "Backup dry-run and check-only tests passed."
+
+set +e
+if [[ "$EUID" == 0 ]]; then
+  env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=run SD_ASSUME_YES=1 bash "$fixture/backup.sh"
+else
+  sudo -n env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=run SD_ASSUME_YES=1 bash "$fixture/backup.sh"
+fi
+status=$?
+set -e
+[[ "$status" -eq 10 ]] || { echo "Clean-host backup should be skipped with exit 10, got $status" >&2; exit 1; }
+[[ ! -e "$tmp/backups" ]] || { echo "Clean-host backup skip unexpectedly created backup directory" >&2; exit 1; }
+echo "Backup dry-run, check-only and clean-host skip tests passed."
