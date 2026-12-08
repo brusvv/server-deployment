@@ -1,5 +1,102 @@
 #!/usr/bin/env bash
 # Import user accounts through the target Remnawave API; never overwrite target DB.
+# Rebuild the target reconciliation snapshot. Apply calls this once for the
+# read-only preview and again after acquiring its per-target lock, preventing a
+# process that waited for the lock from using a stale preflight snapshot.
+remnawave_users_reconcile_target() {
+    local target_url="$1" auth_config="$2" payloads="$3" response="$4" target_matches="$5"
+    local value check_code line source_id target_id
+    # Exact protocol identifiers are required; username-only matches are never treated as migrated users.
+    info "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления..."
+    : > "$target_matches"
+    local value check_code line source_id target_id
+    while IFS= read -r line; do
+        value=$(printf '%s' "$line" | jq -r '.username | @uri')
+        check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
+            -K "$auth_config" "$target_url/api/users/by-username/$value") || check_code="000"
+        if [ "$check_code" = "200" ]; then
+            # A username/protocol match is not enough for reconciliation: a
+            # prior partial/manual import may have different limits, expiry,
+            # status or squad membership. Compare every field sent to CreateUser.
+            local source_expire_ms target_expire_ms source_created_ms target_created_ms
+            local source_reset_ms target_reset_ms
+            source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
+                err "Не удалось разобрать исходный expireAt для $value"; return 1;
+            }
+            target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
+                err "Целевой API вернул некорректный expireAt для $value"; return 1;
+            }
+            source_created_ms=""; target_created_ms=""
+            if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
+                source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
+                    err "Не удалось разобрать исходный createdAt для $value"; return 1;
+                }
+                target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
+                    err "Целевой API вернул некорректный createdAt для $value"; return 1;
+                }
+            fi
+            source_reset_ms=""; target_reset_ms=""
+            if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
+                source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
+                    err "Не удалось разобрать исходный lastTrafficResetAt для $value"; return 1;
+                }
+                target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
+                    err "Целевой API вернул некорректный lastTrafficResetAt для $value"; return 1;
+                }
+            fi
+            if ! jq -e --argjson source "$line" \
+                --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
+                --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
+                --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
+                def same_if_sent($key; $source; $target):
+                    (($source | has($key)) | not) or ($target[$key] == $source[$key]);
+                .response as $target |
+                same_if_sent("username"; $source; $target) and
+                same_if_sent("shortUuid"; $source; $target) and
+                same_if_sent("vlessUuid"; $source; $target) and
+                same_if_sent("trojanPassword"; $source; $target) and
+                same_if_sent("ssPassword"; $source; $target) and
+                same_if_sent("status"; $source; $target) and
+                same_if_sent("trafficLimitBytes"; $source; $target) and
+                same_if_sent("trafficLimitStrategy"; $source; $target) and
+                same_if_sent("telegramId"; $source; $target) and
+                same_if_sent("email"; $source; $target) and
+                same_if_sent("description"; $source; $target) and
+                same_if_sent("tag"; $source; $target) and
+                same_if_sent("hwidDeviceLimit"; $source; $target) and
+                ($source_expire_ms == $target_expire_ms) and
+                ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
+                ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
+                (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
+                 ($source.activeInternalSquads // [] | sort))
+            ' "$response" >/dev/null 2>&1; then
+                err "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено."
+                return 1
+            fi
+            source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
+            target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
+                err "Целевой API не вернул числовой ID для $value"; return 1;
+            }
+            jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
+                --arg username "$value" \
+                '{source_user_id:$source_user_id,target_user_id:$target_user_id,username:$username}' >> "$target_matches"
+        elif [ "$check_code" = "404" ]; then
+            value=$(printf '%s' "$line" | jq -r '.shortUuid | @uri')
+            check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
+                -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
+            if [ "$check_code" != "404" ]; then
+                err "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата."
+                return 1
+            fi
+        else
+            err "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата."
+            return 1
+        fi
+    done < "$payloads"
+
+    return 0
+}
+
 remnawave_users_migrate() (
     header "Перенос пользователей Remnawave"
     local panel_dir="${REMNAWAVE_DIR:-/opt/remnawave}"
@@ -118,94 +215,9 @@ remnawave_users_migrate() (
         fi
     done
 
-    # Reconcile existing target users before writing. Exact protocol identifiers
-    # are required; username-only matches are never treated as migrated users.
-    info "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления..."
-    : > "$target_matches"
-    local value check_code line source_id target_id
-    while IFS= read -r line; do
-        value=$(printf '%s' "$line" | jq -r '.username | @uri')
-        check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
-            -K "$auth_config" "$target_url/api/users/by-username/$value") || check_code="000"
-        if [ "$check_code" = "200" ]; then
-            # A username/protocol match is not enough for reconciliation: a
-            # prior partial/manual import may have different limits, expiry,
-            # status or squad membership. Compare every field sent to CreateUser.
-            local source_expire_ms target_expire_ms source_created_ms target_created_ms
-            local source_reset_ms target_reset_ms
-            source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
-                err "Не удалось разобрать исходный expireAt для $value"; return 1;
-            }
-            target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
-                err "Целевой API вернул некорректный expireAt для $value"; return 1;
-            }
-            source_created_ms=""; target_created_ms=""
-            if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
-                source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
-                    err "Не удалось разобрать исходный createdAt для $value"; return 1;
-                }
-                target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
-                    err "Целевой API вернул некорректный createdAt для $value"; return 1;
-                }
-            fi
-            source_reset_ms=""; target_reset_ms=""
-            if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
-                source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
-                    err "Не удалось разобрать исходный lastTrafficResetAt для $value"; return 1;
-                }
-                target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
-                    err "Целевой API вернул некорректный lastTrafficResetAt для $value"; return 1;
-                }
-            fi
-            if ! jq -e --argjson source "$line" \
-                --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
-                --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
-                --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
-                def same_if_sent($key; $source; $target):
-                    (($source | has($key)) | not) or ($target[$key] == $source[$key]);
-                .response as $target |
-                same_if_sent("username"; $source; $target) and
-                same_if_sent("shortUuid"; $source; $target) and
-                same_if_sent("vlessUuid"; $source; $target) and
-                same_if_sent("trojanPassword"; $source; $target) and
-                same_if_sent("ssPassword"; $source; $target) and
-                same_if_sent("status"; $source; $target) and
-                same_if_sent("trafficLimitBytes"; $source; $target) and
-                same_if_sent("trafficLimitStrategy"; $source; $target) and
-                same_if_sent("telegramId"; $source; $target) and
-                same_if_sent("email"; $source; $target) and
-                same_if_sent("description"; $source; $target) and
-                same_if_sent("tag"; $source; $target) and
-                same_if_sent("hwidDeviceLimit"; $source; $target) and
-                ($source_expire_ms == $target_expire_ms) and
-                ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
-                ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
-                (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
-                 ($source.activeInternalSquads // [] | sort))
-            ' "$response" >/dev/null 2>&1; then
-                err "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено."
-                return 1
-            fi
-            source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
-            target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
-                err "Целевой API не вернул числовой ID для $value"; return 1;
-            }
-            jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
-                --arg username "$value" \
-                '{source_user_id:$source_user_id,target_user_id:$target_user_id,username:$username}' >> "$target_matches"
-        elif [ "$check_code" = "404" ]; then
-            value=$(printf '%s' "$line" | jq -r '.shortUuid | @uri')
-            check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
-                -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
-            if [ "$check_code" != "404" ]; then
-                err "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата."
-                return 1
-            fi
-        else
-            err "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата."
-            return 1
-        fi
-    done < "$payloads"
+    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        return 1
+    fi
 
     local target_host journal_dir journal
     target_host="${target_url#https://}"
@@ -265,6 +277,15 @@ remnawave_users_migrate() (
         return 1
     fi
     info "Блокировка Apply получена; параллельные запуски для этой цели запрещены."
+
+    # The initial preflight may have become stale while the operator reviewed
+    # the Apply confirmation. Reconcile again while holding the lock so this
+    # process never posts from a snapshot taken before another Apply completed.
+    info "Обновляем сверку целевой панели под блокировкой Apply..."
+    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        err "Повторная сверка под блокировкой не пройдена; создание пользователей не начато"
+        return 1
+    fi
 
     # Do not create the journal file until the exclusive Apply lock is held.
     if ! touch "$journal" || ! chmod 600 "$journal"; then
