@@ -112,7 +112,7 @@ The integration candidate was merged into `feature/remnawave-user-migration` whi
 
 The migration implementation and baseline API fixture test already had identical Git blob contents on both branches. The integration keeps the candidate's newer migration module and operator guide, and updates the dedicated workflow to run on `feature/remnawave-user-migration`.
 
-**Important: this integration did not mean the fault-injection matrix was implemented.** The baseline API fixture suite covers dry-run, partial Apply, exact reconciliation, conflict handling and journal permissions. A first MIG-FI-06 safeguard is now present: Apply takes a non-blocking OS `flock` on a per-target lock file, and the fixture verifies that a competing lock holder causes a fail-closed exit before any POST. This is not yet the complete MIG-FI-06 acceptance test: process-kill/restart lifecycle coverage and repeated true two-process race tests remain outstanding. MIG-FI-05 now has a fixture that creates an ambiguous outcome, mutates a target-side CreateUser field, and verifies that the next run stops on an exact-reconciliation conflict without another POST. MIG-FI-01 now runs two actual migration processes: the first pauses after acquiring the lock, while the second fails closed without issuing a POST. MIG-FI-02 has a fixture for journal append failure after remote creation; MIG-FI-03 covers a lost POST response; MIG-FI-04 covers malformed 2xx bodies; MIG-FI-07 covers short writes and malformed JSONL tails. MIG-FI-06 now covers lock contention and kill/restart recovery: the test kills the lock-owning process group while the POST is paused, then verifies a fresh process acquires the existing lock file and completes safely. MIG-FI-03 now has a deterministic lost-response fixture and reconciliation-first recovery behavior. MIG-FI-04 now has fixtures for invalid JSON, an empty 2xx body and a 2xx body without an ID, with exact reconciliation on the next run. Do not describe the migration as having passed the fault-injection acceptance criteria.
+**Integration note:** merging the branch did not implement the fault-injection matrix. The subsequent work in sections 9–17 adds deterministic mock-fixture coverage for MIG-FI-01 through MIG-FI-07. All seven fault-injection scenarios now have automated fixture coverage, and the dedicated migration workflow plus fast/static and integration/filesystem CI passed on code commit `03ad87c2656f6daa1ee007ac2ed2e92c0c39f9a0`. These results establish the scripted acceptance cases only; they do not establish live Remnawave compatibility or production readiness.
 
 | Date | Change | Evidence |
 |---|---|---|
@@ -132,7 +132,7 @@ The migration implementation and baseline API fixture test already had identical
 
 **Coverage added:** the API fixture holds the lock from a separate process, invokes Apply, and asserts non-zero exit, the contention message, and an unchanged POST count.
 
-**Still required:** deterministic two-migration-process race coverage, kill/restart lifecycle coverage, journal-write failure injection, lost-response recovery, malformed 2xx handling and journal-tail integrity tests.
+**Status:** the two-process race and kill/restart lifecycle tests are documented in sections 15 and 16; journal failure, lost response, malformed 2xx and JSONL integrity coverage are documented in sections 10–14 and 17.
 
 
 ## 10. MIG-FI-03 — lost POST response
@@ -168,7 +168,7 @@ The migration implementation and baseline API fixture test already had identical
 
 **Coverage added:** deterministic append-command failure and recovery fixture. Dedicated fixture workflow passed on commit `e2381d62cbb22c791dfc50d94fe43ef9fd112dfa`.
 
-**Limitations:** this simulates failure of the local record-generation/write process before bytes are emitted. Short writes, fsync failure and malformed trailing JSONL remain part of MIG-FI-07 and are not covered by this test.
+**Limitations:** this simulates failure of the local record-generation/write process before bytes are emitted. Short writes and malformed trailing JSONL are covered separately under MIG-FI-07; fsync failure is covered in section 17.
 
 
 ## 13. MIG-FI-07 — short writes and malformed JSONL tails
@@ -217,3 +217,15 @@ The migration implementation and baseline API fixture test already had identical
 **Coverage added:** kill/restart lifecycle fixture passed on commit `451c357d4b1b1f77a7c3ae065138fc38db8c7963`.
 
 **MIG-FI-06 acceptance:** lock contention, process termination and subsequent lock acquisition are covered. The lock file is a persistent inode used only for kernel advisory locking; no PID-based stale-lock recovery is required.
+
+
+## 17. MIG-FI-02 — fsync failure after journal append
+
+- Apply now runs `sync -d <journal>` after each `CREATED` and `RECONCILED` append, so a successful append is not reported as confirmed until the file-data sync succeeds.
+- If the append command or the sync fails, Apply stops non-zero. For a remote `CREATED` result, the operator is explicitly told that the remote user exists but local journal confirmation/durability was not confirmed.
+- The fixture injects a one-shot `sync -d` failure after the record has been appended, verifies the failure is surfaced, then allows sync to recover.
+- The next Apply exact-reconciles the remote user and continues without issuing a duplicate POST. The existing journal record is retained and followed by a `RECONCILED` record.
+
+**Coverage added:** deterministic post-append fsync failure and reconciliation fixture passed in the dedicated migration workflow on commit `03ad87c2656f6daa1ee007ac2ed2e92c0c39f9a0`.
+
+**Platform assumption:** this uses GNU coreutils `sync -d`, available on the Ubuntu/Debian target systems used by this installer. If `sync` is unavailable or does not support `-d`, Apply fails closed rather than claiming journal durability.
