@@ -67,7 +67,7 @@ occupied_installer="$tmp/occupied-installer.sh"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
-SS_FAKE_OCCUPIED=1 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
+SS_FAKE_OCCUPIED=443 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
  MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied.out" 2>&1
 status=$?
 set -e
