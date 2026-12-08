@@ -694,9 +694,50 @@ manage_mtproxyl_menu() {
   local mtproxyl_dir="${MTProxyL_DIR:-/opt/mtproxyl}"
   version_file="$mtproxyl_dir/version"
   while true; do
+    if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
+      installed_version="$(tr -d '[:space:]' < "$version_file")"
+      engine_backend=""
+      if [[ -r "$mtproxyl_dir/settings.conf" ]]; then
+        engine_backend="$(sed -nE "s/^[[:space:]]*ENGINE_BACKEND=['\"]([^'\"]+)['\"][[:space:]]*$/\1/p" "$mtproxyl_dir/settings.conf" | tail -n 1)"
+      fi
+      case "$engine_backend" in
+        binary) engine_version_file="$mtproxyl_dir/engine/.version" ;;
+        docker) engine_version_file="$mtproxyl_dir/.telemt_version" ;;
+        *)
+          if [[ -s "$mtproxyl_dir/engine/.version" ]]; then
+            engine_version_file="$mtproxyl_dir/engine/.version"
+          else
+            engine_version_file="$mtproxyl_dir/.telemt_version"
+          fi
+          ;;
+      esac
+      engine_version=""
+      [[ ! -s "$engine_version_file" ]] || engine_version="$(tr -d '[:space:]' < "$engine_version_file")"
+      _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
+      _menu_option '1.' "$(_menu_t manage_mtproxyl_status)"
+      printf '  %s: %s\n' "$(_menu_t manage_mtproxyl_version)" "$installed_version"
+      if [[ -f "$mtproxyl_dir/settings.conf" ]]; then
+        printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_found)"
+      else
+        printf '  %s\n' "$(_menu_t manage_mtproxyl_settings_missing)"
+      fi
+      [[ -z "$engine_backend" ]] || printf '  %s: %s\n' "$(_menu_t manage_mtproxyl_engine_backend)" "$engine_backend"
+      [[ -z "$engine_version" ]] || printf '  %s: %s\n' "$(_menu_t manage_mtproxyl_engine_version)" "$engine_version"
+      _menu_option '2.' "$(_menu_t manage_mtproxyl_update)"
+      _menu_option '3.' "$(_menu_t manage_mtproxyl_rollback)"
+    else
+      _menu_title "$(_menu_t manage_mtproxyl)" "$(_menu_t manage_mtproxyl_notice)"
+      _menu_option '1.' "$(_menu_t manage_mtproxyl_install)"
+    fi
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    case "$choice" in
+      0) return 0 ;;
+      1)
         if [[ -x "$mtproxyl_bin" && -s "$version_file" ]]; then
           manage_run "$(_menu_t manage_mtproxyl_status)" python3 "$ROOT_DIR/checks/mtproxyl-status.py" --cli "$mtproxyl_bin"
-        else
         else
           manage_run "$(_menu_t manage_mtproxyl_install)" bash "$ROOT_DIR/install.sh" --run --stage mtproxyl
         fi
