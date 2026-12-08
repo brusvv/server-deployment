@@ -505,6 +505,65 @@ def main() -> None:
             lock_holder.terminate()
             lock_holder.wait(timeout=5)
 
+        # Exercise two actual migration processes. Pause the first after it
+        # has acquired flock but before the first POST reaches the fixture. The
+        # second process completes its own preflight and must fail on the lock.
+        concurrent_root = tmp / "two-process-concurrency"
+        concurrent_root.mkdir()
+        concurrent_fx = prepare(concurrent_root)
+        concurrent_env = dict(concurrent_fx["env"])
+        concurrent_env["MIGRATION_FAIL_USERNAME"] = ""
+        concurrent_env["MIGRATION_BLOCK_POST_USERNAME"] = "alice"
+        first_pid, first_fd, first_output = start_pty(
+            concurrent_fx["wrapper"], concurrent_env
+        )
+        for prompt, response in apply_steps:
+            send_pty_step(
+                first_pid, first_fd, first_output, prompt, response
+            )
+        block_marker = pathlib.Path(concurrent_env["MIGRATION_BLOCK_MARKER"])
+        release_marker = pathlib.Path(concurrent_env["MIGRATION_RELEASE_MARKER"])
+        block_deadline = time.monotonic() + 10
+        while not block_marker.exists() and time.monotonic() < block_deadline:
+            time.sleep(0.02)
+        assert block_marker.exists(), (
+            "first migration did not reach the paused POST",
+            first_output.decode(errors="replace"),
+        )
+
+        concurrent_second_status, concurrent_second_output = run_pty(
+            concurrent_fx["wrapper"], concurrent_env, apply_steps
+        )
+        assert concurrent_second_status == 1, concurrent_second_output
+        assert "Другой процесс Apply уже выполняет перенос" in concurrent_second_output, concurrent_second_output
+        assert not concurrent_fx["post_log"].exists(), (
+            "second migration issued a POST while the first was paused"
+        )
+
+        release_marker.write_text("continue", encoding="utf-8")
+        concurrent_first_status, concurrent_first_output = finish_pty(
+            first_pid, first_fd, first_output
+        )
+        assert concurrent_first_status == 0, concurrent_first_output
+        concurrent_state = json.loads(
+            concurrent_fx["state"].read_text(encoding="utf-8")
+        )
+        assert set(concurrent_state["users"]) == {"alice", "bob"}, concurrent_state
+        concurrent_posts = [
+            json.loads(line)
+            for line in concurrent_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in concurrent_posts] == [
+            "alice", "bob"
+        ], concurrent_posts
+        concurrent_journal = (
+            concurrent_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert [record["status"] for record in journal_records(concurrent_journal)] == [
+            "CREATED", "CREATED"
+        ]
+
         # Missing target squad is a schema/mapping failure before any write.
         write_json(fx["squads"], {"response": {"internalSquads": []}})
         blocked_journal = tmp / "blocked-journal"
