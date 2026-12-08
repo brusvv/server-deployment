@@ -84,7 +84,7 @@ BASE_DOCUMENT = {
 # duplicates, unknown keys and duplicate YAML mapping keys.
 valid_document = validate_domain_source_document(BASE_DOCUMENT)
 assert "tiktok" in valid_document["dlc"]["tags"]
-assert len(valid_document["client_whitelist"]["extra_domains"]) == 41
+assert len(valid_document["client_whitelist"]["extra_domains"]) == 99
 assert len(valid_document["client_whitelist"]["extra_cidrs"]) == 18
 
 bad = dict(BASE_DOCUMENT)
