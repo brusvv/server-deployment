@@ -567,6 +567,28 @@ with tempfile.TemporaryDirectory() as temp:
         NftGuardError, preview_nft_guard_restore, malicious_backup,
         nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
     )
+    # Persistence payloads are validated too: a forged backup must not be
+    # able to restore extra nft commands or arbitrary shell hook commands.
+    malicious_rules = dict(saved)
+    malicious_rules["rules_file_base64"] = base64.b64encode(
+        b"flush ruleset\\n" + base64.b64decode(saved["rules_file_base64"])
+    ).decode("ascii")
+    malicious_rules_backup = backups / "nft-ru-guard-disable-malicious-rules.json"
+    malicious_rules_backup.write_text(json.dumps(malicious_rules), encoding="utf-8")
+    raises(
+        NftGuardError, preview_nft_guard_restore, malicious_rules_backup,
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    malicious_hook = dict(saved)
+    malicious_hook["hook_file_base64"] = base64.b64encode(
+        base64.b64decode(saved["hook_file_base64"]) + b"\\n# injected\\nflush ruleset\\n"
+    ).decode("ascii")
+    malicious_hook_backup = backups / "nft-ru-guard-disable-malicious-hook.json"
+    malicious_hook_backup.write_text(json.dumps(malicious_hook), encoding="utf-8")
+    raises(
+        NftGuardError, preview_nft_guard_restore, malicious_hook_backup,
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
     assert apply_nft_guard_disable(
         confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
         hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
