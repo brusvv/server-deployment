@@ -89,8 +89,7 @@ def main():
         env.update(SD_ROOT=str(root), SD_MODE="run", SD_DRY_RUN="0",
                    PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""),
                    MTProxyL_DIR=str(mtproxyl_dir), MTPROXYL_BIN=str(mtproxyl_bin),
-                   STATE_DIR=str(state_dir), MTProxyL_DIR=str(mtproxyl_dir),
-                   MTPROXYL_BIN=str(mtproxyl_bin), MTPROXYL_INSTALLER_LOCAL=str(installer),
+                   STATE_DIR=str(state_dir), MTPROXYL_INSTALLER_LOCAL=str(installer),
                    HANDOFF_RESULT=str(result_file), HANDOFF_EXIT_CODE="0")
         status, output = run_in_pty(module, env)
         assert status == 0, output
