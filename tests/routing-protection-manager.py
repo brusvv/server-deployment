@@ -289,4 +289,38 @@ with contextlib.redirect_stderr(io.StringIO()):
     else:
         raise AssertionError("Protection manager unexpectedly exposed an apply action")
 
+
+# The unified manager workflow builds first, then syncs the already-active templates.
+with patch.object(pm, "build_whitelist_artifact", return_value={
+    "mode": "LOCAL_ARTIFACT_BUILT",
+    "output": "/tmp/generated/client-whitelist.txt",
+    "sha256": "a" * 64,
+    "panel_changed": False,
+}) as build, \
+     patch.object(pm.client_protection, "sync_active_client_whitelist", return_value={
+         "mode": "SYNCHRONIZED",
+         "status": "ACTIVE",
+         "changed_templates": 2,
+         "panel_changed": True,
+     }) as sync:
+    result = pm.update_whitelist_and_templates(
+        ru_zone="/tmp/ru.zone",
+        output="/tmp/generated/client-whitelist.txt",
+        whitelist_api_state="/tmp/whitelist-api.json",
+    )
+    build.assert_called_once_with(
+        repo_dir=None,
+        ru_zone="/tmp/ru.zone",
+        output="/tmp/generated/client-whitelist.txt",
+    )
+    sync.assert_called_once_with(
+        "/tmp/generated/client-whitelist.txt",
+        client_whitelist_state_file="/tmp/whitelist-api.json",
+        lifecycle_state_file=pm.client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+        confirm_fn=None,
+    )
+    assert result["mode"] == "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
+    assert result["panel_changed"] is True
+    assert result["firewall_changed"] is False
+
 print("Routing Protection manager read-only and local preparation tests passed.")
