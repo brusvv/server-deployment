@@ -628,6 +628,19 @@
         "bash"
       ],
       "notes": "Runs the real direct install.sh --run orchestrator against fake stage modules. Verifies API authorization and Extended+ Routing & Protection are mandatory, while MTProxyL, HAProxy and WARP may be skipped."
+    },
+    {
+      "id": "mtproxyl-status",
+      "path": "tests/mtproxyl-status.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Tests the read-only upstream mtproxyl mode --json adapter for running/stopped state, engine backend/service display and graceful unknown state on CLI or JSON errors."
     }
   ],
   "required_coverage": [
