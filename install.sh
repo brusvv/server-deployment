@@ -241,6 +241,17 @@ run_optional_stage() {
   return "$result"
  fi
 }
+run_check_stage() {
+ local name="$1" file="$2" status
+ if run_stage "$name" "$file"; then
+  return 0
+ else
+  status=$?
+  CHECK_FAILURES+=("$name:$status")
+  warn "Read-only check for stage $name failed with exit code $status; continuing to inspect remaining stages."
+  return 0
+ fi
+}
 if [[ "$STAGE" == all ]]; then
  run_stage preflight 00-preflight.sh
  if [[ "$MODE" == run ]]; then
@@ -254,17 +265,25 @@ if [[ "$STAGE" == all ]]; then
   run_optional_stage routing-protection 12-routing-protection.sh
   run_optional_stage warp-masque 08-warp-masque.sh
  else
+  CHECK_FAILURES=()
   info "CHECK-ONLY: inspecting the complete installation path; no stage may mutate the VPS."
-  run_stage backup 07-backup.sh
-  run_stage system 01-system.sh
-  run_stage remnawave 02-remnawave.sh
-  run_stage api 11-remnawave-api.sh
-  run_stage adapter 03-network-adapter.sh
-  run_stage mtproxyl 04-mtproxyl.sh
-  run_stage haproxy 05-haproxy.sh
-  run_stage validate 06-validation.sh
-  run_stage routing-protection 12-routing-protection.sh
-  run_stage warp-masque 08-warp-masque.sh
+  run_check_stage preflight 00-preflight.sh
+  run_check_stage backup 07-backup.sh
+  run_check_stage system 01-system.sh
+  run_check_stage remnawave 02-remnawave.sh
+  run_check_stage api 11-remnawave-api.sh
+  run_check_stage adapter 03-network-adapter.sh
+  run_check_stage mtproxyl 04-mtproxyl.sh
+  run_check_stage haproxy 05-haproxy.sh
+  run_check_stage validate 06-validation.sh
+  run_check_stage routing-protection 12-routing-protection.sh
+  run_check_stage warp-masque 08-warp-masque.sh
+  if (("${#CHECK_FAILURES[@]}" > 0)); then
+   err "CHECK-ONLY completed with ${#CHECK_FAILURES[@]} failing stage check(s):"
+   printf '  - %s\n' "${CHECK_FAILURES[@]}" >&2
+   exit 1
+  fi
+  info "CHECK-ONLY complete; all installation stages were inspected without applying changes."
  fi
 else
  case "$STAGE" in
