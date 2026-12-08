@@ -132,7 +132,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in domain_labels), plain
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/client_protection.py" apply' not in manage_source
+            assert 'ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)"' not in manage_source
         if inputs.startswith(b"3\n5\n1\n2"):
             generation_labels = (
                 ["GitHub — current files from the active branch",
