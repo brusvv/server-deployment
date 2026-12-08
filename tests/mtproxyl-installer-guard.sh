@@ -26,6 +26,15 @@ Path(os.environ["READINESS_MARKER"]).write_text("called", encoding="utf-8")
 raise SystemExit(1)
 EOF
 
+mkdir -p "$fixture/bin"
+cat > "$fixture/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+case "${SS_FAKE_OCCUPIED:-0}:$*" in
+  1:*:443*) printf 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=123,fd=4))\\n' ;;
+esac
+EOF
+chmod 0700 "$fixture/bin/ss"
+
 valid="$tmp/valid-installer.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
@@ -46,10 +55,28 @@ expect_failure "Symlink installer" "$symlink"
 expect_failure "Invalid Bash installer" "$invalid"
 
 set +e
-SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
 status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
+
+# Existing public ingress must be detected before running a third-party installer.
+occupied_marker="$tmp/occupied-installer-ran"
+occupied_installer="$tmp/occupied-installer.sh"
+printf '#!/usr/bin/env bash\\ntouch "%s"\\n' "$occupied_marker" > "$occupied_installer"
+chmod 0700 "$occupied_installer"
+set +e
+SS_FAKE_OCCUPIED=1 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \\
+ MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied.out" 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || { echo "Occupied public port unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
+grep -q "Public TCP port 443 is already occupied" "$tmp/occupied.out" || {
+  cat "$tmp/occupied.out" >&2
+  echo "Expected occupied 443 safety guard was not reported" >&2
+  exit 1
+}
+[[ ! -e "$occupied_marker" ]] || { echo "Installer ran while public 443 was occupied" >&2; exit 1; }
 
 # Check-only invokes the read-only checker, but never executes the supplied installer.
 marker="$tmp/readiness-called"
