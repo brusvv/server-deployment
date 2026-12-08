@@ -367,6 +367,107 @@ def apply_active_client_protection(
     }
 
 
+
+def sync_active_client_whitelist(
+    expanded_list_path: str | Path = DEFAULT_EXPANDED_LIST,
+    *,
+    confirm_fn: Callable[[dict[str, Any]], bool] | None = None,
+    subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
+    client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
+    host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
+    selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
+    sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
+    backup_dir: str | Path = DEFAULT_BACKUP_DIR,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    subscription_api_call_fn: Callable | None = None,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Synchronize an already-active Client Whitelist without enabling an OFF one.
+
+    Callers decide whether the operation is authorized (interactive menu action
+    or explicitly enabled scheduled source refresh). Template changes still go
+    through the lifecycle manager, which preserves the original baseline and
+    verifies Response Rules, template ownership, backups and read-back.
+    """
+    lifecycle_report = client_whitelist_lifecycle.status(lifecycle_state_file)
+    current_status = lifecycle_report.get("status")
+    if current_status == "OFF":
+        return {
+            "mode": "SKIPPED_INACTIVE",
+            "status": "OFF",
+            "reason": "Client Whitelist is OFF; source generation must not enable it implicitly",
+            "changed_templates": 0,
+            "panel_changed": False,
+        }
+    if current_status != "ACTIVE":
+        raise ClientProtectionError(
+            "cannot synchronize Client Whitelist while lifecycle state is "
+            f"{current_status!r}; inspect recovery/status before updating sources"
+        )
+
+    preview = preview_active_client_protection(
+        expanded_list_path,
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+    )
+    if preview.get("status") != "READY":
+        reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
+        detail = "; ".join(str(item) for item in reasons) or str(preview.get("status"))
+        raise ClientProtectionError(
+            "automatic Client Whitelist synchronization is blocked by the active "
+            f"Response Rules/template mapping: {detail}"
+        )
+
+    plan = preview.get("client_whitelist_preview")
+    if not isinstance(plan, dict) or not isinstance(plan.get("plan_sha256"), str):
+        raise ClientProtectionError("active Client Whitelist preview did not produce a valid template plan")
+    changed_templates = plan.get("changed_templates")
+    if type(changed_templates) is not int or changed_templates < 0:
+        raise ClientProtectionError("active Client Whitelist preview returned an invalid change count")
+
+    if changed_templates and confirm_fn is not None and not confirm_fn(preview):
+        return {
+            "mode": "CANCELLED",
+            "status": "ACTIVE",
+            "changed_templates": changed_templates,
+            "panel_changed": False,
+        }
+
+    result = client_whitelist_lifecycle.enable_or_update(
+        expanded_list_path,
+        confirmed=True,
+        expected_delivery_fingerprint=preview["delivery_fingerprint"],
+        expected_plan_fingerprint=plan["plan_sha256"],
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        backup_dir=backup_dir,
+        state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+    )
+    template_apply = result.get("template_apply", {})
+    return {
+        "mode": "SYNCHRONIZED",
+        "status": "ACTIVE",
+        "changed_templates": changed_templates,
+        "template_update": result,
+        "panel_changed": bool(result.get("panel_changed")),
+        "notes": [
+            "Only template formats selected by the current verified Response Rules were synchronized.",
+            "The original pre-Whitelist template baseline was retained for exact disable/restore.",
+            "A private backup, read-back verification and compensating rollback were handled by the lifecycle manager.",
+            "No templates are PATCHed when the rendered plan is already current.",
+        ],
+    }
+
 def _print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
