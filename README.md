@@ -14,16 +14,13 @@ The remote bootstrap supports both a local checkout and `curl | bash`. When the 
 
 This branch builds on the shared Remnawave API authentication and installation work and adds the Extended+ profile, source provider controls, scheduled local source refresh and guarded source rollback. For Extended+ use [`docs/extended-plus-vps-acceptance-checklist.md`](docs/extended-plus-vps-acceptance-checklist.md). The older [`FRESH_INSTALL_GUIDE.md`](docs/03_workstreams/remnawave/FRESH_INSTALL_GUIDE.md) documents the separate Cascade A/B workflow and should not be used as the Extended+ runbook.
 
-The target topology is:
+## Extended+ target topology
 
-| Host | Role | Main responsibilities |
-|---|---|---|
-| **VPS A — Russia / Entry** | Client entry | VLESS + XHTTP inbound; registered Remnawave Node; optional Shadowsocks outbound to B |
-| **VPS B — abroad / Panel + Exit** | Control plane and foreign egress | Remnawave Panel + its local Xray Node; optional Shadowsocks inbound from A; MTProxyL/Telemt and HAProxy |
+Extended+ is a **single foreign VPS**: Remnawave Panel and its local RemnaNode/Xray, Client Whitelist, Xray Server RU Guard and host-wide nftables RU Guard. MTProxyL/Telemt, HAProxy integration and WARP/MASQUE are separate optional components. There is no VPS A → VPS B cascade in this profile.
 
-The Panel and Exit Node intentionally share VPS B. The A → B transport is a separate, optional Shadowsocks bridge. The client-facing VLESS + XHTTP transport and the inter-node Shadowsocks transport are different layers.
+The two-node cascade is a separate workflow with distinct Entry and Exit roles. Its A → B Shadowsocks transport is not part of the Extended+ single-host installation and must not be enabled as an implicit prerequisite.
 
-For the separate one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the eGamesAPI Compose resolved at install time, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
+For the eGamesAPI combined Panel + local Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the eGamesAPI Compose resolved at install time, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
 
 ### Traffic model
 
