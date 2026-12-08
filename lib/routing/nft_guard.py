@@ -1029,7 +1029,7 @@ def _validate_single_table_snapshot(table_text: str) -> None:
         if quoted:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif ord(char) == 92:
                 escaped = True
             elif char == '"':
                 quoted = False
