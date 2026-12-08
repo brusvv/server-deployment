@@ -311,12 +311,29 @@ previous_no_color = module.os.environ.pop("NO_COLOR", None)
 try:
     color_tty = _ColorTTY()
     with contextlib.redirect_stdout(color_tty):
-        assert module._menu_color("menu", "1;36") == "\\033[1;36mmenu\\033[0m"
+        assert module._menu_color("menu", "1;36") == "\033[1;36mmenu\033[0m"
 finally:
     if previous_no_color is not None:
         module.os.environ["NO_COLOR"] = previous_no_color
 with contextlib.redirect_stdout(io.StringIO()):
     assert module._menu_color("menu", "1;36") == "menu"
+
+# Terminal confirmation accepts only exact ASCII and safely rejects malformed bytes.
+class _RawInput:
+    def __init__(self, value):
+        self.buffer = io.BytesIO(value)
+
+old_stdin, old_stdout = module.sys.stdin, module.sys.stdout
+try:
+    module.sys.stdin = _RawInput(b"APPLY" + bytes([10]))
+    module.sys.stdout = io.StringIO()
+    assert module._read_confirmation("", "APPLY") is True
+    module.sys.stdin = _RawInput(b"APPLY" + bytes([0xD0, 10]))
+    assert module._read_confirmation("", "APPLY") is False
+    module.sys.stdin = _RawInput(b"bad" + bytes([0xD0, 10]))
+    assert "\\ufffd" in module._read_line("")
+finally:
+    module.sys.stdin, module.sys.stdout = old_stdin, old_stdout
 
 # Ctrl+C in the interactive menu is a clean cancellation, not a traceback.
 original_menu = module.interactive_menu

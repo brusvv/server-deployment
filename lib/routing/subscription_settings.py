@@ -255,7 +255,7 @@ def _supports_color() -> bool:
 def _menu_color(value: str, style: str) -> str:
     if not _supports_color():
         return value
-    return f"\\033[{style}m{value}\\033[0m"
+    return f"\033[{style}m{value}\033[0m"
 
 
 def _read_line(prompt: str) -> str:
@@ -1147,7 +1147,7 @@ def interactive_menu(
                 token_name=remnawave_api.SUBSCRIPTION_SETTINGS_TOKEN_NAME,
             )
             continue
-        if choice == "9":
+        if choice == "10":
             backups = list_backups(backup_dir)
             if not backups:
                 print(_localized(language, "Резервных копий пока нет.", "No backups were found."))

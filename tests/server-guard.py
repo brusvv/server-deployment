@@ -83,9 +83,9 @@ class _RawTerminalInput:
     def __init__(self, value: bytes):
         self.buffer = io.BytesIO(value)
 
-with patch("sys.stdin", _RawTerminalInput(b"APPLY\\n")), patch("sys.stdout", io.StringIO()):
+with patch("sys.stdin", _RawTerminalInput(b"APPLY" + bytes([10]))), patch("sys.stdout", io.StringIO()):
     assert server_guard_cli._read_ascii_confirmation("", "APPLY") is True
-with patch("sys.stdin", _RawTerminalInput(b"APPLY\\xd0\\n")), patch("sys.stdout", io.StringIO()):
+with patch("sys.stdin", _RawTerminalInput(b"APPLY" + bytes([0xD0, 10]))), patch("sys.stdout", io.StringIO()):
     assert server_guard_cli._read_ascii_confirmation("", "APPLY") is False
 
 
