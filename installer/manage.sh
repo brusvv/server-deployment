@@ -562,7 +562,7 @@ manage_nftables_guard_menu() {
         _menu_option '1.' "$(_menu_t manage_routing_nft_guard_status)"
         _menu_option '2.' "$(_menu_t manage_routing_nft_guard_disable_preview)"
         _menu_option '3.' "$(_menu_t manage_routing_nft_guard_disable)"
-        _menu_option '4.' "Restore from recovery backup"
+        _menu_option '4.' "$(_menu_t manage_routing_nft_guard_restore)"
         ;;
       *)
         _menu_option '1.' "$(_menu_t manage_routing_nft_guard_status)"
