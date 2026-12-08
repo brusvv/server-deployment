@@ -6,14 +6,37 @@
 ## Целевая схема
 
 ```text
-HAPP/client -> HAProxy public :443 -> Xray 127.0.0.1:1443 -> Remnawave Node/Xray
-                                             |-> DIRECT/BLOCK
-                                             |-> WARP/MASQUE
+Internet :443
+  -> MTProxyL-managed HAProxy (mtproxyl-haproxy.service, TCP/SNI passthrough)
+       |-- REMNAWAVE_SNI_DOMAINS -> Xray 127.0.0.1:1443 + PROXY protocol
+       |                              -> REALITY fallback -> /dev/shm/nginx.sock
+       |-- WEB SNI                -> MTProxyL WEB TLS frontend
+       `-- default                -> MTProto/Telemt backend
 
-MTProxyL/Telemt: отдельный сервис и отдельный backend HAProxy
+Remnawave Xray -> DIRECT/BLOCK/WARP/MASQUE egress
 ```
 
-MTProxyL backend нельзя угадывать по предполагаемому порту: сначала изучаем фактическую конфигурацию и listener сервиса.
+For the current one-host setup, the fastest supported path is to reuse MTProxyL's own HAProxy frontend (its **HAProxy MTProxyL** option), then let Server Deployment add the Remnawave SNI route to MTProxyL's custom config. A separate standalone HAProxy installer is not present in this repository.
+
+## Архитектурное решение после проверки исходников MTProxyL
+
+Использовать **MTProxyL-managed HAProxy** как общий SNI multiplexer на публичном TCP/443, а не вводить второй/отдельный HAProxy daemon:
+
+- В MTProxyL выбрать встроенный frontend **HAProxy MTProxyL** (пункт 3 в меню Frontend WEB Proxy / держателя). Upstream lib/front.sh генерирует TCP frontend mtproxyl_public, WEB SNI route и default MTProto backend. Собственная служба — mtproxyl-haproxy.service; бинарник устанавливается MTProxyL под /opt/mtproxyl-haproxy.
+- В проекте уже согласованы пути: /opt/mtproxyl/haproxy-custom.cfg, /opt/mtproxyl-haproxy/sbin/haproxy, mtproxyl-haproxy.service, /opt/mtproxyl/settings.conf. modules/05-haproxy.sh проверяет их, убеждается, что unit запускает ровно этот бинарник с этим конфигом, и отказывается менять чужой service/config.
+- Для адаптера нужен MTProxyL FRONT_SERVER=haproxy и NGINX_CUSTOM_ENABLED=true. В MTProxyL сначала сгенерировать пользовательский HAProxy config из текущих настроек (Custom config → «Переписать актуальным», с backup .bak), затем включить Custom config. MTProxyL предупреждает, что после этого перестаёт автоматически пересобирать пользовательский файл при изменении его настроек; синхронизация делается вручную. Server Deployment может затем безопасно патчить именно этот файл.
+- Не путать этот режим с External HAProxy (пункт 4) и командой mtproxyl web haproxy-config: последняя печатает отдельный WEB fragment для внешнего HAProxy, а не полный конфиг MTProxyL-managed frontend.
+- MTProxyL custom config manager требует включённый Selfmask или WEB Proxy, чтобы был исходный конфиг для генерации. Если на MTProxyL планируется только MTProto без WEB/Selfmask, это необходимо решить отдельно: штатный HAProxy frontend-holder может не быть создан.
+- В текущем server-deployment нет автоматического MTProxyL installer или pinned MTProxyL commit. modules/04-mtproxyl.sh выполняет только передачу управления проверенному локальному installer-файлу. До установки следует записать путь, SHA-256 и commit/версию этого installer.
+- Текущий parser lib/haproxy_config.py добавляет backend remnawave_xray, но создаёт server line без send-proxy. Это подтверждается tests/fixtures/haproxy.cfg и текущими assertions в tests/port-discovery.sh. Поэтому **сохранение исходного IP ещё не реализовано на участке HAProxy → Xray**. Перед включением нужно добавить явное управляемое send-proxy (лучше opt-in флагом) и тесты идемпотентности; после этого выставить streamSettings.sockopt.acceptProxyProtocol=true на Xray inbound, который слушает только 127.0.0.1:1443.
+- acceptProxyProtocol и HAProxy send-proxy должны включаться согласованно. Сейчас в фактическом inbound StealConfig sockopt пустой, поэтому не включать send-proxy и не запускать cutover до подготовки Xray inbound.
+- REMNAWAVE_SNI_DOMAINS должен содержать все нужные Remnawave имена, которые сейчас обслуживает fallback/Nginx. В зафиксированном live snapshot это api.blockverse.pl, sync.blockverse.pl, storage.blockverse.pl; WEB hostname остаётся отдельным WEB_DOMAIN. Не ограничиваться только REALITY serverNames: HAProxy должен направить на Xray и те SNI, которые должны попасть в Nginx fallback.
+- После подготовки loopback inbound и согласования PROXY protocol existing stage sudo ./install.sh --run --stage haproxy сможет применить SNI route, проверить config через haproxy -c, сделать backup и reload точного MTProxyL unit. Он не устанавливает MTProxyL и не меняет Config Profile.
+
+Upstream source review:
+- [MTProxyL frontend generator](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/front.sh)
+- [MTProxyL custom-config lifecycle](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/selfmask.sh)
+- [MTProxyL WEB fragment generator](https://github.com/Liafanx/MTProxyL/blob/6b53d47f5f8bd74a0d152d6252a4c45ff89777f0/lib/web.sh)
 
 ## Порядок установки — строго последовательно
 
@@ -99,8 +122,9 @@ Read-only снимок Config Profile `StealConfig`: один inbound `Steal`, V
 - **Gate:** не конфигурировать HAProxy на предполагаемый порт; сначала подтвердить реальный backend.
 
 ### 4. HAProxy discovery и конфигурация
-- Важно: текущая `modules/05-haproxy.sh` — guarded adapter для уже активной MTProxyL-managed custom HAProxy config/systemd service. Она не устанавливает самостоятельный HAProxy daemon и не создаёт базовый frontend с нуля. Без активной MTProxyL конфигурации optional stage должен быть skipped; не считать это установленным HAProxy.
-- Для отдельного, независимо управляемого HAProxy нужен отдельный installer/service/config lifecycle и отдельная интеграция. Не использовать MTProxyL как неявного владельца центрального Remnawave ingress.
+- Использовать согласованную выше схему: MTProxyL-managed HAProxy — владелец публичного TCP/443 и SNI multiplexer; Server Deployment — guarded editor пользовательского HAProxy config.
+- Текущая `modules/05-haproxy.sh` не устанавливает MTProxyL/HAProxy и не создаёт базовый frontend. Она ожидает активные MTProxyL `settings.conf`, custom HAProxy config, binary и systemd unit; в `settings.conf` должны быть `FRONT_SERVER=haproxy` и `NGINX_CUSTOM_ENABLED=true`.
+- Для варианта с независимым standalone HAProxy потребовался бы другой installer/service/config lifecycle; он не является текущим путём интеграции и сейчас не нужен для переиспользования имеющегося MTProxyL mux.
 - Сохранить исходный HAProxy config.
 - Найти все frontend/backend, bind lines, default_backend, server targets, health checks, redirect/ACME rules и неуправляемые правила.
 - Проверить intended public ports и реальные backend endpoints.
