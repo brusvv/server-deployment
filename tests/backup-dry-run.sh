@@ -46,7 +46,7 @@ if [[ "$EUID" == 0 ]]; then
 else
   sudo -n env SD_ROOT="$fixture" SD_DRY_RUN=0 SD_MODE=run SD_ASSUME_YES=1 bash "$fixture/backup.sh"
 fi
-archive="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' -print -quit)"
+archive="$(find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' -print -quit)"
 [[ -n "$archive" ]] || { echo "Pre-install backup must preserve the local config even on a clean host" >&2; exit 1; }
 as_root tar -tzf "$archive" | grep -q '/fixture/config/ports.env' || {
   echo "Pre-install backup did not include config/ports.env" >&2
