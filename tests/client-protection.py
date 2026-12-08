@@ -488,7 +488,7 @@ else:
     raise AssertionError("Sing-box sidecar with missing owned rules must be rejected")
 
 # YAML reconciliation removes only the Client Whitelist marker block, not RU-direct content.
-def encoded_yaml(domain, ru_domain="ru.example", user_target="DIRECT"):
+def encoded_yaml(domain, ru_domain="ru.example", user_target="DIRECT", include_ru_block=True):
     raw = (
         'mode: rule\n'
         'proxy-groups:\n'
@@ -499,10 +499,13 @@ def encoded_yaml(domain, ru_domain="ru.example", user_target="DIRECT"):
         '# rw-whitelist-start\n'
         f'  - DOMAIN-SUFFIX,{domain},→ Remnawave\n'
         '# rw-whitelist-end\n'
-        '# rw-ru-direct-start\n'
-        f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\n'
-        '# rw-ru-direct-end\n'
-        f'  - MATCH,{user_target}\n'
+        + (
+            '# rw-ru-direct-start\n'
+            + f'  - DOMAIN-SUFFIX,{ru_domain},DIRECT\n'
+            + '# rw-ru-direct-end\n'
+            if include_ru_block else ''
+        )
+        + f'  - MATCH,{user_target}\n'
     )
     return base64.b64encode(raw.encode("utf-8")).decode("ascii")
 
@@ -515,6 +518,9 @@ yaml_current = {"encodedTemplateYaml": encoded_yaml("new.example")}
 yaml_old_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_old, empty_sidecar)
 yaml_current_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_current, empty_sidecar)
 assert yaml_old_view == yaml_current_view
+yaml_without_legacy_block = {"encodedTemplateYaml": encoded_yaml("current.example", include_ru_block=False)}
+yaml_without_legacy_view, yaml_without_legacy_stats = lifecycle._unmanaged_template_view(yaml_record, yaml_without_legacy_block, empty_sidecar)
+assert yaml_without_legacy_stats["managed_rules"] == 1
 yaml_ru_marker_change = {"encodedTemplateYaml": encoded_yaml("new.example", "changed-ru.example")}
 yaml_ru_view, _ = lifecycle._unmanaged_template_view(yaml_record, yaml_ru_marker_change, empty_sidecar)
 assert yaml_ru_view == yaml_old_view
