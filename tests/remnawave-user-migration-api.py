@@ -602,13 +602,13 @@ def main() -> None:
             "Для запуска введите yes", ""
         )
 
-        os.write(stale_first_fd, b"yes\\n")
+        os.write(stale_first_fd, b"yes\n")
         stale_first_status, stale_first_result = finish_pty(
             stale_first_pid, stale_first_fd, stale_first_output
         )
         assert stale_first_status == 0, stale_first_result
 
-        os.write(stale_second_fd, b"yes\\n")
+        os.write(stale_second_fd, b"yes\n")
         stale_second_status, stale_second_result = finish_pty(
             stale_second_pid, stale_second_fd, stale_second_output
         )
