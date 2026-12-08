@@ -46,6 +46,7 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - Remnawave network-adapter guidance for the intended Xray loopback listener; it does not mutate a Config Profile.
 - Explicit hand-off to a reviewed local MTProxyL installer.
 - A guarded HAProxy adapter that edits the active MTProxyL custom config, validates the candidate, backs up the active file and reloads the matching service.
+- The intended one-host ingress reuses MTProxyL's built-in **HAProxy MTProxyL** frontend (not its external-HAProxy option): MTProxyL owns the HAProxy binary/unit and base TCP/SNI mux; Server Deployment patches the MTProxyL custom config with Remnawave SNI routes.
 - Optional HTTP → HTTPS redirects and ACME HTTP-01 routing in the HAProxy adapter.
 - Guarded eGamesAPI patchers for the Panel + local Exit topology and the optional bridge toggle/port policy.
 - Shared Remnawave Panel API token management with secure state storage, optional post-install setup and reuse by WARP/MASQUE.
@@ -60,7 +61,7 @@ This is a geographic split, not a full tunnel. The bridge is disabled by default
 - It does not automatically create the A/B Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist. Those operations remain in the eGamesAPI Server Routing workflow and require operator confirmation.
 - It does not automatically edit Remnawave `customResponseHeaders` or subscription-page branding; remove/replace the dummy `support-url` and customize the `profile-title` value manually in Panel settings.
 - It does not automatically mutate the Remnawave inbound for the network adapter.
-- It is not a standalone HAProxy installer. The HAProxy stage expects the MTProxyL-managed custom HAProxy config and service to exist and be active.
+- It is not a standalone HAProxy installer. The HAProxy stage expects the MTProxyL-managed custom HAProxy config and service to exist and be active. The MTProxyL frontend must be selected as HAProxy and its generated config copied into/enabled as the custom config before the adapter runs. The SNI allowlist must include every Panel/Node/Subscription hostname that should reach the REALITY fallback, not only the REALITY serverName. Current HAProxy parser still needs an explicit PROXY-protocol option for the Remnawave backend; do not claim client-IP preservation until HAProxy send-proxy and Xray acceptProxyProtocol are enabled together and tested.
 - It does not configure the planned SelfSteal website choices.
 
 ## Important defaults
