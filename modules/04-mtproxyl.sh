@@ -37,9 +37,30 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "Read-only MTProxyL check complete; no installer or service was started."
  exit 0
 fi
-cat <<'EOF'
+bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
+[[ "$bootstrap_port" =~ ^[0-9]{1,5}$ ]] ||
+ die "Set MTPROXYL_BOOTSTRAP_PORT to an unused temporary TCP port (for example 24443) before running the MTProxyL installer."
+(( 10#$bootstrap_port >= 1024 && 10#$bootstrap_port <= 65535 )) ||
+ die "MTPROXYL_BOOTSTRAP_PORT must be between 1024 and 65535."
+[[ "$bootstrap_port" != "443" && "$bootstrap_port" != "80" ]] ||
+ die "The MTProxyL bootstrap port must not be public HTTP/HTTPS port 80 or 443."
+
+command -v ss >/dev/null 2>&1 || die "ss (iproute2) is required to verify the MTProxyL bootstrap port."
+bootstrap_listeners="$(ss -H -lnt "( sport = :$bootstrap_port )" 2>/dev/null || true)"
+[[ -z "$bootstrap_listeners" ]] || {
+ die "MTProxyL bootstrap port $bootstrap_port is already occupied. Choose another port; refusing to start the third-party installer."
+}
+
+public_443_listeners="$(ss -H -lntp "( sport = :443 )" 2>/dev/null || true)"
+if [[ -n "$public_443_listeners" ]]; then
+ warn "Public TCP/443 is currently occupied. Keep that service running and choose $bootstrap_port in the MTProxyL 'Порт прокси' prompt."
+ while IFS= read -r listener; do [[ -n "$listener" ]] && warn "  $listener"; done <<< "$public_443_listeners"
+fi
+
+cat <<EOF
 MTProxyL hand-off. Pin and review its installer before execution.
-Configure internal loopback listeners first; do not bind public 80/443 until HAProxy is ready.
+Use temporary public PROXY_PORT=$bootstrap_port during initial setup; do not choose 443 while another service owns it.
+MTProxyL's WEB + Selfmask setup activates its managed HAProxy frontend; Server Deployment will move that listener to 443 only through the explicit cutover gate.
 EOF
 if [[ -n "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
