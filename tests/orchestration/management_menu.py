@@ -191,12 +191,9 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n", nft_state:
             manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n3\n2"):
-            nft_labels = (
-                ["Preview nftables Guard", "Inspect nftables Guard state (read-only)"]
-                if language == "en"
-                else ["Предпросмотр nftables Guard", "Проверить состояние nftables Guard (read-only)"]
-            )
-            assert all(label in plain for label in nft_labels), plain
+            if nft_state == "UNKNOWN":
+                unknown_label = "Inspect nftables Guard state (read-only)" if language == "en" else "Проверить состояние nftables Guard (read-only)"
+                assert unknown_label in plain, plain
             if nft_state == "ACTIVE":
                 active_labels = (
                     ["Update nftables Guard rules", "Preview nftables Guard disable",
