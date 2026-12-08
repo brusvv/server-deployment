@@ -141,19 +141,6 @@ def update_manifest_text(
         updated, r"^  commit: (?:'[0-9a-f]{40}'|[0-9a-f]{40})$",
         f"  commit: '{commit}'", "DLC commit",
     )
-    for key in (
-        "dlc_suffix_domains",
-        "combined_suffix_domains",
-        "exact_domains",
-        "total_domains",
-        "cidrs",
-    ):
-        updated = replace_unique_line(
-            updated,
-            rf"^    {re.escape(key)}: [0-9]+$",
-            f"    {key}: {counts[key]}",
-            f"expected_expansion.{key}",
-        )
     try:
         parsed = yaml.safe_load(updated)
     except yaml.YAMLError as exc:
