@@ -55,6 +55,43 @@ class DLCExpansionError(ValueError):
     """The pinned DLC checkout or a required list entry is invalid."""
 
 
+def _stale_generated_whitelist_message(reason: str) -> str:
+    """Render stale-artifact guidance using localized manager labels when available."""
+    template_keys = {
+        "dlc_tags_sha256": "SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE",
+        "renderer_tags": "SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE",
+    }
+    template = os.environ.get(template_keys.get(reason, ""), "")
+    menu_path = os.environ.get("SD_CLIENT_WHITELIST_REBUILD_MENU_PATH", "").strip()
+    if template:
+        return template.replace("{path}", menu_path or "client-build")
+
+    # Direct CLI use has no installer language dictionary; keep a useful fallback.
+    if os.environ.get("SD_LANGUAGE") == "ru":
+        fallback = {
+            "dlc_tags_sha256": (
+                "Сгенерированный Client Whitelist устарел: изменился набор выбранных тегов DLC. "
+                "Пересоберите локальный список командой client-build."
+            ),
+            "renderer_tags": (
+                "Теги маршрутизации Client Whitelist устарели или отсутствуют. "
+                "Пересоберите локальный список командой client-build."
+            ),
+        }
+    else:
+        fallback = {
+            "dlc_tags_sha256": (
+                "Generated Client Whitelist is stale: the selected DLC tags changed. "
+                "Rebuild the local artifact with client-build."
+            ),
+            "renderer_tags": (
+                "Client Whitelist routing tags are stale or missing. "
+                "Rebuild the local artifact with client-build."
+            ),
+        }
+    return fallback.get(reason, "Generated Client Whitelist is stale; rebuild it with client-build.")
+
+
 class _UniqueSafeLoader(yaml.SafeLoader):
     pass
 
@@ -745,14 +782,11 @@ def _validate_expansion_provenance(
         if source.get(key) != expected_value:
             if key == "renderer_tags":
                 raise DLCExpansionError(
-                    "generated whitelist renderer tags are stale or missing; rebuild the local "
-                    "artifact with Manage → Routing & Protection → 5 (client-build) before "
-                    "running template preview/apply"
+                    _stale_generated_whitelist_message("renderer_tags")
                 )
             if key == "dlc_tags_sha256":
                 raise DLCExpansionError(
-                    "generated whitelist is stale: selected DLC tags changed; rebuild it with "
-                    "Manage → Routing & Protection → Domain Sources & Whitelist → client-build"
+                    _stale_generated_whitelist_message("dlc_tags_sha256")
                 )
             raise DLCExpansionError(
                 f"generated whitelist provenance is stale or mismatched: {key}"
