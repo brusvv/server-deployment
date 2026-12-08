@@ -44,16 +44,16 @@ sudo python3 lib/routing/protection_manager.py prepare-dlc
 sudo python3 lib/routing/protection_manager.py client-source-preview \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Собрать локальный generated artifact + provenance sidecar
-sudo python3 lib/routing/protection_manager.py client-build \
+# Одна операция: собрать список и синхронизировать уже активные шаблоны
+sudo python3 lib/routing/protection_manager.py client-update \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Только чтение: проверить, как пять шаблонов будут изменены
-sudo python3 lib/routing/whitelist/api.py preview \
-  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+# Для диагностики без обращения к Remnawave — только локальная сборка
+sudo python3 lib/routing/protection_manager.py client-build \
+  --ru-zone /etc/nftables.d/ru.zone
 ```
 
-Сборка не меняет Remnawave. После проверки можно отдельно запустить защищённую операцию `api.py apply`; она требует интерактивного подтверждения `APPLY`, делает backup, проверяет конкурентные изменения и читает результат обратно.
+`client-update` выполняет сборку, RU-zone/provenance проверки и предпросмотр шаблонов в одном запуске. Если Client Whitelist уже имеет состояние `ACTIVE`, команда обновляет только форматы, разрешённые текущими Response Rules. При наличии изменений выводится сводка и запрашивается `APPLY`; затем lifecycle делает private backup, проверяет fingerprint Response Rules и шаблонов, выполняет PATCH только изменившихся шаблонов, читает их обратно и при ошибке пытается восстановить прежнее состояние. Если diff пустой, повторных PATCH нет. Если lifecycle имеет статус `OFF`, команда только собирает локальный артефакт и не включает защиту автоматически.
 
 Меню `Manage → Routing & Protection → Edit domain sources` — это отдельный механизм runtime overrides: он сохраняет приватный override под `/var/lib/server-deployment`, а не редактирует файлы Git. Если override активен, его значения замещают базовый список источников. Для изменения tracked defaults редактируй файлы в репозитории и обновляй серверный checkout обычным Git-процессом.
 
@@ -206,7 +206,7 @@ sudo python3 lib/routing/whitelist/api.py preview \
 
 `prepare-dlc` теперь может продвинуть существующий DLC checkout только при одновременном выполнении всех условий: origin совпадает с выбранным provider, рабочее дерево чистое, новый commit из manifest является fast-forward от текущего. При локальных изменениях, чужом origin или переписанной истории команда остановится и не будет делать reset/pull поверх неизвестного состояния.
 
-Generated artifact на VPS пересобирается явно. Даже после обновления pin и успешной CI проверки production-подписки не меняются сами: для live apply по-прежнему нужны отдельный preview, RU-zone overlap check и typed confirmation `APPLY`.
+После обновления pin на VPS запусти `client-update`: она заново соберёт артефакт и синхронизирует уже активные Subscription Templates. Отдельная команда `preview` остаётся доступной для предварительного просмотра без записи; при обычном обновлении она не нужна. Новый DLC не будет включён в шаблоны без пройденных проверок и подтверждения `APPLY` в ручном запуске.
 
 ## Где хранить ручные правила
 
@@ -252,29 +252,30 @@ sudo python3 lib/routing/protection_manager.py prepare-dlc
 sudo python3 lib/routing/protection_manager.py client-source-preview \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Собрать локальный generated artifact + provenance sidecar
-sudo python3 lib/routing/protection_manager.py client-build \
+# Одна операция: собрать список и синхронизировать уже активные шаблоны
+sudo python3 lib/routing/protection_manager.py client-update \
   --ru-zone /etc/nftables.d/ru.zone
 
-# Только чтение: проверить, как пять шаблонов будут изменены
-sudo python3 lib/routing/whitelist/api.py preview \
-  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+# Для диагностики без обращения к Remnawave — только локальная сборка
+sudo python3 lib/routing/protection_manager.py client-build \
+  --ru-zone /etc/nftables.d/ru.zone
 ```
 
-Сборка не меняет Remnawave. После проверки можно отдельно запустить защищённую операцию `api.py apply`; она требует интерактивного подтверждения `APPLY`, делает backup, проверяет конкурентные изменения и читает результат обратно.
+`client-update` выполняет сборку, RU-zone/provenance проверки и предпросмотр шаблонов в одном запуске. Если Client Whitelist уже имеет состояние `ACTIVE`, команда обновляет только форматы, разрешённые текущими Response Rules. При наличии изменений выводится сводка и запрашивается `APPLY`; затем lifecycle делает private backup, проверяет fingerprint Response Rules и шаблонов, выполняет PATCH только изменившихся шаблонов, читает их обратно и при ошибке пытается восстановить прежнее состояние. Если diff пустой, повторных PATCH нет. Если lifecycle имеет статус `OFF`, команда только собирает локальный артефакт и не включает защиту автоматически.
 
 Меню `Manage → Routing & Protection → Edit domain sources` — это отдельный механизм runtime overrides: он сохраняет приватный override под `/var/lib/server-deployment`, а не редактирует файлы Git. Если override активен, его значения замещают базовый список источников. Для изменения tracked defaults редактируй файлы в репозитории и обновляй серверный checkout обычным Git-процессом.
 
-## Обновление DLC
+## Пересборка белого списка и синхронизация шаблонов
 
-Автоматического обновления DLC или generated whitelist сейчас нет.
+- Manifest фиксирует конкретный release и полный commit SHA. Выбранный набор `dlc.tags` включается в provenance через SHA-256; изменение тегов делает старый generated artifact недействительным.
+- `prepare-dlc` подготавливает закреплённый commit и проверяет чистоту checkout.
+- `client-build` — низкоуровневая локальная сборка для диагностики; она не обращается к Remnawave.
+- `client-update` — штатная операция после изменения источников: сборка + проверки + синхронизация ACTIVE Subscription Templates через lifecycle.
+- Плановый `source_auto_update.py` после успешного продвижения небольшого обновления также синхронизирует шаблоны. Крупные изменения сначала остаются в pending-кандидате; после подтверждения `PROMOTE` синхронизация выполняется автоматически.
+- Если Client Whitelist выключен (`OFF`), ни ручное, ни плановое обновление источников не включит его само. Если шаблоны уже совпадают с результатом генерации, PATCH не отправляется.
+- Если синхронизация завершается ошибкой, локальный валидированный source snapshot и backup остаются доступны; отчёт показывает ошибку и подсказывает повторить `client-update` после устранения причины. При состоянии `RECOVERY_REQUIRED` нужно сначала выполнить диагностику lifecycle, не запускать повторные PATCH вслепую.
 
-- Manifest фиксирует конкретный release и полный commit SHA. Выбранный набор `dlc.tags` включается в provenance через SHA-256: если список тегов меняется, прежний generated artifact автоматически признаётся устаревшим и требует повторной сборки.
-- `prepare-dlc` клонирует именно этот commit, если checkout ещё отсутствует. Существующий checkout проверяется на точное совпадение commit и чистоту; команда не делает `git pull` и не передвигает pin.
-- `client-build` повторно разворачивает уже закреплённый DLC commit и объединяет его с ручными файлами. Это пересборка, а не обновление источника.
-- Текущий GitHub Actions workflow `ci.yml` запускает проверки при push, pull request и вручную (`workflow_dispatch`); расписания `schedule` для обновления DLC нет.
-
-Безопасная модель будущего автообновления — периодически проверять новый upstream commit и создавать Pull Request с обновлением pin, изменением DLC-count baseline, diff списков и результатами тестов. Не следует автоматически менять production-подписки: новый DLC может расширить список доменов или изменить маршрутизацию. Сначала review PR, затем явная пересборка и отдельное применение.
+Автообновление источников остаётся opt-in и управляется через меню `Manage → Routing & Protection → Source Auto-Update`. Оно не изменяет Server Guard, Config Profiles или nftables.
 
 
 ## Источник данных для генерации: GitHub или локальная копия
