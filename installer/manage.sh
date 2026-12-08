@@ -407,10 +407,42 @@ manage_xray_server_guard_state() {
   case "$changed" in true) printf OFF ;; false) printf UNTRACKED_ACTIVE ;; *) printf UNKNOWN ;; esac
 }
 
+manage_select_local_config_profile() {
+  local output count choice selected confirmation
+  output="$(python3 "$ROOT_DIR/lib/remnawave_api.py" list-config-profiles --state-file "$STATE_DIR/remnawave/api.json" 2>/dev/null)" || {
+    _menu_warn "$(_menu_t manage_routing_profile_list_failed)"
+    return 1
+  }
+  count="$(printf '%s\\n' "$output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')"
+  if (( count == 0 )); then
+    _menu_warn "$(_menu_t manage_routing_profile_list_empty)"
+    return 1
+  fi
+
+  _menu_title "$(_menu_t manage_routing_profile_select)"
+  printf '%s\\n\\n' "$output"
+  choice="$(installer_menu_read "  $(_menu_t choice) [1–$count]: ")" || return 1
+  [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= count )) || {
+    _menu_warn "$(_menu_t manage_invalid)"
+    return 1
+  }
+  selected="$(printf '%s\\n' "$output" | awk -v selected="$choice" '$1 == selected "." { $1=""; sub(/^[[:space:]]+/, ""); print; exit }')"
+  [[ -n "$selected" ]] || {
+    _menu_warn "$(_menu_t manage_routing_profile_list_failed)"
+    return 1
+  }
+  confirmation="$(installer_menu_read "  $(_menu_t manage_routing_profile_confirm) [$selected] (YES): ")" || return 1
+  [[ "$confirmation" == "YES" ]] || {
+    _menu_warn "$(_menu_t manage_routing_profile_not_confirmed)"
+    return 1
+  }
+  MANAGE_SELECTED_PROFILE="$selected"
+}
+
 manage_xray_server_guard_menu() {
   local choice profile state backup
-  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
-  profile="${profile:-StealConfig}"
+  manage_select_local_config_profile || return 0
+  profile="$MANAGE_SELECTED_PROFILE"
   while true; do
     state="$(manage_xray_server_guard_state "$profile")"
     _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
