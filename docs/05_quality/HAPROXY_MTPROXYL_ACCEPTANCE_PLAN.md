@@ -63,6 +63,22 @@ MTProxyL backend нельзя угадывать по предполагаемо
 - Помнить: этап network adapter в проекте — guided/manual hand-off, а не доказательство автоматического изменения Config Profile.
 - **Gate:** публичный 443 не освобождать, пока loopback listener не доказан и не подготовлен rollback.
 
+#### Подтверждённый inbound `StealConfig` и PROXY protocol gate (2026-12-08)
+
+Read-only снимок Config Profile `StealConfig`: один inbound `Steal`, VLESS/TCP/REALITY, port 443; `listen` отсутствует (Xray default `0.0.0.0`); REALITY `dest=/dev/shm/nginx.sock`, `xver=1`, serverName `storage.blockverse.pl`; `streamSettings.sockopt` и `settings.fallbacks` отсутствуют.
+
+Отсюда следуют обязательные условия:
+
+- Будущий Xray backend должен явно слушать `127.0.0.1:1443`, иначе отсутствие `listen` оставит bind на всех интерфейсах.
+- HAProxy → Xray должен использовать один согласованный режим PROXY protocol. Для Xray `acceptProxyProtocol=true` означает обязательный PROXY v1/v2 header от каждого TCP peer на этом listener. HAProxy backend server должен включать `send-proxy` либо `send-proxy-v2`; обычное соединение без заголовка не совместимо.
+- Текущий REALITY `xver=1` работает в обратном направлении — Xray → `/dev/shm/nginx.sock`. Он не включает приём PROXY protocol от HAProxy.
+- Не активировать `acceptProxyProtocol` на текущем публичном inbound до совместного cutover: иначе прямые клиенты, не присылающие PROXY header, перестанут подключаться.
+- Сохранение исходного client IP через весь путь не считать подтверждённым по конфигурации. Проверить фактический remote IP в Nginx для IPv4 и IPv6; есть Xray issue reports #5545 (downstream fallback proxy metadata) и #5540 (IPv6 PROXY address parsing). #5545 относится к VLESS fallback, а не доказывает идентичный дефект именно для REALITY `dest`, поэтому это тестовый риск, не установленный факт.
+- В Nginx проверить не только `listen ... proxy_protocol`, но и `set_real_ip_from` / `real_ip_header proxy_protocol`.
+- Пустой `settings.clients` в API snapshot не считать признаком отсутствия Panel users: подтвердить effective config/runtime user injection отдельно.
+
+Ссылки: [Xray Inbound](https://xtls.github.io/en/config/inbound.html), [Xray Sockopt](https://xtls.github.io/en/config/transports/sockopt.html), [Xray REALITY](https://xtls.github.io/en/config/transports/reality.html), [Xray Fallback with SNI](https://xtls.github.io/en/document/level-1/fallbacks-with-sni.html), [HAProxy send-proxy](https://www.haproxy.com/documentation/haproxy-configuration-manual/new/1-8r1/).
+
 ### 3. MTProxyL / Telemt
 - До запуска локального инсталлятора записать источник/путь, версию или commit, выбранный engine.
 - Зафиксировать unit/service name, config/secret paths (значения секретов не копировать), bind addresses, TCP/UDP ports, backend и firewall changes.
@@ -124,6 +140,9 @@ MTProxyL backend нельзя угадывать по предполагаемо
 | HP-10 | Reload failure/rollback | Старая конфигурация восстановлена, readiness перепроверена |
 | HP-11 | Backend health | Реальный probe успешен |
 | HP-12 | Reboot | Все сервисы и listeners восстановлены |
+| HP-13 | HAProxy → Xray PROXY | Xray принимает только согласованный PROXY v1/v2 header на loopback backend |
+| HP-14 | Client IP passthrough | Реальный IP виден в Nginx fallback для IPv4 и IPv6; результат проверен end-to-end |
+| HP-15 | Nginx real-IP handling | `proxy_protocol`, `set_real_ip_from` и `real_ip_header` согласованы и проверены |
 
 ## Чек-лист MTProxyL / Telemt
 
