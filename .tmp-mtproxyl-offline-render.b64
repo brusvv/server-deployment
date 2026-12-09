@@ -846,3 +846,85 @@ def main() -> int:
         )
         assert_old_base_matches(active_base, old_base)
         report.ok("Active config ownership", "exact pinned WEB-disabled MTProxyL output plus the one managed bootstrap block")
+      with tempfile.TemporaryDirectory(prefix="mtproxyl-offline-render-", dir=str(output.parent)) as tmpdir:
+            temp = pathlib.Path(tmpdir)
+            target_base = render_upstream(
+                mtproxyl_dir, settings, domains_env, ports, services,
+                args.lets_encrypt_dir, "443",
+            )
+            base_path = temp / "upstream-base.cfg"
+            patched_path = temp / "patched-base.cfg"
+            base_path.write_text(target_base, encoding="utf-8", newline="")
+            patch_args = build_patch_args(patcher, base_path, patched_path, settings, domains_env, state)
+            patcher.patch(patch_args)
+            patched = patched_path.read_text(encoding="utf-8")
+            candidate = patched
+            if candidate and not candidate.endswith(("\n", "\r")):
+                candidate += "\n"
+            if candidate and not candidate.endswith("\n\n"):
+                candidate += "\n"
+            candidate += updated_bootstrap
+            validate_candidate(candidate, state)
+            report.ok("Candidate topology", "Remnawave → Xray, WEB → PROXY-aware TLS, MTProto → private Telemt, Selfmask and bootstrap retained")
+
+            candidate_temp = temp / "candidate.cfg"
+            candidate_temp.write_text(candidate, encoding="utf-8", newline="")
+            syntax = subprocess.run(
+                [str(args.haproxy_binary), "-c", "-q", "-f", str(candidate_temp)],
+                text=True, capture_output=True, check=False, timeout=30,
+            )
+            if syntax.returncode:
+                raise PreflightError(
+                    f"HAProxy rejected offline candidate (exit {syntax.returncode}): "
+                    f"{(syntax.stderr or syntax.stdout).strip()}"
+                )
+            report.ok("HAProxy syntax", "the exact installed binary accepted the separate candidate")
+
+            # Fail closed if any source/config/certificate changed while the
+            # candidate was being generated. This is not a filesystem lock,
+            # but it detects ordinary concurrent edits before publishing.
+            for watched, digest in watched_hashes.items():
+                if sha256(watched.read_bytes()) != digest:
+                    raise PreflightError(f"input changed during offline rendering: {watched}; candidate discarded")
+            fd, temp_name = tempfile.mkstemp(prefix=f".{output.name}.", dir=str(output.parent))
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(candidate.encode("utf-8"))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temp_name, 0o600)
+                try:
+                    # link() is atomic and fails with EEXIST; unlike replace(),
+                    # it can never overwrite a candidate another process made.
+                    os.link(temp_name, output, follow_symlinks=False)
+                except FileExistsError as exc:
+                    raise PreflightError(f"candidate output appeared during render; refusing overwrite: {output}") from exc
+            finally:
+                try:
+                    os.unlink(temp_name)
+                except FileNotFoundError:
+                    pass
+
+        report.ok("Read-only safety", "active config, settings, services, firewall and running units were not modified")
+        print(f"Active config SHA-256: {active_digest}")
+        print(f"Candidate SHA-256: {sha256(output.read_bytes())}")
+        if args.show_diff:
+            diff = difflib.unified_diff(
+                active_text.splitlines(keepends=True), output.read_text(encoding="utf-8").splitlines(keepends=True),
+                fromfile=str(active), tofile=str(output),
+            )
+            print("--- Candidate diff ---")
+            sys.stdout.writelines(diff)
+        print(f"Candidate port map: public :443; bootstrap :{state['bootstrap_listener']}; "
+              f"WEB TLS 127.0.0.1:{state['web_tls']}; Telemt MTProto 127.0.0.1:{state['mtproto']}; "
+              f"Telemt WEB HTTP 127.0.0.1:{state['web_http']}")
+        print(f"CANDIDATE READY ({report.passed} checks passed); no service reload or public-port handover was performed.")
+        return 0
+    except (OSError, UnicodeError, ValueError, PreflightError, subprocess.TimeoutExpired) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        print("MTProxyL offline renderer: BLOCKED; active configuration and services were not changed.")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
