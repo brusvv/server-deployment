@@ -1,1 +1,149 @@
-IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiJSZW5kZXIgYW4gb2ZmbGluZSBNVFByb3h5TCAxLjguMjEgc2hhcmVkLVdFQiBIQVByb3h5IGNhbmRpZGF0ZS4KClRoZSB0b29sIGludm9rZXMgb25seSB0aGUgcGlubmVkIHVwc3RyZWFtIHB1cmUgY29uZmlnIHJlbmRlcmVyLCB0aGUgbG9jYWwKU2VydmVyIERlcGxveW1lbnQgSEFQcm94eSBwYXRjaGVyLCByZWFkLW9ubHkgc3lzdGVtIGluc3BlY3Rpb24sIGFuZCB0aGUgZXhhY3QKSEFQcm94eSBiaW5hcnkgaW4gY29uZmlnLXRlc3QgbW9kZS4gSXQgbmV2ZXIgc291cmNlcyBzZXR0aW5ncy5jb25mLCB3cml0ZXMgdGhlCmFjdGl2ZSBjb25maWcsIGludm9rZXMgYW4gTVRQcm94eUwgbGlmZWN5Y2xlIGNvbW1hbmQsIHJlbG9hZHMgYSBzZXJ2aWNlLCBvcgpjaGFuZ2VzIGZpcmV3YWxsIHN0YXRlLgoiIiIKZnJvbSBfX2Z1dHVyZV9fIGltcG9ydCBhbm5vdGF0aW9ucwoKaW1wb3J0IGFyZ3BhcnNlCmltcG9ydCBkaWZmbGliCmltcG9ydCBoYXNobGliCmltcG9ydCBpbXBvcnRsaWIudXRpbAppbXBvcnQgaXB...
+#!/usr/bin/env python3
+"""Render an offline MTProxyL 1.8.21 shared-WEB HAProxy candidate.
+
+The tool invokes only the pinned upstream pure config renderer, the local
+Server Deployment HAProxy patcher, read-only system inspection, and the exact
+HAProxy binary in config-test mode. It never sources settings.conf, writes the
+active config, invokes an MTProxyL lifecycle command, reloads a service, or
+changes firewall state.
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import hashlib
+import importlib.util
+import ipaddress
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PINNED_VERSION = "1.8.21"
+PINNED_COMMIT = "10b789b29a079be295a3bf850660832716a8bb83"
+PINNED_SOURCE_BLOBS = {
+    "mtproxyl.sh": "a254dd5c74080972840b55e6b8b17e6f707eeadb",
+    "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
+    "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
+    "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+    "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
+    "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e",
+}
+SETTING_RE = re.compile(
+    r'''^\s*([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$'''
+)
+DOMAIN_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$"
+)
+SECTION_RE = re.compile(r"^\s*(global|defaults|frontend|backend|listen)\s*(\S+)?\s*$")
+SERVER_RE = re.compile(
+    r"^(\s*server\s+([A-Za-z0-9_.-]+)\s+)(\[[^]]+\]|[^\s:]+):(\d+)(.*)$"
+)
+BOOTSTRAP_BEGIN = "# BEGIN SERVER-DEPLOYMENT SNI BOOTSTRAP"
+BOOTSTRAP_END = "# END SERVER-DEPLOYMENT SNI BOOTSTRAP"
+RESERVED_ENV = {
+    "PATH", "HOME", "PWD", "OLDPWD", "IFS", "CDPATH", "BASH_ENV", "ENV",
+    "SHELLOPTS", "BASHOPTS", "PROMPT_COMMAND", "PS4", "LD_PRELOAD",
+    "LD_LIBRARY_PATH", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE",
+}
+
+
+class PreflightError(Exception):
+    pass
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Report:
+    def __init__(self) -> None:
+        self.passed = 0
+
+    def ok(self, label: str, detail: str) -> None:
+        self.passed += 1
+        print(f"[PASS] {label}: {detail}")
+
+
+def read_values(path: pathlib.Path) -> dict[str, str]:
+    if path.is_symlink() or not path.is_file():
+        raise PreflightError(f"not a regular non-symlink file: {path}")
+    values: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        match = SETTING_RE.fullmatch(raw)
+        if not match:
+            continue
+        key = match.group(1)
+        value = next((part for part in match.groups()[1:] if part is not None), "")
+        if key in values:
+            raise PreflightError(f"duplicate setting {key} in {path} (line {number})")
+        if key in RESERVED_ENV:
+            raise PreflightError(f"reserved environment key {key} is not accepted from {path}")
+        values[key] = value
+    return values
+
+
+def verify_upstream(mtproxyl_dir: pathlib.Path, git_command: str, report: Report) -> None:
+    cli = mtproxyl_dir / "mtproxyl.sh"
+    branch_file = mtproxyl_dir / ".branch"
+    for relative, expected in PINNED_SOURCE_BLOBS.items():
+        path = mtproxyl_dir / relative
+        if path.is_symlink() or not path.is_file():
+            raise PreflightError(f"pinned MTProxyL source is missing or symlinked: {path}")
+        result = subprocess.run(
+            [git_command, "-C", str(mtproxyl_dir), "hash-object", "--", relative],
+            text=True, capture_output=True, check=False, timeout=10,
+        )
+        actual = result.stdout.strip() if result.returncode == 0 else ""
+        if actual != expected:
+            raise PreflightError(
+                f"MTProxyL source drift at {relative}: expected blob {expected}, got {actual or result.stderr.strip()}"
+            )
+        report.ok(f"Upstream source {relative}", "matches reviewed Git blob")
+    if cli.is_symlink() or not cli.is_file():
+        raise PreflightError("MTProxyL entrypoint is missing or symlinked")
+    version_match = re.search(
+        r'^VERSION="([^"]+)"$', cli.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    if not version_match or version_match.group(1) != PINNED_VERSION:
+        raise PreflightError(
+            f"MTProxyL VERSION must be {PINNED_VERSION}; found "
+            f"{version_match.group(1) if version_match else '<missing>'}"
+        )
+    if branch_file.is_symlink() or not branch_file.is_file():
+        raise PreflightError("MTProxyL .branch marker is missing or symlinked")
+    branch = branch_file.read_text(encoding="utf-8").strip()
+    if branch != PINNED_COMMIT:
+        raise PreflightError(f"MTProxyL .branch marker must be {PINNED_COMMIT}; found {branch!r}")
+    report.ok("MTProxyL version/commit", f"{PINNED_VERSION} / {PINNED_COMMIT}")
+
+
+def valid_domain(value: str) -> bool:
+    return len(value) <= 253 and bool(DOMAIN_RE.fullmatch(value.rstrip(".")))
+
+
+def parse_domain_set(raw: str, label: str) -> list[str]:
+    items = [part.strip().lower().rstrip(".") for part in re.split(r"[\s,]+", raw.strip()) if part.strip()]
+    if not items:
+        raise PreflightError(f"{label} must not be empty")
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if not valid_domain(item):
+            raise PreflightError(f"invalid hostname in {label}: {item!r}")
+        if item in seen:
+            raise PreflightError(f"duplicate hostname in {label}: {item!r}")
+        seen.add(item)
+        result.append(item)
+    return result
+
+
+def parse_web_hosts(settings: dict[str, str], web_domain: str) -> list[str]:
+    result = [web_domain]
+    for item in [part.strip().lower().rstrip(".") for part in settings.get("WEB_HOSTS", "").split(",") if part.strip()]:
+        # The pinned embedded-HAProxy renderer emits literal `req.ssl_sni -i`
+        # values, not wildcard ACL patterns. Do not pretend a wildcard works.
+        if "*" in item:
