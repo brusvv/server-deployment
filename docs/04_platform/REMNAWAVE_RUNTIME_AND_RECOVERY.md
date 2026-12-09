@@ -288,6 +288,28 @@ Interpretation:
 
 No UFW rules were added. Before any MTProxyL installation, confirm the exact installer and ACME challenge mode; then decide the narrowest required exposure for TCP/80 and the bootstrap port. Re-run `ss` immediately before installer hand-off because socket ownership can change.
 
+### Дополнение: аудит pinned MTProxyL installer (2026-12-09)
+
+Проверен upstream `Liafanx/MTProxyL` commit `10b789b29a079be295a3bf850660832716a8bb83`, файл `version` в нём содержит `1.8.21`. В `install.sh` default branch — `main`; при `BRANCH=main` установщик читает текущую `version` с branch URL и выбирает релизный архив. Для воспроизводимой установки Server Deployment должен передавать `MTPROXYL_BRANCH` с immutable commit SHA, а local installer должен быть сохранён из того же SHA.
+
+**Конфликт интерактивного мастера:** `lib/install.sh` автоматически задаёт `WEB_LAYOUT=split`, если режим combined и `PROXY_PORT != 443`. При текущем Xray listener на `*:443` такой split пытается занять `WEB_PUBLIC_PORT=443`. Поэтому до установки требуется one-shot аргумент `--web-layout shared`; иначе bootstrap не соответствует целевой архитектуре. Для встроенного HAProxy нужен `--front haproxy`. `--web-frontend haproxy` — отдельный режим внешнего HAProxy, не использовать в этой схеме.
+
+Аргументы для заранее подготовленного локального wrapper (заменить домены на собственные):
+
+```text
+--mode manager --engine binary --proxy-mode combined --port 24443
+--web yes --web-layout shared --front haproxy
+--selfmask SELFMask.example --selfmask-cert letsencrypt
+--web-domain WEB.example
+--zapret2 no --syn-limiter off --meko no
+```
+
+Wrapper должен экспортировать `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и запускать локальный upstream installer с `-- <arguments>`; в Server Deployment `MTPROXYL_INSTALLER_LOCAL` указывает на wrapper, поскольку `modules/04-mtproxyl.sh` не добавляет аргументы сам.
+
+По pinned `lib/selfmask.sh`, при включённом UFW путь Let's Encrypt для `FRONT_SERVER=haproxy` автоматически выполняет `ufw allow 80/tcp` и `ufw allow 443/tcp`. Для `firewalld` открывает те же порты; fallback `iptables` вставляет ACCEPT для 80/443. Это ожидаемый, но реальный firewall mutation. Итоговый summary MTProxyL отдельно просит оператора открыть `PROXY_PORT`; не предполагать, что bootstrap TCP/24443 будет открыт автоматически. После installer hand-off выполнить повторный firewall audit.
+
+Параметры `--zapret2 no --syn-limiter off --meko no` выбраны для первого прохода, чтобы не применять необязательные MTProxyL network fixes/limiters вместе с ingress bootstrap. Отдельно решать их после прохождения транспортных тестов.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
