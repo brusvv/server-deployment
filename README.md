@@ -191,7 +191,7 @@ The menu exposes guarded operations: create/list/restore project backups, config
 When started with no arguments in an interactive terminal, `./install.sh` first asks for the interface language (English or Russian) on first launch and stores the choice in the invoking user’s `~/.config/server-deployment/selected_language` file with restrictive permissions. Later launches reuse that choice. The top-level menu separates **Install** from **Manage server**. The management menu provides backup creation/listing/restoration, shared Remnawave API authentication, WARP/MASQUE management, a read-only A/B cascade audit, the Shadowsocks Bridge settings wizard (local configuration only), and read-only preflight checks. The installation menu then offers:
 
 1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page/reverse proxy), followed by an optional shared API-token setup. Upstream warns this combined mode is not recommended for production.
-2. **Remnawave + дополнительные компоненты** — the extended single-host profile with shared API-token setup, the network adapter, MTProxyL, HAProxy integration and optional WARP/MASQUE.
+2. **Remnawave + дополнительные компоненты** — the extended single-host profile with shared API-token setup, the network adapter, one optional MTProxyL + HAProxy ingress stage and optional WARP/MASQUE.
 3. **Extended+ — защита и whitelist** — the Foreign Single profile: Panel + local Node, mandatory Config Profile API token and Routing & Protection (Client Whitelist, Xray Server RU Guard and host-wide nftables RU Guard). Use it only on a single foreign host, not on Cascade VPS A or VPS B. Each APPLY is separate and typed.
 4. **Каскад Remnawave** — asks whether this machine is VPS A (Entry) or VPS B (Panel + Exit); the shared API-token stage runs only on B.
 
@@ -200,7 +200,7 @@ The selected profile and its stage list are shown before confirmation. **Yes** s
 **Reproducibility limitation:** pinning the eGamesAPI installer commit does not pin all runtime artifacts. The pinned combined installer generates Docker Compose references including `remnawave/backend:3`, `remnawave/subscription-page:latest`, `remnawave/node:latest`, `postgres:18.6`, `valkey/valkey:9.1.2-alpine` and `nginx:1.30`; these are tags, not immutable digests. eGamesAPI also sets `SOURCE_BRANCH=main` for fallback downloads when a bundled `src/` module or language file is missing. The local bundled `src/` takes precedence, but the commit pin alone does not guarantee every fallback is pinned. The container audit records actual image IDs/digests for each deployment; before claiming reproducible production deployment, freeze and review the exact image digests and any fallback downloads.
 
 
-The profiles intentionally reflect current implementation boundaries. The standard Remnawave profile runs preflight, backup, required base-package preparation, pinned eGamesAPI installation, automatic Nginx version hardening, optional shared API-token setup and validation. eGamesAPI is pinned to commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` (v3.8.4); the installer source and its bundled `src/` modules are checked out together. In eGamesAPI choose **1 → 1** to install Panel + Node on this host. Its combined mode also installs the subscription page and reverse-proxy components. **Important:** eGamesAPI itself says this combined Panel + Node mode is not recommended for production; it recommends separate Panel-only / Node-only modes. The extended profile adds the network adapter, optional MTProxyL, HAProxy integration and optional WARP/MASQUE. VPS A currently performs preflight, a local backup and base-package preparation only; it does not install/register the Remnawave Node or create its VLESS inbound. VPS B owns the Panel/Exit and optional MTProxyL/HAProxy path. Neither cascade profile automatically creates the live Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist.
+The profiles intentionally reflect current implementation boundaries. The standard Remnawave profile runs preflight, backup, required base-package preparation, pinned eGamesAPI installation, automatic Nginx version hardening, optional shared API-token setup and validation. eGamesAPI is pinned to commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` (v3.8.4); the installer source and its bundled `src/` modules are checked out together. In eGamesAPI choose **1 → 1** to install Panel + Node on this host. Its combined mode also installs the subscription page and reverse-proxy components. **Important:** eGamesAPI itself says this combined Panel + Node mode is not recommended for production; it recommends separate Panel-only / Node-only modes. The extended profile adds the network adapter, one optional MTProxyL + HAProxy ingress stage and optional WARP/MASQUE. VPS A currently performs preflight, a local backup and base-package preparation only; it does not install/register the Remnawave Node or create its VLESS inbound. VPS B owns the Panel/Exit and optional MTProxyL/HAProxy path. Neither cascade profile automatically creates the live Shadowsocks inbound/outbound, service user/squad, routing rules or firewall allowlist.
 
 The repository stages are deliberately separated:
 
@@ -209,8 +209,7 @@ The repository stages are deliberately separated:
 3. **eGamesAPI + Remnawave** — fetches a pinned eGamesAPI commit, validates the Git commit, script version and Bash syntax, then runs its interactive installer. For the standard/B-side single-host flow select menu item 1, then item 1. The stage runs `checks/remnawave-container-audit.sh` after eGamesAPI exits. It requires the Panel, database, cache, Nginx, subscription-page and local Node containers to be running; database, cache and Panel health checks must report healthy. It records each container's image reference, local image ID and available repository digest. It then runs `checks/remnawave-nginx-hardening.sh --apply`: backs up `/opt/remnawave/nginx.conf`, adds `server_tokens off;` idempotently, validates with `nginx -t` inside `remnawave-nginx` and reloads only that container. On validation/reload failure it restores the backup and fails the stage.
 4. **Shared Remnawave API** — an optional interactive setup that logs in as a Panel administrator, issues a Server Deployment API token, verifies it with `GET /api/config-profiles` and stores it in `/var/lib/server-deployment/remnawave/api.json` (directory `0700`, file `0600`). It is separate from the Subscription Page token created by eGamesAPI. Declining does not block the base installation; configure it later from Manage server.
 5. **Network adapter** — reports the intended Xray loopback change and fallback expectations. It does not update a Remnawave profile.
-6. **MTProxyL** — runs only a local reviewed installer supplied through `MTPROXYL_INSTALLER_LOCAL`.
-7. **HAProxy** — integrates with an already active MTProxyL custom HAProxy config; it does not install MTProxyL or HAProxy.
+6. **MTProxyL + HAProxy ingress** — one optional profile stage runs the reviewed local MTProxyL installer, then validates and applies the existing MTProxyL-managed HAProxy config. If MTProxyL is declined, HAProxy is not started. If HAProxy apply is cancelled, the stack is reported as partial rather than complete.
 8. **Validation** — checks domains, ports and services.
 9. **WARP MASQUE** — optional interactive setup; the default is No. WARP uses the shared Remnawave API credentials.
 
@@ -233,6 +232,9 @@ sudo ./install.sh --run --stage system
 sudo ./install.sh --run --stage remnawave
 sudo ./install.sh --run --stage api
 sudo ./install.sh --run --stage adapter
+sudo ./install.sh --run --stage proxy-stack
+
+# Advanced: run either underlying step separately
 sudo ./install.sh --run --stage mtproxyl
 sudo ./install.sh --run --stage haproxy
 sudo ./install.sh --run --stage validate
@@ -240,9 +242,9 @@ sudo ./install.sh --run --stage backup
 sudo ./install.sh --run --stage warp-masque
 ```
 
-Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`, `routing-protection`. Extended+ coordinates the full required stage sequence through the interactive profile menu; do not run `routing-protection` as a substitute for Panel/API setup.
+Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `proxy-stack`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`, `routing-protection`. Use `proxy-stack` for the normal profile flow; the individual `mtproxyl` and `haproxy` stages remain available for advanced/manual recovery. Extended+ coordinates the full required stage sequence through the interactive profile menu; do not run `routing-protection` as a substitute for Panel/API setup.
 
-The eGamesAPI stage checks out the pinned commit listed above and uses its bundled `src/` files when present. The pinned upstream script sets `SOURCE_BRANCH=main` for missing-module/language fallbacks and may download external runtime scripts; the commit pin therefore does not freeze every dependency. The optional MTProxyL stage still accepts a reviewed local installer:
+The eGamesAPI stage checks out the pinned commit listed above and uses its bundled `src/` files when present. The pinned upstream script sets `SOURCE_BRANCH=main` for missing-module/language fallbacks and may download external runtime scripts; the commit pin therefore does not freeze every dependency. The optional combined proxy-stack stage still accepts a reviewed local MTProxyL installer:
 
 ```bash
 export MTPROXYL_INSTALLER_LOCAL=/root/installers/reviewed-mtproxyl-installer.sh
