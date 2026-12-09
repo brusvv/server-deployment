@@ -112,7 +112,7 @@ All gates below are mandatory before any operation releases the existing Xray :4
 - Do not select `WEB_FRONTEND=haproxy-nginx`: it is the separate external-HAProxy-to-Nginx path and is not used by the embedded HAProxy holder.
 - In this native embedded-HAProxy path, `web_public_port()` resolves to `PROXY_PORT` and `web_port_is_443()` requires `443`. Therefore `PROXY_PORT=24443` is not a supported WEB shared-mode staging port. Do not claim official WEB client acceptance on `:24443`.
 - WEB DNS A/AAAA, certificate/ACME prerequisites and public reachability are verified for the actual deployment's DNS topology. If DNS is behind a CDN/proxy, explicitly validate the upstream's documented mode instead of pretending the origin A record must equal this VPS.
-- WEB preflight passes against the intended `PROXY_PORT=443` settings before any disruptive port handover.
+- A Server Deployment read-only WEB preflight helper passes against the intended `PROXY_PORT=443` settings before any disruptive port handover. Pinned MTProxyL exposes no separate `web check` / dry-run command; `web enable` is mutating and must not be used as a preflight.
 - Telemt version supports the selected WEB carrier and config keys.
 - WEB TLS listener and Telemt WEB/MTProto private listeners are free, correct and reachable.
 - The manager must not guess ports; it reads the post-`web enable` settings/config and validates exact endpoints.
