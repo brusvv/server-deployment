@@ -55,7 +55,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Runs the combined MTProxyL + HAProxy profile orchestrator with fixture sub-stages. Verifies execution order, optional decline handling, partial status after HAProxy cancellation and fatal error propagation; does not install MTProxyL or change host services."
+      "notes": "Checks the single profile-level bootstrap flow: clean-install preflight, existing MTProxyL state, native custom-config status and SNI manager state. It does not install MTProxyL, write services.env, reload HAProxy or modify a VPS."
     },
     {
       "id": "backup-dry-run",
