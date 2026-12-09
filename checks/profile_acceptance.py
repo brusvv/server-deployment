@@ -117,7 +117,7 @@ def check_protection() -> dict[str, Any]:
         "nftables_guard": result("PASS" if nft.get("status") == "PASS" and nft.get("table_owned") is True
                                 and nft.get("table_exists") is True else "NOT_READY",
                                 f"status={nft.get('status')}; owned={nft.get('table_owned')}; exists={nft.get('table_exists')}"),
-        "extended_plus_journal": result("PASS" if journal.get("status") == "COMPLETED" else "NOT_READY",
+        "extended_plus_journal": result("PASS" if journal.get("status") == "APPLIED" else "NOT_READY",
                                         str(journal.get("status", "missing"))),
     }
     # A PASS here proves local prerequisites/state only. It does not prove live
