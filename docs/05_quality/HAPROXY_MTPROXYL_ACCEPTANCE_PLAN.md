@@ -484,3 +484,16 @@ HAProxy не считается включённым по факту завер�
 - [ ] Отдельное acceptance подтверждение, что nftables Guard имеет только ожидаемые OUTPUT/FORWARD hooks, не добавляет INPUT drop policy и не управляет IPv6.
 - [ ] PTY/disposable-VM сценарий полного Extended+ runner, где optional HAProxy failure не маскируется как успешно включённый HAProxy, а обязательный Routing & Protection остаётся отдельным результатом.
 
+
+
+## Дополнительный acceptance-чек-лист PROXY protocol
+
+Подробная пошаговая матрица с кликами в Remnawave Panel, read-only командами для VPS, smoke probe и отдельными проверками сохранения IPv4/IPv6 находится в [PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md](PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md).
+
+Этот документ разделяет:
+- приём PROXY header на Xray loopback inbound;
+- передачу PROXY header от HAProxy;
+- downstream REALITY `xver=1` → Nginx;
+- фактическую передачу исходного IP в upstream application.
+
+P5 (низкоуровневый preamble probe) — только диагностическая проверка. Решающий транспортный тест — реальное VLESS/REALITY подключение через HAProxy bootstrap port (P8). Успешный syntax check HAProxy или наличие listener не закрывает acceptance.
