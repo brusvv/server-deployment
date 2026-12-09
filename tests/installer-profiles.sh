@@ -14,13 +14,13 @@ source "$ROOT/profiles/remnawave-standard/profile.sh"
 
 source "$ROOT/profiles/remnawave-extended/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter proxy-stack validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api proxy-stack warp-masque" ]]
 
 source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended-plus" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate routing-protection warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter proxy-stack validate routing-protection warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "proxy-stack warp-masque" ]]
 routing_decline_block="$(sed -n '/^confirm "I understand the host-wide/,/^}/p' "$ROOT/modules/12-routing-protection.sh")"
 grep -Fq 'Extended+ Routing & Protection declined' <<< "$routing_decline_block"
 grep -Eq '^[[:space:]]*exit 10$' <<< "$routing_decline_block"
