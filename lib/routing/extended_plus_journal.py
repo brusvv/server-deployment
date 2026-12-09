@@ -172,7 +172,15 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
     return run_id
 
 
-def update(path: Path, run_id: str, action: str, component: str | None = None) -> dict:
+def update(
+    path: Path,
+    run_id: str,
+    action: str,
+    component: str | None = None,
+    *,
+    error: str | None = None,
+    exit_code: int | None = None,
+) -> dict:
     def change(data):
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
         if run is None:
@@ -196,6 +204,10 @@ def update(path: Path, run_id: str, action: str, component: str | None = None) -
             if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component failure requires a matching IN_PROGRESS component")
             run["components"][component].update({"status": "FAILED", "completed_at": _now()})
+            if error:
+                run["components"][component]["error"] = str(error)[:512]
+            if exit_code is not None:
+                run["components"][component]["exit_code"] = int(exit_code)
             applied = any(item["status"] == "APPLIED" for item in run["components"].values())
             run["status"] = "PARTIALLY_APPLIED" if applied else "FAILED"
         elif action == "resolve-recovery":
@@ -260,6 +272,9 @@ def main(argv=None) -> int:
         item = sub.add_parser(action)
         item.add_argument("run_id")
         item.add_argument("--component", required=True)
+        if action == "component-fail":
+            item.add_argument("--error")
+            item.add_argument("--exit-code", type=int)
     finish = sub.add_parser("finish")
     finish.add_argument("run_id")
     reconcile = sub.add_parser("resolve-recovery")
@@ -275,7 +290,11 @@ def main(argv=None) -> int:
             print(json.dumps(status(path), ensure_ascii=False, indent=2))
         else:
             detail = getattr(args, "component", None) if args.action != "resolve-recovery" else args.note
-            run = update(path, args.run_id, args.action, detail)
+            run = update(
+                path, args.run_id, args.action, detail,
+                error=getattr(args, "error", None),
+                exit_code=getattr(args, "exit_code", None),
+            )
             print(json.dumps({"run_id": run["run_id"], "status": run["status"], "components": run["components"]}, ensure_ascii=False))
     except JournalError as exc:
         parser.exit(1, f"ERROR: {exc}\n")
