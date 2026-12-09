@@ -23,6 +23,7 @@ from routing.nft_guard import (  # noqa: E402
     TABLE_FAMILY,
     TABLE_NAME,
     apply_nft_guard,
+    _preflight_nft_namespace,
     apply_nft_guard_disable,
     build_nft_plan,
     inspect_nft_state,
@@ -147,6 +148,72 @@ class FakeNft:
             return self._result()
 
         return self._result(stderr="unsupported fake nft command: " + " ".join(args), code=1)
+
+
+# MTProxyL-inspired kernel preflight: test the candidate table in a
+# disposable network namespace before touching the host ruleset.
+class FakeNamespaceRunner:
+    def __init__(self, *, probe_code=0, apply_code=0):
+        self.probe_code = probe_code
+        self.apply_code = apply_code
+        self.commands = []
+        self.candidate = None
+
+    def __call__(self, command, **kwargs):
+        self.commands.append(list(command))
+        if command == ["/usr/bin/unshare", "--net", "--", "true"]:
+            return SimpleNamespace(stdout="", stderr="namespace unavailable", returncode=self.probe_code)
+        if command[:4] == ["/usr/bin/unshare", "--net", "--", DEFAULT_NFT_BIN]:
+            self.candidate = Path(command[-1]).read_text(encoding="utf-8")
+            return SimpleNamespace(
+                stdout="",
+                stderr="simulated kernel rejection" if self.apply_code else "",
+                returncode=self.apply_code,
+            )
+        return SimpleNamespace(stdout="", stderr="unexpected command", returncode=1)
+
+
+candidate_table = render_nft_table(
+    ZoneSnapshot(
+        networks=(ipaddress.ip_network("198.51.100.0/24"),),
+        raw_record_count=1,
+        unique_network_count=1,
+        sha256="a" * 64,
+    )
+)
+namespace_runner = FakeNamespaceRunner()
+namespace_result = _preflight_nft_namespace(
+    candidate_table,
+    nft_bin=DEFAULT_NFT_BIN,
+    runner=namespace_runner,
+    unshare_bin="/usr/bin/unshare",
+)
+assert namespace_result["status"] == "PASS"
+assert namespace_result["method"] == "isolated_network_namespace"
+assert namespace_runner.candidate == candidate_table
+assert len(namespace_runner.commands) == 2
+assert not Path(namespace_runner.commands[-1][-1]).exists()
+
+unavailable_runner = FakeNamespaceRunner(probe_code=1)
+unavailable_result = _preflight_nft_namespace(
+    candidate_table,
+    nft_bin=DEFAULT_NFT_BIN,
+    runner=unavailable_runner,
+    unshare_bin="/usr/bin/unshare",
+)
+assert unavailable_result["status"] == "SKIPPED"
+assert len(unavailable_runner.commands) == 1
+
+rejecting_runner = FakeNamespaceRunner(apply_code=1)
+raises(
+    NftGuardError,
+    _preflight_nft_namespace,
+    candidate_table,
+    nft_bin=DEFAULT_NFT_BIN,
+    runner=rejecting_runner,
+    unshare_bin="/usr/bin/unshare",
+)
+assert not Path(rejecting_runner.commands[-1][-1]).exists()
 
 
 with tempfile.TemporaryDirectory() as temp:
