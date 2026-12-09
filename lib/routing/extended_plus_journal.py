@@ -184,7 +184,7 @@ def _record_backup(component_state: dict, backup_path: str, role: str) -> None:
 
 def _record_capture(component_state: dict, capture_path: str) -> None:
     path = str(capture_path).strip()
-    if not path or len(path) > 1024 or not Path(path).is_absolute() or any(ch in path for ch in ("\\r", "\\n", "\\x00")):
+    if not path or len(path) > 1024 or not Path(path).is_absolute() or any(ch in path for ch in ("\r", "\n", "\x00")):
         raise JournalError("capture path must be an absolute path of at most 1024 characters")
     component_state["capture_path"] = path
 
