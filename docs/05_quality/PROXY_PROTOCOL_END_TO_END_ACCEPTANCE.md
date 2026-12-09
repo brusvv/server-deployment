@@ -26,7 +26,7 @@ Record each row as PASS / PARTIAL / INCONCLUSIVE / FAIL / BLOCKED and attach tim
 | P4 | Runtime listeners | SSH: `ss`, Docker container/process checks in §4; also inspect Node status in Panel | `*:443` remains owned by current Xray during bootstrap; `127.0.0.1:1443` is listening; `remnanode` container is running and `rw-core` is present; Panel reports Node Online | Profile JSON and a running container alone do not prove Xray is running; correlate container, process, listener and Panel state |
 | P5 | Direct PROXY preamble smoke test | SSH, command in §5; inspect `remnanode` logs | TCP connect succeeds, the PROXY v1 preamble is sent, and logs show no parse error; a silent socket/no immediate reply is only preliminary evidence and is not a full PASS | The probe does not send VLESS/REALITY data and cannot prove Xray parsed/retained the address; P8 is the decisive transport test |
 | P6 | HAProxy backend directive | MTProxyL custom config at `/opt/mtproxyl/haproxy-custom.cfg`; inspect backend `remnawave_xray` | Only the Remnawave Xray backend uses `send-proxy` or `send-proxy-v2`; unrelated backends unchanged | Correct config through project HAProxy stage; don't hand-edit active config without backup |
-| P7 | HAProxy config and service | SSH, commands in §4; first confirm MTProxyL installation and actual service unit | `haproxy -c` succeeds; the deployed HAProxy service is active; expected bootstrap port (normally 24443) is listening | `systemctl is-active mtproxyl-haproxy.service` returning `inactive` plus no 24443 listener means bootstrap is not ready; first establish whether MTProxyL/HAProxy is installed and which unit/container owns it |
+| P7 | PARTIAL | 2026-12-09; около 10:55 UTC | Pinned installer hand-off installed Telemt 3.5.17 binary, MTProxyL HAProxy 3.2.25 and Let's Encrypt material; local Selfmask placeholder returned HTTP 200. Public bootstrap request on 24443 failed (HTTP 000); WEB preflight rejected public WEB port 24443 because WEB clients use 443; installer exited 1 and reported that proxy was not started. | Partial installation only. Need read-only listener/unit/settings inspection; do not run `mtproxyl start`, repeat installer, expose 24443 or release Xray :443 until current state and bootstrap topology are verified. UFW was changed by upstream Selfmask path to allow TCP/80 and TCP/443. PQ OpenSSL check also failed. |
 | P8 | Actual VLESS/REALITY through HAProxy | Client app: select test subscription/profile whose Host maps to `Steal-Haproxy`; connect through bootstrap port 24443 | Real application traffic succeeds via HAProxy; Xray/Node logs show no PROXY preamble or handshake errors | Check Host external port, inbound/squad, send-proxy mode, listener and REALITY parity |
 | P9 | REALITY fallback → Nginx PROXY | VPS: controlled request to the WEB/SNI fallback and inspect Nginx/application logs | Nginx sees the expected client address in `$proxy_protocol_addr`; expected upstream receives it in the intended header | `xver=1` is downstream from Xray; inspect fallback target and vhost headers separately |
 | P10 | IPv4 preservation | Run P8/P9 from a known IPv4 client; correlate source address in client-side test record and upstream log | Exact client IPv4 is visible at the intended observation point | Investigate PROXY format, fallback and Nginx header mapping |
@@ -203,43 +203,24 @@ GitHub Actions run [48281040681](https://github.com/brusvv/server-deployment/act
 
 The run includes `tests/mtproxyl-pinned-wrapper.sh`, `tests/mtproxyl-installer-guard.sh` and `tests/mtproxyl-tty-handoff.py`. Both CI jobs ended with `success`. The new wrapper test uses mocked DNS/socket/process checks and a disposable Git fixture. It verifies pinned-file integrity, SNI collision rejection, free-port requirements and read-only `--check`; it does **not** run the MTProxyL installer or modify firewall/services.
 
-CI validates the repo wrapper, not the target VPS runtime. The VPS read-only wrapper preflight is now PASS (see the dated result below). P7 itself remains BLOCKED until MTProxyL is installed, HAProxy config/service checks pass, and the bootstrap listener is verified.
-### Prepared pinned wrapper — operator steps
+CI validates the repo wrapper, not the target VPS runtime. The VPS read-only wrapper preflight is PASS, but the subsequent installer hand-off only partially completed and exited 1. P7 is PARTIAL until the runtime listeners, active config and actual bootstrap frontend are verified.
+### Pinned wrapper and failed installer hand-off
 
-The repository now contains `vendor/mtproxyl/1.8.21/install.sh` and `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`. Before installer hand-off, run:
+The repository contains `vendor/mtproxyl/1.8.21/install.sh` and `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`. The VPS read-only check completed successfully, after which the operator ran the confirmed `mtproxyl` stage.
 
-```bash
-cd /opt/server-deployment
-sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
-```
+The installer hand-off is a real third-party installation action, not a dry-run. It ran with pinned upstream commit `10b789b29a079be295a3bf850660832716a8bb83` and exited with code 1 after the WEB preflight rejected the selected public port. The attempt did make persistent changes: Telemt binary, MTProxyL HAProxy, certificate and renewal hook were installed; UFW allowed TCP/80 and TCP/443. It did not start the proxy engine; the Selfmask check also reported that a PQ-capable OpenSSL binary was not available.
 
-This is read-only. It checks `config/domains.env`, SNI separation, IPv4 DNS resolution, free TCP/80 and TCP/24443, the expected `rw-core` listeners on `*:443` and `127.0.0.1:1443`, absence of a prior MTProxyL install, and the exact vendored installer blob. It exits before any upstream installer or firewall action.
+**Root cause in pinned MTProxyL 1.8.21:** with the selected `--front haproxy`, `--proxy-mode combined`, `--port 24443` and `--web-layout shared`, the stock code calculates the public WEB port from `PROXY_PORT` and then rejects any public WEB port other than 443. The client WEB endpoint is on TCP/443. `--front haproxy` selects the embedded Selfmask frontend; it is not the same setting as `--web-frontend haproxy`, which is a separate external-WEB-frontend mode and has different validation constraints. Do not repeat the same wrapper hand-off or bypass the WEB preflight.
 
-After a clean preflight, the operator may invoke the existing confirmed stage:
+The current runtime must be inspected before further action. In particular:
+- do not assume that an active Selfmask HAProxy service is already listening on the bootstrap TCP/24443;
+- do not assume the Telemt engine is running merely because its binary and systemd autostart unit were installed;
+- do not run `mtproxyl start` until the current bind addresses, ports, PROXY settings and active HAProxy config are read back;
+- do not add a public UFW rule for 24443 until a listener is confirmed and a source-restricted test rule is approved;
+- keep the existing Xray listener on public TCP/443. No public cutover is authorized.
 
-```bash
-cd /opt/server-deployment
-sudo env MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/scripts/mtproxyl-1.8.21-pinned-wrapper.sh \
-  ./install.sh --run --stage mtproxyl
-```
+The bootstrap design must be revised so that the HAProxy public frontend can accept the temporary test port, route Remnawave SNI to Xray loopback, and route the MTProxy fallback to a loopback Telemt listener without taking TCP/443 from Xray. WEB must remain on its supported public TCP/443 endpoint; enabling WEB on 24443 is not a supported shortcut.
 
-This command is an installation action, not a dry-run. The MTProxyL stage asks for explicit confirmation. The wrapper pins the exact upstream commit and forces `--web-layout shared`; it does not add UFW rules. The pinned Selfmask Let's Encrypt routine adds TCP/80 and TCP/443 ALLOW rules when UFW is active, but TCP/24443 remains closed until a separate source-restricted rule is approved.
-
-
-The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third-party installer execution, not a read-only check. Before approving it:
-
-- review and pin the local installer source; `MTPROXYL_INSTALLER_LOCAL` must be an absolute path to a regular non-symlink file;
-- the project checks `bash -n` before hand-off and requires an interactive controlling TTY;
-- public TCP/80 must be free because the MTProxyL WEB / HTTP-01 frontend may use it; the operator's latest `ss` check shows no TCP listener on 80;
-- set `MTPROXYL_BOOTSTRAP_PORT` to an unused TCP port from 1024–65535, not 80 or 443 (normally 24443); the operator's latest `ss` check shows no TCP listener on 24443;
-- for the reviewed MTProxyL 1.8.21 upstream commit `10b789b29a079be295a3bf850660832716a8bb83`, do not use the interactive combined-mode defaults: when `PROXY_PORT != 443`, the wizard forces `WEB_LAYOUT=split`, which makes WEB attempt to bind `WEB_PUBLIC_PORT` (default 443) and conflicts with the still-running Xray. Force `--web-layout shared` via `mtproxyl install` arguments, and choose `--front haproxy` (MTProxyL-managed frontend), not `--web-frontend haproxy` (external HAProxy mode);
-- public TCP/443 may remain occupied by the current Xray during bootstrap; do not release it at this stage;
-- inspect firewall/ACME side effects of the reviewed third-party installer before execution and capture a recovery baseline;
-- compare current UFW policy with the intended exposure. In the operator's 2026-12-09 snapshot, incoming default is `deny`; TCP/80 and TCP/24443 have no ALLOW rules, while 22/443 are public and 2222 is allowed only from `172.30.0.0/16`. This means HTTP-01 on 80 and public bootstrap on 24443 need a separately reviewed firewall change if those paths are used. Do not add rules until socket availability, ACME method and source-IP restriction are decided.
-
-The earlier recorded socket/UFW baseline showed TCP/80 and TCP/24443 free, while `*:443` and `127.0.0.1:1443` were owned by `rw-core`; that baseline recorded incoming default `deny` and no ALLOW rules for 80/24443. The subsequent successful wrapper preflight confirmed its own checks but did not change or fully re-audit the firewall policy. The reviewed MTProxyL 1.8.21 `lib/selfmask.sh` adds UFW ALLOW rules for 80 and 443 when the Let's Encrypt Selfmask path runs with `front=haproxy`; it does not replace the separate operator decision for the 24443 bootstrap exposure.
-
-The module prompts for explicit confirmation and sends installer output directly to the terminal rather than the run log. Do not run this stage with `--check` and assume installation happened: check mode is read-only and never starts the supplied installer.
 ### VPS read-only preflight result (2026-12-09)
 
 **Wrapper preflight: PASS.** The operator ran `sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check`. The output confirmed:
@@ -252,6 +233,20 @@ The module prompts for explicit confirmation and sends installer output directly
 - the wrapper itself did not run the installer, change UFW, or modify services; TCP/24443 remains blocked pending a separate operator-approved firewall rule.
 
 No actual domain names, public IP addresses, credentials, or private configuration values are recorded here. This preflight is not an MTProxyL installation and does not satisfy P7. The next gate is a separately reviewed, explicitly confirmed installer hand-off. Keep Xray on public TCP/443 until real VLESS/REALITY traffic through the bootstrap endpoint passes; do not perform the final cutover on the strength of preflight output alone.
+
+### Actual installer attempt (2026-12-09, about 10:55 UTC)
+
+The operator's terminal output confirms a **partial install with exit code 1**, not a successful MTProxyL deployment:
+
+- Telemt 3.5.17 binary was downloaded and its SHA-256 verified; the binary engine and `logwatchd.service` autostart unit were installed.
+- MTProxyL-managed HAProxy 3.2.25/OpenSSL 3.5.7 was installed. The Selfmask checker reported the service active, its config present, and the local placeholder returning HTTP 200.
+- Let's Encrypt certificate issuance succeeded; the renewal hook was installed. The upstream installer reported that UFW opened TCP/80 and TCP/443.
+- The Selfmask check also reported no available PQ-capable OpenSSL binary. This is a separate check from the OpenSSL version bundled with the HAProxy binary.
+- The installer explicitly reported that the proxy was not started. Its external request to the bootstrap endpoint on TCP/24443 failed with HTTP 000.
+- WEB setup then failed its own preflight: the computed public WEB port was 24443, but the pinned WEB implementation expects the client-facing public port to be 443. The installer exited 1.
+
+No user domains, public IP addresses, secrets or full config values are recorded here. UFW TCP/24443 was not reported as opened by this installer. The active listener ownership and persisted MTProxyL settings still require a read-only VPS inspection. Until then, P7 remains PARTIAL, P8–P14 remain BLOCKED, and the public Xray :443 must remain untouched.
+
 
 ## 8. Stop conditions
 
