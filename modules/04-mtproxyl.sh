@@ -36,25 +36,19 @@ assert_bootstrap_ports_safe() {
  fi
 }
 
-run_layout_check() {
- python3 "$SD_ROOT/checks/mtproxyl-readiness.py" \
-  --settings "${MTPROXYL_SETTINGS:-/opt/mtproxyl/settings.conf}" \
-  --config "${HAPROXY_CONFIG:-/opt/mtproxyl/haproxy-custom.cfg}" \
-  --web-domain "${WEB_DOMAIN:-}" \
-  --selfmask-domain "${SELFMASK_DOMAIN:-}" \
-  --selfmask-port "${SELFSTEAL_PORT:-8444}" \
-  --remnawave-sni-domains "${REMNAWAVE_SNI_DOMAINS:-}" \
-  --panel-domain "${PANEL_DOMAIN:-}" \
-  --subscription-domain "${SUBSCRIPTION_DOMAIN:-}" \
-  --selfsteal-domain "${SELFSTEAL_DOMAIN:-}"
-}
-
 # --check / --dry-run must never start an operator-supplied third-party installer.
+# The initial bootstrap deliberately uses WEB_ENABLED=false; the WEB + Selfmask
+# shared-layout readiness checker is reserved for the later public :443 cutover.
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
- if ! run_layout_check; then
-  warn "MTProxyL integration is not ready; this was a read-only inspection."
+ if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
+  warn "MTPROXYL_INSTALLER_LOCAL is not set; optional proxy-stack installer preflight was skipped."
+  exit 10
  fi
- info "Read-only MTProxyL check complete; no installer or service was started."
+ [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
+ [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
+ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
+ bash "$MTPROXYL_INSTALLER_LOCAL" --check
+ info "Read-only MTProxyL bootstrap preflight complete; no installer or service was started."
  exit 0
 fi
 bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
@@ -67,9 +61,10 @@ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash synta
 
 assert_bootstrap_ports_safe
 cat <<EOF
-MTProxyL hand-off. Pin and review its installer before execution.
-Use temporary public PROXY_PORT=$bootstrap_port during initial setup; do not choose 443 while another service owns it.
-MTProxyL's WEB + Selfmask setup activates its managed HAProxy frontend; Server Deployment will move that listener to 443 only through the explicit cutover gate.
+MTProxyL bootstrap hand-off. Pin and review the local installer before execution.
+Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the pinned MTProxyL 1.8.21 WEB path requires public TCP/443.
+MTProxyL installs the Telemt engine and embedded HAProxy/Selfmask holder. Server Deployment then enables MTProxyL's native custom-config mode and adds only the temporary SNI listener on TCP/24444.
+The existing Xray public :443 is not moved or modified.
 EOF
 
 if confirm "Run reviewed local MTProxyL installer?"; then

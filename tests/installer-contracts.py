@@ -81,8 +81,8 @@ def main() -> None:
     require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
     require_order(
         "install.sh",
-        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_stage adapter 03-network-adapter.sh"],
-        "shared API setup must run after Panel readiness and before optional adapters",
+        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh"],
+        "shared API setup must run before the optional combined proxy stack",
     )
     require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
@@ -93,6 +93,13 @@ def main() -> None:
     require("install.sh", "remote.origin.partialclonefilter blob:none", "existing server checkouts must filter future Markdown blobs")
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
+    require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
+    require_order("modules/15-proxy-stack.sh", ['if run_component "Xray loopback inbound preparation"', 'if run_component "MTProxyL installation', "if enable_custom_config", 'bash "$MTPROXYL_CLI" start', 'status_json="$(bootstrap_status)"', "if run_bootstrap_manager"], "combined proxy stage must prepare Xray, install MTProxyL, activate custom config, start Telemt and then enable SNI bootstrap")
+    require("modules/15-proxy-stack.sh", "selfmask nginx-config on", "custom config must be activated through the native MTProxyL CLI")
+    require("modules/15-proxy-stack.sh", "WEB disabled during bootstrap", "the bootstrap phase must not enable WEB before public :443 is released")
+    require("lib/haproxy_bootstrap_manager.py", "haproxy-bootstrap", "the unified stage must delegate the temporary SNI apply to the lifecycle manager, not the final WEB cutover")
+    require("modules/15-proxy-stack.sh", "Proxy stack is PARTIAL", "a cancelled custom-config/bootstrap operation must not be reported as complete")
+    require("lib/haproxy_bootstrap_manager.py", 'env["SD_ASSUME_YES"] = "1"', "the lifecycle manager's READY attestation must be the single confirmation before bootstrap apply")
 
     # HAProxy optionality and backend safety.
     require("installer/main.sh", "PROFILE_OPTIONAL_STAGES", "profile optional-stage contract must be consumed")
@@ -105,6 +112,7 @@ def main() -> None:
         "unready HAProxy backend must be handled as optional skip",
     )
     require("modules/05-haproxy.sh", 'confirm_tty "Apply the selected port layout', "HAProxy port layout must require operator confirmation")
+    require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 
     # Legacy all-stage entrypoint must create backup before system mutation.

@@ -1,7 +1,7 @@
 # HAProxy + MTProxyL: план установки и приёмки
 
-**Ветка:** `feature/domain-route-inspector-mvp`  
-**Область:** профиль Extended, один сервер; каскад A/B не входит в эту приёмку.
+**Ветка:** `feature/mtproxyl-runtime-inspector`  
+**Область:** профили Extended и Extended+ на одном сервере; каскад A/B не входит в эту приёмку.
 
 ## Целевая схема
 
@@ -314,3 +314,186 @@ The current VPS audit (2026-12-08) found Xray still owns public TCP/443, and fou
 - The current adapter requires the MTProxyL HTTP frontend (`frontend mtproxyl_http`); its validated path is Let's Encrypt mode. Self-signed/no-HTTP-frontend mode is not yet supported by this adapter.
 
 No live service, listener, firewall rule, certificate or Remnawave Config Profile is changed by the read-only readiness gate. The MTProxyL installation/setup flows themselves are live operations and can change listeners, services and firewall rules as described above.
+
+
+## Runtime inspector — read-only gate
+
+The management menu exposes **MTProxyL / HAProxy runtime inspection (read-only)** under Network Services. It runs `checks/mtproxyl-runtime-inspect.py` and does not edit configuration, reload/restart units, alter firewall rules, or move listeners.
+
+The inspector checks MTProxyL frontend settings; the selected systemd unit's loaded/active/running state, enabled state, MainPID and ExecStart; active HAProxy syntax via `-c -f`; configured HTTP/public/WEB/Selfmask binds against `ss -lntp`; SNI routes and the MTProto fallback; the Remnawave SNI ACL/backend; the expected Xray loopback endpoint (default `127.0.0.1:1443`); and TCP reachability of loopback backend endpoints.
+
+Only loopback backend endpoints are actively probed. Non-loopback backend targets are reported as WARN and are not contacted. WARN also covers a bootstrap port that is not yet the final public 443, or an unenabled unit whose reboot persistence needs review. Any BLOCK produces a non-zero exit code.
+
+This remains a local runtime gate, not external acceptance. It does not verify DNS, public TLS certificates, external SNI traffic, MTProto protocol negotiation, REALITY fallback source-IP preservation, or client connectivity. The public 443 cutover remains a separate explicitly confirmed operation.
+
+## Live checkpoint: Xray loopback and MTProxyL installation state (2026-12-09)
+
+This checkpoint records the operator-provided read-only VPS audit from 2026-12-09. It supersedes the assumption that the first Xray/loopback preparation gate may already have been completed; it does not claim that any server-side changes were made by this documentation update.
+
+### Observed state
+
+- `rw-core` is the only process shown listening on the filtered target ports, bound to `*:443` (PID 117778).
+- No listener was shown on TCP/80, TCP/1443 or TCP/24443. The bootstrap port 24443 was free at the time of the snapshot.
+- UFW is active with incoming default deny. TCP/22 and TCP/443 are allowed from Anywhere for IPv4/IPv6; TCP/2222 is allowed only from `172.30.0.0/16`. There is no TCP/80 allow rule.
+- Docker reports `remnanode` Up, Panel/DB/Subscription healthy, Redis Up, and `remnawave-nginx` Up. `docker top remnanode` shows both `rw-node` and `rw-core`.
+- Nginx configuration test passed and `/dev/shm/nginx.sock` exists.
+- The filtered Node log command for the last 10 minutes returned no matching lines. This is not a full log audit.
+- MTProxyL is not installed: `/opt/mtproxyl`, `/opt/mtproxyl-haproxy` and `mtproxyl-haproxy.service` were absent in the preceding runtime inspection. Therefore the runtime inspector's BLOCK on the missing `/opt/mtproxyl/settings.conf` is expected at this stage, not evidence of a broken HAProxy installation.
+
+### Gate status: Xray loopback backend NOT READY
+
+The required second inbound has **not** been observed. The only verified Xray listener remains public `*:443`; `127.0.0.1:1443` is not listening. A running `remnanode` container or a visible `rw-node` process does not prove that the second inbound exists or that Node applied it.
+
+Do not proceed to the public 443 cutover, disable the current inbound, or enable HAProxy `send-proxy`. Keep both project flags at their safe defaults until the loopback inbound is independently configured and confirmed to accept PROXY protocol:
+
+- `XRAY_SEND_PROXY=0`
+- `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=0`
+
+### Required next steps
+
+1. In the Remnawave Config Profile, add a **second** inbound with a unique tag, `listen=127.0.0.1`, port `1443`, VLESS/TCP/REALITY settings copied consistently from the currently working inbound, and `streamSettings.sockopt.acceptProxyProtocol=true`. Preserve the required REALITY fallback to `/dev/shm/nginx.sock` with `xver=1` where applicable. Do not edit or remove the existing public inbound on 443.
+2. Apply/redeploy the Node configuration in a maintenance window. Verify Node is Online and confirm `ss -lntp` shows both `*:443` and `127.0.0.1:1443`. Run an explicit local protocol/backend test that sends a PROXY header; a plain TCP connect alone does not prove PROXY protocol compatibility.
+3. Only after this gate passes, continue with the reviewed MTProxyL installer hand-off on the free bootstrap port `24443`. Keep the existing Xray listener on 443 throughout bootstrap.
+4. Before a Selfmask Let's Encrypt HTTP-01 flow, resolve the TCP/80/firewall plan. The current audit has no TCP/80 listener and no UFW allow rule. Provider firewall reachability is unknown. MTProxyL's certificate path may mutate UFW/firewalld/raw iptables automatically; do not treat the install/setup action as read-only.
+
+### Safety boundary
+
+This checkpoint changes documentation only. It does not create the Xray inbound, modify a Remnawave Config Profile, install MTProxyL, open TCP/80, change firewall rules, start HAProxy, or move public TCP/443. Re-run the runtime checks immediately before any live change; this snapshot is not a substitute for a fresh baseline.
+
+## Remnawave object model for the loopback inbound (reviewed 2026-12-09)
+
+The second VLESS inbound is an internal Xray listener behind HAProxy, not a
+second public client endpoint. Prepare it using the existing active Config
+Profile `StealConfig`:
+
+1. Back up the full current Config Profile JSON and record the existing public
+   Host(s) and their Advanced Options in a secure location. Do not commit an
+   unredacted profile backup: REALITY private keys and other credentials are
+   secrets.
+2. In **Config Profiles → StealConfig**, add a second object to `inbounds[]`.
+   Use a unique tag (for example `Steal-Haproxy`), `listen: "127.0.0.1"`,
+   `port: 1443`, protocol `vless`, and preserve the existing inbound's
+   network, decryption, sniffing and REALITY structure/settings. Set
+   `streamSettings.sockopt.acceptProxyProtocol: true` only on the new inbound.
+   Do not change the existing `Steal` inbound or set PROXY acceptance on its
+   public listener.
+3. Do not copy user UUIDs into `settings.clients`. Remnawave manages VLESS
+   client provisioning; its server-side routing guide says it clears the
+   `clients` array from the Node configuration by design. Save the profile and
+   inspect the Panel's validation result.
+4. In **Nodes → Management → Node Card → Core Configuration**, keep the same
+   Config Profile selected and enable both the current `Steal` inbound and
+   the new `Steal-Haproxy` inbound. A Node uses one profile at a time but can
+   activate multiple inbounds within it.
+5. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
+   already enable `Steal`. This makes the same users eligible on the loopback
+   inbound. Do not create a public Host for it yet. Existing public Host(s)
+   must remain attached to `Steal` throughout bootstrap.
+6. Confirm the Node remains Online and `ss` shows both `*:443` and
+   `127.0.0.1:1443`. A plain TCP connect to 1443 is not a protocol-level test.
+   Test a real client through the MTProxyL bootstrap listener after HAProxy has
+   been configured to send PROXY protocol; do this before the public 443 cutover.
+7. At the final cutover only, after HAProxy owns public `:443`, edit every
+   applicable public Host that points to `Steal`: select `Steal-Haproxy`,
+   keep the external Host port explicitly at `443` (not the inbound's local
+   port 1443), and preserve its public address, visibility, SNI and other
+   client-facing overrides. Re-check subscription output. This Host update is
+   not part of bootstrap.
+
+Why the Host port override matters: Remnawave binds one Host to one Inbound,
+normally inherits the Inbound port, and allows the Host port to override it for
+advanced configurations. The internal inbound must listen on loopback port 1443,
+while clients continue connecting to the public HAProxy port 443.
+
+This is based on the official Remnawave docs for
+[Config Profiles](https://docs.rw/learn-en/config-profiles/),
+[Nodes](https://docs.rw/learn-en/nodes/), [Hosts](https://docs.rw/learn-en/hosts/),
+[Internal Squads](https://docs.rw/learn-en/squads/), and
+[server-side routing / managed clients](https://docs.rw/learn-en/server-routing/),
+plus the [Xray Sockopt reference](https://xtls.github.io/ru/config/transports/sockopt.html).
+
+
+
+## Дополнение: согласование Extended+ с Routing & Protection (2026-12-09)
+
+Область этого плана расширена: проверяется не только профиль Extended, но и **Extended+ на одном VPS**. Каскад A/B по-прежнему вне scope.
+
+### Что делает Routing & Protection и что именно меняется
+
+Extended+ выполняет три независимых применения. Это не единая транзакция: если второй или третий шаг не проходит, предыдущие успешные изменения могут остаться активными.
+
+| Компонент | Где применяется | Что меняет | Зависимость от inbound-портов Xray |
+|---|---|---|---|
+| Client Whitelist | Remnawave Subscription Templates | Включает Whitelist-only для пяти поддерживаемых форматов подписок. Сохраняет исходный baseline шаблонов для точного восстановления. | Не зависит от 443/1443 и не меняет серверные inbound |
+| Xray Server RU Guard | Один выбранный Remnawave Config Profile локальной Node | Добавляет в начало routing.rules 16 ручных ALLOW domain suffix правил → DIRECT, 9 RU domain rules → BLOCK и geoip:ru → BLOCK. Существующие неуправляемые rules сохраняются. | Порт не участвует в matcher. Правила применяются ко всему трафику этого Config Profile, независимо от того, через какой inbound он вошёл |
+| nftables RU Guard | Хостовая таблица inet rw-guard | Фильтрует новые исходящие OUTPUT и транзитные FORWARD IPv4-соединения к адресам из ru.zone. Состояние и файлы правил принадлежат Server Deployment. | Не привязан к Xray, inbound или номеру порта. Не создаёт INPUT-правило для блокировки входящих подключений к 443/1443 |
+
+**Ответ по портам Remnawave:** 443 и 1443 важны для ingress / HAProxy / доступности Xray listener и согласования PROXY protocol. Они не являются условием генерации или матчинга Server RU Guard. Если оба inbound находятся в одном выбранном Config Profile и включены на одной Node, то один и тот же набор routing.rules действует для обоих. Server Guard не выбирает inbound по tag/port и не разделяет политику по слушающим портам.
+
+Реализация Server Guard делает deepcopy полного Config Profile и заменяет только routing.rules; inbounds, их listen/port, transport, REALITY и sockopt не являются целями этого генератора. При PATCH отправляется конфигурация профиля целиком, поэтому изменения оператора между preview и apply защищаются повторным чтением и сверкой checksum. После успешного применения Node необходимо redeploy/restart, чтобы Xray загрузил новые routing rules.
+
+**Граница nftables:** текущая таблица содержит OUTPUT и FORWARD, но не INPUT. Условие фильтрации — ct state new и destination IPv4 ∈ ru.zone; это не портовый ACL. Воздействие шире Xray: новые соединения локальных/транзитных процессов к RU IPv4 адресам могут блокироваться для Panel, Telemt/MTProxyL, системных служб и других процессов. Текущая реализация не управляет IPv6 nftables. До применения проверить исходящие зависимости и после применения — Panel/API, сертификаты, Telemt, WEB и клиентский трафик.
+
+### Важное поведение самого Extended+ runner
+
+Фактический порядок профиля:
+
+1. preflight
+2. backup
+3. system
+4. remnawave
+5. api
+6. adapter
+7. mtproxyl (optional)
+8. haproxy (optional)
+9. validate
+10. routing-protection (required)
+11. warp-masque (optional)
+
+Сетевой adapter — инструкция оператору, а не hard gate: он не подтверждает, что 127.0.0.1:1443 действительно появился. MTProxyL и HAProxy объявлены optional. Если любой из них возвращает код 10/11, runner продолжает профиль. Поэтому обязательный Routing & Protection будет запущен и при пропущенном HAProxy.
+
+Это допустимо технически: Server Guard может применить routing к работающему Xray на :443 без loopback inbound и без HAProxy. Но такой запуск **не доказывает готовность HAProxy** и не должен считаться успешной приёмкой всей целевой схемы. Если HAProxy нужен, его отдельные runtime/traffic gates обязательны.
+
+### Обновлённый порядок работ и acceptance gates
+
+- [ ] **G0 — Baseline / recovery:** свежий read-only аудит ss, Docker, systemd, UFW/nftables, DNS, сертификатов и доступности Panel/Node; отдельный VPS snapshot. Не считать архив Server Deployment полным backup.
+- [ ] **G1 — Xray dual-listener:** сохранить рабочий публичный inbound на :443; создать второй inbound 127.0.0.1:1443 в том же Config Profile; включить его в Node Core Configuration; настроить нужные Internal Squads. Проверить Node Online, оба sockets и реальный loopback протокол. Не включать PROXY на старом публичном inbound.
+- [ ] **G2 — PROXY protocol:** подтвердить acceptProxyProtocol=true только на loopback inbound и выполнить protocol-level test с PROXY header. Лишь после этого допустимы XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 и XRAY_SEND_PROXY=1.
+- [ ] **G3 — MTProxyL bootstrap:** проверить локальный installer, версию/commit и SHA-256; разрешить отдельно вопрос TCP/80 и provider firewall; установить встроенный MTProxyL HAProxy frontend на свободном временном TCP/24443. Существующий Xray :443 не останавливать.
+- [ ] **G4 — HAProxy bootstrap:** проверить custom config, unit/binary, все backend listeners; применить SNI route через HAProxy stage. Выполнить VLESS/REALITY, WEB, MTProto и Selfmask traffic tests через 24443. Одного syntax check/TCP connect недостаточно.
+- [ ] **G5 — Extended+ Routing & Protection:** выполнить подготовку RU-zone/DLC и previews. Подтвердить локальный Config Profile, применить Client Whitelist, Xray Server Guard и nftables Guard по отдельности. Сохранить backup/report каждого слоя. Учитывать, что nftables — host-wide и IPv4-only.
+- [ ] **G6 — Node reload после Server Guard:** redeploy/restart локальной Node после изменения Config Profile. Повторно доказать Node Online, наличие *:443 и 127.0.0.1:1443, затем повторить клиентские тесты через bootstrap :24443. Этот restart нужен для загрузки новых routing.rules; портовая конфигурация при этом не должна исчезнуть.
+- [ ] **G7 — Final :443 cutover:** только после успешных G1–G6 убрать старый публичный Xray listener, убедиться, что :443 свободен, применить HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443, проверить HAProxy bind, затем переключить публичные Remnawave Hosts на loopback inbound с внешним Host Port = 443.
+- [ ] **G8 — Post-cutover:** проверить подписки, реальное подключение, исходящий маршрут DIRECT/BLOCK, влияние nftables на host services, IPv4 и отдельно IPv6. Оставить временный bootstrap port до подтверждения финального :443.
+
+### Приоритет ближайших задач по текущему checkpoint 2026-12-09
+
+1. **Сейчас:** G1 — добиться появления 127.0.0.1:1443 в effective Node config. Последний подтверждённый snapshot показывал только rw-core *:443; loopback listener отсутствовал.
+2. **После G1:** решить HTTP-01/firewall для MTProxyL и проверить сторонний installer до запуска.
+3. **После G2/G3:** пройти HAProxy bootstrap на :24443, не трогая публичный :443.
+4. **После G4:** применить Extended+ Routing & Protection и выполнить G6 повторную проверку listeners/трафика.
+5. **Только после этого:** G7 final cutover.
+
+HAProxy не считается включённым по факту завершения Extended+ profile: его optional stage может быть пропущен. Источник истины — успешный runtime inspector и end-to-end traffic acceptance на bootstrap/final port.
+
+### Регрессионные проверки для дальнейшей автоматизации
+
+- [ ] Тест, что Server Guard меняет только routing.rules и сохраняет inbounds[] byte-for-byte/структурно, включая оба inbound, listen/port и sockopt.
+- [ ] Тест одного Config Profile с inbound :443 и loopback :1443: одинаковая серверная routing policy, без port-based branching.
+- [ ] Тест, что Extended+ не отображает HAProxy как READY, если optional stage был пропущен или вернул 10/11.
+- [ ] Отдельное acceptance подтверждение, что nftables Guard имеет только ожидаемые OUTPUT/FORWARD hooks, не добавляет INPUT drop policy и не управляет IPv6.
+- [ ] PTY/disposable-VM сценарий полного Extended+ runner, где optional HAProxy failure не маскируется как успешно включённый HAProxy, а обязательный Routing & Protection остаётся отдельным результатом.
+
+
+
+## Дополнительный acceptance-чек-лист PROXY protocol
+
+Подробная пошаговая матрица с кликами в Remnawave Panel, read-only командами для VPS, smoke probe и отдельными проверками сохранения IPv4/IPv6 находится в [PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md](PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md).
+
+Этот документ разделяет:
+- приём PROXY header на Xray loopback inbound;
+- передачу PROXY header от HAProxy;
+- downstream REALITY `xver=1` → Nginx;
+- фактическую передачу исходного IP в upstream application.
+
+P5 (низкоуровневый preamble probe) — только диагностическая проверка. Решающий транспортный тест — реальное VLESS/REALITY подключение через HAProxy bootstrap port (P8). Успешный syntax check HAProxy или наличие listener не закрывает acceptance.

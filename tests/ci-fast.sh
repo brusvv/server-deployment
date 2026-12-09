@@ -5,7 +5,10 @@ cd "$ROOT"
 
 echo "== Static checks =="
 if command -v shellcheck >/dev/null 2>&1; then
-  find . -type f -name '*.sh' -print0 | xargs -0 shellcheck
+  # Third-party source snapshots are kept byte-for-byte pinned to upstream;
+  # syntax-check them below, but do not impose this repository's ShellCheck
+  # policy on code we do not maintain.
+  find . -type f -name '*.sh' ! -path './vendor/*' -print0 | xargs -0 shellcheck
 else
   echo "ShellCheck is required for CI-fast" >&2
   exit 1
@@ -18,6 +21,8 @@ done
 python3 -m py_compile \
   lib/backup_archive.py \
   lib/haproxy_config.py \
+  lib/haproxy_bootstrap_config.py \
+  lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
   lib/domain_route_inspector.py \
@@ -48,6 +53,7 @@ python3 -m py_compile \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
+  tests/haproxy-bootstrap-sni.py \
   tests/installer-confirmation-ux.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
@@ -84,6 +90,7 @@ bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
+python3 tests/haproxy-bootstrap-sni.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py

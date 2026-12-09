@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
-    "result": "CI_PASS_LIVE_NFT_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47611703114 passed Fast/static and Integration/filesystem regressions for commit 9f07f1694dd6c874789c3e00189672930aba8db4. Coverage includes nftables RU Guard table ownership, ru.zone validation, nft -c before apply, table/file backup, exact persistent modes (rules 0644, hook 0755), hook-only repair without resetting counters, ambiguous apply rollback and external state protection. The fake nft runner does not execute real nftables/kernel rules. Live nft -c/-f, reboot persistence, IPv4 packet tests, IPv6 policy and current ru.zone remain pending.",
-    "last_verified_sha": "9f07f1694dd6c874789c3e00189672930aba8db4",
-    "workflow_run_id": 47611703114
+    "result": "CI_PASS_PINNED_MTPROXYL_WRAPPER_PREFLIGHT_PENDING",
+    "scope": "GitHub Actions run 48281040681 passed Fast/static and Integration/filesystem regressions for branch HEAD commit 7628244bf457454d7dbf5642dadb7d6d8a96a. Coverage includes the pinned MTProxyL 1.8.21 wrapper preflight, exact vendored installer Git blob verification, domain/SNI collision checks, IPv4 DNS preflight, required/free listener checks, read-only --check behavior, existing MTProxyL installer handoff guards and TTY behavior. The wrapper test uses fixture DNS, ss and id commands; it does not execute the third-party MTProxyL installer or change firewall/services. Target-VPS wrapper --check and actual MTProxyL installation remain pending.",
+    "last_verified_sha": "7628244bf45711d7ae37b5ee7bc8e743cafdc199",
+    "workflow_run_id": 48281040681
   },
   "tests": [
     {
@@ -44,6 +44,18 @@
         "pty"
       ],
       "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+    },
+    {
+      "id": "proxy-stack-orchestration",
+      "path": "tests/proxy-stack-orchestration.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Checks the single profile-level bootstrap flow: clean-install preflight, existing MTProxyL state, native custom-config status and SNI manager state. It does not install MTProxyL, write services.env, reload HAProxy or modify a VPS."
     },
     {
       "id": "backup-dry-run",
@@ -149,6 +161,19 @@
       "notes": "PTY fixture runs the real HAProxy stage with mocked systemctl/ss/haproxy; verifies unready backends and an occupied explicit public HTTPS cutover target both save a pending plan without modifying active config or reloading the service."
     },
     {
+      "id": "haproxy-bootstrap-stage",
+      "path": "tests/haproxy-bootstrap-stage.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the real WEB-disabled bootstrap stage in read-only mode using fake systemctl, ss and HAProxy. Verifies Xray/Telemt listeners, SNI candidate syntax invocation, no active config/settings mutation, temp-file cleanup and fail-closed handling when acceptProxyProtocol confirmation is absent or the bootstrap port is occupied."
+    },
+    {
       "id": "egamesapi-bridge-adapters",
       "path": "tests/egamesapi-bridge-adapters.sh",
       "area": "cascade",
@@ -248,6 +273,19 @@
         "bash"
       ],
       "notes": "Validates local installer path/syntax, controlling-TTY handoff, no installer execution in check-only mode, free HTTP-01 and bootstrap ports, and safe coexistence with an existing Xray listener on public TCP/443. Mocked ss; no MTProxyL installer is actually run."
+    },
+    {
+      "id": "mtproxyl-pinned-wrapper",
+      "path": "tests/mtproxyl-pinned-wrapper.sh",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "bash",
+        "git"
+      ],
+      "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity and --check no-install behavior; does not run upstream installer or alter firewall/services."
     },
     {
       "id": "egamesapi-tty-handoff",
@@ -391,6 +429,18 @@
         "bash"
       ],
       "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
+    },
+    {
+      "id": "haproxy-bootstrap-sni",
+      "path": "tests/haproxy-bootstrap-sni.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates the non-WEB bootstrap SNI passthrough candidate: exact SNI allowlist to loopback Xray with PROXY v1, default TCP passthrough to the existing Telemt listener, idempotency, and fail-closed handling of port/domain/layout conflicts. No live service or firewall changes."
     },
     {
       "id": "remnawave-api-auth",
@@ -601,6 +651,19 @@
         "python3"
       ],
       "notes": "Validates MTProxyL-managed HAProxy frontend flags, WEB shared layout, separate Selfmask/WEB/Remnawave SNI domains, Node hostname routing and required generated config sections. Reads settings as data and never sources them; does not verify live certificates, listeners, HAProxy reload or traffic."
+    },
+    {
+      "id": "mtproxyl-runtime-inspector",
+      "path": "tests/mtproxyl-runtime-inspect.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "python3",
+        "socket"
+      ],
+      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Verifies service state/ExecStart, HAProxy syntax, listener ownership, SNI routes, Xray loopback target, local backend reachability and no file changes. No live VPS or firewall/service changes."
     }
   ],
   "required_coverage": [

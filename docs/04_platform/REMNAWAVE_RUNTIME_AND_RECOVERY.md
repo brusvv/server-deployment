@@ -101,6 +101,227 @@ sudo ss -6 -lntp
 
 Не вставляйте полные nftables ruleset в публичные issues без редактирования: они могут раскрывать дополнительные сетевые детали.
 
+### Повторный фактический read-only baseline VPS (2026-12-09)
+
+Этот снимок получен после проверки установки MTProxyL и подготовки к добавлению loopback Xray inbound. Он дополняет, а не заменяет исторический baseline от 2026-12-08. Все команды в этой проверке были read-only.
+
+**TCP/UDP listeners по целевым портам 80, 443, 1443 и 24443:**
+
+```text
+tcp LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=117778,fd=7))
+```
+
+В проверенном фильтре обнаружен только `rw-core` на `*:443`:
+- публичный TCP/443 остаётся за действующим Xray;
+- listener на TCP/80 не обнаружен;
+- listener на TCP/1443 не обнаружен — дополнительный Xray inbound ещё не создан или не применён;
+- listener на TCP/24443 не обнаружен — временный MTProxyL bootstrap-порт свободен на момент проверки;
+- в выводе фильтра других TCP/UDP listeners на этих четырёх портах не было.
+
+**UFW:**
+
+- статус `active`;
+- defaults: `deny (incoming)`, `allow (outgoing)`, `deny (routed)`;
+- правила: TCP/22 и TCP/443 разрешены для Anywhere по IPv4 и IPv6; TCP/2222 разрешён только от `172.30.0.0/16`;
+- правила для TCP/80 нет; TCP/1443 и TCP/24443 не открывались.
+
+Следствие: свободный локальный TCP/80 не означает, что HTTP-01 уже доступен извне. Входящий TCP/80 блокируется текущей политикой UFW, если нет другого вышестоящего разрешающего пути. Firewall провайдера этим снимком не проверялся. Не запускайте выдачу сертификата/HTTP-01, предполагая, что порт уже открыт. MTProxyL может самостоятельно менять host firewall при выпуске сертификата; такой шаг требует отдельного согласованного окна и повторного аудита.
+
+**Контейнеры и процессы:**
+
+| Компонент | Результат проверки |
+|---|---|
+| `remnanode` | `Up 33 hours` |
+| `remnawave` | `Up 33 hours (healthy)` |
+| `remnawave-db` | `Up 33 hours (healthy)` |
+| `remnawave-subscription-page` | `Up 18 hours (healthy)` |
+| `remnawave-redis` | `Up 33 hours` |
+| `remnawave-nginx` | `Up 33 hours` |
+
+В `docker top remnanode` присутствуют процессы `rw-node` и `rw-core`; `rw-core` соответствует PID 117778 из listener snapshot. `nginx -t` внутри `remnawave-nginx` завершился успешно, а `/dev/shm/nginx.sock` существует. Фильтр логов Node за последние 10 минут по словам `error|failed|started|stopped|xray` не вернул строк; это ограниченный фильтр, а не доказательство отсутствия любых ошибок.
+
+**Вывод / статус Xray loopback gate: NOT READY.**
+
+На момент снимка публичный inbound Xray продолжает работать на `*:443`, но отдельный backend `127.0.0.1:1443` не слушает. Запущенный Docker-контейнер `remnanode` и наличие процесса `rw-node` не подтверждают существование второго inbound. До его создания и проверки запрещено:
+- удалять/отключать существующий публичный inbound на 443;
+- освобождать или передавать публичный 443 HAProxy;
+- включать HAProxy `send-proxy` без включённого и применённого `acceptProxyProtocol=true` на loopback inbound;
+- считать проектный default `XRAY_LOOPBACK_HOST=127.0.0.1`, `XRAY_LOOPBACK_PORT=1443` фактическим listener.
+
+**Условие закрытия gate:** создать отдельный inbound в Remnawave Config Profile с bind `127.0.0.1:1443`, согласованными VLESS/TCP/REALITY параметрами, уникальным tag и `streamSettings.sockopt.acceptProxyProtocol=true`; применить конфигурацию Node; подтвердить Online в Panel, наличие обоих listeners `*:443` и `127.0.0.1:1443`, а также корректный backend handshake с PROXY protocol. Секреты, UUID, REALITY private key и short IDs в документацию и диагностические логи не копировать.
+
+### Обновлённое наблюдение после создания loopback inbound (2026-12-09)
+
+Это более поздний read-only результат, полученный после добавления `Steal-Haproxy` и запуска диагностического PROXY v1 probe. Он обновляет listener-часть предыдущего baseline, но не заменяет полный Docker/Panel health check.
+
+**Фактические listeners:**
+
+```text
+LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1769798,fd=8))
+LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=1769798,fd=7))
+```
+
+Вывод:
+- старый публичный inbound продолжает слушать `*:443`;
+- новый inbound слушает строго `127.0.0.1:1443`;
+- оба сокета принадлежат одному процессу `rw-core`;
+- G1 runtime listener condition подтверждён. Полный P4 дополнительно требует проверки контейнера `remnanode` и статуса Node в Panel.
+
+**Результат PROXY v1 smoke probe:**
+
+```text
+TCP connected; PROXY v1 preamble sent.
+No immediate reply; Xray may be waiting for VLESS/REALITY data.
+```
+
+Это диагностический, но не окончательный результат:
+- TCP connect прошёл и отправка заголовка завершилась без локальной socket error;
+- отсутствие немедленного ответа совместимо с тем, что Xray ждёт последующие VLESS/REALITY bytes;
+- probe не отправляет VLESS/REALITY handshake и не доказывает, что source address был разобран и сохранён;
+- transport acceptance остаётся непроверенным до реального VLESS/REALITY подключения через HAProxy bootstrap и проверки логов/трафика.
+
+**Результаты service/listener checks:**
+
+- `systemctl is-active remnanode` вернул `inactive`. В этой eGamesAPI-схеме `remnanode` — Docker-контейнер с `network_mode: host`; это не эквивалентно состоянию контейнера и не доказывает остановку Node. Проверять нужно `docker inspect`, `docker top remnanode` и Node status в Panel.
+- `systemctl is-active mtproxyl-haproxy.service` вернул `inactive`;
+- listener на TCP/24443 в том же `ss` снимке отсутствовал;
+- HAProxy bootstrap не готов. Наличие/отсутствие MTProxyL следует подтвердить через Docker/container inventory, unit files и ожидаемые пути `/opt/mtproxyl` и `/opt/mtproxyl-haproxy`.
+
+**Следующие read-only проверки:**
+
+```bash
+sudo docker ps -a --filter name=remnanode \
+  --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+sudo docker inspect -f '{{.Name}} status={{.State.Status}} network_mode={{.HostConfig.NetworkMode}}' remnanode
+sudo docker top remnanode -eo pid,comm | grep -E 'rw-core|rw-node|s6' || true
+sudo docker logs --since 30m remnanode 2>&1 \
+  | grep -Ei 'XrayController|XrayService|s6|error|warn|failed' \
+  | tail -n 120
+
+sudo systemctl list-unit-files 'mtproxyl*' --no-legend 2>/dev/null || true
+sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' \
+  | grep -Ei 'mtproxy|haproxy|NAME' || true
+sudo ss -lntp | grep -E ':(80|443|1443|24443)\b' || true
+```
+
+Не запускайте restart/enable/install или firewall-команды на основании одного `systemctl inactive`. До подтверждения Docker Node state и реального VLESS/REALITY handshake не меняйте текущий публичный `443`, не включайте HAProxy `send-proxy` и не выполняйте cutover.
+
+### Pinned MTProxyL wrapper prepared (2026-12-09)
+
+The repository now vendors the MTProxyL 1.8.21 installer entrypoint and MIT license at `vendor/mtproxyl/1.8.21/`, pinned to upstream commit `10b789b29a079be295a3bf850660832716a8bb83`. The project wrapper is `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`.
+
+Run `sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check` from `/opt/server-deployment` for a read-only preflight. It validates configured WEB/Selfmask/Remnawave SNI names, IPv4 DNS resolution, free port 80 and configured bootstrap port, active Xray listener ownership, missing prior MTProxyL install and the pinned vendored-file Git blob hash. `--check` does not run upstream install or alter firewall/services.
+
+The actual hand-off uses `MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/scripts/mtproxyl-1.8.21-pinned-wrapper.sh ./install.sh --run --stage mtproxyl`, with the stage's separate confirmation. The wrapper explicitly sets `WEB_LAYOUT=shared`, `FRONT_SERVER=haproxy`, `PROXY_PORT=24443`, and pins the upstream commit. It never opens UFW itself.
+
+Do not run the install stage until the read-only wrapper preflight passes. The pinned upstream Selfmask Let's Encrypt code may add UFW `80/tcp` and `443/tcp`; it does not add an ALLOW rule for 24443. Keep bootstrap exposure source-restricted and make the firewall change separately after install has created the actual listener.
+
+GitHub Actions run [48281040681](https://github.com/brusvv/server-deployment/actions/runs/48281040681) passed both Fast/static and Integration/filesystem jobs on branch HEAD commit `7628244bf457454d7dbf5642dadb7d6d8a96a85a`. The wrapper fixture confirms preflight behavior only; it does not install MTProxyL or alter the target VPS.
+
+### Подтверждение Docker Node state и отсутствия MTProxyL (2026-12-09)
+
+Следующий read-only вывод оператора уточнил предыдущий снимок:
+
+**RemnaNode:**
+
+```text
+NAMES       STATUS        PORTS
+remnanode   Up 35 hours
+/remnanode status=running network_mode=host
+21118 s6-svscan
+21242 rw-node
+1769798 rw-core
+```
+
+Интерпретация:
+- контейнер `remnanode` работает (`status=running`, `Up 35 hours`);
+- `network_mode=host` соответствует ожидаемой eGamesAPI-схеме;
+- внутри присутствуют `rw-node` и `rw-core`; вместе с предыдущим `ss` это подтверждает, что Xray runtime активен на `*:443` и `127.0.0.1:1443`;
+- `systemctl is-active remnanode → inactive` не является проблемой: в этой схеме RemnaNode — Docker container, а не host systemd service.
+
+**MTProxyL / HAProxy:**
+
+```text
+No matching mtproxyl* unit files
+No matching MTProxyL / HAProxy Docker container
+MISSING: /opt/mtproxyl
+MISSING: /opt/mtproxyl-haproxy
+MISSING: /opt/mtproxyl-haproxy/sbin/haproxy
+MISSING: /opt/mtproxyl/haproxy-custom.cfg
+```
+
+Вместе с отсутствием listener `24443` это подтверждает: MTProxyL/HAProxy не установлен в ожидаемой конфигурации. Это не ситуация «служба установлена, но остановлена».
+
+**Решение по этапам:**
+- G1 (оба Xray listeners) подтверждён;
+- Docker Node runtime проверен; для полного P4 ещё отдельно зафиксировать Node Online в Panel;
+- P5 остаётся INCONCLUSIVE: smoke probe не заменяет настоящий VLESS/REALITY handshake;
+- G3 / MTProxyL installer пока BLOCKED до проверки локального installer source, порта 80, выбранного свободного bootstrap-порта (обычно 24443), firewall/ACME side effects и recovery baseline.
+
+В `modules/04-mtproxyl.sh` предусмотрен явный confirmation hand-off. Он требует `MTPROXYL_INSTALLER_LOCAL` с абсолютным путём к регулярному non-symlink файлу; перед запуском выполняется `bash -n`, проверяются свободный публичный TCP/80 и свободный bootstrap TCP-порт 1024–65535. Занятый Xray TCP/443 допускается во время bootstrap. `--check` / dry-run только проверяют готовность и не запускают сторонний установщик.
+
+Не выполнять installer, не менять firewall и не переключать публичный `443` только на основании того, что MTProxyL отсутствует. Сначала закрепить и просмотреть точный локальный installer и его побочные эффекты.
+
+**UFW snapshot, предоставленный оператором (2026-12-09; время/часовой пояс не записаны):**
+
+```text
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+22/tcp       ALLOW IN Anywhere
+443/tcp      ALLOW IN Anywhere
+2222/tcp     ALLOW IN 172.30.0.0/16
+22/tcp (v6)  ALLOW IN Anywhere (v6)
+443/tcp (v6) ALLOW IN Anywhere (v6)
+```
+
+В текущем snapshot нет UFW ALLOW для TCP/80 и TCP/24443. При `Default: deny (incoming)` входящие HTTP-01/WEB подключения на TCP/80 и внешние подключения к bootstrap TCP/24443 будут блокироваться UFW, если соответствующий путь используется и отдельные разрешающие правила не добавлены. Это не доказывает, что сами TCP-порты свободны: перед изменениями обязательно проверить `ss`. Пока не добавлять firewall rules. Сначала проверить точный installer, определить ACME challenge method, проверить socket ownership и решить, нужно ли ограничить bootstrap-порт адресами тестовых клиентов. Firewall/security group у VPS-провайдера проверяется отдельно.
+
+### Socket availability for MTProxyL bootstrap (2026-12-09)
+
+The operator ran read-only TCP listener checks:
+
+```text
+=== TCP/80 ===
+(no listener)
+=== TCP/24443 ===
+(no listener)
+=== TCP/443 and 1443 ===
+LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:( ("rw-core",pid=1769798,fd=8) )
+LISTEN 0 4096 *:443 *:* users:( ("rw-core",pid=1769798,fd=7) )
+```
+
+Interpretation:
+- TCP/80 is currently unoccupied at the host socket level;
+- TCP/24443 is currently unoccupied at the host socket level and can be considered as the provisional bootstrap candidate;
+- TCP/443 remains owned by `rw-core` and must stay untouched during bootstrap;
+- `127.0.0.1:1443` remains the dedicated Xray loopback backend;
+- this socket snapshot does not prove external reachability. The supplied UFW policy has no ALLOW rules for 80 or 24443 and defaults to `deny (incoming)`. Do not conflate 'free to bind' with 'allowed through the firewall'.
+
+No UFW rules were added. Before any MTProxyL installation, confirm the exact installer and ACME challenge mode; then decide the narrowest required exposure for TCP/80 and the bootstrap port. Re-run `ss` immediately before installer hand-off because socket ownership can change.
+
+### Дополнение: аудит pinned MTProxyL installer (2026-12-09)
+
+Проверен upstream `Liafanx/MTProxyL` commit `10b789b29a079be295a3bf850660832716a8bb83`, файл `version` в нём содержит `1.8.21`. В `install.sh` default branch — `main`; при `BRANCH=main` установщик читает текущую `version` с branch URL и выбирает релизный архив. Для воспроизводимой установки Server Deployment должен передавать `MTPROXYL_BRANCH` с immutable commit SHA, а local installer должен быть сохранён из того же SHA.
+
+**Конфликт интерактивного мастера:** `lib/install.sh` автоматически задаёт `WEB_LAYOUT=split`, если режим combined и `PROXY_PORT != 443`. При текущем Xray listener на `*:443` такой split пытается занять `WEB_PUBLIC_PORT=443`. Поэтому до установки требуется one-shot аргумент `--web-layout shared`; иначе bootstrap не соответствует целевой архитектуре. Для встроенного HAProxy нужен `--front haproxy`. `--web-frontend haproxy` — отдельный режим внешнего HAProxy, не использовать в этой схеме.
+
+Аргументы для заранее подготовленного локального wrapper (заменить домены на собственные):
+
+```text
+--mode manager --engine binary --proxy-mode combined --port 24443
+--web yes --web-layout shared --front haproxy
+--selfmask SELFMask.example --selfmask-cert letsencrypt
+--web-domain WEB.example
+--zapret2 no --syn-limiter off --meko no
+```
+
+Wrapper должен экспортировать `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и запускать локальный upstream installer с `-- <arguments>`; в Server Deployment `MTPROXYL_INSTALLER_LOCAL` указывает на wrapper, поскольку `modules/04-mtproxyl.sh` не добавляет аргументы сам.
+
+По pinned `lib/selfmask.sh`, при включённом UFW путь Let's Encrypt для `FRONT_SERVER=haproxy` автоматически выполняет `ufw allow 80/tcp` и `ufw allow 443/tcp`. Для `firewalld` открывает те же порты; fallback `iptables` вставляет ACCEPT для 80/443. Это ожидаемый, но реальный firewall mutation. Итоговый summary MTProxyL отдельно просит оператора открыть `PROXY_PORT`; не предполагать, что bootstrap TCP/24443 будет открыт автоматически. После installer hand-off выполнить повторный firewall audit.
+
+Параметры `--zapret2 no --syn-limiter off --meko no` выбраны для первого прохода, чтобы не применять необязательные MTProxyL network fixes/limiters вместе с ingress bootstrap. Отдельно решать их после прохождения транспортных тестов.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
@@ -221,7 +442,7 @@ HTTP-код приложения (например, 200, 301, 302 или 401) с
 | `streamSettings.sockopt` | отсутствует |
 | REALITY `dest` | `/dev/shm/nginx.sock` |
 | REALITY `xver` | `1` |
-| REALITY `serverNames` | `storage.blockverse.pl` |
+| REALITY `serverNames` | `the Node vhost` |
 | `settings.fallbacks` | отсутствует |
 
 Интерпретация и ограничения:
@@ -238,20 +459,75 @@ HTTP-код приложения (например, 200, 301, 302 или 401) с
 
 Текущий read-only срез не менял Config Profile, Node, listeners или firewall.
 
+### 3.5.1 Remnawave profile, Node, Host and Squad semantics (reviewed 2026-12-09)
+
+The Remnawave object model adds an important sequencing constraint to the loopback
+inbound preparation:
+
+- A Config Profile is a complete Xray configuration. A Node uses one Config Profile
+  at a time, but can enable multiple Inbounds from that profile. Add the second
+  inbound to the currently active `StealConfig`; do not switch the Node to a
+  partial/new profile unless a complete copy of all existing Xray settings has
+  been independently reviewed.
+- The Node's Core Configuration decides which profile inbounds are active on that
+  Node. Keep the existing public `Steal` enabled during bootstrap and enable
+  `Steal-Haproxy` alongside it.
+- Internal Squads define which inbounds a user's account can access. Enable the
+  new loopback inbound in the same squad(s) that currently enable `Steal`, so
+  the existing users are provisioned for the new VLESS inbound. Remnawave manages
+  VLESS client provisioning; its server-side routing guide notes that it clears
+  the `clients` array from the Node config by design. Do not manually paste or
+  duplicate user UUIDs into the profile's `settings.clients`.
+- A Host is separately bound to exactly one inbound and controls the client-facing
+  address/port. Remnawave's Host documentation states that the port normally
+  inherits from the selected inbound, but can be overridden for advanced setups.
+  During bootstrap, leave existing public Host(s) bound to the original `Steal`
+  inbound. Do not create a public Host for `Steal-Haproxy` and do not expose
+  `1443` in a subscription.
+- After the HAProxy listener is successfully cut over to public `:443`, change
+  each public Host that currently points to `Steal` so it points to
+  `Steal-Haproxy`; explicitly override its Host port to `443`, because the
+  inbound's local listening port is `1443`. Preserve the existing public address,
+  Host visibility, SNI and other Advanced Options. Review all Hosts that use the
+  old inbound; do not assume there is only one.
+
+This gives the intended two-layer model:
+
+```text
+Node runtime:   Steal-Haproxy listens 127.0.0.1:1443
+HAProxy public: listens :443 and sends PROXY protocol to 127.0.0.1:1443
+Remnawave Host: public address + port 443 -> Steal-Haproxy inbound
+Squad access:   same user squads authorize users on the second VLESS inbound
+```
+
+Important distinction: adding the inbound to a Squad grants user authorization
+for that inbound; the public Host is the separate object that publishes a
+client-facing endpoint. While there is no Host referencing the loopback inbound,
+it should not appear as a usable public subscription endpoint. Confirm the
+actual subscription output during acceptance and before cutover.
+
+Official references reviewed:
+- [Config Profiles: full Xray configuration and adding inbounds](https://docs.rw/learn-en/config-profiles/)
+- [Nodes: one profile per Node, multiple active inbounds](https://docs.rw/learn-en/nodes/)
+- [Internal Squads: user access is controlled separately from Node inbounds](https://docs.rw/learn-en/squads/)
+- [Hosts: one inbound per Host, inherited port and override capability](https://docs.rw/learn-en/hosts/)
+- [Server-side routing: Remnawave clears the clients array from Node config](https://docs.rw/learn-en/server-routing/)
+- [Xray Sockopt: acceptProxyProtocol is inbound-only and requires PROXY v1/v2 immediately after TCP connect](https://xtls.github.io/ru/config/transports/sockopt.html)
+
 ### 3.6 Nginx PROXY protocol and real-IP configuration (2026-12-08)
 
 Read-only output from `docker exec remnawave-nginx nginx -T` was filtered for socket listeners, PROXY protocol, real-IP directives and virtual hosts. Findings:
 
-- Four HTTP virtual hosts use `listen unix:/dev/shm/nginx.sock ssl proxy_protocol`: `api.blockverse.pl`, `sync.blockverse.pl`, `storage.blockverse.pl`, and the default server.
+- Four HTTP virtual hosts use `listen unix:/dev/shm/nginx.sock ssl proxy_protocol`: `the Panel vhost`, `the subscription vhost`, `the Node vhost`, and the default server.
 - Nginx was built with both `--with-http_realip_module` and `--with-stream_realip_module`.
 - The expanded Nginx configuration contained no `set_real_ip_from` and no `real_ip_header` directives.
-- In the `sync.blockverse.pl` server block, lines 287–288 explicitly set `X-Real-IP` and `X-Forwarded-For` to `$proxy_protocol_addr`.
+- In the `the subscription vhost` server block, lines 287–288 explicitly set `X-Real-IP` and `X-Forwarded-For` to `$proxy_protocol_addr`.
 - The filtered output did not show equivalent explicit `proxy_set_header` directives in the other three virtual hosts. Their complete `proxy_pass` / header behavior must be checked from the relevant server-block context before drawing a conclusion about application-visible IP.
 
 Interpretation:
 
 - `listen ... proxy_protocol` makes Nginx parse the PROXY header and expose `$proxy_protocol_addr`. The HTTP real-IP module being compiled does not mean it is configured or active.
-- Without `set_real_ip_from` and `real_ip_header proxy_protocol`, do not assume `$remote_addr` is rewritten to the client address. An application can still receive the client IP when a specific proxy location explicitly forwards `$proxy_protocol_addr`, as seen in `sync.blockverse.pl`.
+- Without `set_real_ip_from` and `real_ip_header proxy_protocol`, do not assume `$remote_addr` is rewritten to the client address. An application can still receive the client IP when a specific proxy location explicitly forwards `$proxy_protocol_addr`, as seen in `the subscription vhost`.
 - Nginx documents `set_real_ip_from unix:` as the trust declaration for Unix-domain socket peers. This should be evaluated only with the actual intended peer and full trust boundary, not applied blindly. Official references: [HTTP Real-IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [Nginx PROXY protocol guide](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [PROXY protocol configuration guide](https://github.com/nginx/documentation/blob/main/content/nginx/admin-guide/load-balancer/using-proxy-protocol.md).
 - The existing Xray REALITY `xver=1` → Unix socket path and Nginx `listen ... proxy_protocol` are structurally compatible, but the IP seen by each upstream application depends on the individual vhost's proxy headers and Nginx real-IP configuration.
 
@@ -293,9 +569,9 @@ A fuller read-only `nginx -T` inspection showed the relevant upstream behavior:
 
 | Virtual host | Upstream behavior / client-IP header |
 |---|---|
-| `api.blockverse.pl` | `proxy_pass http://remnawave`; `X-Real-IP $remote_addr`; `X-Forwarded-For $proxy_add_x_forwarded_for` |
-| `sync.blockverse.pl` | `proxy_pass http://json`; `X-Real-IP $proxy_protocol_addr`; `X-Forwarded-For $proxy_protocol_addr` |
-| `storage.blockverse.pl` | No `proxy_pass` was present in the captured vhost excerpt; no upstream client-IP forwarding was evidenced |
+| `the Panel vhost` | `proxy_pass http://remnawave`; `X-Real-IP $remote_addr`; `X-Forwarded-For $proxy_add_x_forwarded_for` |
+| `the subscription vhost` | `proxy_pass http://json`; `X-Real-IP $proxy_protocol_addr`; `X-Forwarded-For $proxy_protocol_addr` |
+| `the Node vhost` | No `proxy_pass` was present in the captured vhost excerpt; no upstream client-IP forwarding was evidenced |
 | default `server_name _` | `ssl_reject_handshake on`; returns 444 |
 
 The shared socket metadata on the host was:
@@ -307,8 +583,8 @@ mode=666 owner=root group=root type=socket path=/dev/shm/nginx.sock
 Interpretation:
 
 - Nginx's PROXY listener exposes the source address in `$proxy_protocol_addr`. The HTTP real-IP module only changes `$remote_addr` when explicitly configured with `set_real_ip_from` and `real_ip_header proxy_protocol`; merely compiling the module or setting `listen ... proxy_protocol` does not configure this rewrite. Official reference: [ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
-- Therefore `api.blockverse.pl` currently does not explicitly pass the PROXY-derived address: its configured `X-Real-IP` uses `$remote_addr`, and its `X-Forwarded-For` appends that same variable to any incoming XFF. Since no real-IP rewrite directives were found, the config does not establish that either header contains the original client address.
-- `sync.blockverse.pl` explicitly passes `$proxy_protocol_addr`, so its upstream headers use the address parsed from the PROXY preamble without depending on `$remote_addr` rewriting.
+- Therefore `the Panel vhost` currently does not explicitly pass the PROXY-derived address: its configured `X-Real-IP` uses `$remote_addr`, and its `X-Forwarded-For` appends that same variable to any incoming XFF. Since no real-IP rewrite directives were found, the config does not establish that either header contains the original client address.
+- `the subscription vhost` explicitly passes `$proxy_protocol_addr`, so its upstream headers use the address parsed from the PROXY preamble without depending on `$remote_addr` rewriting.
 - Do not globally add `set_real_ip_from unix:` just to repair API headers. Nginx defines `unix:` as trusting **all** UNIX-domain sockets, not only `/dev/shm/nginx.sock`. The observed socket has mode `0666`, making it potentially connectable by any local process that can see the path and is permitted by the surrounding mount/namespace boundary. A local peer able to connect could provide a forged PROXY header. Verify the actual trust boundary and restrict socket access before considering global Unix-socket trust.
 - A narrower candidate is to use `$proxy_protocol_addr` explicitly in the intended upstream headers for the affected vhost, matching the established `sync` pattern. This is a design candidate only; do not edit the generated eGamesAPI Nginx configuration by hand without identifying its source/template and update lifecycle.
 - The captured output does not show what IP the Remnawave backend actually logs or trusts. A backend-side controlled probe/log check is still required to confirm runtime behavior. No request was made to change headers or permissions.

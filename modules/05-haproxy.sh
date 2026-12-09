@@ -107,22 +107,6 @@ if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
 fi
 
 if ! ( : > /dev/tty ) 2>/dev/null; then die "Interactive HAProxy setup requires a terminal (/dev/tty). Run this stage from an interactive shell."; fi
-prompt_value() {
- local name="$1" current="$2" answer
- read -r -p "$name [$current]: " answer </dev/tty
- printf '%s' "${answer:-$current}"
-}
-prompt_menu() {
- local answer
- {
-  printf '\nHAProxy port setup\n'
-  printf '  1 - Use the recommended layout discovered from the active MTProxyL config\n'
-  printf '  2 - Enter ports manually (unready services will be saved as a pending plan)\n'
-  printf '  0 - Exit without changes\n'
- } >/dev/tty
- read -r -p "Select [1/2/0]: " answer </dev/tty
- printf '%s' "$answer"
-}
 confirm_tty() {
  local answer
  [[ "$SD_MODE" == run && "$SD_DRY_RUN" == 0 ]] || return 1
@@ -135,39 +119,15 @@ haproxy_bind_ready() {
  ss -H -lntp "( sport = :$port )" 2>/dev/null | grep -Eq 'users:\(\("haproxy",'
 }
 
-# A pending plan is loaded only as the starting point for manual editing.
-HAS_PENDING=0
+# Use the active MTProxyL layout automatically. A previously saved pending
+# plan is resumed without asking the operator to re-enter every backend port.
 if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  load_port_plan
- HAS_PENDING=1
- info "A pending port plan exists; its values will be offered as manual-mode defaults."
+ info "Using the saved HAProxy port plan: $SD_PORT_PLAN_FILE"
+else
+ for key in "${!DISCOVERED[@]}"; do printf -v "$key" '%s' "${DISCOVERED[$key]}"; done
+ info "Using the recommended port layout discovered from the active MTProxyL config."
 fi
-
-choice="$(prompt_menu)"
-case "$choice" in
- 0) info "HAProxy setup cancelled; no changes made."; exit 10;;
- 1)
-  for key in "${!DISCOVERED[@]}"; do printf -v "$key" '%s' "${DISCOVERED[$key]}"; done
-  info "Using the layout discovered in the active HAProxy config."
-  ;;
-  2)
-  # If a pending plan exists, it supplies defaults; otherwise use discovery.
-  if (( HAS_PENDING == 0 )); then
-   for key in "${!DISCOVERED[@]}"; do printf -v "$key" '%s' "${DISCOVERED[$key]}"; done
-  fi
-  # Public binds stay as discovered: changing them may break ACME and external routing.
-  XRAY_LOOPBACK_PORT="$(prompt_value XRAY_LOOPBACK_PORT "$XRAY_LOOPBACK_PORT")"
-  MTPROTO_BACKEND_PORT="$(prompt_value MTPROTO_BACKEND_PORT "$MTPROTO_BACKEND_PORT")"
-  WEB_TLS_PORT="$(prompt_value WEB_TLS_PORT "$WEB_TLS_PORT")"
-  WEB_HTTP_PORT="$(prompt_value WEB_HTTP_PORT "$WEB_HTTP_PORT")"
-  SELFSTEAL_BACKEND_PORT="$(prompt_value SELFSTEAL_BACKEND_PORT "$SELFSTEAL_BACKEND_PORT")"
-  STATIC_BACKEND_PORT="$(prompt_value STATIC_BACKEND_PORT "$STATIC_BACKEND_PORT")"
-  SELFSTEAL_PORT="$(prompt_value SELFSTEAL_PORT "$SELFSTEAL_PORT")"
-  ;;
- *)
-  die "Invalid selection. Choose 1, 2 or 0."
-  ;;
-esac
 
 # Preserve the active public ports unless the operator explicitly requests
 # a public HTTPS cutover. This prevents a routine adapter run from stealing

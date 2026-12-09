@@ -25,8 +25,20 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
+        shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
-        (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
+        (fixture / "config" / "services.env").write_text(
+            'BACKUP_DIR="' + str(fixture / "backups") + '"\n'
+            'MTProxyL_DIR="/opt/mtproxyl"\n'
+            'MTPROXYL_SETTINGS="' + str(fixture / "settings.conf") + '"\n'
+            'HAPROXY_CONFIG="' + str(fixture / "haproxy.cfg") + '"\n'
+            'HAPROXY_BIN="/usr/sbin/haproxy"\n'
+            'HAPROXY_SERVICE="mtproxyl-haproxy.service"\n'
+            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
+            'XRAY_SEND_PROXY="0"\n'
+            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\n',
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
@@ -70,10 +82,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "Uninstall"]
+             "Shared Remnawave API credentials", "External management panels", "Uninstall"]
             if language == "en"
             else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
-                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Удаление"]
+                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Внешние панели управления", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
@@ -96,6 +108,24 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
             )
             assert all(label in plain for label in diagnostic_actions), plain
+        if inputs.startswith(b"4\n4"):
+            sni_labels = (
+                ["Remnawave → MTProxyL SNI ingress", "Show detailed SNI ingress status"]
+                if language == "en"
+                else ["SNI-вход Remnawave → MTProxyL", "Показать подробное состояние SNI-входа"]
+            )
+            assert all(label in plain for label in sni_labels), plain
+            assert "[1/2/3/4/0]" in plain, plain
+        if inputs.startswith(b"7"):
+            external_labels = (
+                ["Open eGamesAPI / Remnawave menu", "Open MTProxyL / Telemt menu"]
+                if language == "en"
+                else ["Открыть меню eGamesAPI / Remnawave", "Открыть меню MTProxyL / Telemt"]
+            )
+            assert all(label in plain for label in external_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert "/usr/local/bin/remnawave_reverse" in manage_source
+            assert 'manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" mtproxyl' in manage_source
         if inputs.startswith(b"5"):
             migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
             audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
@@ -186,9 +216,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
-                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge"]
+                ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge",
+                 "MTProxyL / HAProxy runtime inspection (read-only)", "Remnawave → MTProxyL SNI ingress"]
                 if language == "en"
-                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge"]
+                else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge",
+                      "Проверка MTProxyL / HAProxy (только чтение)", "SNI-вход Remnawave → MTProxyL"]
             )
             assert all(label in plain for label in network_labels), plain
 
@@ -200,6 +232,7 @@ def run():
         run_management_menu(language, b"2\n0\n0\n")
         run_management_menu(language, b"3\n0\n0\n")
         run_management_menu(language, b"5\n0\n0\n")
+        run_management_menu(language, b"7\n0\n0\n")
         run_management_menu(language, b"4\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
