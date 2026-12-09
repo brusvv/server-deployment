@@ -1,0 +1,184 @@
+# PROXY protocol: end-to-end acceptance checklist
+
+**Branch:** `feature/mtproxyl-runtime-inspector`  
+**Scope:** Remnawave local Node → MTProxyL-managed HAProxy → Xray loopback inbound → REALITY fallback → Nginx → upstream application.  
+**Mode:** staged validation only. This checklist does not authorize a public :443 cutover.
+
+## 1. What must be proven
+
+There are two different acceptance results:
+
+1. **Transport acceptance:** HAProxy sends a valid PROXY preamble to the dedicated Xray loopback inbound, and Xray accepts it before the VLESS/REALITY stream.
+2. **Client-IP preservation:** the original client address remains available through the REALITY fallback, Nginx and the relevant upstream headers/logs.
+
+A successful HAProxy syntax check, an open TCP port, or a Node Online status is not sufficient evidence for either end-to-end result.
+
+## 2. Acceptance matrix
+
+Record each row as PASS / FAIL / BLOCKED and attach timestamped, redacted evidence. Never paste UUIDs, REALITY private keys, passwords, tokens, or full client links into the report.
+
+| ID | Layer / test | Where to click or run | PASS criteria | Failure meaning / next action |
+|---|---|---|---|---|
+| P0 | Baseline and rollback | VPS provider console: create snapshot; then SSH read-only checks in §4 | Snapshot exists; current public :443 owner and firewall state recorded; Panel/Node reachable | Stop before changes if no recovery path |
+| P1 | Dedicated Xray inbound exists | Remnawave Panel → **Config Profiles** → active profile on this VPS → edit JSON; inspect `inbounds[]` | Unique tag (e.g. `Steal-Haproxy`), `listen: 127.0.0.1`, `port: 1443`, VLESS/TCP/REALITY values intentionally match the working inbound, `sockopt.acceptProxyProtocol: true` | Do not enable PROXY on the existing public :443 inbound |
+| P2 | Inbound enabled on Node | Panel → **Nodes** → local Node → **Core Configuration** | `Steal-Haproxy` is enabled; existing public inbound remains enabled during bootstrap | Save/redeploy Node configuration, then re-check runtime |
+| P3 | User access / squads | Panel → **Internal Squads** (or relevant squad editor) → same user groups as current inbound | Test user is authorized for the new inbound; no accidental user/squad exposure | Fix squad assignment before traffic testing |
+| P4 | Runtime listeners | SSH, command in §4 | `*:443` remains owned by current Xray during bootstrap and `127.0.0.1:1443` is listening; Node is Online | Profile JSON alone does not prove effective runtime config |
+| P5 | Direct PROXY preamble smoke test | SSH, command in §5 | A local TCP connection carrying a syntactically valid PROXY v1 preamble is accepted far enough to remain open / reach Xray protocol handling; no immediate PROXY parse rejection | Smoke test is diagnostic only; proceed to real HAProxy + VLESS test for definitive proof |
+| P6 | HAProxy backend directive | MTProxyL custom config at `/opt/mtproxyl/haproxy-custom.cfg`; inspect backend `remnawave_xray` | Only the Remnawave Xray backend uses `send-proxy` or `send-proxy-v2`; unrelated backends unchanged | Correct config through project HAProxy stage; don't hand-edit active config without backup |
+| P7 | HAProxy config and service | SSH, commands in §4 | `haproxy -c` succeeds; `mtproxyl-haproxy.service` active; expected bootstrap port (normally 24443) listening | Fix config/prerequisites; do not release public :443 |
+| P8 | Actual VLESS/REALITY through HAProxy | Client app: select test subscription/profile whose Host maps to `Steal-Haproxy`; connect through bootstrap port 24443 | Real application traffic succeeds via HAProxy; Xray/Node logs show no PROXY preamble or handshake errors | Check Host external port, inbound/squad, send-proxy mode, listener and REALITY parity |
+| P9 | REALITY fallback → Nginx PROXY | VPS: controlled request to the WEB/SNI fallback and inspect Nginx/application logs | Nginx sees the expected client address in `$proxy_protocol_addr`; expected upstream receives it in the intended header | `xver=1` is downstream from Xray; inspect fallback target and vhost headers separately |
+| P10 | IPv4 preservation | Run P8/P9 from a known IPv4 client; correlate source address in client-side test record and upstream log | Exact client IPv4 is visible at the intended observation point | Investigate PROXY format, fallback and Nginx header mapping |
+| P11 | IPv6 preservation | Repeat P8/P9 from a known IPv6 client, only if IPv6 ingress is enabled and routed | Exact client IPv6 is visible; no `0.0.0.0:0` or address-family corruption | Treat IPv6 as a separate blocker; do not infer it from IPv4 success |
+| P12 | Negative / safety test | During controlled maintenance window, connect to the PROXY-enabled loopback inbound without a PROXY header; do not test against public inbound | The connection is rejected/closed as expected; public direct inbound remains usable during bootstrap | Confirms the dedicated listener requires PROXY; avoid exposing this port publicly |
+| P13 | Post-Node-redeploy regression | After any Server Guard profile apply and Node redeploy, repeat P4, P8, P9 | Both listeners and real client traffic still pass; routing policy changes did not break ingress | Roll back profile/Node change if listener or traffic regresses |
+| P14 | Final cutover gate | Only after P0–P13 required rows pass: maintenance window; release Xray :443; run HAProxy stage targeting :443; update public Host | HAProxy owns public :443; Host external port is 443 while selected inbound is loopback :1443; all SNI routes pass | Keep bootstrap port available and execute documented rollback; never force-bind over Xray |
+
+**Important:** P5 is only a low-level smoke test. Xray may wait for the next VLESS/REALITY bytes after parsing the PROXY preamble, so a silent socket or timeout is not by itself a definitive PASS/FAIL. P8 is the decisive transport test.
+
+## 3. Remnawave Panel: exact click path
+
+Perform this during G1/G2, while the current public inbound remains unchanged.
+
+1. Open the local Remnawave Panel in the browser.
+2. Open **Config Profiles**.
+3. Select the profile actually assigned to the local Node on this VPS. Do not choose by name alone; confirm the Node assignment.
+4. Open the profile editor / JSON configuration.
+5. Duplicate the working VLESS/TCP/REALITY inbound as a starting point, but give it a unique tag such as `Steal-Haproxy`.
+6. Change only the new inbound's listener fields to:
+   - `listen: "127.0.0.1"`
+   - `port: 1443`
+7. On this new inbound only, add:
+   - `streamSettings.sockopt.acceptProxyProtocol: true`
+8. Preserve the intended VLESS/REALITY parameters, including the existing fallback target and `xver: 1`, unless a separately reviewed design change requires otherwise.
+9. Save the Config Profile.
+10. Open **Nodes** → select the local Node → **Core Configuration**. Enable the new `Steal-Haproxy` inbound. Keep the old public :443 inbound enabled during bootstrap.
+11. Open **Internal Squads** (or the squad assignment interface used by this deployment). Authorize the same test users/squads for the new inbound.
+12. Apply/redeploy the Node configuration using the Panel's normal Node action.
+13. Wait for the Node to return **Online**. Then verify the actual listeners over SSH using §4.
+
+Do not add a public Host pointing directly to port 1443. During bootstrap, the public client endpoint remains HAProxy's temporary port (normally 24443). At final cutover, the public Host must select `Steal-Haproxy` but explicitly publish external port 443.
+
+UI labels can differ slightly between Remnawave versions. If a menu is not present, stop and confirm the installed Panel version rather than guessing at a different control.
+
+## 4. Read-only VPS checks
+
+Run over SSH. These commands inspect state; they do not change listeners, firewall rules, or services.
+
+```bash
+# Listener ownership and relevant ports
+sudo ss -lntp | grep -E ':(80|443|1443|24443)\\b' || true
+
+# Node and HAProxy service state
+sudo systemctl is-active remnanode 2>/dev/null || true
+sudo systemctl is-active mtproxyl-haproxy.service 2>/dev/null || true
+
+# HAProxy configuration syntax (only if MTProxyL HAProxy is installed)
+sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -q -f /opt/mtproxyl/haproxy-custom.cfg
+
+# Inspect only relevant config lines; redact domains/IPs before sharing if sensitive
+sudo grep -nE 'backend remnawave_xray|server .*127\\.0\\.0\\.1:1443|send-proxy' /opt/mtproxyl/haproxy-custom.cfg
+
+# Recent Node / HAProxy logs
+sudo journalctl -u remnanode -n 120 --no-pager
+sudo journalctl -u mtproxyl-haproxy.service -n 120 --no-pager
+```
+
+Expected bootstrap listener state:
+
+| Socket | Expected owner |
+|---|---|
+| `*:443` | Existing Xray / rw-core |
+| `127.0.0.1:1443` | New Xray inbound |
+| `*:24443` (or configured bootstrap bind) | MTProxyL-managed HAProxy |
+
+Do not assume service unit names are identical on every install; verify the actual unit before using service commands. Do not run restart/reload commands as part of this read-only section.
+
+## 5. PROXY v1 smoke probe (diagnostic only)
+
+This sends a harmless PROXY v1 preamble to the loopback listener and then closes. It does not authenticate as a VLESS client and cannot replace P8.
+
+```bash
+python3 - <<'PY'
+import socket, time
+
+target = ("127.0.0.1", 1443)
+payload = b"PROXY TCP4 198.51.100.10 203.0.113.20 45678 1443\\r\\n"
+
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(3)
+try:
+    s.connect(target)
+    s.sendall(payload)
+    time.sleep(0.5)
+    print("TCP connected; PROXY v1 preamble sent.")
+    try:
+        data = s.recv(64)
+        print("Backend replied:", repr(data))
+    except socket.timeout:
+        print("No immediate reply (not a failure by itself; Xray may await VLESS/REALITY bytes).")
+except OSError as e:
+    print("Socket/protocol probe failed:", repr(e))
+finally:
+    s.close()
+PY
+```
+
+The example uses documentation-only IP ranges (198.51.100.10 and 203.0.113.20); they are not real client addresses. Do not interpret an open TCP connection as proof that the parsed address reached Nginx.
+
+## 6. How to prove client-IP preservation
+
+Use a controlled client with a known public source IP and a test endpoint/log that you administer.
+
+1. Record the client's public IPv4 (and IPv6 separately, if testing IPv6).
+2. Connect through the HAProxy bootstrap endpoint using the actual VLESS/REALITY client configuration.
+3. Trigger a request that follows the intended REALITY fallback to Nginx.
+4. At Nginx, inspect the value of `$proxy_protocol_addr`. This is the address parsed from the PROXY preamble.
+5. Inspect the actual upstream request headers or application access log. Confirm which header is expected to carry the client address (`X-Real-IP`, `X-Forwarded-For`, or an application-specific field).
+6. Compare the observed address with the controlled client's public address.
+7. Repeat independently over IPv4 and IPv6.
+
+Do not use a generic "what is my IP" request as the only proof: it may take a different route and never traverse the REALITY fallback being tested.
+
+Current runtime notes in [REMNAWAVE_RUNTIME_AND_RECOVERY.md](../04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md):
+- Nginx socket listeners use `proxy_protocol`.
+- REALITY `xver=1` is the Xray → Nginx leg, not HAProxy → Xray.
+- `sync.blockverse.pl` explicitly forwards `$proxy_protocol_addr`; the captured `api.blockverse.pl` config uses `$remote_addr` and does not establish that the original address is preserved.
+- Do not add global `set_real_ip_from unix:` without reviewing the trust boundary; the socket permissions and all local UNIX socket peers matter.
+
+## 7. Result sheet
+
+Copy this table into the change/acceptance report and fill it with actual results. Do not mark tests PASS based only on config inspection.
+
+| ID | Result | Date/time (UTC) | Evidence (redacted log / screenshot / command output) | Notes |
+|---|---|---|---|---|
+| P0 | BLOCKED | | | |
+| P1 | BLOCKED | | | |
+| P2 | BLOCKED | | | |
+| P3 | BLOCKED | | | |
+| P4 | BLOCKED | | | |
+| P5 | BLOCKED | | | |
+| P6 | BLOCKED | | | |
+| P7 | BLOCKED | | | |
+| P8 | BLOCKED | | | |
+| P9 | BLOCKED | | | |
+| P10 | BLOCKED | | | |
+| P11 | BLOCKED / N/A | | | |
+| P12 | BLOCKED | | | |
+| P13 | BLOCKED | | | |
+| P14 | BLOCKED | | | |
+
+## 8. Stop conditions
+
+Stop and do not proceed to public :443 cutover if any of these applies:
+
+- `127.0.0.1:1443` is absent from the actual listener list.
+- The PROXY-enabled inbound is exposed on a public interface.
+- HAProxy sends PROXY to an Xray inbound that does not accept it, or sends no PROXY header to an inbound that requires it.
+- Actual VLESS/REALITY traffic through bootstrap fails.
+- IPv4/IPv6 client-IP behavior is unknown but required by the deployment.
+- The only evidence is `haproxy -c`, a listening socket, or Node Online.
+- A Node redeploy after Server Guard changes the inbound or breaks traffic.
+
+Keep bootstrap :24443 until final :443 acceptance and rollback are complete.
