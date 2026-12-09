@@ -246,7 +246,9 @@ def assert_target_settings(settings: dict[str, str], domains: dict[str, str],
     web_tls = port_value("WEB_TLS_PORT", settings.get("WEB_TLS_PORT", ports.get("WEB_TLS_PORT", "15444")))
     web_http = port_value("WEB_LISTEN_PORT", settings.get("WEB_LISTEN_PORT", ports.get("WEB_HTTP_PORT", "15080")))
     selfmask = port_value("SELFMASK_NGINX_BACKEND_PORT", settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444"))
-    all_ports = [80, 443, bootstrap_telemt, bootstrap_listener, mtproto, web_tls, web_http, selfmask]
+    static_port = 15481  # pinned MTProxyL 1.8.21 FRONT_STATIC_PORT
+    all_ports = [80, 443, 1443, bootstrap_telemt, bootstrap_listener,
+                 mtproto, web_tls, web_http, selfmask, static_port]
     if len(set(all_ports)) != len(all_ports):
         raise PreflightError("HTTP/HTTPS, bootstrap, WEB private and Selfmask ports must all be distinct")
     if settings.get("XRAY_LOOPBACK_PORT", "1443") != "1443":
@@ -268,6 +270,7 @@ def assert_target_settings(settings: dict[str, str], domains: dict[str, str],
         "web_tls": web_tls,
         "web_http": web_http,
         "selfmask": selfmask,
+        "static": static_port,
     }
 
 
@@ -406,7 +409,7 @@ def retarget_bootstrap(block: str, port: int, old_telemt_port: int,
         raise PreflightError("managed bootstrap frontend must contain one SNI ACL, Xray route and Telemt default")
     if not (frontend.index(acl_lines[0]) < frontend.index(routes[0]) < frontend.index(defaults[0])):
         raise PreflightError("bootstrap SNI ACL, Xray route and Telemt default are out of order")
-    if not any(re.match(r"^\\s*mode\\s+tcp\\b", row) for row in frontend):
+    if not any(re.match(r"^\s*mode\s+tcp\b", row) for row in frontend):
         raise PreflightError("managed bootstrap frontend must run in TCP mode")
     actual_domains = acl_lines[0].split("-i", 1)[-1].strip().split()
     if [item.lower() for item in actual_domains] != domains:
