@@ -15,7 +15,7 @@ A successful HAProxy syntax check, an open TCP port, or a Node Online status is 
 
 ## 2. Acceptance matrix
 
-Record each row as PASS / FAIL / BLOCKED and attach timestamped, redacted evidence. Never paste UUIDs, REALITY private keys, passwords, tokens, or full client links into the report.
+Record each row as PASS / PARTIAL / INCONCLUSIVE / FAIL / BLOCKED and attach timestamped, redacted evidence. Use PARTIAL when only a sub-check passed, and INCONCLUSIVE when a diagnostic cannot prove the acceptance criterion. Never paste UUIDs, REALITY private keys, passwords, tokens, or full client links into the report.
 
 | ID | Layer / test | Where to click or run | PASS criteria | Failure meaning / next action |
 |---|---|---|---|---|
@@ -23,10 +23,10 @@ Record each row as PASS / FAIL / BLOCKED and attach timestamped, redacted eviden
 | P1 | Dedicated Xray inbound exists | Remnawave Panel → **Config Profiles** → active profile on this VPS → edit JSON; inspect `inbounds[]` | Unique tag (e.g. `Steal-Haproxy`), `listen: 127.0.0.1`, `port: 1443`, VLESS/TCP/REALITY values intentionally match the working inbound, `sockopt.acceptProxyProtocol: true` | Do not enable PROXY on the existing public :443 inbound |
 | P2 | Inbound enabled on Node | Panel → **Nodes** → local Node → **Core Configuration** | `Steal-Haproxy` is enabled; existing public inbound remains enabled during bootstrap | Save/redeploy Node configuration, then re-check runtime |
 | P3 | User access / squads | Panel → **Internal Squads** (or relevant squad editor) → same user groups as current inbound | Test user is authorized for the new inbound; no accidental user/squad exposure | Fix squad assignment before traffic testing |
-| P4 | Runtime listeners | SSH, command in §4 | `*:443` remains owned by current Xray during bootstrap and `127.0.0.1:1443` is listening; Node is Online | Profile JSON alone does not prove effective runtime config |
-| P5 | Direct PROXY preamble smoke test | SSH, command in §5 | A local TCP connection carrying a syntactically valid PROXY v1 preamble is accepted far enough to remain open / reach Xray protocol handling; no immediate PROXY parse rejection | Smoke test is diagnostic only; proceed to real HAProxy + VLESS test for definitive proof |
+| P4 | Runtime listeners | SSH: `ss`, Docker container/process checks in §4; also inspect Node status in Panel | `*:443` remains owned by current Xray during bootstrap; `127.0.0.1:1443` is listening; `remnanode` container is running and `rw-core` is present; Panel reports Node Online | Profile JSON and a running container alone do not prove Xray is running; correlate container, process, listener and Panel state |
+| P5 | Direct PROXY preamble smoke test | SSH, command in §5; inspect `remnanode` logs | TCP connect succeeds, the PROXY v1 preamble is sent, and logs show no parse error; a silent socket/no immediate reply is only preliminary evidence and is not a full PASS | The probe does not send VLESS/REALITY data and cannot prove Xray parsed/retained the address; P8 is the decisive transport test |
 | P6 | HAProxy backend directive | MTProxyL custom config at `/opt/mtproxyl/haproxy-custom.cfg`; inspect backend `remnawave_xray` | Only the Remnawave Xray backend uses `send-proxy` or `send-proxy-v2`; unrelated backends unchanged | Correct config through project HAProxy stage; don't hand-edit active config without backup |
-| P7 | HAProxy config and service | SSH, commands in §4 | `haproxy -c` succeeds; `mtproxyl-haproxy.service` active; expected bootstrap port (normally 24443) listening | Fix config/prerequisites; do not release public :443 |
+| P7 | HAProxy config and service | SSH, commands in §4; first confirm MTProxyL installation and actual service unit | `haproxy -c` succeeds; the deployed HAProxy service is active; expected bootstrap port (normally 24443) is listening | `systemctl is-active mtproxyl-haproxy.service` returning `inactive` plus no 24443 listener means bootstrap is not ready; first establish whether MTProxyL/HAProxy is installed and which unit/container owns it |
 | P8 | Actual VLESS/REALITY through HAProxy | Client app: select test subscription/profile whose Host maps to `Steal-Haproxy`; connect through bootstrap port 24443 | Real application traffic succeeds via HAProxy; Xray/Node logs show no PROXY preamble or handshake errors | Check Host external port, inbound/squad, send-proxy mode, listener and REALITY parity |
 | P9 | REALITY fallback → Nginx PROXY | VPS: controlled request to the WEB/SNI fallback and inspect Nginx/application logs | Nginx sees the expected client address in `$proxy_protocol_addr`; expected upstream receives it in the intended header | `xver=1` is downstream from Xray; inspect fallback target and vhost headers separately |
 | P10 | IPv4 preservation | Run P8/P9 from a known IPv4 client; correlate source address in client-side test record and upstream log | Exact client IPv4 is visible at the intended observation point | Investigate PROXY format, fallback and Nginx header mapping |
@@ -70,18 +70,34 @@ Run over SSH. These commands inspect state; they do not change listeners, firewa
 # Listener ownership and relevant ports
 sudo ss -lntp | grep -E ':(80|443|1443|24443)\\b' || true
 
-# Node and HAProxy service state
-sudo systemctl is-active remnanode 2>/dev/null || true
+# RemnaNode is a Docker container in this eGamesAPI deployment.
+# Do not use `systemctl is-active remnanode` as the Node health check.
+sudo docker ps -a --filter name=remnanode \
+  --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+sudo docker inspect -f '{{.Name}} status={{.State.Status}} network_mode={{.HostConfig.NetworkMode}}' remnanode
+sudo docker top remnanode -eo pid,comm | grep -E 'rw-core|rw-node|s6' || true
+
+# HAProxy unit state (only if this deployment uses this systemd unit).
+# `inactive` is not enough to conclude HAProxy is absent; inspect installed units/containers.
 sudo systemctl is-active mtproxyl-haproxy.service 2>/dev/null || true
+sudo systemctl list-unit-files 'mtproxyl*' --no-legend 2>/dev/null || true
 
-# HAProxy configuration syntax (only if MTProxyL HAProxy is installed)
-sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -q -f /opt/mtproxyl/haproxy-custom.cfg
+# HAProxy configuration syntax (only if the binary and config exist).
+if sudo test -x /opt/mtproxyl-haproxy/sbin/haproxy && sudo test -f /opt/mtproxyl/haproxy-custom.cfg; then
+  sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -q -f /opt/mtproxyl/haproxy-custom.cfg
+else
+  echo 'HAProxy binary/config not found at the expected MTProxyL paths'
+fi
 
-# Inspect only relevant config lines; redact domains/IPs before sharing if sensitive
-sudo grep -nE 'backend remnawave_xray|server .*127\\.0\\.0\\.1:1443|send-proxy' /opt/mtproxyl/haproxy-custom.cfg
+# Inspect only relevant config lines (only if the config exists).
+if sudo test -f /opt/mtproxyl/haproxy-custom.cfg; then
+  sudo grep -nE 'backend remnawave_xray|server .*127\.0\.0\.1:1443|send-proxy' /opt/mtproxyl/haproxy-custom.cfg
+fi
 
-# Recent Node / HAProxy logs
-sudo journalctl -u remnanode -n 120 --no-pager
+# Recent Node container logs and HAProxy unit logs.
+sudo docker logs --since 30m remnanode 2>&1 \
+  | grep -Ei 'XrayController|XrayService|s6|error|warn|failed' \
+  | tail -n 120
 sudo journalctl -u mtproxyl-haproxy.service -n 120 --no-pager
 ```
 
@@ -93,7 +109,7 @@ Expected bootstrap listener state:
 | `127.0.0.1:1443` | New Xray inbound |
 | `*:24443` (or configured bootstrap bind) | MTProxyL-managed HAProxy |
 
-Do not assume service unit names are identical on every install; verify the actual unit before using service commands. Do not run restart/reload commands as part of this read-only section.
+In this eGamesAPI layout, `remnanode` is a Docker container with `network_mode: host`; `systemctl is-active remnanode` may therefore print `inactive` even while the container and its processes are healthy. Use `docker inspect`, `docker top`, `ss`, and Panel Node status together. Do not treat `inactive` as a Node failure without checking the container. Do not assume the MTProxyL HAProxy unit exists; verify the installed unit/container and paths first. Do not run restart/reload commands as part of this read-only section.
 
 ## 5. PROXY v1 smoke probe (diagnostic only)
 
@@ -157,10 +173,10 @@ Copy this table into the change/acceptance report and fill it with actual result
 | P1 | BLOCKED | | | |
 | P2 | BLOCKED | | | |
 | P3 | BLOCKED | | | |
-| P4 | BLOCKED | | | |
-| P5 | BLOCKED | | | |
+| P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798) | Both listeners confirmed. Docker container state and Panel Online status have not yet been rechecked in this run. |
+| P5 | INCONCLUSIVE | 2026-12-09; time/zone not recorded | `TCP connected; PROXY v1 preamble sent.` / `No immediate reply; Xray may be waiting for VLESS/REALITY data.` | Consistent with the expected waiting behavior, but no real VLESS/REALITY handshake or log-based parse confirmation. P8 remains required. |
 | P6 | BLOCKED | | | |
-| P7 | BLOCKED | | | |
+| P7 | BLOCKED | 2026-12-09; time/zone not recorded | `systemctl is-active mtproxyl-haproxy.service` → `inactive`; listener check shows no `*:24443` | HAProxy bootstrap is not active. Confirm MTProxyL installation/unit/container before the next stage. |
 | P8 | BLOCKED | | | |
 | P9 | BLOCKED | | | |
 | P10 | BLOCKED | | | |
@@ -169,6 +185,16 @@ Copy this table into the change/acceptance report and fill it with actual result
 | P13 | BLOCKED | | | |
 | P14 | BLOCKED | | | |
 
+### Latest observed run (2026-12-09)
+
+The operator reported the following after applying the second inbound:
+
+- `ss` showed `rw-core` listening on both `*:443` and `127.0.0.1:1443` (same process PID in the captured output). This confirms the two runtime listeners are present; it does not by itself confirm Panel Node Online or end-to-end client traffic.
+- The local smoke probe connected to `127.0.0.1:1443` and sent a syntactically valid PROXY v1 preamble. It received no immediate reply. This is **INCONCLUSIVE**, not a full PASS: the probe did not send VLESS/REALITY bytes and did not verify the parsed source address.
+- `systemctl is-active remnanode` returned `inactive`. In the documented eGamesAPI deployment, `remnanode` is a Docker container (`network_mode: host`), not a host systemd unit. The result must not be interpreted as Node being stopped; check `docker inspect`, `docker top`, and Node status in Panel.
+- `systemctl is-active mtproxyl-haproxy.service` returned `inactive`, and no listener on `24443` was shown. HAProxy bootstrap is not ready. Verify whether MTProxyL is installed and identify its actual service/container before proceeding.
+
+No public port cutover or MTProxyL/HAProxy activation is authorized by these observations. Keep Xray on public `443`.
 ## 8. Stop conditions
 
 Stop and do not proceed to public :443 cutover if any of these applies:
