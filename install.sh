@@ -206,12 +206,6 @@ if [[ "$CONFIGURE_BRIDGE" == "1" ]]; then
  fi
  exit 0
 fi
-if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
- configure_bridge
- set -a
- load_config
- set +a
-fi
 init_logging
 run_stage() {
  local name="$1" file="$2"
@@ -254,6 +248,8 @@ run_check_stage() {
 }
 if [[ "$STAGE" == all ]]; then
  if [[ "$MODE" == run ]]; then
+  # The direct full-run route is Extended+; pass its API contract to every child stage.
+  export SD_INSTALL_PROFILE="remnawave-extended-plus"
   run_stage preflight 00-preflight.sh
   run_optional_stage backup 07-backup.sh
   run_stage system 01-system.sh; run_stage remnawave 02-remnawave.sh
