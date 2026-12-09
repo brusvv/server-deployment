@@ -139,13 +139,14 @@ actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "Cou
 bash -n "$UPSTREAM_INSTALLER" || die "Pinned upstream installer failed bash -n."
 
 getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS."
-getent ahostsv4 "$WEB_DOMAIN" >/dev/null 2>&1 || die "WEB_DOMAIN has no resolvable IPv4 A record from this VPS."
+# WEB is intentionally disabled during bootstrap. Its DNS and :443 path are
+# checked by the later WEB/cutover preflight, not by this temporary MTProto leg.
 
 info "MTProxyL upstream version: $UPSTREAM_VERSION"
 info "Pinned upstream commit: $UPSTREAM_COMMIT"
 info "Bootstrap TCP port: $bootstrap_port"
 info "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port"
-info "WEB and Selfmask domain checks passed; actual names are intentionally not printed."
+info "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase."
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
   warn "UFW is active. Pinned Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443."
@@ -160,18 +161,16 @@ fi
 [[ -t 0 && -t 1 ]] || die "Interactive controlling TTY required. Run through the Server Deployment MTProxyL stage."
 export MTPROXYL_BRANCH="$UPSTREAM_COMMIT"
 
-info "Starting pinned MTProxyL install arguments (Manager / binary Telemt / combined / shared / embedded HAProxy)."
+info "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)."
 exec bash "$UPSTREAM_INSTALLER" -- \
   --mode manager \
   --engine binary \
-  --proxy-mode combined \
+  --proxy-mode mtproto \
   --port "$bootstrap_port" \
-  --web yes \
-  --web-layout shared \
+  --web no \
   --front haproxy \
   --selfmask "$SELFMASK_DOMAIN" \
   --selfmask-cert letsencrypt \
-  --web-domain "$WEB_DOMAIN" \
   --zapret2 no \
   --syn-limiter off \
   --meko no
