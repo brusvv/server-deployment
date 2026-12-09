@@ -236,12 +236,28 @@ The audit above is the original source snapshot at `e370e611d724ccbaf8cd22851556
 
 Regression coverage: `tests/network-adapter-manual.sh`, PTY profile orchestration, and direct-run policy. Commits include `a0793b5ded36b8f159b0ac020ad9ae5c312c86eb`, `4ea5d5dfd9b75e7031ddfb3a39a149180f2646e8`, `304cf9efe3b262dbad13df9b9247b2aba6089ad3`, `61d724de8049ef0fd2af969e02ef7400ed43c42f`, `6b405e6bd291d2ca45947e6390f5d8c8c368c2d5`, and `1ade90bc3f7e7b8cab4715f33b027499fb6d9b38`. CI [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665) passed both jobs. This is truthful manual-state reporting, not automated profile mutation.
 
+### AUD-02 — warning-only diagnostic validation versus strict profile acceptance
+
+**Status: PARTIALLY FIXED — separate strict read-only gate added**
+
+Added `checks/profile-acceptance.sh --profile <profile-id>` backed by `checks/profile_acceptance.py`. The command has an explicit profile policy, emits machine-readable JSON, and returns exit 0 only when all checks implemented for that profile pass; otherwise it returns exit 2. The existing `modules/06-validation.sh` remains diagnostic and warning-oriented.
+
+Profile policies:
+- Standard: required eGamesAPI containers and health checks plus Panel, subscription and Node domain resolution. API remains optional.
+- Extended and Cascade Exit: same runtime checks plus `MANUAL_REQUIRED` for the Config Profile Network Adapter hand-off. They cannot receive PASS while this remains unverified.
+- Extended+: same manual hand-off gate plus RU-zone, DLC checkout, generated artifact, API credentials, nftables ownership and applied journal checks.
+- Cascade Entry: only its host-preparation toolchain is checked; no Panel/Node runtime is expected.
+
+Regression coverage: `tests/profile-acceptance.py`; registered in `tests/test-manifest.json` and fast CI. User documentation: `docs/05_quality/PROFILE_ACCEPTANCE.md`.
+
+**Important boundary:** this is a strict gate for the local automated evidence currently available, not a production certification. It does not prove client traffic, remote Panel writes/read-back, reboot persistence or IPv4 packet behavior. In particular, the manual Adapter hand-off is deliberately NOT_READY until separately implemented and independently verified. Extended+ protection checks verify local prerequisites and journal state, not every live client template. Disposable-VM acceptance remains required.
+
 ### Current verification boundary
 
 - Latest source-code HEAD recorded for this follow-up (before this report-only commit): `1ade90bc3f7e7b8cab4715f33b027499fb6d9b38`.
 - CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
 - The previous MTProxyL and direct-run fixes also passed their own exact-SHA CI runs (#2280 and #2282).
 - No production VPS, live Panel, host firewall, public listener, or disposable VM was changed or tested by these source commits.
-- Still open: AUD-02 warning-only diagnostic validation; documentation drift listed in section 4; disposable-VM acceptance matrix in section 6; real integrated full-profile proof of the MTProxyL optional skip path.
+- Still open: finish documentation drift listed in section 4; add independent verification/automation for the Network Adapter Config Profile hand-off; extend Extended+ acceptance to verify live template read-back and packet behavior; complete the disposable-VM acceptance matrix and real integrated MTProxyL optional-skip proof.
 
 **Updated disposition:** the three P1 installation-path blockers and AUD-01 manual-stage reporting finding now have source fixes and regression coverage. This does not establish production readiness; complete the remaining truthful-status/documentation work and disposable-VM acceptance before deploying this branch.
