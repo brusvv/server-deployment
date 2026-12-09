@@ -10,6 +10,7 @@ python3 tests/installer-system-guard.py
 echo "== HAProxy backend readiness =="
 bash tests/haproxy-backend-readiness.sh
 python3 tests/haproxy-stage-readiness.py
+python3 tests/haproxy-bootstrap-stage.py
 
 echo "== eGamesAPI integration adapters =="
 bash tests/egamesapi-local-exit-compat.sh
