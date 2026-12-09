@@ -33,14 +33,27 @@ with tempfile.TemporaryDirectory() as temp:
     assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
 
     # A subsequent component failure records partial application accurately.
-    journal.update(path, run_id, "component-success", "Client Whitelist")
+    client_backup = str(Path(temp) / "client-whitelist-backup.json")
+    journal.update(
+        path, run_id, "component-success", "Client Whitelist",
+        backup_path=client_backup, backup_role="pre_apply",
+    )
     journal.update(path, run_id, "component-start", "Xray Server Guard")
-    failed = journal.update(path, run_id, "component-fail", "Xray Server Guard", error="simulated profile apply failure", exit_code=23)
+    server_recovery_backup = str(Path(temp) / "server-guard-recovery.json")
+    failed = journal.update(
+        path, run_id, "component-fail", "Xray Server Guard",
+        error="simulated profile apply failure", exit_code=23,
+        backup_path=server_recovery_backup, backup_role="recovery",
+    )
     assert failed["status"] == "PARTIALLY_APPLIED"
     assert failed["components"]["Client Whitelist"]["status"] == "APPLIED"
+    assert failed["components"]["Client Whitelist"]["backup_path"] == client_backup
+    assert failed["components"]["Client Whitelist"]["backup_role"] == "pre_apply"
     assert failed["components"]["Xray Server Guard"]["status"] == "FAILED"
     assert failed["components"]["Xray Server Guard"]["error"] == "simulated profile apply failure"
     assert failed["components"]["Xray Server Guard"]["exit_code"] == 23
+    assert failed["components"]["Xray Server Guard"]["backup_path"] == server_recovery_backup
+    assert failed["components"]["Xray Server Guard"]["backup_role"] == "recovery"
     assert failed["components"]["nftables Guard"]["status"] == "PENDING"
 
     try:
