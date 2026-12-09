@@ -123,34 +123,38 @@ else
   fi
 
   # Xray adapter preparation is shown only when this optional stack is selected.
-  if ! run_component "Xray loopback inbound preparation" "03-network-adapter.sh"; then
+  if run_component "Xray loopback inbound preparation" "03-network-adapter.sh"; then
+    :
+  else
     result=$?
     warn "Could not complete the Xray adapter preparation step (exit $result)."
     exit "$result"
   fi
 
-  # The dedicated inbound must accept PROXY v1; the manager asks the operator
-  # to verify the saved profile and Node before enabling HAProxy send-proxy.
+  # The lifecycle manager sets both guard flags after its READY attestation.
+  # A pre-existing one-sided manual edit is ambiguous and must be inspected.
   case "${XRAY_SEND_PROXY:-0}:${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}" in
-    1:1) ;;
+    0:0|1:1) ;;
     *)
-      if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-        warn "Bootstrap requires XRAY_SEND_PROXY=1 and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 after the dedicated inbound is configured."
-      else
-        warn "Set both PROXY-protocol flags to 1 only after the dedicated 127.0.0.1:1443 inbound has acceptProxyProtocol=true and the Node has restarted."
-        exit 10
-      fi
+      warn "XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED are inconsistent; inspect services.env before continuing."
+      exit 1
       ;;
   esac
 
   if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
     # Module 04 delegates to the pinned wrapper's read-only --check mode.
-    run_component "MTProxyL bootstrap preflight" "04-mtproxyl.sh"
-    info "MTProxyL bootstrap preflight only; no installer or service was started."
-    exit 0
+    if run_component "MTProxyL bootstrap preflight" "04-mtproxyl.sh"; then
+      info "MTProxyL bootstrap preflight only; no installer or service was started."
+      exit 0
+    else
+      result=$?
+      exit "$result"
+    fi
   fi
 
-  if ! run_component "MTProxyL installation (WEB disabled during bootstrap)" "04-mtproxyl.sh"; then
+  if run_component "MTProxyL installation (WEB disabled during bootstrap)" "04-mtproxyl.sh"; then
+    :
+  else
     result=$?
     case "$result" in
       10)
