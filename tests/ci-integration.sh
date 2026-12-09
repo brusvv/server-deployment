@@ -8,6 +8,7 @@ python3 tests/install-check-only.py
 python3 tests/install-run-policy.py
 python3 tests/installer-orchestration.py
 python3 tests/installer-system-guard.py
+bash tests/network-adapter-manual.sh
 
 echo "== HAProxy backend readiness =="
 bash tests/haproxy-backend-readiness.sh
