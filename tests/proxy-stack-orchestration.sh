@@ -58,7 +58,7 @@ EOF
 
 run_installed_case() {
   local name="$1" custom_enabled="$2" manager_state="$3" expected_status="$4" expected_text="$5"
-  local tmp repo mtproxyl status_file cli manager settings cfg bin output
+  local tmp repo mtproxyl cli manager settings cfg bin output
   tmp="$(mktemp -d)"
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
