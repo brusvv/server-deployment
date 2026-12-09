@@ -139,6 +139,29 @@ with tempfile.TemporaryDirectory() as temp:
     next_run = journal.begin(path, "Profile after reconciliation")
     assert journal.status(path)["runs"][-1]["run_id"] == next_run
 
+# An older unresolved record cannot be hidden behind a newer terminal record.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    stale_id = journal.begin(path, "Profile stale history")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    data["runs"][-1]["status"] = "RECOVERY_REQUIRED"
+    terminal_copy = dict(data["runs"][-1])
+    terminal_copy.update({
+        "run_id": "terminal-history-entry",
+        "status": "FAILED",
+        "components": {name: {"status": "FAILED"} for name in journal.COMPONENTS},
+    })
+    data["runs"].append(terminal_copy)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        journal.begin(path, "Profile must remain blocked")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("older unresolved run was hidden by terminal history")
+
 # A run interrupted before any component starts is failed, not reported applied.
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "journal.json"
