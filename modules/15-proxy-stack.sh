@@ -12,6 +12,43 @@ run_component() {
   bash "$SD_ROOT/modules/$module"
 }
 
+confirm_xray_ready() {
+  local answer send_proxy="${XRAY_SEND_PROXY:-0}" accept_confirmed="${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}"
+  if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+    return 0
+  fi
+  if ! ( : > /dev/tty ) 2>/dev/null; then
+    warn "The combined proxy setup requires a controlling terminal for the Xray readiness confirmation."
+    return 1
+  fi
+  {
+    printf '\\nBefore MTProxyL/HAProxy setup, verify in Remnawave:\\n'
+    printf '  • the dedicated inbound is enabled on 127.0.0.1:1443 and the local Node is Online;\\n'
+    printf '  • the inbound is enabled for the same Internal Squads as the existing Steal inbound;\\n'
+    printf '  • the effective acceptProxyProtocol setting matches XRAY_SEND_PROXY=%s.\\n' "$send_proxy"
+    if [[ "$send_proxy" == "1" ]]; then
+      printf '  • acceptProxyProtocol=true is saved on this inbound only; XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=%s.\\n' "$accept_confirmed"
+    else
+      printf '  • acceptProxyProtocol is false/absent; no PROXY header will be sent by HAProxy.\\n'
+    fi
+    printf '  • the existing public Xray :443 and production Hosts remain unchanged.\\n\\n'
+    read -r -p "Type READY after applying and verifying the Node profile: " answer
+  } </dev/tty
+  [[ "$answer" == "READY" ]]
+}
+
+# The adapter stage is guidance-only; fold it into this single profile-level
+# option so users who skip the proxy stack are not asked to prepare Xray for it.
+if ! run_component "Xray network adapter preparation" "03-network-adapter.sh"; then
+  result=$?
+  warn "Could not display the Xray adapter preparation step (exit $result)."
+  exit "$result"
+fi
+if ! confirm_xray_ready; then
+  info "Proxy stack skipped; Xray loopback readiness was not confirmed."
+  exit 10
+fi
+
 # MTProxyL is the base layer. If the operator declines its installer hand-off,
 # the whole optional stack is skipped and HAProxy is not started independently.
 if run_component "MTProxyL installation" "04-mtproxyl.sh"; then
