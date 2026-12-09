@@ -81,8 +81,8 @@ def main() -> None:
     require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
     require_order(
         "install.sh",
-        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_stage adapter 03-network-adapter.sh"],
-        "shared API setup must run after Panel readiness and before optional adapters",
+        ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh"],
+        "shared API setup must run before the optional combined proxy stack",
     )
     require("checks/remnawave-container-audit.sh", "remnawave-subscription-page", "container audit must inspect subscription page")
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
@@ -94,7 +94,9 @@ def main() -> None:
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
     require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
-    require("modules/15-proxy-stack.sh", "04-mtproxyl.sh", "combined proxy stage must run MTProxyL first")
+    require("modules/15-proxy-stack.sh", "03-network-adapter.sh", "combined proxy stage must start with Xray adapter guidance")
+    require("modules/15-proxy-stack.sh", "Type READY", "combined proxy stage must attest Xray loopback readiness before installation")
+    require("modules/15-proxy-stack.sh", "04-mtproxyl.sh", "combined proxy stage must run MTProxyL after Xray preparation")
     require("modules/15-proxy-stack.sh", "05-haproxy.sh", "combined proxy stage must run HAProxy after MTProxyL")
     require("modules/15-proxy-stack.sh", "proxy stack is PARTIAL", "a cancelled HAProxy step must not be reported as fully configured")
 
