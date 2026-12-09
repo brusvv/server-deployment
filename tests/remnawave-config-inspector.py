@@ -25,6 +25,7 @@ def profile(inbounds):
         "uuid": "profile-uuid",
         "name": "Production",
         "config": {"inbounds": inbounds},
+        "nodes": [{"name": "Node RU", "countryCode": "RU"}],
     }
 
 
