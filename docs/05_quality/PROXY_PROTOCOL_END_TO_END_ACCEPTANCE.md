@@ -176,7 +176,7 @@ Copy this table into the change/acceptance report and fill it with actual result
 | P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798); `docker inspect` reports `/remnanode status=running network_mode=host`; `docker top` shows `rw-node` and `rw-core` | Runtime container and process state confirmed. Panel's explicit Node Online status has not been separately captured, so keep P4 PARTIAL. |
 | P5 | INCONCLUSIVE | 2026-12-09; time/zone not recorded | `TCP connected; PROXY v1 preamble sent.` / `No immediate reply; Xray may be waiting for VLESS/REALITY data.` | Consistent with the expected waiting behavior, but no real VLESS/REALITY handshake or log-based parse confirmation. P8 remains required. |
 | P6 | BLOCKED | | | |
-| P7 | BLOCKED | 2026-12-09; time/zone not recorded | No `mtproxyl*` unit files/containers or expected `/opt/mtproxyl*` files; latest `ss` shows no TCP listeners on 80 or 24443; `*:443` and `127.0.0.1:1443` remain owned by `rw-core` | MTProxyL is not installed. Bootstrap sockets are free, but UFW still denies inbound 80/24443. G3 also requires the pinned installer wrapper to force `WEB_LAYOUT=shared`; do not use the interactive combined-mode defaults because they force split and conflict with Xray on 443. |
+| P7 | BLOCKED | 2026-12-09; time/zone not recorded | No `mtproxyl*` unit files/containers or expected `/opt/mtproxyl*` files; TCP/80 and TCP/24443 are free; `*:443` and `127.0.0.1:1443` remain owned by `rw-core`; pinned wrapper and upstream entrypoint are now in Git | MTProxyL is still not installed on the VPS. Local wrapper preflight and CI both pass, but the VPS-side `--check` and confirmed installer hand-off have not yet been run. UFW still has no ALLOW for 80/24443; installer may add 80/443 but not 24443. |
 | P8 | BLOCKED | | | |
 | P9 | BLOCKED | | | |
 | P10 | BLOCKED | | | |
@@ -197,7 +197,14 @@ The operator reported the following after applying the second inbound:
 No public port cutover or MTProxyL/HAProxy activation is authorized by these observations. Keep Xray on public `443`.
 ### P7 / G3 pre-install guard
 
-#### Prepared pinned wrapper — operator steps
+#### Pinned wrapper CI result (2026-12-09)
+
+GitHub Actions run [48280726030](https://github.com/brusvv/server-deployment/actions/runs/48280726030) completed successfully for commit `bb3dc777d567454d7dbf5642dadb7d6d8a96a85a`: Fast/static regressions and Integration/filesystem regressions both passed.
+
+The run includes `tests/mtproxyl-pinned-wrapper.sh`, `tests/mtproxyl-installer-guard.sh` and `tests/mtproxyl-tty-handoff.py`. The new wrapper test uses mocked DNS/socket/process checks and a disposable Git fixture. It verifies pinned-file integrity, SNI collision rejection, free-port requirements and read-only `--check`; it does **not** run the MTProxyL installer or modify firewall/services.
+
+CI validates the repo wrapper, not the target VPS runtime. P7 stays BLOCKED until the operator runs the read-only wrapper preflight on the VPS, then separately confirms the MTProxyL installer hand-off.
+### Prepared pinned wrapper — operator steps
 
 The repository now contains `vendor/mtproxyl/1.8.21/install.sh` and `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`. Before installer hand-off, run:
 
