@@ -5,9 +5,9 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "CI_PASS_LIVE_NFT_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 47611703114 passed Fast/static and Integration/filesystem regressions for commit 9f07f1694dd6c874789c3e00189672930aba8db4. Coverage includes nftables RU Guard table ownership, ru.zone validation, nft -c before apply, table/file backup, exact persistent modes (rules 0644, hook 0755), hook-only repair without resetting counters, ambiguous apply rollback and external state protection. The fake nft runner does not execute real nftables/kernel rules. Live nft -c/-f, reboot persistence, IPv4 packet tests, IPv6 policy and current ru.zone remain pending.",
-    "last_verified_sha": "9f07f1694dd6c874789c3e00189672930aba8db4",
-    "workflow_run_id": 47611703114
+    "scope": "GitHub Actions run 48276000207 passed Fast/static and Integration/filesystem regressions for code commit 40b7fb030f36a075a687f6fa79be01345a298d76. Coverage includes the read-only Remnawave Config Profile GET inspector and loopback/PROXY-protocol fixture checks. No live Panel was modified; live Node profile reload/listener, public 443 cutover, reboot persistence, packet behavior and disposable-VM acceptance remain pending.",
+    "last_verified_sha": "40b7fb030f36a075a687f6fa79be01345a298d76",
+    "workflow_run_id": 48276000207
   },
   "tests": [
     {
