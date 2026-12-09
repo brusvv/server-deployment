@@ -201,11 +201,13 @@ The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third
 
 - review and pin the local installer source; `MTPROXYL_INSTALLER_LOCAL` must be an absolute path to a regular non-symlink file;
 - the project checks `bash -n` before hand-off and requires an interactive controlling TTY;
-- public TCP/80 must be free because the MTProxyL WEB / HTTP-01 frontend may use it;
-- set `MTPROXYL_BOOTSTRAP_PORT` to an unused TCP port from 1024–65535, not 80 or 443 (normally 24443);
+- public TCP/80 must be free because the MTProxyL WEB / HTTP-01 frontend may use it; the operator's latest `ss` check shows no TCP listener on 80;
+- set `MTPROXYL_BOOTSTRAP_PORT` to an unused TCP port from 1024–65535, not 80 or 443 (normally 24443); the operator's latest `ss` check shows no TCP listener on 24443;
 - public TCP/443 may remain occupied by the current Xray during bootstrap; do not release it at this stage;
 - inspect firewall/ACME side effects of the reviewed third-party installer before execution and capture a recovery baseline;
 - compare current UFW policy with the intended exposure. In the operator's 2026-12-09 snapshot, incoming default is `deny`; TCP/80 and TCP/24443 have no ALLOW rules, while 22/443 are public and 2222 is allowed only from `172.30.0.0/16`. This means HTTP-01 on 80 and public bootstrap on 24443 need a separately reviewed firewall change if those paths are used. Do not add rules until socket availability, ACME method and source-IP restriction are decided.
+
+The latest socket check showed TCP/80 and TCP/24443 both free, while `*:443` and `127.0.0.1:1443` remain owned by `rw-core`. UFW still has incoming default `deny` and no ALLOW rules for 80/24443, so these ports are locally unoccupied but not yet reachable from external clients. No firewall changes have been made.
 
 The module prompts for explicit confirmation and sends installer output directly to the terminal rather than the run log. Do not run this stage with `--check` and assume installation happened: check mode is read-only and never starts the supplied installer.
 ## 8. Stop conditions
