@@ -155,13 +155,13 @@ def main() -> None:
         write_executable(
             bin_dir / "openssl",
             "#!/bin/sh\n"
-            "case \"$1:$*\" in\n"
-            "  x509:*checkend*) exit 0 ;;\n"
-            "  x509:* -text*)\n"
+            "case \"$*\" in\n"
+            "  *-checkend*) exit 0 ;;\n"
+            "  *-text*)\n"
             "    echo 'X509v3 Subject Alternative Name: DNS:mask.example.com, DNS:cdn.example.com'\n"
             "    exit 0 ;;\n"
-            "  x509:* -pubkey*) echo PUBKEY; exit 0 ;;\n"
-            "  pkey:*) echo PUBKEY; exit 0 ;;\n"
+            "  *-pubkey*) echo PUBKEY; exit 0 ;;\n"
+            "  *pkey*) echo PUBKEY; exit 0 ;;\n"
             "esac\n"
             "exit 1\n",
         )
