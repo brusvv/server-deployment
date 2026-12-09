@@ -178,147 +178,133 @@ class Fixture:
         self.domains.write_text(
             'WEB_DOMAIN="cdn.example.com"\n'
             'SELFMASK_DOMAIN="mask.example.com"\n'
-            'REMNAWAVE_SNI_DOMAINS="panel.example.com sub.example.com node.example.com"\n'
             'PANEL_DOMAIN="panel.example.com"\n'
             'SUBSCRIPTION_DOMAIN="sub.example.com"\n'
-            'SELFSTEAL_DOMAIN="node.example.com"\n',
+            'SELFSTEAL_DOMAIN="node.example.com"\n'
+            'REMNAWAVE_SNI_DOMAINS="panel.example.com sub.example.com node.example.com"\n',
             encoding="utf-8",
         )
         self.ports.write_text(
             'MTPROXYL_BOOTSTRAP_PORT="24443"\n'
             'MTPROTO_BACKEND_PORT="15443"\n'
             'WEB_TLS_PORT="15444"\n'
-            'WEB_HTTP_PORT="15080"\n',
-            encoding="utf-8",
+            'WEB_HTTP_PORT="15080"\n', encoding="utf-8"
         )
         self.services.write_text(
             'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
             'XRAY_SEND_PROXY="1"\n'
             'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n'
             'XRAY_LISTENER_PROCESS_HINT="rw-core"\n'
-            'MTPROXYL_LISTENER_PROCESS_HINT="telemt"\n',
-            encoding="utf-8",
+            'MTPROXYL_LISTENER_PROCESS_HINT="logwatchd"\n', encoding="utf-8"
         )
 
         (self.mtproxyl / "mtproxyl.sh").write_text('VERSION="1.8.21"\n', encoding="utf-8")
-        (self.mtproxyl / ".branch").write_text("10b789b29a079be295a3bf850660832716a8bb83\n", encoding="utf-8")
-        for relative in SOURCE_BLOBS:
-            p = self.mtproxyl / relative
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("pinned source fixture\n", encoding="utf-8")
-        (self.lib / "selfmask.sh").write_text("# shell fixture\n", encoding="utf-8")
-        (self.lib / "web.sh").write_text(WEB_SH, encoding="utf-8")
-        (self.lib / "web_hosts.sh").write_text("# no extra hostnames\n", encoding="utf-8")
-        (self.lib / "front.sh").write_text(FRONT_SH, encoding="utf-8")
+        (self.mtproxyl / ".branch").write_text(
+            "10b789b29a079be295a3bf850660832716a8bb83\n", encoding="utf-8"
+        )
+        for rel in SOURCE_BLOBS:
+            path = self.mtproxyl / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_text("# pinned upstream fixture placeholder\n", encoding="utf-8")
+        (self.mtproxyl / "lib" / "selfmask.sh").write_text(
+            '_selfmask_cert_dir(){ echo "$LETSENCRYPT_LIVE_DIR/$SELFMASK_DOMAIN"; }\n', encoding="utf-8"
+        )
+        (self.mtproxyl / "lib" / "web.sh").write_text(WEB_SH, encoding="utf-8")
+        (self.mtproxyl / "lib" / "web_hosts.sh").write_text("", encoding="utf-8")
+        (self.mtproxyl / "lib" / "front.sh").write_text(FRONT_SH, encoding="utf-8")
 
         cert_dir = self.le / "mask.example.com"
-        cert_dir.mkdir()
+        cert_dir.mkdir(parents=True)
         (cert_dir / "fullchain.pem").write_text("certificate fixture\n", encoding="utf-8")
-        (cert_dir / "privkey.pem").write_text("private key fixture\n", encoding="utf-8")
-        (cert_dir / "privkey.pem").chmod(0o600)
+        key = cert_dir / "privkey.pem"
+        key.write_text("private key fixture\n", encoding="utf-8")
+        key.chmod(0o600)
 
-        old_env = {
-            **dict(self.read_assignments(self.settings)),
-            "WEB_ENABLED": "false",
-            "PROXY_MODE": "mtproto",
-            "PROXY_PORT": "24443",
-        }
-        old = self.run_upstream(old_env)
-        self.active.write_text(old + "\n" + BOOTSTRAP, encoding="utf-8")
+        self.write_tool("git", r'''case "$*" in
+  *mtproxyl.sh) echo a254dd5c74080972840b55e6b8b17e6f707eeadb ;;
+  *lib/front.sh) if [ "${TEST_SOURCE_DRIFT:-0}" = "1" ]; then echo drifted; else echo b38e88033fb096d0230354077f1f186b35459709; fi ;;
+  *lib/web.sh) echo f83f0ceb9cc0f8cbae4845500e14734bca28dd5c ;;
+  *lib/web_hosts.sh) echo 2523df418e48af32a7d13f139b3d3d1eecc7cb75 ;;
+  *lib/selfmask.sh) echo c342d49508b2f3ae74f3b5eaf52eafe6c62d638b ;;
+  *lib/settings.sh) echo 8b132745ca22ab325662f0ba953d00169057853e ;;
+  *) exit 1 ;;
+esac
+''')
+        self.write_tool("ss", r'''echo "ss $*" >> "$TOOL_LOG"
+cat <<'EOF'
+LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=1,fd=1))
+LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("haproxy",pid=3,fd=3))
+LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1,fd=2))
+LISTEN 0 4096 127.0.0.1:15443 0.0.0.0:* users:(("logwatchd",pid=2,fd=1))
+LISTEN 0 4096 127.0.0.1:15080 0.0.0.0:* users:(("logwatchd",pid=2,fd=2))
+LISTEN 0 4096 0.0.0.0:24444 0.0.0.0:* users:(("haproxy",pid=3,fd=1))
+LISTEN 0 4096 127.0.0.1:8444 0.0.0.0:* users:(("haproxy",pid=3,fd=2))
+EOF
+if [ "${TEST_WEB_TLS_BUSY:-0}" = "1" ]; then
+ echo 'LISTEN 0 4096 127.0.0.1:15444 0.0.0.0:* users:(("haproxy",pid=3,fd=5))'
+fi
+if [ "${TEST_OLD_TELEMT_BUSY:-0}" = "1" ]; then
+ echo 'LISTEN 0 4096 0.0.0.0:24443 0.0.0.0:* users:(("logwatchd",pid=2,fd=6))'
+fi
+if [ "${TEST_WRONG_XRAY_OWNER:-0}" = "1" ]; then
+ echo 'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("other",pid=1,fd=1))'
+fi
+exit 0
+''')
+        self.write_tool("systemctl", f'''cat <<'EOF'
+LoadState=loaded
+ActiveState=active
+SubState=running
+ExecStart={{ path={self.haproxy} ; argv[]={self.haproxy} -W -f {self.active} ; pid=3 }}
+EOF
+''')
+        self.write_tool("openssl", r'''case "$*" in
+  *-checkend*) exit 0 ;;
+  *-text*)
+    if [ "${TEST_BAD_SAN:-0}" = "1" ]; then
+      echo 'X509v3 Subject Alternative Name: DNS:mask.example.com'
+    else
+      echo 'X509v3 Subject Alternative Name: DNS:mask.example.com, DNS:cdn.example.com'
+    fi
+    exit 0 ;;
+  *-pubkey*) echo PUBKEY; exit 0 ;;
+  *pkey*) echo PUBKEY; exit 0 ;;
+esac
+exit 1
+''')
+        self.write_tool("haproxy", r'''echo "haproxy $*" >> "$TOOL_LOG"
+if [ "${TEST_HAPROXY_FAIL:-0}" = "1" ]; then echo 'synthetic syntax failure' >&2; exit 1; fi
+exit 0
+''')
 
-        self.write_executable(self.bin / "git", self.git_script())
-        self.write_executable(self.bin / "ss", self.ss_script())
-        self.write_executable(self.bin / "systemctl", self.systemctl_script())
-        self.write_executable(self.bin / "openssl", self.openssl_script())
-        self.write_executable(self.haproxy, self.haproxy_script())
-
-    @staticmethod
-    def read_assignments(path: pathlib.Path):
-        import re
-        result = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            match = re.fullmatch(r"\s*([A-Z][A-Z0-9_]*)=(?:'([^']*)'|\"([^\"]*)\")\s*", line)
-            if match:
-                result[match.group(1)] = next(value for value in match.groups()[1:] if value is not None)
-        return result
-
-    def run_upstream(self, settings: dict[str, str]) -> str:
-        env = {
-            "PATH": os.environ["PATH"],
-            "HOME": str(self.root),
-            "INSTALL_DIR": str(self.mtproxyl),
-            "MTPROXYL_DIR": str(self.mtproxyl),
+        old_env = os.environ.copy()
+        old_env.update({
+            "INSTALL_DIR": str(self.mtproxyl), "MTPROXYL_DIR": str(self.mtproxyl),
             "LETSENCRYPT_LIVE_DIR": str(self.le),
-            "PROXY_PORT": settings["PROXY_PORT"],
-            "FRONT_SERVER": "haproxy",
-            "NGINX_CUSTOM_ENABLED": "true",
-            "SELFMASK_ENABLED": "true",
-            "SELFMASK_CERT_MODE": "letsencrypt",
-            "SELFMASK_DOMAIN": "mask.example.com",
-            "WEB_DOMAIN": "cdn.example.com",
-            "WEB_ENABLED": settings["WEB_ENABLED"],
-            "WEB_LAYOUT": "shared",
-            "PROXY_MODE": settings["PROXY_MODE"],
-            "WEB_TLS_PORT": "15444",
-            "WEB_MTPROXY_PORT": "15443",
-            "WEB_LISTEN_PORT": "15080",
-            "SELFMASK_NGINX_BACKEND_PORT": "8444",
-            "WEB_FP_SEED": "fixture-seed",
-            "MTPROXYL_MODE": "manager",
-            "BASH_ENV": "",
-        }
-        result = subprocess.run(
+            "SELFMASK_DOMAIN": "mask.example.com", "SELFMASK_ENABLED": "true",
+            "SELFMASK_CERT_MODE": "letsencrypt", "NGINX_CUSTOM_ENABLED": "true",
+            "FRONT_SERVER": "haproxy", "WEB_ENABLED": "false", "WEB_LAYOUT": "shared",
+            "PROXY_MODE": "mtproto", "PROXY_PORT": "24443",
+            "WEB_DOMAIN": "cdn.example.com", "WEB_LISTEN_ADDR": "127.0.0.1",
+            "WEB_TLS_PORT": "15444", "WEB_MTPROXY_PORT": "15443",
+            "WEB_LISTEN_PORT": "15080", "SELFMASK_NGINX_BACKEND_PORT": "8444",
+            "WEB_FP_SEED": "fixture-seed", "LC_ALL": "C", "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
+        })
+        old = subprocess.run(
             ["bash", "--noprofile", "--norc", "-c", OLD_BASE_RENDER],
-            cwd=self.mtproxyl, env=env, text=True, capture_output=True, check=False,
-        )
-        assert result.returncode == 0, result.stderr
-        return result.stdout
+            text=True, capture_output=True, check=True, env=old_env, cwd=self.mtproxyl,
+        ).stdout
+        self.active.write_text(old + BOOTSTRAP, encoding="utf-8")
+        self.base_env = {
+            "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
+            "TOOL_LOG": str(self.tool_log),
+        }
 
-    @staticmethod
-    def write_executable(path: pathlib.Path, body: str) -> None:
-        path.write_text(body, encoding="utf-8")
+    def write_tool(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text("#!/bin/sh\nset -eu\n" + body, encoding="utf-8")
         path.chmod(0o700)
-
-    def git_script(self) -> str:
-        cases = []
-        for name, blob in SOURCE_BLOBS.items():
-            cases.append(f'  *"{name}") echo {blob} ;;')
-        return "#!/bin/sh\ncase \"$*\" in\n" + "\n".join(cases) + "\nesac\n"
-
-    def ss_script(self) -> str:
-        return "#!/bin/sh\n" + "cat <<'EOF'\n" + "\n".join([
-            'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=1,fd=3))',
-            'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("haproxy",pid=2,fd=4))',
-            'LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1,fd=4))',
-            'LISTEN 0 4096 127.0.0.1:15443 0.0.0.0:* users:(("telemt",pid=3,fd=5))',
-            'LISTEN 0 4096 127.0.0.1:15080 0.0.0.0:* users:(("telemt",pid=3,fd=6))',
-            'LISTEN 0 4096 0.0.0.0:24444 0.0.0.0:* users:(("haproxy",pid=2,fd=7))',
-            'LISTEN 0 4096 127.0.0.1:8444 0.0.0.0:* users:(("haproxy",pid=2,fd=8))',
-        ]) + "\nEOF\nexit 0\n"
-
-    def systemctl_script(self) -> str:
-        return (
-            "#!/bin/sh\n"
-            "cat <<'EOF'\n"
-            "LoadState=loaded\nActiveState=active\nSubState=running\n"
-            f"ExecStart={{ path={self.haproxy} ; argv[]={self.haproxy} -W -f {self.active} ; pid=2 }}\n"
-            "EOF\nexit 0\n"
-        )
-
-    @staticmethod
-    def openssl_script() -> str:
-        return (
-            "#!/bin/sh\n"
-            "case \"$*\" in\n"
-            "  *-checkend*) exit 0 ;;\n"
-            "  *-text*) echo 'X509v3 Subject Alternative Name: DNS:mask.example.com, DNS:cdn.example.com'; exit 0 ;;\n"
-            "  *-pubkey*) echo PUBKEY; exit 0 ;;\n"
-            "  *pkey*) echo PUBKEY; exit 0 ;;\n"
-            "esac\nexit 0\n"
-        )
-
-    def haproxy_script(self) -> str:
-        return "#!/bin/sh\n" + f"echo \"$*\" >> '{self.tool_log}'\n" + "exit 0\n"
 
     def command(self) -> list[str]:
         return [
@@ -334,93 +320,139 @@ class Fixture:
             "--lets-encrypt-dir", str(self.le),
             "--git-command", str(self.bin / "git"),
             "--ss-command", str(self.bin / "ss"),
-            "--systemctl-command", str(self.bin / "systemctl"),
             "--openssl-command", str(self.bin / "openssl"),
-            "--show-diff",
+            "--systemctl-command", str(self.bin / "systemctl"),
         ]
 
-    def run(self, *extra: str):
+    def run(self, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
-        env["PATH"] = f"{self.bin}:{env['PATH']}"
-        return subprocess.run(self.command() + list(extra), text=True, capture_output=True, check=False, env=env)
+        env.update(self.base_env)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(self.command(), text=True, capture_output=True, check=False, env=env)
 
-    def close(self):
+    def close(self) -> None:
         self.temp.cleanup()
 
 
-def main() -> None:
+def expect_blocked(fixture: Fixture, env: dict[str, str] | None = None,
+                   expected: str | None = None) -> None:
+    before = {p: p.read_bytes() for p in (
+        fixture.settings, fixture.domains, fixture.ports, fixture.services, fixture.active,
+    )}
+    result = fixture.run(env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "MTProxyL offline renderer: BLOCKED" in result.stdout, result.stdout
+    if expected:
+        assert expected in result.stderr, result.stderr
+    assert not fixture.output.exists(), "blocked render must not publish a candidate"
+    for path, data in before.items():
+        assert path.read_bytes() == data, f"renderer changed {path} despite blocking"
+    log = fixture.tool_log.read_text(encoding="utf-8") if fixture.tool_log.exists() else ""
+    assert all("systemctl show" in line for line in log.splitlines() if line.startswith("systemctl ")), log
+
+
+def happy_path() -> None:
     fixture = Fixture()
     try:
-        tracked = [fixture.settings, fixture.domains, fixture.ports, fixture.services, fixture.active]
-        before = {path: path.read_bytes() for path in tracked}
+        before = {p: p.read_bytes() for p in (
+            fixture.settings, fixture.domains, fixture.ports, fixture.services, fixture.active,
+            fixture.le / "mask.example.com" / "fullchain.pem",
+            fixture.le / "mask.example.com" / "privkey.pem",
+            fixture.mtproxyl / "mtproxyl.sh",
+            fixture.mtproxyl / "lib" / "front.sh",
+        )}
         result = fixture.run()
         assert result.returncode == 0, result.stdout + result.stderr
-        output = fixture.output.read_text(encoding="utf-8")
-        assert "acl remnawave_sni" in output
-        assert output.index("use_backend remnawave_xray if remnawave_sni") < output.index("use_backend mtproxyl_web_tls")
-        assert "server telemt 127.0.0.1:15443 send-proxy" in output
-        assert "server xray 127.0.0.1:1443 send-proxy" in output
-        assert "bind 127.0.0.1:15444 accept-proxy ssl" in output
-        assert "server web 127.0.0.1:15080" in output
-        assert "server web 127.0.0.1:15080 send-proxy" not in output
-        assert "# END SERVER-DEPLOYMENT SNI BOOTSTRAP" in output
-        assert all(path.read_bytes() == value for path, value in before.items())
+        assert "CANDIDATE READY" in result.stdout
+        candidate = fixture.output.read_text(encoding="utf-8")
+        public = candidate.split("frontend mtproxyl_public", 1)[1].split("\nbackend ", 1)[0]
+        assert public.index("acl remnawave_sni") < public.index("use_backend remnawave_xray")
+        assert public.index("use_backend remnawave_xray") < public.index("use_backend mtproxyl_web_tls")
+        assert "default_backend mtproxyl_mtproto" in public
+        assert "server remnawave 127.0.0.1:1443 send-proxy" in candidate
+        assert "server mtproto 127.0.0.1:15443 send-proxy" in candidate
+        assert "server web_tls 127.0.0.1:15444 send-proxy" in candidate
+        assert "bind 127.0.0.1:15444 accept-proxy ssl" in candidate
+        assert "server web 127.0.0.1:15080" in candidate
+        assert "server web 127.0.0.1:15080 send-proxy" not in candidate
+        assert "server telemt 127.0.0.1:15443 send-proxy" in candidate
+        assert fixture.active.read_bytes() == before[fixture.active]
+        for path, data in before.items():
+            assert path.read_bytes() == data, f"happy-path render modified {path}"
         assert fixture.output.stat().st_mode & 0o777 == 0o600
         log = fixture.tool_log.read_text(encoding="utf-8")
-        assert "-c -q -f" in log
-        assert "restart" not in log and "reload" not in log
+        assert all("systemctl show" in line for line in log.splitlines() if line.startswith("systemctl ")), log
+        assert not any("reload" in line or "restart" in line for line in log.splitlines()), log
     finally:
         fixture.close()
 
-    # Active custom config must be a pinned byte-for-byte MTProxyL baseline
-    # plus our managed bootstrap marker. An extra unowned line is a hard block.
+
+def main() -> None:
+    happy_path()
+
+    cases = [
+        ({"TEST_SOURCE_DRIFT": "1"}, None, "source drift"),
+        ({"TEST_WEB_TLS_BUSY": "1"}, None, "WEB TLS receiver"),
+        ({"TEST_OLD_TELEMT_BUSY": "1"}, None, "Old direct Telemt listener"),
+        ({"TEST_WRONG_XRAY_OWNER": "1"}, None, "Public Xray :443"),
+        ({"TEST_BAD_SAN": "1"}, None, "certificate lacks SAN"),
+        ({"TEST_HAPROXY_FAIL": "1"}, None, "HAProxy rejected offline candidate"),
+    ]
+    for env, mutation, expected in cases:
+        fixture = Fixture()
+        try:
+            if mutation:
+                mutation(fixture)
+            expect_blocked(fixture, env, expected)
+        finally:
+            fixture.close()
+
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8") + "# operator change\n", encoding="utf-8")
-        result = fixture.run()
-        assert result.returncode == 1
-        assert "unowned edits" in result.stderr
-        assert not fixture.output.exists()
+        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+            "server static 127.0.0.1:15481", "server static 127.0.0.1:15482", 1
+        ), encoding="utf-8")
+        expect_blocked(fixture, expected="active config contains unowned edits")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8") + "WEB_LISTEN_ADDR='0.0.0.0'\n", encoding="utf-8")
-        result = fixture.run()
-        assert result.returncode == 1
-        assert "WEB_LISTEN_ADDR" in result.stderr
-        assert not fixture.output.exists()
+        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+            "server telemt 127.0.0.1:24443", "server telemt 127.0.0.1:24443 send-proxy", 1
+        ), encoding="utf-8")
+        expect_blocked(fixture, expected="old direct Telemt backend unexpectedly already sends PROXY")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
         fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8") + "WEB_HOSTS='*.example.com'\n", encoding="utf-8")
-        result = fixture.run()
-        assert result.returncode == 1
-        assert "wildcard" in result.stderr
-        assert not fixture.output.exists()
+        expect_blocked(fixture, expected="WEB_HOSTS wildcard")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8").replace("WEB_ENABLED='true'", "WEB_ENABLED='false'"), encoding="utf-8")
-        result = fixture.run()
-        assert result.returncode == 1
-        assert "WEB_ENABLED=true" in result.stderr
-        assert not fixture.output.exists()
+        fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8") + "PROXY_BIND_IP='127.0.0.1'\n", encoding="utf-8")
+        expect_blocked(fixture, expected="PROXY_BIND_IP must be a unicast")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace("127.0.0.1:24443", "127.0.0.1:15443"), encoding="utf-8")
-        result = fixture.run()
-        assert result.returncode == 1
-        assert "bootstrap Telemt backend" in result.stderr
-        assert not fixture.output.exists()
+        fixture.active.write_text(fixture.active.read_text(encoding="utf-8") + BOOTSTRAP, encoding="utf-8")
+        expect_blocked(fixture, expected="exactly one complete managed bootstrap marker pair")
+    finally:
+        fixture.close()
+
+    fixture = Fixture()
+    try:
+        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+            "server telemt 127.0.0.1:24443", "server telemt 127.0.0.1:24444", 1
+        ), encoding="utf-8")
+        expect_blocked(fixture, expected="bootstrap Telemt backend must still target")
     finally:
         fixture.close()
 
@@ -429,7 +461,7 @@ def main() -> None:
         fixture.output.write_text("preserve-existing\n", encoding="utf-8")
         existing = fixture.output.read_bytes()
         result = fixture.run()
-        assert result.returncode == 1
+        assert result.returncode == 1, result.stdout + result.stderr
         assert "candidate output already exists" in result.stderr
         assert fixture.output.read_bytes() == existing
     finally:
