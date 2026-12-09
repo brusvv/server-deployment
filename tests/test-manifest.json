@@ -5,9 +5,9 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "CI_PASS_LIVE_NFT_ACCEPTANCE_PENDING",
-    "scope": "GitHub Actions run 48276000207 passed Fast/static and Integration/filesystem regressions for code commit 40b7fb030f36a075a687f6fa79be01345a298d76. Coverage includes the read-only Remnawave Config Profile GET inspector and loopback/PROXY-protocol fixture checks. No live Panel was modified; live Node profile reload/listener, public 443 cutover, reboot persistence, packet behavior and disposable-VM acceptance remain pending.",
-    "last_verified_sha": "40b7fb030f36a075a687f6fa79be01345a298d76",
-    "workflow_run_id": 48276000207
+    "scope": "GitHub Actions run 48276499550 passed Fast/static and Integration/filesystem regressions for code commit 613af2f64d27f794a8d5e756dcc6e405df31c8d9. Coverage includes the read-only Remnawave Config Profile GET inspector, assigned Node summary, strict loopback/PROXY-protocol checks and Network Adapter hand-off behavior. No live Panel was modified; live Node profile reload/listener, public 443 cutover, reboot persistence, packet behavior and disposable-VM acceptance remain pending.",
+    "last_verified_sha": "613af2f64d27f794a8d5e756dcc6e405df31c8d9",
+    "workflow_run_id": 48276499550
   },
   "tests": [
     {
