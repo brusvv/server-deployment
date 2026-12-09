@@ -24,7 +24,7 @@ A successful lower level is not treated as proof of a higher level.
 - The fast suite explicitly reported `nftables isolated-kernel preflight: SKIPPED`; the CI runner did not prove the real network-namespace kernel path.
 - No clean-VM profile installation, live Remnawave Panel token lifecycle, public endpoint, MTProxyL cutover, reboot persistence, or A→B client traffic was run.
 - Three source-level installation-path defects remain important: the MTProxyL optional stage can abort on the expected occupied 443 port; the upstream-supported Caddy choice is incompatible with the mandatory Nginx-only post-install audit; and the direct full `--run` path does not set Extended+ profile context before creating API credentials.
-- Existing audit findings AUD-01 (manual network-adapter hand-off) and AUD-02 (warning-only final service validation) are still present in this branch.
+- AUD-01's false-success reporting is fixed. AUD-02 is partially fixed by the strict read-only profile gate; a separate read-only Config Profile inspector now checks stored loopback/PROXY-protocol settings, while live Node listener verification remains manual.
 
 ## 1. Interactive profile matrix
 
@@ -232,32 +232,32 @@ The audit above is the original source snapshot at `e370e611d724ccbaf8cd22851556
 
 **Status: FIXED in source/tests**
 
-`modules/03-network-adapter.sh` now returns reserved status 12 in run mode after clearly stating that no Config Profile was changed or verified; check mode remains read-only and returns 0 with an explicit MANUAL hand-off notice. The profile dispatcher records a manual stage, continues, and includes it in the final incomplete-deployment summary. The direct full-run path has equivalent handling.
+`modules/03-network-adapter.sh` returns reserved status 12 in run mode because live Node runtime verification remains manual; check mode remains read-only and returns 0 with an explicit MANUAL hand-off notice. When the Config Profile API token exists, run mode offers a numbered GET-only inspection of the selected profile's stored loopback inbound and PROXY-protocol settings. The stage never PATCHes the Panel. The profile dispatcher records a manual stage, continues, and includes it in the final incomplete-deployment summary. The direct full-run path has equivalent handling.
 
 Regression coverage: `tests/network-adapter-manual.sh`, PTY profile orchestration, and direct-run policy. Commits include `a0793b5ded36b8f159b0ac020ad9ae5c312c86eb`, `4ea5d5dfd9b75e7031ddfb3a39a149180f2646e8`, `304cf9efe3b262dbad13df9b9247b2aba6089ad3`, `61d724de8049ef0fd2af969e02ef7400ed43c42f`, `6b405e6bd291d2ca45947e6390f5d8c8c368c2d5`, and `1ade90bc3f7e7b8cab4715f33b027499fb6d9b38`. CI [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665) passed both jobs. This is truthful manual-state reporting, not automated profile mutation.
 
 ### AUD-02 — warning-only diagnostic validation versus strict profile acceptance
 
-**Status: PARTIALLY FIXED — separate strict read-only gate added**
+**Status: PARTIALLY FIXED — strict profile gate and read-only Config Profile inspection added**
 
 Added `checks/profile-acceptance.sh --profile <profile-id>` backed by `checks/profile_acceptance.py`. The command has an explicit profile policy, emits machine-readable JSON, and returns exit 0 only when all checks implemented for that profile pass; otherwise it returns exit 2. The existing `modules/06-validation.sh` remains diagnostic and warning-oriented.
 
 Profile policies:
 - Standard: required eGamesAPI containers and health checks plus Panel, subscription and Node domain resolution. API remains optional.
-- Extended and Cascade Exit: same runtime checks plus `MANUAL_REQUIRED` for the Config Profile Network Adapter hand-off. They cannot receive PASS while this remains unverified.
-- Extended+: same manual hand-off gate plus RU-zone, DLC checkout, generated artifact, API credentials, nftables ownership and applied journal checks.
+- Extended and Cascade Exit: same runtime checks plus `MANUAL_REQUIRED` for the live Config Profile/Node adapter hand-off. The installer can inspect the stored profile by numbered selection through GET `/api/config-profiles/{uuid}`, but this does not prove the Node loaded it or that Xray is listening.
+- Extended+: same runtime hand-off gate plus RU-zone, DLC checkout, generated artifact, API credentials, nftables ownership and applied journal checks.
 - Cascade Entry: only its host-preparation toolchain is checked; no Panel/Node runtime is expected.
 
 Regression coverage: `tests/profile-acceptance.py`; registered in `tests/test-manifest.json` and fast CI. User documentation: `docs/05_quality/PROFILE_ACCEPTANCE.md`.
 
-**Important boundary:** this is a strict gate for the local automated evidence currently available, not a production certification. It does not prove client traffic, remote Panel writes/read-back, reboot persistence or IPv4 packet behavior. In particular, the manual Adapter hand-off is deliberately NOT_READY until separately implemented and independently verified. Extended+ protection checks verify local prerequisites and journal state, not every live client template. Disposable-VM acceptance remains required. CI [#2316](https://github.com/brusvv/server-deployment/actions/runs/48274569631) passed both Fast/static and Integration/filesystem jobs after correcting the test-manifest evidence label.
+**Important boundary:** this is a strict gate for the local automated evidence currently available, not a production certification. It does not prove client traffic, remote Panel writes/read-back, reboot persistence or IPv4 packet behavior. In particular, the adapter inspector validates only the stored Config Profile's `config.inbounds`: exactly one inbound on the configured loopback port, the expected loopback `listen`, and `streamSettings.sockopt.acceptProxyProtocol=true`. It never writes to the Panel. The live Node listener/profile reload and end-to-end traffic remain unverified. Extended+ protection checks verify local prerequisites and journal state, not every live client template. Disposable-VM acceptance remains required. CI [#2316](https://github.com/brusvv/server-deployment/actions/runs/48274569631) passed both Fast/static and Integration/filesystem jobs after correcting the test-manifest evidence label.
 
 ### Current verification boundary
 
-- Latest code HEAD for strict profile acceptance: `05e4cfbd5f7bf14a78f1f7e5872a1bd5c0870324`.
-- CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
+- Latest code HEAD for read-only Config Profile inspection: `40b7fb030f36a075a687f6fa79be01345a298d76`.
+- CI [#2341](https://github.com/brusvv/server-deployment/actions/runs/48276000207): Fast/static and Integration/filesystem regressions — PASS. Earlier CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665) also passed both jobs.
 - The previous MTProxyL and direct-run fixes also passed their own exact-SHA CI runs (#2280 and #2282).
 - No production VPS, live Panel, host firewall, public listener, or disposable VM was changed or tested by these source commits.
-- Still open: finish documentation drift listed in section 4; add independent verification/automation for the Network Adapter Config Profile hand-off; extend Extended+ acceptance to verify live template read-back and packet behavior; complete the disposable-VM acceptance matrix and real integrated MTProxyL optional-skip proof.
+- Still open: finish documentation drift listed in section 4; add independent live Node listener/profile-reload verification to the Network Adapter hand-off; extend Extended+ acceptance to verify live template read-back and packet behavior; complete the disposable-VM acceptance matrix and real integrated MTProxyL optional-skip proof.
 
 **Updated disposition:** the three P1 installation-path blockers and AUD-01 manual-stage reporting finding now have source fixes and regression coverage. This does not establish production readiness; complete the remaining truthful-status/documentation work and disposable-VM acceptance before deploying this branch.
