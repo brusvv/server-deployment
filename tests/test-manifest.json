@@ -678,7 +678,7 @@
         "openssl",
         "git"
       ],
-      "notes": "Mocks pinned upstream source blob hashes, OpenSSL, ss, systemd and HAProxy while running the isolated renderer and project HAProxy patcher. Verifies pre-WEB settings/config snapshots, fail-closed ownership and source checks, Remnawave-before-WEB route order, PROXY-aware bootstrap Telemt migration, exact candidate syntax test, no-overwrite/no-mutation and negative cases. Does not prove live MTProxyL renderer compatibility, production HAProxy syntax, live TLS/client traffic or disposable-VM rollback."
+      "notes": "Mocks pinned upstream source blob hashes, OpenSSL, ss, systemd and HAProxy while running the isolated native renderer and project HAProxy patcher. Verifies pre-WEB snapshots, fail-closed ownership/source checks, Remnawave-before-WEB SNI precedence, PROXY-aware bootstrap migration and rule order, public versus loopback listener scope, Selfmask static-service readiness, exact candidate syntax test, no-overwrite/no-mutation and negative cases. Does not prove live MTProxyL renderer compatibility, production HAProxy syntax, live TLS/client traffic or disposable-VM rollback."
     },
     {
       "id": "mtproxyl-web-preflight",
