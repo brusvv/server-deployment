@@ -68,7 +68,7 @@ Run over SSH. These commands inspect state; they do not change listeners, firewa
 
 ```bash
 # Listener ownership and relevant ports
-sudo ss -lntp | grep -E ':(80|443|1443|24443)\\b' || true
+sudo ss -lntp | grep -E ':(80|443|1443|24443)\b' || true
 
 # RemnaNode is a Docker container in this eGamesAPI deployment.
 # Do not use `systemctl is-active remnanode` as the Node health check.
@@ -120,7 +120,7 @@ python3 - <<'PY'
 import socket, time
 
 target = ("127.0.0.1", 1443)
-payload = b"PROXY TCP4 198.51.100.10 203.0.113.20 45678 1443\\r\\n"
+payload = b"PROXY TCP4 198.51.100.10 203.0.113.20 45678 1443\r\n"
 
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.settimeout(3)
@@ -170,8 +170,8 @@ Copy this table into the change/acceptance report and fill it with actual result
 | ID | Result | Date/time (UTC) | Evidence (redacted log / screenshot / command output) | Notes |
 |---|---|---|---|---|
 | P0 | BLOCKED | | | |
-| P1 | BLOCKED | | | |
-| P2 | BLOCKED | | | |
+| P1 | PARTIAL | 2026-12-09; time/zone not recorded | The new `Steal-Haproxy` listener is running at `127.0.0.1:1443` after the supplied profile update | Runtime bind is confirmed; the saved Config Profile has not been read back in this run to independently verify `sockopt.acceptProxyProtocol: true`. |
+| P2 | PASS | 2026-12-09; time/zone not recorded | `rw-core` listens on both `*:443` and `127.0.0.1:1443` | The new inbound is present in the effective Xray runtime. Panel Node Online status still needs a separate check for full P4. |
 | P3 | BLOCKED | | | |
 | P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798) | Both listeners confirmed. Docker container state and Panel Online status have not yet been rechecked in this run. |
 | P5 | INCONCLUSIVE | 2026-12-09; time/zone not recorded | `TCP connected; PROXY v1 preamble sent.` / `No immediate reply; Xray may be waiting for VLESS/REALITY data.` | Consistent with the expected waiting behavior, but no real VLESS/REALITY handshake or log-based parse confirmation. P8 remains required. |
