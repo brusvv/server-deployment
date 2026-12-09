@@ -327,6 +327,18 @@ See [the detailed cascade plan](docs/remnawave-cascade-bridge-plan.md) for the t
 
 ## MTProxyL, HAProxy and HTTP redirects
 
+### Temporary Remnawave SNI bootstrap ingress
+
+Manage the temporary SNI listener from **Server management → Network Services → Remnawave → MTProxyL SNI ingress**. The menu detects whether the managed HAProxy block and its TCP listener are actually active; it does not offer an enable action when the state is conflicting or ambiguous.
+
+Before enabling, save `sockopt.acceptProxyProtocol=true` on the dedicated loopback Xray inbound (for example `Steal-Haproxy` on `127.0.0.1:1443`), assign that Config Profile to the intended local Node and restart the Node. Keep the existing public Xray inbound on `:443` separate and do not enable PROXY-protocol acceptance on it. The menu asks for an explicit `READY` attestation because it does not inspect or modify the Remnawave Config Profile.
+
+After confirmation, the manager backs up `config/services.env`, sets `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1` and `XRAY_SEND_PROXY=1`, runs the read-only `haproxy-bootstrap` check and only then starts the apply stage. A failed check, failed apply or cancelled apply restores the original guard-flag values. The apply stage adds only the marked temporary SNI frontend and uses HAProxy `send-proxy` for the dedicated Xray backend.
+
+The separate **Disable SNI ingress** action removes only that marked block, validates the candidate HAProxy file, creates a backup and reloads the same HAProxy service. It verifies that the bootstrap port is no longer listening while public Xray `:443`, loopback Xray and Telemt remain present. Only after a successful disable does the manager reset both guard flags to `0`. The menu does not change UFW/nftables rules; remove any separately added test-port firewall allowance yourself after disabling the listener.
+
+The flags are lifecycle state managed by this menu and should not need manual editing. The menu does not change the Remnawave profile, restart the Node, change MTProxyL settings or alter public port `:443`.
+
 MTProxyL/Telemt is a separate service on B. Its Telegram traffic is not part of the A → B Shadowsocks bridge.
 
 The HAProxy stage is an **adapter** for the active MTProxyL-managed custom configuration. It requires:
