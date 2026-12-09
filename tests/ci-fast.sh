@@ -20,6 +20,7 @@ python3 -m py_compile \
   lib/haproxy_config.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
+  lib/remnawave_config_inspector.py \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
@@ -59,6 +60,7 @@ python3 -m py_compile \
   tests/orchestration/bridge_wizard.py \
   tests/warp-masque.py \
   tests/remnawave-api.py \
+  tests/remnawave-config-inspector.py \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
@@ -96,6 +98,7 @@ python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
+python3 tests/remnawave-config-inspector.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
