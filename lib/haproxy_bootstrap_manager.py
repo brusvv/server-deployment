@@ -71,6 +71,7 @@ def get_status(
     listener_output = ""
     service_active = False
     port = 24444
+    inspection_ok = True
     try:
         values = parse_env(read_regular(services_env))
         port = int(values.get("HAPROXY_SNI_BOOTSTRAP_PORT", "24444"))
@@ -87,15 +88,19 @@ def get_status(
         ss = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
         if ss.returncode not in (0, 1):
             details.append("Could not inspect the bootstrap listener with ss.")
+            inspection_ok = False
         listener_output = (ss.stdout or "").strip()
     except (OSError, UnicodeError, ValueError) as exc:
         details.append(str(exc))
+        inspection_ok = False
 
     send_proxy = values.get("XRAY_SEND_PROXY", "0")
     accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
     listener_present = bool(listener_output)
     listener_is_haproxy = "haproxy" in listener_output.lower()
-    if not marker_valid and marker_present:
+    if not inspection_ok:
+        state = "UNKNOWN"
+    elif not marker_valid and marker_present:
         state = "UNKNOWN"
     elif marker_present and marker_valid:
         if listener_present and listener_is_haproxy and service_active and send_proxy == "1" and accept_confirmed == "1":
@@ -283,6 +288,14 @@ def disable(args: argparse.Namespace) -> int:
         print_status(before)
         print("ERROR: refusing automatic disable while the managed state is ambiguous.", file=sys.stderr)
         return 1
+    if not before["managed_block"] and not before["listener_present"]:
+        try:
+            backup = update_flags(args.services_env, False)
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f"ERROR: could not reset stale guard flags: {exc}", file=sys.stderr)
+            return 1
+        print(f"No managed HAProxy listener was present. Stale guard flags reset; backup: {backup}")
+        return 0
 
     code = run_stage("check", "haproxy-bootstrap-disable")
     if code != 0:
