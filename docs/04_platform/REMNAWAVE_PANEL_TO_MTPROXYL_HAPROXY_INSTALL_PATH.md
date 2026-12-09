@@ -237,6 +237,10 @@ sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
 
 Ожидается завершение с `Preflight only`; команда не запускает installer, не открывает firewall и не создаёт сервисы. При ошибке доменов/DNS/listeners сначала исправить условие, не обходить проверку.
 
+**Зафиксированный результат VPS preflight (2026-12-09): PASS.** Оператор сообщил, что wrapper подтвердил версию и commit pinned MTProxyL 1.8.21, проверку WEB/Selfmask DNS и разделение SNI, свободные bootstrap prerequisites и ожидаемые Xray listeners. В выводе не было фактических доменов или IP-адресов; документация намеренно хранит только имена переменных и технические роли. UFW активен. Команда завершилась в режиме preflight: installer не запускался, firewall rules и сервисы не менялись.
+
+Это подтверждает только готовность к installer hand-off, а не установленный MTProxyL или работающий HAProxy. До отдельного согласования установки сохранять текущий Xray listener на публичном TCP/443. Pinned Selfmask Let's Encrypt path добавит UFW ALLOW для TCP/80 и TCP/443 при запуске с активным UFW; bootstrap TCP/24443 останется закрытым и потребует отдельного operator-approved, предпочтительно source-restricted правила.
+
 Только после успешного preflight запустить MTProxyL hand-off через штатный stage:
 
 ~~~bash
