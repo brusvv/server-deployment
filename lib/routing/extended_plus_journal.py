@@ -10,11 +10,46 @@ import os
 from pathlib import Path
 import tempfile
 import uuid
+import copy
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
 COMPONENTS = ("Client Whitelist", "Xray Server Guard", "nftables Guard")
 TERMINAL = {"APPLIED", "FAILED", "PARTIALLY_APPLIED"}
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
+    except OSError:
+        return None
+
+
+def _process_start_ticks(pid: int) -> str | None:
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        tail = raw[raw.rfind(")") + 1 :].split()
+        return tail[19]  # proc(5): field 22, starttime
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _owner_alive(run: dict) -> bool:
+    try:
+        pid = int(run["owner_pid"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if run.get("boot_id") != _boot_id():
+        return False
+    expected = run.get("owner_start_ticks")
+    actual = _process_start_ticks(pid)
+    return actual is not None and expected is not None and actual == str(expected)
+
+
+def _effective_status(run: dict) -> str:
+    if run.get("status") == "IN_PROGRESS" and not _owner_alive(run):
+        return "RECOVERY_REQUIRED"
+    return str(run.get("status", "UNKNOWN"))
 
 
 class JournalError(RuntimeError):
@@ -97,18 +132,43 @@ def begin(path: Path, profile: str) -> str:
     if not profile or len(profile) > 256:
         raise JournalError("a valid Config Profile name is required")
     run_id = uuid.uuid4().hex
+    owner_pid = os.getppid()
+    owner_start_ticks = _process_start_ticks(owner_pid)
+    boot_id = _boot_id()
+    blocked: list[str] = []
 
     def change(data):
+        for previous in data["runs"]:
+            if previous.get("status") == "IN_PROGRESS" and _effective_status(previous) == "RECOVERY_REQUIRED":
+                previous["status"] = "RECOVERY_REQUIRED"
+                previous["recovery_reason"] = "orchestrator process ended or host rebooted before completion"
+                previous["updated_at"] = _now()
+        latest = data["runs"][-1] if data["runs"] else None
+        if latest and latest.get("status") not in TERMINAL:
+            blocked.append(_effective_status(latest))
+            return
         data["runs"].append({
             "run_id": run_id,
             "started_at": _now(),
             "updated_at": _now(),
             "profile": profile,
+            "owner_pid": owner_pid,
+            "owner_start_ticks": owner_start_ticks,
+            "boot_id": boot_id,
             "status": "IN_PROGRESS",
             "components": {name: {"status": "PENDING"} for name in COMPONENTS},
         })
-        data["runs"] = data["runs"][-20:]
+        terminal_ids = [item["run_id"] for item in data["runs"] if item.get("status") in TERMINAL]
+        keep_terminal = set(terminal_ids[-20:])
+        data["runs"] = [
+            item for item in data["runs"]
+            if item.get("status") not in TERMINAL or item.get("run_id") in keep_terminal
+        ]
     _mutate(path, change)
+    if blocked:
+        if blocked[0] == "RECOVERY_REQUIRED":
+            raise JournalError("previous Extended+ run requires manual reconciliation before a new run")
+        raise JournalError("another Extended+ run is already in progress")
     return run_id
 
 
@@ -117,8 +177,8 @@ def update(path: Path, run_id: str, action: str, component: str | None = None) -
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
         if run is None:
             raise JournalError("Extended+ run was not found in the journal")
-        if run.get("status") in TERMINAL:
-            raise JournalError(f"Extended+ run is already terminal: {run['status']}")
+        if run.get("status") in TERMINAL or _effective_status(run) == "RECOVERY_REQUIRED":
+            raise JournalError(f"Extended+ run cannot be changed without recovery reconciliation: {_effective_status(run)}")
         if action == "component-start":
             if component not in COMPONENTS:
                 raise JournalError("unknown Extended+ component")
@@ -136,6 +196,20 @@ def update(path: Path, run_id: str, action: str, component: str | None = None) -
             run["components"][component].update({"status": "FAILED", "completed_at": _now()})
             applied = any(item["status"] == "APPLIED" for item in run["components"].values())
             run["status"] = "PARTIALLY_APPLIED" if applied else "FAILED"
+        elif action == "resolve-recovery":
+            if _effective_status(run) != "RECOVERY_REQUIRED":
+                raise JournalError("only an interrupted Extended+ run can be reconciled")
+            note = str(component or "").strip()
+            if not note or len(note) > 512:
+                raise JournalError("a manual reconciliation note (1-512 characters) is required")
+            for item in run["components"].values():
+                if item.get("status") == "IN_PROGRESS":
+                    item.update({"status": "UNKNOWN", "reconciled_at": _now()})
+            run["status"] = "PARTIALLY_APPLIED" if any(
+                item.get("status") in {"APPLIED", "UNKNOWN"} for item in run["components"].values()
+            ) else "FAILED"
+            run["recovery_note"] = note
+            run["reconciled_at"] = _now()
         elif action == "finish":
             states = [item["status"] for item in run["components"].values()]
             if all(state == "APPLIED" for state in states):
@@ -157,7 +231,12 @@ def status(path: Path) -> dict:
     fd = _locked(path)
     try:
         fcntl.flock(fd, fcntl.LOCK_SH)
-        data = _read(path)
+        data = copy.deepcopy(_read(path))
+        for run in data["runs"]:
+            effective = _effective_status(run)
+            if effective == "RECOVERY_REQUIRED":
+                run["status"] = effective
+                run.setdefault("recovery_reason", "orchestrator process ended or host rebooted before completion")
         return data
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -176,6 +255,9 @@ def main(argv=None) -> int:
         item.add_argument("--component", required=True)
     finish = sub.add_parser("finish")
     finish.add_argument("run_id")
+    reconcile = sub.add_parser("resolve-recovery")
+    reconcile.add_argument("run_id")
+    reconcile.add_argument("--note", required=True)
     show = sub.add_parser("status")
     args = parser.parse_args(argv)
     path = Path(args.journal)
@@ -185,7 +267,8 @@ def main(argv=None) -> int:
         elif args.action == "status":
             print(json.dumps(status(path), ensure_ascii=False, indent=2))
         else:
-            run = update(path, args.run_id, args.action, getattr(args, "component", None))
+            detail = getattr(args, "component", None) if args.action != "resolve-recovery" else args.note
+            run = update(path, args.run_id, args.action, detail)
             print(json.dumps({"run_id": run["run_id"], "status": run["status"], "components": run["components"]}, ensure_ascii=False))
     except JournalError as exc:
         parser.exit(1, f"ERROR: {exc}\n")
