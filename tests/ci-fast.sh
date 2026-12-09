@@ -5,7 +5,10 @@ cd "$ROOT"
 
 echo "== Static checks =="
 if command -v shellcheck >/dev/null 2>&1; then
-  find . -type f -name '*.sh' -print0 | xargs -0 shellcheck
+  # Third-party source snapshots are kept byte-for-byte pinned to upstream;
+  # syntax-check them below, but do not impose this repository's ShellCheck
+  # policy on code we do not maintain.
+  find . -type f -name '*.sh' ! -path './vendor/*' -print0 | xargs -0 shellcheck
 else
   echo "ShellCheck is required for CI-fast" >&2
   exit 1
