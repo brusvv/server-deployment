@@ -111,7 +111,7 @@ if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wr
   echo "Bootstrap wrapper must not request WEB shared layout" >&2
   exit 1
 fi
-if grep -Fq -- '--web-domain "$WEB_DOMAIN"' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+if grep -Fq -- '--web-domain' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
   echo "Bootstrap wrapper must defer WEB domain setup" >&2
   exit 1
 fi
