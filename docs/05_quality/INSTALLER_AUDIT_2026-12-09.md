@@ -254,8 +254,8 @@ Regression coverage: `tests/profile-acceptance.py`; registered in `tests/test-ma
 
 ### Current verification boundary
 
-- Latest code HEAD for read-only Config Profile inspection: `40b7fb030f36a075a687f6fa79be01345a298d76`.
-- CI [#2341](https://github.com/brusvv/server-deployment/actions/runs/48276000207): Fast/static and Integration/filesystem regressions — PASS. Earlier CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665) also passed both jobs.
+- Latest code HEAD for read-only Config Profile inspection: `613af2f64d27f794a8d5e756dcc6e405df31c8d9`.
+- CI [#2351](https://github.com/brusvv/server-deployment/actions/runs/48276499550): Fast/static and Integration/filesystem regressions — PASS, including the Node-association output regression after correcting its fixture. Earlier CI [#2341](https://github.com/brusvv/server-deployment/actions/runs/48276000207) also passed both jobs before the Node summary was added. Earlier CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665) also passed both jobs.
 - The previous MTProxyL and direct-run fixes also passed their own exact-SHA CI runs (#2280 and #2282).
 - No production VPS, live Panel, host firewall, public listener, or disposable VM was changed or tested by these source commits.
 - Still open: finish documentation drift listed in section 4; add independent live Node listener/profile-reload verification to the Network Adapter hand-off; extend Extended+ acceptance to verify live template read-back and packet behavior; complete the disposable-VM acceptance matrix and real integrated MTProxyL optional-skip proof.
