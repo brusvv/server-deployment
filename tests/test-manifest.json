@@ -406,6 +406,18 @@
       "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
     },
     {
+      "id": "haproxy-bootstrap-sni",
+      "path": "tests/haproxy-bootstrap-sni.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates the non-WEB bootstrap SNI passthrough candidate: exact SNI allowlist to loopback Xray with PROXY v1, default TCP passthrough to the existing Telemt listener, idempotency, and fail-closed handling of port/domain/layout conflicts. No live service or firewall changes."
+    },
+    {
       "id": "remnawave-api-auth",
       "path": "tests/remnawave-api.py",
       "area": "remnawave",
