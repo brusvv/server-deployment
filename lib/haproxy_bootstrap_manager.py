@@ -223,7 +223,14 @@ def run_stage(mode: str, stage: str) -> int:
     command = ["bash", str(ROOT / "install.sh"), f"--{mode}", "--stage", stage]
     print(f"\n$ {' '.join(command)}", flush=True)
     try:
-        return subprocess.run(command, cwd=ROOT, check=False).returncode
+        env = os.environ.copy()
+        # The manager itself has already required the operator's typed READY
+        # attestation before it reaches the enable apply step. Avoid a second,
+        # redundant yes/no prompt inside module 13; direct stage invocations
+        # remain independently confirmed.
+        if mode == "run" and stage == "haproxy-bootstrap":
+            env["SD_ASSUME_YES"] = "1"
+        return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     except OSError as exc:
         print(f"ERROR: could not start installer stage: {exc}", file=sys.stderr)
         return 127
