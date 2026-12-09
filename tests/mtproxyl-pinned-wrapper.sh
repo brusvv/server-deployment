@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+TMP="$(mktemp -d)"
+trap 'rm -rf -- "$TMP"' EXIT
+
+make_fixture() {
+  local dir="$1"
+  mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin"
+  cp "$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" "$dir/scripts/"
+  cp "$ROOT/vendor/mtproxyl/1.8.21/install.sh" "$dir/vendor/mtproxyl/1.8.21/"
+  cat > "$dir/config/ports.env" <<'EOF'
+PUBLIC_HTTP_PORT="80"
+PUBLIC_HTTPS_PORT="443"
+XRAY_LOOPBACK_HOST="127.0.0.1"
+XRAY_LOOPBACK_PORT="1443"
+EOF
+  cat > "$dir/config/services.env" <<'EOF'
+MTPROXYL_BOOTSTRAP_PORT="24443"
+EOF
+  cat > "$dir/config/domains.env" <<'EOF'
+PANEL_DOMAIN="panel.example.com"
+SUBSCRIPTION_DOMAIN="sub.example.com"
+SELFSTEAL_DOMAIN="node.example.com"
+SELFMASK_DOMAIN="mask.example.com"
+WEB_DOMAIN="cdn.example.com"
+REMNAWAVE_SNI_DOMAINS="api.example.com edge.example.com"
+EOF
+  cat > "$dir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-u" ]]; then
+  echo 0
+else
+  exec /usr/bin/id "$@"
+fi
+EOF
+  cat > "$dir/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+query="$*"
+case "$query" in
+  *"sport = :80"*)
+    [[ "${SS_BUSY_PORT:-}" == "80" ]] && echo 'LISTEN 0 4096 *:80 *:* users:(("web",pid=10,fd=3))'
+    ;;
+  *"sport = :24443"*)
+    [[ "${SS_BUSY_PORT:-}" == "24443" ]] && echo 'LISTEN 0 4096 *:24443 *:* users:(("other",pid=11,fd=3))'
+    ;;
+  *"sport = :443"*)
+    echo 'LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=12,fd=3))'
+    ;;
+  *"sport = :1443"*)
+    if [[ "${SS_NO_XRAY_LOOPBACK:-0}" == "1" ]]; then
+      echo 'LISTEN 0 4096 *:1443 *:* users:(("rw-core",pid=12,fd=4))'
+    else
+      echo 'LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=12,fd=4))'
+    fi
+    ;;
+esac
+EOF
+  cat > "$dir/bin/getent" <<'EOF'
+#!/usr/bin/env bash
+[[ "${DNS_FAIL_DOMAIN:-}" != "${2:-}" ]] || exit 2
+echo "203.0.113.10 STREAM ${2:-test}"
+EOF
+  chmod 0700 "$dir/bin/"*
+  git -C "$dir" init -q
+}
+
+run_check() {
+  local dir="$1"
+  shift
+  env PATH="$dir/bin:$PATH" SD_ROOT="$dir" "$@" \
+    bash "$dir/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" --check
+}
+
+expect_failure() {
+  local label="$1" expected="$2" dir="$3"
+  shift 3
+  if run_check "$dir" "$@" >"$TMP/output" 2>&1; then
+    echo "$label unexpectedly passed" >&2
+    cat "$TMP/output" >&2
+    exit 1
+  fi
+  grep -Fq "$expected" "$TMP/output" || {
+    echo "$label failed for the wrong reason; expected: $expected" >&2
+    cat "$TMP/output" >&2
+    exit 1
+  }
+}
+
+fixture="$TMP/fixture"
+make_fixture "$fixture"
+
+# Baseline check is read-only and verifies all pinned files and local prerequisites.
+run_check "$fixture" >"$TMP/baseline.out" 2>&1 || {
+  cat "$TMP/baseline.out" >&2
+  exit 1
+}
+grep -Fq 'Preflight only: no MTProxyL installer' "$TMP/baseline.out"
+grep -Fq 'Pinned upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline.out"
+
+# Shared WEB and Selfmask names must not collide.
+sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
+expect_failure "Selfmask/Panel SNI collision" "SELFMASK_DOMAIN must not overlap" "$fixture"
+sed -i 's/SELFMASK_DOMAIN="panel.example.com"/SELFMASK_DOMAIN="mask.example.com"/' "$fixture/config/domains.env"
+sed -i 's/WEB_DOMAIN="cdn.example.com"/WEB_DOMAIN="api.example.com"/' "$fixture/config/domains.env"
+expect_failure "WEB/Remnawave SNI collision" "WEB_DOMAIN must not overlap" "$fixture"
+sed -i 's/WEB_DOMAIN="api.example.com"/WEB_DOMAIN="cdn.example.com"/' "$fixture/config/domains.env"
+
+# Public HTTP and bootstrap sockets must be free, while the existing Xray listeners are expected.
+expect_failure "Occupied TCP/80" "TCP/80 is occupied" "$fixture" SS_BUSY_PORT=80
+expect_failure "Occupied bootstrap port" "TCP/24443 is occupied" "$fixture" SS_BUSY_PORT=24443
+expect_failure "Missing Xray loopback listener" "Expected rw-core listener on 127.0.0.1:1443" "$fixture" SS_NO_XRAY_LOOPBACK=1
+
+# Both ACME names must resolve before the installer is executed.
+expect_failure "Unresolvable WEB domain" "WEB_DOMAIN has no resolvable IPv4 A record" "$fixture" DNS_FAIL_DOMAIN=cdn.example.com
+
+# Integrity of the vendored upstream entrypoint is enforced before launch.
+printf '\n# tampered\n' >> "$fixture/vendor/mtproxyl/1.8.21/install.sh"
+expect_failure "Tampered vendor entrypoint" "Vendored MTProxyL installer hash mismatch" "$fixture"
+
+echo "Pinned MTProxyL wrapper preflight tests passed."
