@@ -118,16 +118,34 @@ def frontend_binds(sections, name: str):
     return binds
 
 
-def backend_server(sections, name: str, server_name: str) -> Endpoint:
+def backend_server_entry(sections, name: str, server_name: str) -> tuple[Endpoint, str]:
     rows = one_section(sections, "backend", name)
     matches = []
     for raw in rows:
         match = SERVER.match(raw)
         if match and match.group(1) == server_name:
-            matches.append(endpoint(match.group(2) + ":" + match.group(3)))
+            matches.append((endpoint(match.group(2) + ":" + match.group(3)), match.group(4).strip()))
     if len(matches) != 1:
         raise ValueError(f"expected one server {server_name} in backend {name}, found {len(matches)}")
     return matches[0]
+
+
+def backend_server(sections, name: str, server_name: str) -> Endpoint:
+    return backend_server_entry(sections, name, server_name)[0]
+
+
+def has_option(options: str, expected: str) -> bool:
+    return re.search(rf"(?:^|\\s){re.escape(expected)}(?:\\s|$)", options) is not None
+
+
+def frontend_has_directive(sections, kind: str, name: str, pattern: str) -> bool:
+    rows = one_section(sections, kind, name)
+    return any(re.search(pattern, row.strip(), re.IGNORECASE) for row in rows)
+
+
+def expected_web_connect_host(settings: dict[str, str]) -> str:
+    value = settings.get("WEB_LISTEN_ADDR", "127.0.0.1").strip()
+    return "127.0.0.1" if value in {"", "0.0.0.0"} else value
 
 
 def parse_ss(text: str) -> list[Listener]:
@@ -187,6 +205,10 @@ def inspect(args) -> int:
         report.add("BLOCK", "MTProxyL settings", str(exc))
         return report.finish()
 
+    # This inspector targets MTProxyL's native HAProxy holder. In this mode
+    # the same HAProxy service owns public SNI, the loopback WEB TLS frontend,
+    # and the loopback Selfmask frontend. WEB_FRONTEND=haproxy-nginx is a
+    # different external-HAProxy topology and is intentionally not accepted.
     for key, expected in (
         ("FRONT_SERVER", "haproxy"),
         ("NGINX_CUSTOM_ENABLED", "true"),
@@ -244,57 +266,196 @@ def inspect(args) -> int:
         return report.finish()
 
     parsed_binds = {}
-    backends = {}
     for name in ("mtproxyl_http", "mtproxyl_public", "mtproxyl_web", "mtproxyl_selfmask"):
         try:
             parsed_binds[name] = frontend_binds(sections, name)
             report.add("PASS", f"frontend {name}", f"{len(parsed_binds[name])} bind(s)")
         except ValueError as exc:
             report.add("BLOCK", f"frontend {name}", str(exc))
+            parsed_binds[name] = []
 
+    backends: dict[str, Endpoint] = {}
     for name, server_name in (
         ("mtproxyl_mtproto", "mtproto"),
         ("mtproxyl_web_tls", "web_tls"),
         ("mtproxyl_site", "site"),
         ("mtproxyl_static", "static"),
+        ("mtproxyl_web", "web"),
     ):
         try:
             backends[name] = backend_server(sections, name, server_name)
-            report.add("PASS", f"backend {name}", f"{backends[name].host}:{backends[name].port}")
+            report.add("PASS", f"backend {name}",
+                       f"{backends[name].host}:{backends[name].port}")
         except ValueError as exc:
             report.add("BLOCK", f"backend {name}", str(exc))
 
-    web_backend = "mtproxyl_web_backend" if ("backend", "mtproxyl_web_backend") in sections else "mtproxyl_web"
-    try:
-        backends[web_backend] = backend_server(sections, web_backend, "web")
-        report.add("PASS", "WEB HTTP backend", f"{web_backend} -> {backends[web_backend].host}:{backends[web_backend].port}")
-    except ValueError as exc:
-        report.add("BLOCK", "WEB HTTP backend", str(exc))
-
     public_lines = [line.lower() for line in sections.get(("frontend", "mtproxyl_public"), [])]
-    mtproto_default = any(re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line) for line in public_lines)
+    web_domain = settings.get("WEB_DOMAIN", "").strip().lower()
+    if not web_domain and settings.get("SELFMASK_DOMAIN"):
+        web_domain = "web." + settings["SELFMASK_DOMAIN"].strip().lower()
+
+    public_tcp = any(re.match(r"^\\s*mode\\s+tcp\\b", line) for line in public_lines)
+    report.add("PASS" if public_tcp else "BLOCK", "Public SNI frontend mode",
+               "mtproxyl_public runs in TCP mode" if public_tcp else "missing mode tcp")
+    hello_inspection = any("req.ssl_hello_type" in line and "tcp-request content accept" in line
+                           for line in public_lines)
+    report.add("PASS" if hello_inspection else "BLOCK", "TLS ClientHello inspection",
+               "public frontend waits for a TLS ClientHello" if hello_inspection
+               else "missing tcp-request content accept if req.ssl_hello_type 1")
+
+    mtproto_default = any(re.match(r"^\\s*default_backend\\s+mtproxyl_mtproto\\b", line)
+                          for line in public_lines)
     report.add("PASS" if mtproto_default else "BLOCK", "MTProto fallback",
                "default_backend mtproxyl_mtproto" if mtproto_default else "missing MTProto default backend")
 
-    web_domain = settings.get("WEB_DOMAIN", "").strip()
-    if not web_domain and settings.get("SELFMASK_DOMAIN"):
-        web_domain = "web." + settings["SELFMASK_DOMAIN"].strip()
-    web_route = any("use_backend mtproxyl_web_tls" in line and "req.ssl_sni" in line
-                    and web_domain.lower() in line for line in public_lines)
-    report.add("PASS" if web_route else "BLOCK", "WEB SNI route",
-               f"{web_domain} -> mtproxyl_web_tls" if web_route else f"missing route for {web_domain or '<unset>'}")
+    web_route_indexes = [
+        index for index, line in enumerate(public_lines)
+        if re.search(r"\\buse_backend\\s+mtproxyl_web_tls\\s+if\\b", line)
+        and "req.ssl_sni" in line and web_domain and web_domain in line
+    ]
+    report.add("PASS" if web_route_indexes else "BLOCK", "WEB SNI route",
+               f"{web_domain} -> mtproxyl_web_tls" if web_route_indexes
+               else f"missing SNI route for {web_domain or '<unset>'}")
 
+    # Server Deployment adds the Remnawave route to the same public TCP
+    # frontend. Keep it before WEB and the MTProto default route.
+    remnawave_route_index = None
+    xray_options = ""
     if args.require_xray:
-        acl = any(re.match(r"^\s*acl\s+remnawave_sni\s+req\.ssl_sni\b", line) for line in public_lines)
-        route = any(re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", line) for line in public_lines)
-        report.add("PASS" if acl and route else "BLOCK", "Remnawave SNI route",
-                   "remnawave_sni ACL -> remnawave_xray" if acl and route else "missing ACL or route")
+        acl = any(re.match(r"^\\s*acl\\s+remnawave_sni\\s+req\\.ssl_sni\\b", line)
+                  for line in public_lines)
+        route_indexes = [
+            index for index, line in enumerate(public_lines)
+            if re.match(r"^\\s*use_backend\\s+remnawave_xray\\s+if\\s+remnawave_sni\\b", line)
+        ]
+        remnawave_route_index = route_indexes[0] if route_indexes else None
+        route_ok = acl and remnawave_route_index is not None
+        report.add("PASS" if route_ok else "BLOCK", "Remnawave SNI route",
+                   "remnawave_sni ACL -> remnawave_xray"
+                   if route_ok else "missing Remnawave SNI ACL or route")
+        if route_ok and web_route_indexes:
+            precedence_ok = remnawave_route_index < web_route_indexes[0]
+            report.add("PASS" if precedence_ok else "BLOCK", "SNI route precedence",
+                       "Remnawave route precedes WEB route" if precedence_ok
+                       else "Remnawave route must precede WEB route")
         try:
-            backends["remnawave_xray"] = backend_server(sections, "remnawave_xray", "remnawave")
+            backends["remnawave_xray"], xray_options = backend_server_entry(
+                sections, "remnawave_xray", "remnawave"
+            )
             report.add("PASS", "backend remnawave_xray",
                        f"{backends['remnawave_xray'].host}:{backends['remnawave_xray'].port}")
+            xray_proxy_ok = has_option(xray_options, "send-proxy")
+            report.add("PASS" if xray_proxy_ok else "BLOCK", "Xray PROXY sender",
+                       "backend sends PROXY v1" if xray_proxy_ok
+                       else "remnawave server is missing send-proxy")
         except ValueError as exc:
             report.add("BLOCK", "backend remnawave_xray", str(exc))
+
+    # Verify the exact MTProxyL 1.8.21 shared-WEB topology rather than merely
+    # matching section names. HAProxy sends PROXY v1 to its own loopback WEB
+    # TLS frontend; that frontend must accept PROXY before TLS termination.
+    tls_port = settings.get("WEB_TLS_PORT", "15444").strip()
+    mtproto_port = settings.get("WEB_MTPROXY_PORT", "15443").strip()
+    web_http_port = settings.get("WEB_LISTEN_PORT", "15080").strip()
+    web_connect_host = expected_web_connect_host(settings)
+
+    web_front = parsed_binds.get("mtproxyl_web", [])
+    if len(web_front) == 1:
+        target, options = web_front[0]
+        receiver_ok = (target.host == "127.0.0.1" and tls_port.isdigit()
+                       and target.port == int(tls_port)
+                       and has_option(options, "accept-proxy")
+                       and has_option(options, "ssl"))
+        report.add("PASS" if receiver_ok else "BLOCK", "WEB TLS PROXY receiver",
+                   f"127.0.0.1:{target.port} accepts PROXY before TLS"
+                   if receiver_ok else
+                   f"expected 127.0.0.1:{tls_port} with accept-proxy ssl; found {target.host}:{target.port} {options}")
+    else:
+        report.add("BLOCK", "WEB TLS PROXY receiver",
+                   f"expected exactly one loopback bind, found {len(web_front)}")
+
+    try:
+        web_tls_target, web_tls_options = backend_server_entry(
+            sections, "mtproxyl_web_tls", "web_tls"
+        )
+        web_tls_ok = (web_tls_target.host == "127.0.0.1" and tls_port.isdigit()
+                      and web_tls_target.port == int(tls_port)
+                      and has_option(web_tls_options, "send-proxy"))
+        report.add("PASS" if web_tls_ok else "BLOCK", "WEB TLS backend target",
+                   f"127.0.0.1:{tls_port} send-proxy -> mtproxyl_web"
+                   if web_tls_ok else
+                   f"expected 127.0.0.1:{tls_port} send-proxy; found "
+                   f"{web_tls_target.host}:{web_tls_target.port} {web_tls_options}")
+    except ValueError as exc:
+        report.add("BLOCK", "WEB TLS backend target", str(exc))
+
+    try:
+        mtproto_target, mtproto_options = backend_server_entry(
+            sections, "mtproxyl_mtproto", "mtproto"
+        )
+        mtproto_ok = (mtproto_port.isdigit() and mtproto_target.host == web_connect_host
+                      and mtproto_target.port == int(mtproto_port)
+                      and has_option(mtproto_options, "send-proxy"))
+        report.add("PASS" if mtproto_ok else "BLOCK", "MTProto backend target",
+                   f"{web_connect_host}:{mtproto_port} send-proxy"
+                   if mtproto_ok else
+                   f"expected {web_connect_host}:{mtproto_port} send-proxy; found "
+                   f"{mtproto_target.host}:{mtproto_target.port} {mtproto_options}")
+    except ValueError as exc:
+        report.add("BLOCK", "MTProto backend target", str(exc))
+
+    try:
+        web_http_target, web_http_options = backend_server_entry(
+            sections, "mtproxyl_web", "web"
+        )
+        web_http_ok = (web_http_port.isdigit() and web_http_target.host == web_connect_host
+                       and web_http_target.port == int(web_http_port)
+                       and not has_option(web_http_options, "send-proxy"))
+        report.add("PASS" if web_http_ok else "BLOCK", "WEB HTTP backend target",
+                   f"{web_connect_host}:{web_http_port} without PROXY header"
+                   if web_http_ok else
+                   f"expected {web_connect_host}:{web_http_port} without send-proxy; found "
+                   f"{web_http_target.host}:{web_http_target.port} {web_http_options}")
+    except ValueError as exc:
+        report.add("BLOCK", "WEB HTTP backend target", str(exc))
+
+    # Selfmask stays inside the same HAProxy instance on its loopback-only
+    # TLS frontend. The site and static backends must share the upstream's
+    # loopback static-file service endpoint.
+    selfmask = parsed_binds.get("mtproxyl_selfmask", [])
+    configured_selfmask = settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444").strip()
+    if len(selfmask) == 1:
+        target, options = selfmask[0]
+        ok = (target.host == "127.0.0.1" and configured_selfmask.isdigit()
+              and target.port == int(configured_selfmask) and has_option(options, "ssl"))
+        report.add("PASS" if ok else "BLOCK", "Selfmask frontend",
+                   f"127.0.0.1:{target.port} TLS" if ok else
+                   f"expected 127.0.0.1:{configured_selfmask} ssl; found {target.host}:{target.port} {options}")
+        selfmask_routes_to_site = frontend_has_directive(
+            sections, "frontend", "mtproxyl_selfmask",
+            r"^default_backend\\s+mtproxyl_site\\b"
+        )
+        report.add("PASS" if selfmask_routes_to_site else "BLOCK", "Selfmask site route",
+                   "default_backend mtproxyl_site" if selfmask_routes_to_site
+                   else "missing default_backend mtproxyl_site")
+    else:
+        report.add("BLOCK", "Selfmask frontend",
+                   f"expected exactly one loopback bind, found {len(selfmask)}")
+
+    if "mtproxyl_site" in backends and "mtproxyl_static" in backends:
+        static_consistent = (backends["mtproxyl_site"].host == "127.0.0.1"
+                             and backends["mtproxyl_static"] == backends["mtproxyl_site"])
+        report.add("PASS" if static_consistent else "BLOCK", "Selfmask static backend",
+                   f"both backends use 127.0.0.1:{backends['mtproxyl_site'].port}"
+                   if static_consistent else "site/static backends must use the same loopback endpoint")
+
+    if "mtproxyl_http" in parsed_binds:
+        http_lines = [row.strip().lower() for row in sections.get(("frontend", "mtproxyl_http"), [])]
+        http_route_ok = any(re.match(r"^default_backend\\s+mtproxyl_static\\b", line)
+                            for line in http_lines)
+        report.add("PASS" if http_route_ok else "BLOCK", "HTTP/ACME route",
+                   "mtproxyl_http -> mtproxyl_static" if http_route_ok
+                   else "missing default_backend mtproxyl_static")
 
     try:
         syntax = command([str(binary), "-c", "-f", str(cfg)], args.timeout)
@@ -347,25 +508,6 @@ def inspect(args) -> int:
     elif public_ports:
         report.add("PASS", "HTTPS cutover gate", f"HAProxy config binds target :{args.target_public_port}")
 
-    selfmask = parsed_binds.get("mtproxyl_selfmask", [])
-    configured_selfmask = settings.get("SELFMASK_NGINX_BACKEND_PORT", "")
-    if len(selfmask) == 1:
-        target = selfmask[0][0]
-        ok = target.host == "127.0.0.1" and configured_selfmask.isdigit() and target.port == int(configured_selfmask)
-        report.add("PASS" if ok else "BLOCK", "Selfmask bind",
-                   f"127.0.0.1:{target.port}" if ok else
-                   f"expected 127.0.0.1:{configured_selfmask or '<unset>'}, found {target.host}:{target.port}")
-    elif selfmask:
-        report.add("BLOCK", "Selfmask bind", "expected exactly one loopback bind")
-
-    web = parsed_binds.get("mtproxyl_web", [])
-    web_tls = backends.get("mtproxyl_web_tls")
-    if len(web) == 1 and web_tls:
-        target, opts = web[0]
-        ok = target.host == "127.0.0.1" and target.port == web_tls.port and "accept-proxy" in opts
-        report.add("PASS" if ok else "BLOCK", "WEB PROXY receiver",
-                   "loopback bind matches WEB TLS backend and accepts PROXY" if ok else "bind, backend port or accept-proxy mismatch")
-
     if args.require_xray and "remnawave_xray" in backends:
         target = backends["remnawave_xray"]
         ok = loopback(target.host) and target.host == args.xray_host and target.port == args.xray_port
@@ -373,7 +515,9 @@ def inspect(args) -> int:
                    f"{target.host}:{target.port}" if ok else
                    f"expected {args.xray_host}:{args.xray_port}; found {target.host}:{target.port}")
 
-    # Do not probe arbitrary remote backends; only loopback TCP endpoints are contacted.
+    # Do not probe arbitrary remote backends; only loopback backend addresses are contacted.
+    # TCP reachability is a transport check, not proof of PROXY-protocol negotiation
+    # or actual VLESS/REALITY, WEB/MTProto client acceptance.
     for name, target in backends.items():
         label = f"backend TCP {name} {target.host}:{target.port}"
         if not loopback(target.host):
@@ -387,7 +531,6 @@ def inspect(args) -> int:
             report.add("BLOCK", label, f"TCP connect failed: {exc}")
 
     return report.finish()
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
