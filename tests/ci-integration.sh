@@ -29,6 +29,7 @@ bash tests/mtproxyl-installer-guard.sh
 bash tests/mtproxyl-pinned-wrapper.sh
 python3 tests/mtproxyl-tty-handoff.py
 python3 tests/mtproxyl-runtime-inspect.py
+python3 tests/mtproxyl-web-preflight.py
 python3 tests/egamesapi-tty-handoff.py
 
 echo "== Backup/Restore and bootstrap =="
