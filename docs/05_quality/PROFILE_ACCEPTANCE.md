@@ -34,7 +34,7 @@ The JSON report includes `mode=READ_ONLY_PROFILE_ACCEPTANCE`, the selected profi
 
 ## Important limitations
 
-1. Extended, Extended+ and Cascade Exit deliberately return `NOT_READY` while the Network Adapter remains a manual hand-off. The installer does not yet change or verify the selected Remnawave Config Profile's loopback inbound / PROXY-protocol settings. A message or operator assertion is not accepted as proof.
+1. Extended, Extended+ and Cascade Exit deliberately return `NOT_READY` while the Network Adapter remains a manual hand-off. The installer never changes the selected Remnawave Config Profile. When the Config Profile API token is already configured, the Network Adapter stage offers a numbered GET-only inspection of the stored profile's loopback inbound and PROXY-protocol settings. This is configuration evidence only; the live Node listener and loaded profile still require independent verification.
 2. Extended+ protection status verifies local prerequisites and the durable journal state. It does not prove that every current client subscription contains the intended routing rules, that the remote Panel is reachable, or that client traffic follows the expected route.
 3. No profile receives a live-traffic or reboot-persistence PASS from this command. Those require the disposable-VM acceptance plan and packet-level tests.
 4. Optional components are not treated as failures when the profile declares them optional.
