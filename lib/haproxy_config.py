@@ -51,8 +51,8 @@ def replace_bind(lines: list[str], section, name: str, port: str):
     # MTProxyL emits separate IPv4 and IPv6 binds when IPv6 is available.
     # Rebind every address while retaining each bind's host and options.
     for i, match in found:
-        newline = "\\r\\n" if lines[i].endswith("\\r\\n") else ("\\n" if lines[i].endswith("\\n") else "")
-        token = re.sub(r":\\d+$", f":{port}", match.group(2))
+        newline = "\r\n" if lines[i].endswith("\r\n") else ("\n" if lines[i].endswith("\n") else "")
+        token = re.sub(r":\d+$", f":{port}", match.group(2))
         lines[i] = f"{match.group(1)}{token}{match.group(3)}{newline}"
 
 
