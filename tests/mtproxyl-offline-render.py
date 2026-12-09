@@ -442,6 +442,19 @@ def main() -> None:
     fixture = Fixture()
     try:
         changed = fixture.active.read_text(encoding="utf-8").replace(
+            "backend sd_bootstrap_telemt\n    mode tcp",
+            "backend sd_bootstrap_telemt\n    mode http",
+            1,
+        )
+        fixture.active.write_text(changed, encoding="utf-8")
+        fixture.baseline_config.write_text(changed, encoding="utf-8")
+        expect_blocked(fixture, expected="sd_bootstrap_telemt must declare mode tcp")
+    finally:
+        fixture.close()
+
+    fixture = Fixture()
+    try:
+        changed = fixture.active.read_text(encoding="utf-8").replace(
             "    use_backend sd_bootstrap_xray if sd_remnawave_sni\n"
             "    default_backend sd_bootstrap_telemt",
             "    default_backend sd_bootstrap_telemt\n"
