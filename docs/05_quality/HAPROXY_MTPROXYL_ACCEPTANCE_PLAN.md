@@ -3,17 +3,57 @@
 **Ветка:** `feature/mtproxyl-runtime-inspector`  
 **Область:** профили Extended и Extended+ на одном сервере; каскад A/B не входит в эту приёмку.
 
+## Текущий статус и план следующих этапов
+
+**Обновлено:** 2026-12-09  
+**Рабочая ветка:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Safety state:** публичный Xray `:443` сохраняется; WEB shared-mode, переключение владельца порта и правки Remnawave Host не выполнялись.
+
+Исторические live-снимки в документах и описание PR #16 содержат разные временные состояния VPS. Поэтому состояние сервисов, наличие inbound `:1443`, custom HAProxy config и владельца портов нельзя считать подтверждёнными на текущий момент. Перед любым изменением требуется новый read-only аудит непосредственно на VPS; этот план не утверждает, что сегодняшний runtime был проверен.
+
+| Этап | Статус | Условие завершения / блокировка |
+|---|---|---|
+| 0. Свежий VPS baseline + recovery point | **BLOCKED — требуется live-проверка** | Снять `ss -lntup`, systemd, Docker, UFW/nftables, точные MTProxyL settings/config, владельцев `:80/:443/:1443/:24443/:24444`. Проверить доступ через provider console и пригодность backup. |
+| 1. Xray dedicated inbound | **BLOCKED — требуется подтверждение в Panel** | Отдельный inbound ровно `127.0.0.1:1443`, `acceptProxyProtocol=true`, эффективный Config Profile назначен нужной Node, Node перезапущена и Online. Старый публичный inbound `:443` не должен принимать PROXY. |
+| 2. Временный SNI bootstrap `:24444` | **Код/менеджер реализован; live acceptance pending** | Через реальный клиент проверить Remnawave SNI → Xray и FakeTLS → Telemt; отдельно direct MTProxy и Selfmask. После перехода на общий WEB ingress этот listener нужно отключить либо явно мигрировать его default backend с direct `:24443` на новый PROXY-aware private MTProto endpoint. Не оставлять старый backend `:24443` как есть. |
+| 3. Native MTProxyL shared WEB на временном `:24443` | **Ещё не выполнен** | Сначала WEB preflight, затем `web enable` в обслуживаемом окне. Убедиться, что MTProxyL сам перенёс MTProto на `WEB_MTPROXY_PORT`, поднял WEB listener и сгенерировал один встроенный HAProxy layout. Проверить Selfmask. В этот период публичный Xray `:443` остаётся нетронутым. |
+| 4. Инспектор нативной HAProxy-схемы | **Реализован в этой ветке; CI pending** | Mocked acceptance должна проверять точные endpoint-порты, `send-proxy` / `accept-proxy`, SNI precedence, Selfmask и отсутствие изменений файлов. Это не заменяет реальные HAProxy/Telemt/Xray проверки. |
+| 5. End-to-end на временном `:24443` | **Не выполнен** | Реальные VLESS/REALITY, Telegram MTProto/FakeTLS и WEB HTTPS через общий HAProxy; отдельно IPv4/IPv6, PROXY/client-IP, Selfmask/ACME и регрессия Panel/Node. Только после PASS разрешать подготовку cutover. |
+| 6. Cutover Manager | **Дизайн есть; apply-код не реализован** | Read-only audit → backup + candidate → typed maintenance confirmation → supported Remnawave change → HAProxy bind `:443` → verify. Никакого `kill rw-core` и прямого редактирования сгенерированного Xray config. |
+| 7. Публичный `:443` cutover | **BLOCKED** | Требуются все предыдущие PASS, проверенная процедура возврата старого Xray inbound и out-of-band доступ. Remnawave Host остаётся на публичном порту `:443`; никогда не публиковать `:1443`. |
+| 8. Rollback и итоговая приёмка | **Не выполнены** | Проверить восстановление Xray `:443`, MTProxyL settings/Telemt, исходного HAProxy config, services.env flags и только добавленных этим изменением firewall rules. Записать клиентские доказательства. |
+
+### Проверки по уровням
+
+| Уровень | Что запускать / проверять | Что доказывает |
+|---|---|---|
+| Unit / fixture | `python3 tests/mtproxyl-runtime-inspect.py` | Разбор конфига, владельцы портов из mock `ss`, endpoint mapping, PROXY directives, fail-closed negatives и read-only behavior. |
+| Fast CI | `sudo bash tests/ci-fast.sh` | Parser/source contracts и быстрые регрессии. |
+| Integration CI | `sudo bash tests/ci-integration.sh` | Mocked orchestration/filesystem acceptance; это не live VPS acceptance. |
+| Target-VPS read-only | `sudo ./install.sh --check --stage haproxy-bootstrap` и runtime inspector | Реальные local paths, systemd, listeners и TCP reachability; не включает WEB и не выполняет cutover. |
+| Disposable VM | Настоящий pinned MTProxyL 1.8.21, его HAProxy `-c`, Telemt listeners и reboot/restore tests | Совместимость upstream lifecycle и конфигурации на реальном стеке. |
+| Live external | Реальные VLESS/REALITY, Telegram, browser HTTPS; IPv4 и IPv6 отдельно | Фактическое прохождение протоколов и client-IP, не только TCP connect. |
+
+**Не считать cutover-ready:** успешный `haproxy -c`, открытый порт, TCP connect к backend, Node Online или наличие SNI ACL по отдельности. Runtime inspector возвращает диагностический статус, а не разрешение на disruptive apply.
+
+
 ## Целевая схема
 
 ```text
 Internet :443
-  -> MTProxyL-managed HAProxy (mtproxyl-haproxy.service, TCP/SNI passthrough)
-       |-- REMNAWAVE_SNI_DOMAINS -> Xray 127.0.0.1:1443 + PROXY protocol
-       |                              -> REALITY fallback -> /dev/shm/nginx.sock
-       |-- WEB SNI                -> MTProxyL WEB TLS frontend
-       `-- default                -> MTProto/Telemt backend
+  -> один MTProxyL-managed HAProxy (mtproxyl-haproxy.service)
+       |-- REMNAWAVE_SNI_DOMAINS -> 127.0.0.1:1443 + send-proxy
+       |                              -> Xray / REALITY fallback
+       |-- WEB SNI -> backend mtproxyl_web_tls + send-proxy
+       |              -> same HAProxy: frontend mtproxyl_web
+       |                 127.0.0.1:WEB_TLS_PORT accept-proxy ssl
+       |              -> Telemt WEB 127.0.0.1:WEB_LISTEN_PORT
+       `-- default -> mtproxyl_mtproto + send-proxy
+                      -> Telemt MTProto 127.0.0.1:WEB_MTPROXY_PORT
 
-Remnawave Xray -> DIRECT/BLOCK/WARP/MASQUE egress
+Same HAProxy process:
+  - Selfmask TLS frontend 127.0.0.1:SELFMASK_NGINX_BACKEND_PORT
+  - HTTP/ACME frontend :80 when Let's Encrypt is used
 ```
 
 For the current one-host setup, the fastest supported path is to reuse MTProxyL's own HAProxy frontend (its **HAProxy MTProxyL** option), then let Server Deployment add the Remnawave SNI route to MTProxyL's custom config. A separate standalone HAProxy installer is not present in this repository.
@@ -26,6 +66,8 @@ For the current one-host setup, the fastest supported path is to reuse MTProxyL'
 - В проекте уже согласованы пути: /opt/mtproxyl/haproxy-custom.cfg, /opt/mtproxyl-haproxy/sbin/haproxy, mtproxyl-haproxy.service, /opt/mtproxyl/settings.conf. modules/05-haproxy.sh проверяет их, убеждается, что unit запускает ровно этот бинарник с этим конфигом, и отказывается менять чужой service/config.
 - Для адаптера нужен MTProxyL FRONT_SERVER=haproxy и NGINX_CUSTOM_ENABLED=true. В MTProxyL сначала сгенерировать пользовательский HAProxy config из текущих настроек (Custom config → «Переписать актуальным», с backup .bak), затем включить Custom config. MTProxyL предупреждает, что после этого перестаёт автоматически пересобирать пользовательский файл при изменении его настроек; синхронизация делается вручную. Server Deployment может затем безопасно патчить именно этот файл.
 - Не путать этот режим с External HAProxy (пункт 4) и командой mtproxyl web haproxy-config: последняя печатает отдельный WEB fragment для внешнего HAProxy, а не полный конфиг MTProxyL-managed frontend.
+
+**Уточнение по pinned MTProxyL 1.8.21 (2026-12-09):** для единого встроенного HAProxy с сохранением Selfmask используется `FRONT_SERVER=haproxy`, `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`, `WEB_LAYOUT=shared`, `PROXY_MODE=combined`. MTProxyL генерирует в том же HAProxy `mtproxyl_public`, `mtproxyl_web_tls`, loopback `mtproxyl_web` с `accept-proxy ssl`, `mtproxyl_mtproto` и `mtproxyl_selfmask`. В shared-mode `WEB_TLS_PORT` обычно 15444, `WEB_MTPROXY_PORT` 15443, `WEB_LISTEN_PORT` 15080. `WEB_FRONTEND=haproxy-nginx` — другая схема с `FRONT_SERVER=nginx` и внешним HAProxy; для этой однопроцессной схемы его не задавать. См. [SNI Cutover Manager design](SNI_CUTOVER_MANAGER_DESIGN.md) и точный [upstream lib/front.sh](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/front.sh), [lib/web.sh](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/web.sh).
 - MTProxyL custom config manager требует включённый Selfmask или WEB Proxy, чтобы был исходный конфиг для генерации. Если на MTProxyL планируется только MTProto без WEB/Selfmask, это необходимо решить отдельно: штатный HAProxy frontend-holder может не быть создан.
 - В текущем server-deployment нет автоматического MTProxyL installer или pinned MTProxyL commit. modules/04-mtproxyl.sh выполняет только передачу управления проверенному локальному installer-файлу. До установки следует записать путь, SHA-256 и commit/версию этого installer.
 - В текущей ветке parser `lib/haproxy_config.py` уже поддерживает opt-in `--xray-send-proxy 0|1`: при `1` он добавляет `send-proxy` только к `backend remnawave_xray`, при `0` удаляет `send-proxy` / `send-proxy-v2` только из этой managed server line. MTProto/WEB PROXY options сохраняются. Значение по умолчанию — `0`.
