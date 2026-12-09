@@ -368,8 +368,6 @@ def section_rows(sections: dict[tuple[str, str], list[str]], kind: str, name: st
     if (kind, name) not in sections:
         raise PreflightError(f"missing HAProxy section {kind} {name}")
     return sections[(kind, name)]
-")
-    return sections[(kind, name)]
 
 
 def find_server(rows: list[str], name: str) -> tuple[int, re.Match[str]]:
