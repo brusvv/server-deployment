@@ -314,7 +314,7 @@ def run():
     assert_case(
         "extended with optional skips",
         "1\n2\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "warp-masque"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "warp-masque"],
         profile="remnawave-extended",
         optional="api proxy-stack warp-masque",
         output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
@@ -322,10 +322,10 @@ def run():
     assert_case(
         "Extended+ includes mandatory Routing & Protection",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "routing-protection", "warp-masque"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
-        output_contains=("Extended+ — защита и whitelist", "╭─ 04/10", "Установка Remnawave", "routing-protection", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Extended+ — защита и whitelist", "╭─ 04/09", "Установка Remnawave", "routing-protection", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
         "optional API setup failure does not abort profile",
@@ -346,7 +346,7 @@ def run():
     assert_case(
         "cascade Panel + Exit",
         "1\n4\n2\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "warp-masque"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "warp-masque"],
         profile="remnawave-cascade-exit-panel",
         optional="api proxy-stack warp-masque",
         output_contains=("Результат этапа api: пропущен", "Профиль не следует считать полностью развёрнутым",),
@@ -382,7 +382,7 @@ def run():
     assert_case(
         "Extended+ Routing & Protection is mandatory",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "routing-protection"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
         fail="routing-protection",
