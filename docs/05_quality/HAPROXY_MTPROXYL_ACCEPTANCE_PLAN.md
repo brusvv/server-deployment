@@ -360,3 +360,55 @@ Do not proceed to the public 443 cutover, disable the current inbound, or enable
 
 This checkpoint changes documentation only. It does not create the Xray inbound, modify a Remnawave Config Profile, install MTProxyL, open TCP/80, change firewall rules, start HAProxy, or move public TCP/443. Re-run the runtime checks immediately before any live change; this snapshot is not a substitute for a fresh baseline.
 
+## Remnawave object model for the loopback inbound (reviewed 2026-12-09)
+
+The second VLESS inbound is an internal Xray listener behind HAProxy, not a
+second public client endpoint. Prepare it using the existing active Config
+Profile `StealConfig`:
+
+1. Back up the full current Config Profile JSON and record the existing public
+   Host(s) and their Advanced Options in a secure location. Do not commit an
+   unredacted profile backup: REALITY private keys and other credentials are
+   secrets.
+2. In **Config Profiles → StealConfig**, add a second object to `inbounds[]`.
+   Use a unique tag (for example `Steal-Haproxy`), `listen: "127.0.0.1"`,
+   `port: 1443`, protocol `vless`, and preserve the existing inbound's
+   network, decryption, sniffing and REALITY structure/settings. Set
+   `streamSettings.sockopt.acceptProxyProtocol: true` only on the new inbound.
+   Do not change the existing `Steal` inbound or set PROXY acceptance on its
+   public listener.
+3. Do not copy user UUIDs into `settings.clients`. Remnawave manages VLESS
+   client provisioning; its server-side routing guide says it clears the
+   `clients` array from the Node configuration by design. Save the profile and
+   inspect the Panel's validation result.
+4. In **Nodes → Management → Node Card → Core Configuration**, keep the same
+   Config Profile selected and enable both the current `Steal` inbound and
+   the new `Steal-Haproxy` inbound. A Node uses one profile at a time but can
+   activate multiple inbounds within it.
+5. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
+   already enable `Steal`. This makes the same users eligible on the loopback
+   inbound. Do not create a public Host for it yet. Existing public Host(s)
+   must remain attached to `Steal` throughout bootstrap.
+6. Confirm the Node remains Online and `ss` shows both `*:443` and
+   `127.0.0.1:1443`. A plain TCP connect to 1443 is not a protocol-level test.
+   Test a real client through the MTProxyL bootstrap listener after HAProxy has
+   been configured to send PROXY protocol; do this before the public 443 cutover.
+7. At the final cutover only, after HAProxy owns public `:443`, edit every
+   applicable public Host that points to `Steal`: select `Steal-Haproxy`,
+   keep the external Host port explicitly at `443` (not the inbound's local
+   port 1443), and preserve its public address, visibility, SNI and other
+   client-facing overrides. Re-check subscription output. This Host update is
+   not part of bootstrap.
+
+Why the Host port override matters: Remnawave binds one Host to one Inbound,
+normally inherits the Inbound port, and allows the Host port to override it for
+advanced configurations. The internal inbound must listen on loopback port 1443,
+while clients continue connecting to the public HAProxy port 443.
+
+This is based on the official Remnawave docs for
+[Config Profiles](https://docs.rw/learn-en/config-profiles/),
+[Nodes](https://docs.rw/learn-en/nodes/), [Hosts](https://docs.rw/learn-en/hosts/),
+[Internal Squads](https://docs.rw/learn-en/squads/), and
+[server-side routing / managed clients](https://docs.rw/learn-en/server-routing/),
+plus the [Xray Sockopt reference](https://xtls.github.io/ru/config/transports/sockopt.html).
+
