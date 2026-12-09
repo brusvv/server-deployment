@@ -271,28 +271,46 @@ def patch(args):
     block = lines[start:end]
     acl = [i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line)]
     route = [i for i, line in enumerate(block) if re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", line)]
-    web_route = [i for i, line in enumerate(block) if "use_backend mtproxyl_web_tls" in line and "req.ssl_sni" in line and args.web_domain.lower() in line.lower()]
+    web_route = [i for i, line in enumerate(block) if re.search(
+        r"^\s*use_backend\s+mtproxyl_web_tls\s+if\b", line
+    ) and "req.ssl_sni" in line and args.web_domain.lower() in line.lower()]
     default = [i for i, line in enumerate(block) if re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)]
     if len(acl) > 1 or len(route) > 1:
         raise ValueError("duplicate Remnawave ACL or route in frontend mtproxyl_public")
+    if len(web_route) != 1:
+        raise ValueError(
+            "expected exactly one WEB SNI route in frontend mtproxyl_public; "
+            f"found {len(web_route)}"
+        )
+    if len(default) != 1:
+        raise ValueError("expected exactly one MTProto default route in frontend mtproxyl_public")
 
-    # Empty means no extra Xray SNI routing. Remove stale managed rules
-    # rather than emitting an invalid ACL with an empty match list.
+    # Empty means no extra Xray SNI routing. Otherwise rebuild only our two
+    # owned lines immediately before the WEB branch. This is intentional:
+    # inserting before default_backend would place Remnawave after WEB and
+    # cause overlapping SNI names to be captured by the wrong backend.
     if not domains:
         for index in sorted(acl + route, reverse=True):
             block.pop(index)
     else:
+        newline = newline_for(block)
+        indent = "    "
         if acl:
-            i = acl[0]
-            indent = re.match(r"^\s*", block[i]).group(0)
-            nl = "\r\n" if block[i].endswith("\r\n") else "\n"
-            block[i] = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{nl}"
-        else:
-            insert_at = route[0] if route else default[0]
-            block.insert(insert_at, f"    acl remnawave_sni req.ssl_sni -i {' '.join(domains)}\n")
-        if not route:
-            acl_i = next(i for i, line in enumerate(block) if re.match(r"^\s*acl\s+remnawave_sni\b", line))
-            block.insert(acl_i + 1, "    use_backend remnawave_xray if remnawave_sni\n")
+            indent = re.match(r"^\\s*", block[acl[0]]).group(0)
+            if block[acl[0]].endswith("\\r\\n"):
+                newline = "\\r\\n"
+        acl_line = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{newline}"
+        route_line = f"{indent}use_backend remnawave_xray if remnawave_sni{newline}"
+        owned = set(acl + route)
+        block = [line for index, line in enumerate(block) if index not in owned]
+        web_indexes = [
+            index for index, line in enumerate(block)
+            if re.search(r"^\\s*use_backend\\s+mtproxyl_web_tls\\s+if\\b", line)
+            and "req.ssl_sni" in line and args.web_domain.lower() in line.lower()
+        ]
+        if len(web_indexes) != 1:
+            raise ValueError("WEB SNI route became ambiguous while normalizing Remnawave precedence")
+        block[web_indexes[0]:web_indexes[0]] = [acl_line, route_line]
     lines[start:end] = block
 
     section = parse_sections(lines)
