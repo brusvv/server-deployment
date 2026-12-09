@@ -87,6 +87,7 @@ fi
 tmp="$(mktemp "${config}.bootstrap-disable.XXXXXX")"
 new_file=""
 restore_file=""
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap.
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
