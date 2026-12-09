@@ -198,6 +198,8 @@ def main() -> int:
     parser.add_argument("--getent-command", default="getent")
     parser.add_argument("--openssl-command", default="openssl")
     parser.add_argument("--server-public-ip", default="")
+    parser.add_argument("--letsencrypt-dir", type=pathlib.Path, default=pathlib.Path("/etc/letsencrypt/live"))
+    parser.add_argument("--nft-settings", type=pathlib.Path)
     args = parser.parse_args()
 
     report = Report()
@@ -255,10 +257,47 @@ def main() -> int:
                f"expected mtproto before WEB activation, found {mode!r}")
 
     current_proxy_port = settings.get("PROXY_PORT", "")
+    bootstrap_port = ports.get("MTPROXYL_BOOTSTRAP_PORT", services.get("MTPROXYL_BOOTSTRAP_PORT", "24443"))
     port_ok = current_proxy_port.isdigit() and int(current_proxy_port) == 443
     report.add("PASS" if port_ok else "BLOCK", "WEB public port prerequisite",
                "PROXY_PORT=443 is staged in settings" if port_ok else
                f"native embedded-HAProxy shared WEB requires PROXY_PORT=443; current value is {current_proxy_port or '<missing>'}. Do not change it while Telemt is running: upstream settings set restarts the engine.")
+
+    if current_proxy_port == bootstrap_port:
+        report.add("PASS", "Current Telemt state",
+                   f"bootstrap layout still uses :{bootstrap_port}; stop Telemt before staging PROXY_PORT=443")
+    elif port_ok:
+        report.add("PASS", "Current Telemt state",
+                   f"PROXY_PORT is staged to :443; the old direct Telemt listener :{bootstrap_port} must be stopped")
+    else:
+        report.add("BLOCK", "Current Telemt state",
+                   f"unexpected PROXY_PORT={current_proxy_port!r}; expected bootstrap :{bootstrap_port} or staged :443")
+
+    if args.nft_settings:
+        try:
+            nft_settings = read_assignments(args.nft_settings)
+        except (OSError, UnicodeError) as exc:
+            report.add("BLOCK", "MTProxyL protection state", str(exc))
+            nft_settings = {}
+        nft_enabled = nft_settings.get("NFT_ENABLED", "false").lower() == "true"
+        zapret_enabled = nft_settings.get("ZAPRET2_APPLIED", "false").lower() == "true"
+    else:
+        nft_path = args.mtproxyl_dir / "nft-rules.conf"
+        try:
+            nft_settings = read_assignments(nft_path)
+            nft_enabled = nft_settings.get("NFT_ENABLED", "false").lower() == "true"
+            zapret_enabled = nft_settings.get("ZAPRET2_APPLIED", "false").lower() == "true"
+        except (OSError, UnicodeError) as exc:
+            nft_settings = {}
+            nft_enabled = zapret_enabled = False
+            report.add("BLOCK", "MTProxyL protection state",
+                       f"cannot verify nft-rules.conf: {exc}")
+    countries = settings.get("BLOCKLIST_COUNTRIES", "").strip()
+    protections_clear = not nft_enabled and not zapret_enabled and not countries
+    report.add("PASS" if protections_clear else "BLOCK", "PROXY_PORT change side effects",
+               "geoblock, SYN limiter and Zapret2 are inactive; port staging will not migrate their firewall rules"
+               if protections_clear else
+               f"active protections would be migrated by upstream settings set: NFT_ENABLED={nft_enabled}, ZAPRET2_APPLIED={zapret_enabled}, BLOCKLIST_COUNTRIES={countries or '<empty>'}")
 
     web_domain = domains.get("WEB_DOMAIN", "").strip().lower().rstrip(".")
     selfmask_domain = domains.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
@@ -320,8 +359,8 @@ def main() -> int:
         report.add("WARN", "WEB DNS origin agreement",
                    "WEB_DNS_CHECK=false; CDN/proxy routing and HTTP-01 forwarding require operator verification")
 
-    own_cert_dir = pathlib.Path("/etc/letsencrypt/live") / web_domain
-    selfmask_cert_dir = pathlib.Path("/etc/letsencrypt/live") / selfmask_domain
+    own_cert_dir = args.letsencrypt_dir / web_domain
+    selfmask_cert_dir = args.letsencrypt_dir / selfmask_domain
     own_pair = (own_cert_dir / "fullchain.pem").is_file() and (own_cert_dir / "privkey.pem").is_file()
     cert_dir = own_cert_dir if own_pair else selfmask_cert_dir
     cert_domains = [web_domain] if own_pair else [selfmask_domain, web_domain]
@@ -355,19 +394,32 @@ def main() -> int:
     if any("haproxy" in owner for owner in public_owners):
         report.add("BLOCK", "No premature HAProxy :443 bind", "HAProxy must not own public :443 before the Xray handover")
 
-    bootstrap_port = ports.get("MTPROXYL_BOOTSTRAP_PORT", services.get("MTPROXYL_BOOTSTRAP_PORT", "24443"))
     bootstrap_sni_port = services.get("HAPROXY_SNI_BOOTSTRAP_PORT", "24444")
-    for label, raw, expected_owner in (
-        ("Telemt bootstrap listener", bootstrap_port, services.get("MTPROXYL_LISTENER_PROCESS_HINT", "telemt")),
-        ("Temporary SNI listener", bootstrap_sni_port, "haproxy"),
-    ):
-        valid = raw.isdigit() and 1 <= int(raw) <= 65535
-        found = owners_for(int(raw)) if valid else set()
-        owner_ok = any(expected_owner.lower() in owner.lower() or owner.lower() in expected_owner.lower()
-                       for owner in found)
-        report.add("PASS" if owner_ok else "BLOCK", label,
-                   f":{raw} owned by {', '.join(sorted(found))}" if owner_ok
-                   else f"expected :{raw} owned by {expected_owner}; found {sorted(found)}")
+    telemt_hint = services.get("MTPROXYL_LISTENER_PROCESS_HINT", "telemt").lower()
+    found_telemt = owners_for(int(bootstrap_port)) if bootstrap_port.isdigit() else set()
+    telemt_at_bootstrap = any(telemt_hint in owner.lower() or owner.lower() in telemt_hint
+                              for owner in found_telemt)
+    if current_proxy_port == bootstrap_port:
+        telemt_state_ok = telemt_at_bootstrap
+        telemt_detail = f"current Telemt bootstrap :{bootstrap_port} is owned by {sorted(found_telemt)}"
+    elif port_ok:
+        telemt_state_ok = not telemt_at_bootstrap
+        telemt_detail = (
+            f"old direct Telemt listener :{bootstrap_port} is stopped"
+            if telemt_state_ok else
+            f"old direct Telemt listener :{bootstrap_port} is still owned by {sorted(found_telemt)}"
+        )
+    else:
+        telemt_state_ok = False
+        telemt_detail = f"cannot reconcile Telemt listener :{bootstrap_port} with PROXY_PORT={current_proxy_port}"
+    report.add("PASS" if telemt_state_ok else "BLOCK", "Telemt listener handover state", telemt_detail)
+
+    valid = bootstrap_sni_port.isdigit() and 1 <= int(bootstrap_sni_port) <= 65535
+    found = owners_for(int(bootstrap_sni_port)) if valid else set()
+    sni_ok = any("haproxy" in owner.lower() for owner in found)
+    report.add("PASS" if sni_ok else "BLOCK", "Temporary SNI listener",
+               f":{bootstrap_sni_port} owned by {sorted(found)}" if sni_ok
+               else f"expected :{bootstrap_sni_port} owned by HAProxy; found {sorted(found)}")
 
     web_private = {
         "WEB_MTPROXY_PORT": settings.get("WEB_MTPROXY_PORT", ports.get("MTPROTO_BACKEND_PORT", "15443")),
