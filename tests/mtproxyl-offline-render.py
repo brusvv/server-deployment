@@ -147,6 +147,8 @@ class Fixture:
         self.bin.mkdir(parents=True)
 
         self.settings = self.config_dir / "settings.conf"
+        self.baseline_settings = self.config_dir / "settings-before-web.conf"
+        self.baseline_config = self.root / "haproxy-before-web.cfg"
         self.domains = self.config_dir / "domains.env"
         self.ports = self.config_dir / "ports.env"
         self.services = self.config_dir / "services.env"
@@ -296,6 +298,12 @@ exit 0
             text=True, capture_output=True, check=True, env=old_env, cwd=self.mtproxyl,
         ).stdout
         self.active.write_text(old + BOOTSTRAP, encoding="utf-8")
+        baseline = self.settings.read_text(encoding="utf-8")
+        baseline = baseline.replace("WEB_ENABLED='true'", "WEB_ENABLED='false'")
+        baseline = baseline.replace("PROXY_MODE='combined'", "PROXY_MODE='mtproto'")
+        baseline = baseline.replace("PROXY_PORT='443'", "PROXY_PORT='24443'")
+        self.baseline_settings.write_text(baseline, encoding="utf-8")
+        self.baseline_config.write_bytes(self.active.read_bytes())
         self.base_env = {
             "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
             "TOOL_LOG": str(self.tool_log),
@@ -315,6 +323,8 @@ exit 0
             "--ports", str(self.ports),
             "--services", str(self.services),
             "--active-config", str(self.active),
+            "--baseline-config", str(self.baseline_config),
+            "--baseline-settings", str(self.baseline_settings),
             "--output", str(self.output),
             "--haproxy-binary", str(self.haproxy),
             "--lets-encrypt-dir", str(self.le),
@@ -338,7 +348,8 @@ exit 0
 def expect_blocked(fixture: Fixture, env: dict[str, str] | None = None,
                    expected: str | None = None) -> None:
     before = {p: p.read_bytes() for p in (
-        fixture.settings, fixture.domains, fixture.ports, fixture.services, fixture.active,
+        fixture.settings, fixture.baseline_settings, fixture.baseline_config,
+        fixture.domains, fixture.ports, fixture.services, fixture.active,
     )}
     result = fixture.run(env)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -356,7 +367,8 @@ def happy_path() -> None:
     fixture = Fixture()
     try:
         before = {p: p.read_bytes() for p in (
-            fixture.settings, fixture.domains, fixture.ports, fixture.services, fixture.active,
+            fixture.settings, fixture.baseline_settings, fixture.baseline_config,
+            fixture.domains, fixture.ports, fixture.services, fixture.active,
             fixture.le / "mask.example.com" / "fullchain.pem",
             fixture.le / "mask.example.com" / "privkey.pem",
             fixture.mtproxyl / "mtproxyl.sh",
@@ -410,48 +422,58 @@ def main() -> None:
 
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+        changed = fixture.active.read_text(encoding="utf-8").replace(
             "server static 127.0.0.1:15481", "server static 127.0.0.1:15482", 1
-        ), encoding="utf-8")
-        expect_blocked(fixture, expected="active config contains unowned edits")
+        )
+        fixture.active.write_text(changed, encoding="utf-8")
+        fixture.baseline_config.write_text(changed, encoding="utf-8")
+        expect_blocked(fixture, expected="unowned edits")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+        changed = fixture.active.read_text(encoding="utf-8").replace(
             "server telemt 127.0.0.1:24443", "server telemt 127.0.0.1:24443 send-proxy", 1
-        ), encoding="utf-8")
+        )
+        fixture.active.write_text(changed, encoding="utf-8")
+        fixture.baseline_config.write_text(changed, encoding="utf-8")
         expect_blocked(fixture, expected="old direct Telemt backend unexpectedly already sends PROXY")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8") + "WEB_HOSTS='*.example.com'\n", encoding="utf-8")
+        for path in (fixture.settings, fixture.baseline_settings):
+            path.write_text(path.read_text(encoding="utf-8") + "WEB_HOSTS='*.example.com'\n", encoding="utf-8")
         expect_blocked(fixture, expected="WEB_HOSTS wildcard")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.settings.write_text(fixture.settings.read_text(encoding="utf-8") + "PROXY_BIND_IP='127.0.0.1'\n", encoding="utf-8")
+        for path in (fixture.settings, fixture.baseline_settings):
+            path.write_text(path.read_text(encoding="utf-8") + "PROXY_BIND_IP='127.0.0.1'\n", encoding="utf-8")
         expect_blocked(fixture, expected="PROXY_BIND_IP must be a unicast")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8") + BOOTSTRAP, encoding="utf-8")
+        duplicate = fixture.active.read_text(encoding="utf-8") + BOOTSTRAP
+        fixture.active.write_text(duplicate, encoding="utf-8")
+        fixture.baseline_config.write_text(duplicate, encoding="utf-8")
         expect_blocked(fixture, expected="exactly one complete managed bootstrap marker pair")
     finally:
         fixture.close()
 
     fixture = Fixture()
     try:
-        fixture.active.write_text(fixture.active.read_text(encoding="utf-8").replace(
+        changed = fixture.active.read_text(encoding="utf-8").replace(
             "server telemt 127.0.0.1:24443", "server telemt 127.0.0.1:24444", 1
-        ), encoding="utf-8")
+        )
+        fixture.active.write_text(changed, encoding="utf-8")
+        fixture.baseline_config.write_text(changed, encoding="utf-8")
         expect_blocked(fixture, expected="bootstrap Telemt backend must still target")
     finally:
         fixture.close()
