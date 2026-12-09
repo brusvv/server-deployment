@@ -28,8 +28,8 @@ SD_ROOT="$tmp" TMP_ADAPTER="$tmp" SD_MODE=run bash "$tmp/adapter.sh" >"$tmp/run.
 status=$?
 set -e
 [[ "$status" -eq 12 ]] || { cat "$tmp/run.out" >&2; echo "Run mode must return manual hand-off status 12, got $status" >&2; exit 1; }
-grep -q "MANUAL HAND-OFF REQUIRED" "$tmp/run.out"
-grep -q "no Remnawave Config Profile was changed or verified" "$tmp/run.out"
+grep -q "MANUAL RUNTIME HAND-OFF REQUIRED" "$tmp/run.out"
+grep -q "this stage never changes the Config Profile" "$tmp/run.out"
 
 SD_ROOT="$tmp" TMP_ADAPTER="$tmp" SD_MODE=check bash "$tmp/adapter.sh" >"$tmp/check.out" 2>&1
 grep -q "MANUAL HAND-OFF" "$tmp/check.out"
