@@ -664,6 +664,20 @@
         "socket"
       ],
       "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Models pinned MTProxyL 1.8.21 native FRONT_SERVER=haproxy shared-WEB topology. Verifies service state/ExecStart, HAProxy syntax, listener ownership, Remnawave-before-WEB SNI route order, exact WEB_TLS_PORT / WEB_MTPROXY_PORT / WEB_LISTEN_PORT mapping, send-proxy and accept-proxy agreement, Selfmask routing, WEB HTTP without PROXY, local backend reachability, fail-closed negative cases and no file changes. Does not prove actual HAProxy PROXY negotiation, live Xray/Telemt behavior, certificates, DNS, client-IP propagation or real client sessions."
+    },
+    {
+      "id": "mtproxyl-web-preflight",
+      "path": "tests/mtproxyl-web-preflight.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "python3",
+        "openssl",
+        "git"
+      ],
+      "notes": "Mocks systemd, ss, DNS, OpenSSL and git blob hashing while exercising the read-only pre-enable WEB gate. Verifies pinned MTProxyL source blobs, required explicit settings, loopback-only WEB bind, DNS/certificate prerequisites, PROXY_PORT transition side effects, Xray/Telemt/bootstrap ownership, free private listeners, HAProxy syntax/unit identity and no file changes. Does not prove live DNS provider behavior, inbound port-80 reachability, real certificate issuance or WEB client traffic."
     }
   ],
   "required_coverage": [
