@@ -22,6 +22,7 @@ from routing.nft_guard import (  # noqa: E402
     OWNER_PREFIX,
     TABLE_FAMILY,
     TABLE_NAME,
+    ZoneSnapshot,
     apply_nft_guard,
     _preflight_nft_namespace,
     apply_nft_guard_disable,
