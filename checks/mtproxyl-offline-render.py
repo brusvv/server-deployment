@@ -640,7 +640,7 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
 
     web_backend = section_rows(sections, "backend", "mtproxyl_web_backend")
     _, web_server = find_server(web_backend, "web")
-    if parse_endpoint(web_server) != ("127.0.0.0.1", state["web_http"]):
+    if parse_endpoint(web_server) != ("127.0.0.1", state["web_http"]):
         raise PreflightError("WEB HTTP backend must target the private Telemt WEB listener")
     if has_option(web_server.group(5), "send-proxy") or has_option(web_server.group(5), "send-proxy-v2"):
         raise PreflightError("Telemt WEB HTTP listener must not receive a PROXY header")
