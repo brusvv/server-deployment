@@ -22,16 +22,16 @@ confirm_xray_ready() {
     return 1
   fi
   {
-    printf '\\nBefore MTProxyL/HAProxy setup, verify in Remnawave:\\n'
+    printf '\nBefore MTProxyL/HAProxy setup, verify in Remnawave:\\n'
     printf '  • the dedicated inbound is enabled on 127.0.0.1:1443 and the local Node is Online;\\n'
     printf '  • the inbound is enabled for the same Internal Squads as the existing Steal inbound;\\n'
-    printf '  • the effective acceptProxyProtocol setting matches XRAY_SEND_PROXY=%s.\\n' "$send_proxy"
+    printf '  • the effective acceptProxyProtocol setting matches XRAY_SEND_PROXY=%s.\n' "$send_proxy"
     if [[ "$send_proxy" == "1" ]]; then
-      printf '  • acceptProxyProtocol=true is saved on this inbound only; XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=%s.\\n' "$accept_confirmed"
+      printf '  • acceptProxyProtocol=true is saved on this inbound only; XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=%s.\n' "$accept_confirmed"
     else
       printf '  • acceptProxyProtocol is false/absent; no PROXY header will be sent by HAProxy.\\n'
     fi
-    printf '  • the existing public Xray :443 and production Hosts remain unchanged.\\n\\n'
+    printf '  • the existing public Xray :443 and production Hosts remain unchanged.\n\n'
     read -r -p "Type READY after applying and verifying the Node profile: " answer
   } </dev/tty
   [[ "$answer" == "READY" ]]
