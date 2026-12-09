@@ -6,6 +6,7 @@ cd "$ROOT"
 echo "== Installer orchestration =="
 python3 tests/installer-orchestration.py
 python3 tests/installer-system-guard.py
+bash tests/proxy-stack-orchestration.sh
 
 echo "== HAProxy backend readiness =="
 bash tests/haproxy-backend-readiness.sh
