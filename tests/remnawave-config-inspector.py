@@ -41,6 +41,7 @@ def inbound(*, listen="127.0.0.1", port=1443, accept=True):
 good = inspector.inspect_profile(profile([inbound()]))
 assert good["status"] == "PASS", good
 assert good["profile"]["name"] == "Production"
+assert good["profile"]["nodes"] == [{"name": "Node RU", "countryCode": "RU"}]
 assert good["inbound"]["tag"] == "vless-reality-in"
 
 for bad in (
