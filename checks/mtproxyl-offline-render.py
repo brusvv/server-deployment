@@ -250,7 +250,7 @@ def assert_target_settings(settings: dict[str, str], domains: dict[str, str],
     all_ports = [80, 443, 1443, bootstrap_telemt, bootstrap_listener,
                  mtproto, web_tls, web_http, selfmask, static_port]
     if len(set(all_ports)) != len(all_ports):
-        raise PreflightError("HTTP/HTTPS, bootstrap, WEB private and Selfmask ports must all be distinct")
+        raise PreflightError("HTTP/HTTPS, Xray, bootstrap, WEB private, Selfmask and static-service ports must all be distinct")
     if settings.get("XRAY_LOOPBACK_PORT", "1443") != "1443":
         raise PreflightError("this design expects the dedicated Xray inbound on TCP/1443")
     if services.get("XRAY_SEND_PROXY", "0") != "1" or services.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0") != "1":
@@ -398,6 +398,12 @@ def retarget_bootstrap(block: str, port: int, old_telemt_port: int,
     frontend = section_rows(sections, "frontend", "sd_bootstrap_sni")
     xray_backend = section_rows(sections, "backend", "sd_bootstrap_xray")
     telemt_backend = section_rows(sections, "backend", "sd_bootstrap_telemt")
+    for rows, label in ((xray_backend, "sd_bootstrap_xray"),
+                        (telemt_backend, "sd_bootstrap_telemt")):
+        modes = [match.group(1).lower() for row in rows
+                 if (match := re.match(r"^\s*mode\s+(\S+)", row))]
+        if modes != ["tcp"]:
+            raise PreflightError(f"{label} must declare mode tcp; found {modes}")
 
     binds = [line for line in frontend if re.match(r"^\s*bind\s+", line)]
     if len(binds) != 1 or not re.search(rf":{port}(?:\s|$)", binds[0]):
@@ -667,10 +673,12 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
     if not any(re.search(rf"\bbind\s+\*:{state['bootstrap_listener']}\b", row) for row in bootstrap):
         raise PreflightError("managed SNI bootstrap frontend was not retained on its configured port")
     boot_xray = section_rows(sections, "backend", "sd_bootstrap_xray")
+    require_mode(boot_xray, "tcp", "sd_bootstrap_xray")
     _, boot_xray_server = find_server(boot_xray, "xray")
     if parse_endpoint(boot_xray_server) != ("127.0.0.1", 1443) or not has_option(boot_xray_server.group(5), "send-proxy"):
         raise PreflightError("bootstrap Xray backend is not preserved with send-proxy")
     boot_telemt = section_rows(sections, "backend", "sd_bootstrap_telemt")
+    require_mode(boot_telemt, "tcp", "sd_bootstrap_telemt")
     _, boot_telemt_server = find_server(boot_telemt, "telemt")
     if parse_endpoint(boot_telemt_server) != ("127.0.0.1", state["mtproto"]) or not has_option(boot_telemt_server.group(5), "send-proxy"):
         raise PreflightError("bootstrap Telemt backend was not migrated to the private PROXY-aware listener")
