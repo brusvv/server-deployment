@@ -87,8 +87,12 @@ Each successful Extended+ component journal entry now retains the exact
 pre-apply backup path returned by its component. If an apply fails after
 creating a recovery backup, the journal records that path with role
 `recovery`. The temporary captured CLI output is created with private
-permissions, shown to the operator in the terminal, parsed for the backup
-reference and deleted after the journal update.
+permissions and its path is written to the component journal before the
+operation starts. It is shown to the operator in the terminal, parsed for the
+backup reference and deleted after the journal update. If the process is
+interrupted while a component is `IN_PROGRESS`, inspect the recorded
+`capture_path` before reconciling the run; the file may contain the component's
+final result and recovery-backup reference.
 
 ## Scope and operational cautions
 
