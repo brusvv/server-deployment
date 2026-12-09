@@ -25,8 +25,9 @@ _installer_stage_title() {
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
       adapter) printf 'Сетевой адаптер' ;;
-      mtproxyl) printf 'MTProxyL' ;;
-      haproxy) printf 'HAProxy' ;;
+      proxy-stack) if [[ "$language" == "ru" ]]; then printf 'Входящий прокси MTProxyL + HAProxy'; else printf 'MTProxyL + HAProxy ingress'; fi ;;
+      mtproxyl) printf 'MTProxyL (ручной этап)' ;;
+      haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Проверка компонентов' ;;
       routing-protection) printf 'Маршрутизация и защита' ;;
       warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
@@ -40,8 +41,9 @@ _installer_stage_title() {
       remnawave) printf 'Remnawave installation' ;;
       api) printf 'Remnawave API authorization' ;;
       adapter) printf 'Network adapter' ;;
-      mtproxyl) printf 'MTProxyL' ;;
-      haproxy) printf 'HAProxy' ;;
+      proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
+      mtproxyl) printf 'MTProxyL (ручной этап)' ;;
+      haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Component validation' ;;
       routing-protection) printf 'Routing & Protection' ;;
       warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
