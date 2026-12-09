@@ -46,12 +46,14 @@ def replace_bind(lines: list[str], section, name: str, port: str):
             if not re.search(r":\d+$", token):
                 raise ValueError(f"cannot parse bind endpoint in frontend {name}: {token}")
             found.append((i, match))
-    if len(found) != 1:
-        raise ValueError(f"expected exactly one TCP bind in frontend {name}, found {len(found)}")
-    i, match = found[0]
-    newline = "\r\n" if lines[i].endswith("\r\n") else ("\n" if lines[i].endswith("\n") else "")
-    token = re.sub(r":\d+$", f":{port}", match.group(2))
-    lines[i] = f"{match.group(1)}{token}{match.group(3)}{newline}"
+    if not found:
+        raise ValueError(f"expected at least one TCP bind in frontend {name}, found 0")
+    # MTProxyL emits separate IPv4 and IPv6 binds when IPv6 is available.
+    # Rebind every address while retaining each bind's host and options.
+    for i, match in found:
+        newline = "\\r\\n" if lines[i].endswith("\\r\\n") else ("\\n" if lines[i].endswith("\\n") else "")
+        token = re.sub(r":\\d+$", f":{port}", match.group(2))
+        lines[i] = f"{match.group(1)}{token}{match.group(3)}{newline}"
 
 
 def replace_server(lines: list[str], section, name: str, server_name: str, host: str, port: str):
