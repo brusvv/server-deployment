@@ -97,7 +97,7 @@ def main() -> None:
     require_order("modules/15-proxy-stack.sh", ['if run_component "Xray loopback inbound preparation"', 'if run_component "MTProxyL installation', "if enable_custom_config", 'bash "$MTPROXYL_CLI" start', 'status_json="$(bootstrap_status)"', "if run_bootstrap_manager"], "combined proxy stage must prepare Xray, install MTProxyL, activate custom config, start Telemt and then enable SNI bootstrap")
     require("modules/15-proxy-stack.sh", "selfmask nginx-config on", "custom config must be activated through the native MTProxyL CLI")
     require("modules/15-proxy-stack.sh", "WEB disabled during bootstrap", "the bootstrap phase must not enable WEB before public :443 is released")
-    require("modules/15-proxy-stack.sh", "haproxy-bootstrap", "the combined stage must apply only the temporary SNI bootstrap, not the final WEB cutover")
+    require("lib/haproxy_bootstrap_manager.py", "haproxy-bootstrap", "the unified stage must delegate the temporary SNI apply to the lifecycle manager, not the final WEB cutover")
     require("modules/15-proxy-stack.sh", "Proxy stack is PARTIAL", "a cancelled custom-config/bootstrap operation must not be reported as complete")
     require("lib/haproxy_bootstrap_manager.py", 'env["SD_ASSUME_YES"] = "1"', "the lifecycle manager's READY attestation must be the single confirmation before bootstrap apply")
 
