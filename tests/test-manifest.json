@@ -154,7 +154,7 @@
       "area": "haproxy",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "mocked_runtime_and_filesystem",
+      "evidence_level": "mocked_commands",
       "requires": [
         "python3",
         "bash"
