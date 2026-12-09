@@ -679,6 +679,18 @@
         "python3"
       ],
       "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection, Extended and Cascade Exit remain MANUAL_REQUIRED until the Config Profile hand-off is independently verified, Extended+ requires protection checks, and Cascade Entry checks host tools only."
+    },
+    {
+      "id": "remnawave-config-inspector",
+      "path": "tests/remnawave-config-inspector.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests read-only GET /api/config-profiles/{uuid}, strict profile/config response validation and loopback inbound listen/port/acceptProxyProtocol checks. No Panel PATCH, Node restart or live listener verification."
     }
   ],
   "required_coverage": [
