@@ -160,7 +160,7 @@ Do not use a generic "what is my IP" request as the only proof: it may take a di
 Current runtime notes in [REMNAWAVE_RUNTIME_AND_RECOVERY.md](../04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md):
 - Nginx socket listeners use `proxy_protocol`.
 - REALITY `xver=1` is the Xray → Nginx leg, not HAProxy → Xray.
-- `sync.blockverse.pl` explicitly forwards `$proxy_protocol_addr`; the captured `api.blockverse.pl` config uses `$remote_addr` and does not establish that the original address is preserved.
+- `the subscription vhost` explicitly forwards `$proxy_protocol_addr`; the captured `the Panel vhost` config uses `$remote_addr` and does not establish that the original address is preserved.
 - Do not add global `set_real_ip_from unix:` without reviewing the trust boundary; the socket permissions and all local UNIX socket peers matter.
 
 ## 7. Result sheet
@@ -176,7 +176,7 @@ Copy this table into the change/acceptance report and fill it with actual result
 | P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798); `docker inspect` reports `/remnanode status=running network_mode=host`; `docker top` shows `rw-node` and `rw-core` | Runtime container and process state confirmed. Panel's explicit Node Online status has not been separately captured, so keep P4 PARTIAL. |
 | P5 | INCONCLUSIVE | 2026-12-09; time/zone not recorded | `TCP connected; PROXY v1 preamble sent.` / `No immediate reply; Xray may be waiting for VLESS/REALITY data.` | Consistent with the expected waiting behavior, but no real VLESS/REALITY handshake or log-based parse confirmation. P8 remains required. |
 | P6 | BLOCKED | | | |
-| P7 | BLOCKED | 2026-12-09; time/zone not recorded | No `mtproxyl*` unit files/containers or expected `/opt/mtproxyl*` files; TCP/80 and TCP/24443 are free; `*:443` and `127.0.0.1:1443` remain owned by `rw-core`; pinned wrapper and upstream entrypoint are now in Git | MTProxyL is still not installed on the VPS. Local wrapper preflight and CI both pass, but the VPS-side `--check` and confirmed installer hand-off have not yet been run. UFW still has no ALLOW for 80/24443; installer may add 80/443 but not 24443. |
+| P7 | BLOCKED | 2026-12-09; time/zone not recorded | No `mtproxyl*` unit files/containers or expected `/opt/mtproxyl*` files; TCP/80 and TCP/24443 are free; `*:443` and `127.0.0.1:1443` remain owned by `rw-core`; pinned wrapper and upstream entrypoint are now in Git | MTProxyL is still not installed on the VPS. Local wrapper preflight, VPS-side `--check`, and CI pass. The confirmed installer hand-off has not been run, so MTProxyL/HAProxy remains uninstalled and P7 remains BLOCKED. UFW is active; the wrapper made no firewall changes. The pinned Selfmask Let's Encrypt path adds ALLOW for TCP/80 and TCP/443 when run, but not TCP/24443. |
 | P8 | BLOCKED | | | |
 | P9 | BLOCKED | | | |
 | P10 | BLOCKED | | | |
@@ -203,7 +203,7 @@ GitHub Actions run [48281040681](https://github.com/brusvv/server-deployment/act
 
 The run includes `tests/mtproxyl-pinned-wrapper.sh`, `tests/mtproxyl-installer-guard.sh` and `tests/mtproxyl-tty-handoff.py`. Both CI jobs ended with `success`. The new wrapper test uses mocked DNS/socket/process checks and a disposable Git fixture. It verifies pinned-file integrity, SNI collision rejection, free-port requirements and read-only `--check`; it does **not** run the MTProxyL installer or modify firewall/services.
 
-CI validates the repo wrapper, not the target VPS runtime. P7 stays BLOCKED until the operator runs the read-only wrapper preflight on the VPS, then separately confirms the MTProxyL installer hand-off.
+CI validates the repo wrapper, not the target VPS runtime. The VPS read-only wrapper preflight is now PASS (see the dated result below). P7 itself remains BLOCKED until MTProxyL is installed, HAProxy config/service checks pass, and the bootstrap listener is verified.
 ### Prepared pinned wrapper — operator steps
 
 The repository now contains `vendor/mtproxyl/1.8.21/install.sh` and `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`. Before installer hand-off, run:
@@ -240,6 +240,19 @@ The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third
 The latest socket check showed TCP/80 and TCP/24443 both free, while `*:443` and `127.0.0.1:1443` remain owned by `rw-core`. UFW still has incoming default `deny` and no ALLOW rules for 80/24443, so these ports are locally unoccupied but not yet reachable from external clients. No firewall changes have been made. The reviewed MTProxyL 1.8.21 `lib/selfmask.sh` adds UFW ALLOW rules for 80 and 443 when the Let's Encrypt Selfmask path runs with `front=haproxy`; it does not replace the separate operator decision for the 24443 bootstrap exposure.
 
 The module prompts for explicit confirmation and sends installer output directly to the terminal rather than the run log. Do not run this stage with `--check` and assume installation happened: check mode is read-only and never starts the supplied installer.
+### VPS read-only preflight result (2026-12-09)
+
+**Wrapper preflight: PASS.** The operator ran `sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check`. The output confirmed:
+
+- pinned upstream version 1.8.21 and commit integrity;
+- bootstrap TCP port 24443 as the configured temporary port;
+- expected Xray listeners on public TCP/443 and loopback 127.0.0.1:1443;
+- WEB and Selfmask DNS checks and SNI separation passed;
+- UFW is active, with an explicit warning that the pinned Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443;
+- the wrapper itself did not run the installer, change UFW, or modify services; TCP/24443 remains blocked pending a separate operator-approved firewall rule.
+
+No actual domain names, public IP addresses, credentials, or private configuration values are recorded here. This preflight is not an MTProxyL installation and does not satisfy P7. The next gate is a separately reviewed, explicitly confirmed installer hand-off. Keep Xray on public TCP/443 until real VLESS/REALITY traffic through the bootstrap endpoint passes; do not perform the final cutover on the strength of preflight output alone.
+
 ## 8. Stop conditions
 
 Stop and do not proceed to public :443 cutover if any of these applies:
