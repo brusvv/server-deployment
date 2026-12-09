@@ -68,6 +68,17 @@ load_language() {
 reading() {
     read -rp " $(question "$1")" "$2"
 }
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+}
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
