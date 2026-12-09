@@ -238,13 +238,13 @@ sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
 
 Ожидается завершение с `Preflight only`; команда не запускает installer, не открывает firewall и не создаёт сервисы. При ошибке доменов/DNS/listeners сначала исправить условие, не обходить проверку.
 
-**Зафиксированный результат VPS preflight (2026-12-09): PASS.** Wrapper подтвердил pinned MTProxyL 1.8.21, DNS-разрешение WEB/Selfmask, разделение SNI, свободные bootstrap prerequisites и ожидаемые Xray listeners. Реальные домены и IP в документацию не записываются.
+**Исторический результат VPS preflight (2026-12-09): PASS для прежнего WEB-enabled wrapper.** Он подтвердил pinned MTProxyL 1.8.21, старую DNS-проверку WEB/Selfmask, разделение SNI, свободные bootstrap prerequisites и Xray listeners. Текущий wrapper не требует WEB DNS на bootstrap-фазе; WEB A-record и путь проверяются при подготовке финального cutover.
 
 **Результат фактического прежнего installer hand-off (2026-12-09, около 10:55 UTC): PARTIAL / EXIT 1.** Установщик загрузил и проверил Telemt 3.5.17, установил MTProxyL-managed HAProxy 3.2.25/OpenSSL 3.5.7, получил Let's Encrypt сертификат и установил renewal hook. Selfmask HAProxy прошёл локальную проверку HTTP 200; его проверка также сообщила, что подходящий PQ OpenSSL binary не найден. После настройки Selfmask MTProxyL не запустил proxy engine автоматически. Затем WEB preflight остановил установку: для переданной комбинации `PROXY_PORT=24443`, `--front haproxy` и `--web-layout shared` вычисленный публичный WEB port оказался 24443, тогда как WEB-клиент MTProxyL рассчитан на публичный TCP/443. Установщик завершился с кодом 1. Это исторический результат ошибочной WEB-enabled bootstrap-комбинации; новый wrapper переводит первую фазу в MTProto-only и не запускает WEB.
 
 **Важное исправление плана:** WEB нельзя включать на временном `PROXY_PORT=24443`. В `lib/web.sh` функция `web_public_port()` возвращает `PROXY_PORT`, а `web_preflight_problems()` блокирует WEB, если публичный port не 443. Поэтому первая фаза — MTProto-only + Selfmask + встроенный MTProxyL HAProxy; Server Deployment добавляет независимый SNI listener на TCP/24444. WEB/shared включается только в отдельной финальной cutover-фазе после освобождения публичного TCP/443. `--front haproxy` выбирает MTProxyL HAProxy как Selfmask frontend; это не эквивалентно `--web-frontend haproxy`.
 
-Не повторять текущий wrapper/install hand-off: wrapper предназначен для чистой первой установки и теперь должен увидеть существующие каталоги MTProxyL. Не запускать вслепую `mtproxyl start`, не выполнять cutover и не освобождать Xray TCP/443. Сначала снять read-only состояние listeners, systemd units, MTProxyL settings и HAProxy config; далее отдельно спроектировать bootstrap SNI frontend так, чтобы Remnawave SNI попадал в Xray loopback, а fallback — в Telemt, не занимая текущий :443.
+Не повторять чистую установку на сервере, где уже существуют каталоги MTProxyL: pinned wrapper предназначен только для первого развёртывания. Для уже установленного экземпляра сначала снять read-only состояние listeners, systemd units, MTProxyL settings и HAProxy config. Текущий `proxy-stack` умеет возобновить настройку при наличии полного установленного комплекта: активирует native custom config и запускает SNI bootstrap manager. Не запускать вслепую `mtproxyl start`, не выполнять cutover и не освобождать Xray TCP/443.
 
 **Firewall:** по выводу установщика UFW открыл TCP/80 и TCP/443 для Selfmask/Let's Encrypt. Wrapper не открывал TCP/24443; сам установщик не сообщил об открытии bootstrap port. Фактическую политику после установки нужно перепроверить. Не добавлять глобальный ALLOW для 24443 до подтверждения listener и выбора source-restricted test IP.
 
@@ -343,18 +343,20 @@ lib/haproxy_config.py бережно изменяет пользовательс
 Internet
   ├─ TCP/443 ──> текущий Remnawave/Xray inbound (оставить работающим)
   │
-  └─ TCP/24443 ──> MTProxyL-managed HAProxy
+  └─ TCP/24444 ──> MTProxyL-managed HAProxy (temporary SNI bootstrap)
                     ├─ Remnawave SNI ──> 127.0.0.1:1443 (Xray loopback)
-                    ├─ WEB SNI ────────> MTProxyL WEB TLS
-                    └─ default ────────> MTProto/Telemt
+                    └─ default ────────> 127.0.0.1:24443 (Telemt)
+
+MTProxyL direct MTProto endpoint / Telemt backend remains on TCP/24443.
+WEB stays disabled during this first phase.
 ~~~
 
-При первом запуске HAProxy stage не задавайте HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443. Он должен сохранить текущий публичный bind, обнаруженный в MTProxyL config (bootstrap port 24443). Проверить, что Xray по-прежнему обслуживает прямые подключения на 443.
+Это описание относится к будущей WEB + Selfmask shared-layout интеграции через `modules/05-haproxy.sh`, а не к первому bootstrap. Текущий единый профильный этап использует отдельный SNI listener TCP/24444; MTProxyL/Telemt остаётся на `PROXY_PORT=24443`, а старый Xray продолжает принимать публичный TCP/443. Не задавайте `HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443` во время bootstrap.
 
-До cutover выполнить реальные тесты клиентским профилем через bootstrap endpoint на 24443:
+До cutover выполнить реальные тесты клиентским профилем через SNI bootstrap endpoint на 24444:
 - Remnawave SNI проходит через HAProxy в Xray loopback;
-- WEB SNI попадает в WEB frontend;
-- MTProto/default маршрут доходит до Telemt;
+- non-Remnawave TLS/default маршрут доходит до Telemt на :24443;
+- прямой MTProto endpoint на :24443 продолжает работать;
 - Selfmask endpoint работает на своём loopback frontend;
 - Panel, Subscription и Node остаются доступны, Node Online;
 - проверена работа PROXY protocol, если send-proxy включён.
