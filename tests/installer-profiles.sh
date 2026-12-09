@@ -37,7 +37,7 @@ source "$ROOT/profiles/remnawave-cascade/entry.sh"
 
 source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 [[ "$PROFILE_ID" == "remnawave-cascade-exit-panel" ]]
-[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter mtproxyl haproxy validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api mtproxyl haproxy warp-masque" ]]
+[[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api adapter proxy-stack validate warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api proxy-stack warp-masque" ]]
 
 printf 'Installer profile stage declarations passed.\n'
