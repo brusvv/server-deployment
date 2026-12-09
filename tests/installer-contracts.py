@@ -93,6 +93,10 @@ def main() -> None:
     require("install.sh", "remote.origin.partialclonefilter blob:none", "existing server checkouts must filter future Markdown blobs")
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
+    require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
+    require("modules/15-proxy-stack.sh", "04-mtproxyl.sh", "combined proxy stage must run MTProxyL first")
+    require("modules/15-proxy-stack.sh", "05-haproxy.sh", "combined proxy stage must run HAProxy after MTProxyL")
+    require("modules/15-proxy-stack.sh", "proxy stack is PARTIAL", "a cancelled HAProxy step must not be reported as fully configured")
 
     # HAProxy optionality and backend safety.
     require("installer/main.sh", "PROFILE_OPTIONAL_STAGES", "profile optional-stage contract must be consumed")
