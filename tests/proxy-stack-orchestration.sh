@@ -171,7 +171,7 @@ EOF
 }
 
 run_fresh_case "clean install preflight" 0 0 0 $'adapter\nmtproxyl-preflight'
-run_fresh_case "adapter guidance failure" 42 0 42 "adapter"
+run_fresh_case "adapter guidance failure" 42 0 11 "adapter"
 run_fresh_case "MTProxyL preflight failure" 0 42 11 $'adapter\nmtproxyl-preflight'
 
 run_installed_case "custom config missing" false OFF 11 "custom HAProxy config is not active"
