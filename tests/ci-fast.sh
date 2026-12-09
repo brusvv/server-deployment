@@ -86,6 +86,7 @@ bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
+python3 tests/profile-acceptance.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/mtproxyl-readiness.py
