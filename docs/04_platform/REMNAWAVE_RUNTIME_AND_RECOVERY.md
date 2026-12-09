@@ -150,6 +150,62 @@ tcp LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=117778,fd=7))
 
 **Условие закрытия gate:** создать отдельный inbound в Remnawave Config Profile с bind `127.0.0.1:1443`, согласованными VLESS/TCP/REALITY параметрами, уникальным tag и `streamSettings.sockopt.acceptProxyProtocol=true`; применить конфигурацию Node; подтвердить Online в Panel, наличие обоих listeners `*:443` и `127.0.0.1:1443`, а также корректный backend handshake с PROXY protocol. Секреты, UUID, REALITY private key и short IDs в документацию и диагностические логи не копировать.
 
+### Обновлённое наблюдение после создания loopback inbound (2026-12-09)
+
+Это более поздний read-only результат, полученный после добавления `Steal-Haproxy` и запуска диагностического PROXY v1 probe. Он обновляет listener-часть предыдущего baseline, но не заменяет полный Docker/Panel health check.
+
+**Фактические listeners:**
+
+```text
+LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1769798,fd=8))
+LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=1769798,fd=7))
+```
+
+Вывод:
+- старый публичный inbound продолжает слушать `*:443`;
+- новый inbound слушает строго `127.0.0.1:1443`;
+- оба сокета принадлежат одному процессу `rw-core`;
+- G1 runtime listener condition подтверждён. Полный P4 дополнительно требует проверки контейнера `remnanode` и статуса Node в Panel.
+
+**Результат PROXY v1 smoke probe:**
+
+```text
+TCP connected; PROXY v1 preamble sent.
+No immediate reply; Xray may be waiting for VLESS/REALITY data.
+```
+
+Это диагностический, но не окончательный результат:
+- TCP connect прошёл и отправка заголовка завершилась без локальной socket error;
+- отсутствие немедленного ответа совместимо с тем, что Xray ждёт последующие VLESS/REALITY bytes;
+- probe не отправляет VLESS/REALITY handshake и не доказывает, что source address был разобран и сохранён;
+- transport acceptance остаётся непроверенным до реального VLESS/REALITY подключения через HAProxy bootstrap и проверки логов/трафика.
+
+**Результаты service/listener checks:**
+
+- `systemctl is-active remnanode` вернул `inactive`. В этой eGamesAPI-схеме `remnanode` — Docker-контейнер с `network_mode: host`; это не эквивалентно состоянию контейнера и не доказывает остановку Node. Проверять нужно `docker inspect`, `docker top remnanode` и Node status в Panel.
+- `systemctl is-active mtproxyl-haproxy.service` вернул `inactive`;
+- listener на TCP/24443 в том же `ss` снимке отсутствовал;
+- HAProxy bootstrap не готов. Наличие/отсутствие MTProxyL следует подтвердить через Docker/container inventory, unit files и ожидаемые пути `/opt/mtproxyl` и `/opt/mtproxyl-haproxy`.
+
+**Следующие read-only проверки:**
+
+```bash
+sudo docker ps -a --filter name=remnanode \
+  --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+sudo docker inspect -f '{{.Name}} status={{.State.Status}} network_mode={{.HostConfig.NetworkMode}}' remnanode
+sudo docker top remnanode -eo pid,comm | grep -E 'rw-core|rw-node|s6' || true
+sudo docker logs --since 30m remnanode 2>&1 \
+  | grep -Ei 'XrayController|XrayService|s6|error|warn|failed' \
+  | tail -n 120
+
+sudo systemctl list-unit-files 'mtproxyl*' --no-legend 2>/dev/null || true
+sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' \
+  | grep -Ei 'mtproxy|haproxy|NAME' || true
+sudo ss -lntp | grep -E ':(80|443|1443|24443)\b' || true
+```
+
+Не запускайте restart/enable/install или firewall-команды на основании одного `systemctl inactive`. До подтверждения Docker Node state и реального VLESS/REALITY handshake не меняйте текущий публичный `443`, не включайте HAProxy `send-proxy` и не выполняйте cutover.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
