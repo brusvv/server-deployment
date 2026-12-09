@@ -22,7 +22,7 @@ python3 -m py_compile \
   lib/backup_archive.py \
   lib/haproxy_config.py \
   lib/haproxy_bootstrap_config.py \
-  lib/haproxy_bootstrap_manager.py \\
+  lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
   lib/domain_route_inspector.py \
