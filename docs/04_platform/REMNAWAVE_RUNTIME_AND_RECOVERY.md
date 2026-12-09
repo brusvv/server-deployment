@@ -206,6 +206,16 @@ sudo ss -lntp | grep -E ':(80|443|1443|24443)\b' || true
 
 Не запускайте restart/enable/install или firewall-команды на основании одного `systemctl inactive`. До подтверждения Docker Node state и реального VLESS/REALITY handshake не меняйте текущий публичный `443`, не включайте HAProxy `send-proxy` и не выполняйте cutover.
 
+### Pinned MTProxyL wrapper prepared (2026-12-09)
+
+The repository now vendors the MTProxyL 1.8.21 installer entrypoint and MIT license at `vendor/mtproxyl/1.8.21/`, pinned to upstream commit `10b789b29a079be295a3bf850660832716a8bb83`. The project wrapper is `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`.
+
+Run `sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check` from `/opt/server-deployment` for a read-only preflight. It validates configured WEB/Selfmask/Remnawave SNI names, IPv4 DNS resolution, free port 80 and configured bootstrap port, active Xray listener ownership, missing prior MTProxyL install and the pinned vendored-file Git blob hash. `--check` does not run upstream install or alter firewall/services.
+
+The actual hand-off uses `MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/scripts/mtproxyl-1.8.21-pinned-wrapper.sh ./install.sh --run --stage mtproxyl`, with the stage's separate confirmation. The wrapper explicitly sets `WEB_LAYOUT=shared`, `FRONT_SERVER=haproxy`, `PROXY_PORT=24443`, and pins the upstream commit. It never opens UFW itself.
+
+Do not run the install stage until the read-only wrapper preflight passes. The pinned upstream Selfmask Let's Encrypt code may add UFW `80/tcp` and `443/tcp`; it does not add an ALLOW rule for 24443. Keep bootstrap exposure source-restricted and make the firewall change separately after install has created the actual listener.
+
 ### Подтверждение Docker Node state и отсутствия MTProxyL (2026-12-09)
 
 Следующий read-only вывод оператора уточнил предыдущий снимок:
