@@ -241,7 +241,7 @@ sudo ./install.sh --run --stage backup
 sudo ./install.sh --run --stage warp-masque
 ```
 
-Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `proxy-stack`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`, `routing-protection`. Use `proxy-stack` for the normal profile flow; the individual `mtproxyl` and `haproxy` stages remain available for advanced/manual recovery. Extended+ coordinates the full required stage sequence through the interactive profile menu; do not run `routing-protection` as a substitute for Panel/API setup.
+Available stages: `preflight`, `system`, `remnawave`, `api`, `adapter`, `proxy-stack`, `mtproxyl`, `haproxy`, `validate`, `backup`, `warp-masque`, `routing-protection`. Use `proxy-stack` for the normal profile flow; the individual `adapter`, `mtproxyl` and `haproxy` stages remain available for advanced/manual recovery. Extended+ coordinates the full required stage sequence through the interactive profile menu; do not run `routing-protection` as a substitute for Panel/API setup.
 
 The eGamesAPI stage checks out the pinned commit listed above and uses its bundled `src/` files when present. The pinned upstream script sets `SOURCE_BRANCH=main` for missing-module/language fallbacks and may download external runtime scripts; the commit pin therefore does not freeze every dependency. The optional combined proxy-stack stage still accepts a reviewed local MTProxyL installer:
 
