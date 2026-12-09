@@ -354,7 +354,7 @@ It discovers the existing port layout and changes only managed bind/server direc
 In interactive run mode:
 
 - Option 1 adopts the port layout discovered from the active config.
-- Option 2 allows internal backend ports to be entered manually.
+- The adapter normally discovers internal backend ports from the active MTProxyL configuration and reuses a saved pending port plan automatically. There is no separate port-picker menu during the normal install.
 - Option 0 exits without changes.
 
 If a backend is not ready, Xray is not listening on the configured loopback endpoint, or a requested internal bind is occupied, the stage saves a root-only pending plan, returns a skipped status and does not replace or reload the active config. The dispatcher reports HAProxy as skipped rather than successful. Public HTTP/HTTPS ports are retained from discovery.
