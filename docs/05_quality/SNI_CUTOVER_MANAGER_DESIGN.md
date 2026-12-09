@@ -126,10 +126,13 @@ All gates below are mandatory before any operation releases the existing Xray :4
 - MTProto backend is `mtproxyl_mtproto` to the actual private Telemt listener at `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` with `send-proxy`.
 - Remnawave backend is loopback Xray with `send-proxy`.
 - Selfmask remains on the same HAProxy process via `mtproxyl_selfmask`; its site/static backends and optional HTTP/ACME frontend remain intact.
-- The candidate must be generated offline from the pinned installed MTProxyL upstream renderer, not by running `nginx-config reset` on the active installation.
+- Generate the candidate with `checks/mtproxyl-offline-render.py`, using the exact installed pinned MTProxyL libraries. The helper is read-only with respect to active configuration and services; it does not run `mtproxyl web enable`, `nginx-config reset/recreate`, or any service lifecycle command.
+- Supply both pre-WEB snapshots: `settings.conf` and the active custom HAProxy config captured before changing `PROXY_PORT` or enabling WEB. Require the active custom config to remain byte-identical to the saved config; render the old baseline from saved settings and fail closed on any unowned differences. The only allowed transition settings are `WEB_ENABLED`, `PROXY_MODE`, `PROXY_PORT`, and optional upstream initialization of `WEB_FP_SEED`.
+- The helper merges only the Server Deployment-owned Remnawave route and bootstrap Telemt server line. It retains the rest of the upstream candidate and validates SNI precedence, exact WEB selectors, Xray/Telemt PROXY protocol, private WEB endpoints, Selfmask and HTTP/ACME frontends.
+- The output path must be new; the helper publishes a 0600 candidate without overwriting an existing file and rechecks input hashes before publication. No active config write or service reload occurs.
 - No duplicate bind on :443, no duplicate ACL/backend identifiers, no ambiguous default backend.
-- HAProxy syntax check passes using the exact installed binary and candidate config while Xray still owns public :443; `haproxy -c` must not attempt to bind.
-- A dry-run service invocation confirms the exact unit/binary/config relationship; no reload during preflight.
+- HAProxy syntax check passes using the exact installed binary and separate candidate while Xray still owns public :443; `haproxy -c` must not attempt to bind.
+- Mocked regression coverage is registered in `tests/mtproxyl-offline-render.py` and in Integration CI. Disposable-VM validation with real pinned MTProxyL/Telemt/HAProxy and full rollback remains mandatory; no reload during preflight.
 - Existing HTTP :80 and Selfmask :8444 frontends remain intact.
 
 ### E. Live socket ownership
