@@ -104,8 +104,8 @@ def main() -> None:
         # Rebase the public bind on both IPv4 and IPv6 lines; neither address
         # may be left on the old port when the candidate is generated.
         dual_stack = FIXTURE.read_text(encoding="utf-8").replace(
-            "    bind :443\\n",
-            "    bind *:9443\\n    bind :::9443 v6only\\n",
+            "    bind :443\n",
+            "    bind *:9443\n    bind :::9443 v6only\n",
             1,
         )
         source.write_text(dual_stack, encoding="utf-8")
