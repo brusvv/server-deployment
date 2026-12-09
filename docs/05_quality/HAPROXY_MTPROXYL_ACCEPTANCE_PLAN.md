@@ -16,7 +16,7 @@
 | 0. Свежий VPS baseline + recovery point | **BLOCKED — требуется live-проверка** | Снять `ss -lntup`, systemd, Docker, UFW/nftables, точные MTProxyL settings/config, владельцев `:80/:443/:1443/:24443/:24444`. Проверить доступ через provider console и пригодность backup. |
 | 1. Xray dedicated inbound | **BLOCKED — требуется подтверждение в Panel** | Отдельный inbound ровно `127.0.0.1:1443`, `acceptProxyProtocol=true`, эффективный Config Profile назначен нужной Node, Node перезапущена и Online. Старый публичный inbound `:443` не должен принимать PROXY. |
 | 2. Временный SNI bootstrap `:24444` | **Код/менеджер реализован; live acceptance pending** | Через реальный клиент проверить Remnawave SNI → Xray и FakeTLS → Telemt; отдельно direct MTProxy и Selfmask. После перехода на общий WEB ingress этот listener нужно отключить либо явно мигрировать его default backend с direct `:24443` на новый PROXY-aware private MTProto endpoint. Не оставлять старый backend `:24443` как есть. |
-| 3. Native MTProxyL shared WEB | **Read-only preflight implemented; live activation blocked** | Добавлен `checks/mtproxyl-web-preflight.py`: проверяет целевой pre-enable state, pinned source blob hashes, domains/SNI, DNS A, cert SAN/expiry/key, владельцев Xray/Telemt/bootstrap ports, свободные private listeners, nft/PROXY_PORT side effects, HAProxy syntax и systemd identity. Моки и no-mutation regression добавлены в `tests/mtproxyl-web-preflight.py`; GitHub Actions run [#48416047932](https://github.com/brusvv/server-deployment/actions/runs/48416047932) — Fast/static PASS и Integration/filesystem PASS. Это не подтверждает входящий TCP/80, IPv6/CDN поведение, реальную выдачу сертификата или WEB traffic. Offline renderer и disposable-VM rehearsal остаются следующими блокерами; старый Xray `:443` не трогать. |
+| 3. Native MTProxyL shared WEB | **Read-only preflight + offline renderer implemented; live activation blocked** | Помимо `checks/mtproxyl-web-preflight.py`, добавлен `checks/mtproxyl-offline-render.py`: точные upstream blob hashes, отдельные pre-WEB settings/config snapshots, проверка отсутствия неожиданных изменений, offline native renderer, перенос Remnawave SNI перед WEB, миграция bootstrap Telemt на `127.0.0.1:WEB_MTPROXY_PORT + send-proxy`, проверка точного candidate бинарником HAProxy и атомарная публикация нового файла без перезаписи. Регрессии в `tests/mtproxyl-offline-render.py` подключены к Integration CI; dual-stack bind/SNI precedence покрыты fast tests. Кодовая готовность не заменяет Disposable VM: реальные библиотеки MTProxyL, Telemt, сертификаты, HAProxy runtime и rollback там ещё не проверены. Старый Xray `:443` не трогать.
 | 4. Инспектор нативной HAProxy-схемы | **Implemented; CI PASS (2026-12-09)** | Mocked acceptance проверяет endpoint-порты, `send-proxy` / `accept-proxy`, SNI precedence, Selfmask, listener owner и read-only behavior. GitHub Actions run [#48388970429](https://github.com/brusvv/server-deployment/actions/runs/48388970429): Fast/static PASS и Integration/filesystem PASS. Это не live acceptance. |
 | 5. Temporary bootstrap + WEB local acceptance | **Not run** | До cutover проверить Remnawave SNI → Xray и Telegram/FakeTLS по существующему bootstrap :24444; после включения WEB Telemt переезжает с прямого `:24443` на private `WEB_MTPROXY_PORT` и bootstrap backend обязан перейти на этот loopback endpoint с `send-proxy`. WEB listener `:15080` и local TLS receiver `:15444` проверять отдельно; публичный browser/WEB клиент на официальном endpoint до cutover не тестируется, потому что он фиксирован на `:443`. |
 | 6. Disposable-VM rehearsal | **Not run** | Проверить pinned `web enable`, ACME handoff, native HAProxy custom-config rebase, offline candidate render, fault injection и полный rollback на тестовом хосте. Не выполнять этот сценарий впервые на production VPS. |
@@ -32,7 +32,7 @@
 
 3. **Do not call `mtproxyl selfmask nginx-config reset/recreate` from the manager.** Upstream `nginx_custom_reset()` backs up the custom file to `.bak`, replaces it wholesale with generated config and activates it. That destroys Server Deployment's managed Remnawave/bootstrap blocks and can apply an unreviewed config immediately.
 
-4. **Required next implementation:** build an offline renderer against the exact installed pinned MTProxyL 1.8.21 libraries, with no service/file side effects, then merge only Server Deployment's owned routes into the generated candidate. The renderer must fail closed if the installed source/version/commit cannot be verified. Save active config and metadata, render to a separate file, add the Remnawave route and corrected bootstrap backend, run exact HAProxy `-c`, review diff, and only then make an explicit apply transaction. This helper and its Disposable-VM proof are not implemented yet.
+4. **Offline renderer is implemented; live rehearsal remains a gate.** `checks/mtproxyl-offline-render.py` runs only the pinned native HAProxy config renderer functions in an isolated Bash process, sources no `settings.conf`, does not call MTProxyL lifecycle commands, and never writes/reloads the active config. It verifies six source blob hashes, uses separate `--baseline-settings` and `--baseline-config` snapshots taken **before changing `PROXY_PORT` or enabling WEB**, requires the active custom config to remain byte-identical to that snapshot, checks that only the explicit WEB transition keys changed, and compares the old config with the pinned WEB-disabled upstream render. It then patches only Server Deployment's Remnawave SNI route and the managed bootstrap Telemt server, validates the full candidate topology, runs the exact installed HAProxy binary with `-c`, rechecks input hashes, and publishes a new 0600 candidate with a no-overwrite atomic link. It does not apply that candidate. Mocked regression coverage is in `tests/mtproxyl-offline-render.py`; disposable-VM proof against the real installed source/HAProxy/Telemt is still required.
 
 5. **Bootstrap Telemt backend migration:** after successful `web enable`, MTProxyL moves MTProto from the bootstrap direct listener `:24443` to private `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` (normally `127.0.0.1:15443`) with PROXY enabled. Any surviving `:24444` SNI bootstrap route must be updated to this loopback endpoint with `send-proxy`; leaving the old direct backend is a known regression.
 
@@ -41,6 +41,34 @@
 7. **Staging versus public acceptance:** before cutover, WEB can be checked through its private Telemt listener and a candidate-only local/test HAProxy configuration on an alternate test port in a disposable VM. That is not official external WEB acceptance. The real client-facing WEB/SNI path must be verified after the final HAProxy bind owns public :443.
 
 8. **There is no upstream read-only WEB dry-run.** Pinned MTProxyL 1.8.21 exposes `web status`, `web enable` and `web disable`, but no `web check` command. The manager must not use `web enable` as a preflight because it saves settings, may obtain/renew certificates, regenerates the Telemt config, restarts the engine and reactivates the configured frontend. Server Deployment now has `checks/mtproxyl-web-preflight.py`; it is a read-only local gate, not an upstream dry-run or cutover authorization. It verifies the pinned version/commit marker **and exact Git blob hashes** for the six reviewed MTProxyL source files, required explicit settings (including `WEB_ENABLED=false` and `WEB_LAYOUT=shared`), loopback WEB bind, target `:443`, bootstrap/Telemt/Xray listener state, DNS A and certificate/key/SAN/expiry, protection side effects, private port availability, active HAProxy syntax and systemd identity. Mocked tests verify no file changes and negative cases. It does not prove provider-side inbound TCP/80, full IPv6/CDN behavior, real ACME issuance or real WEB traffic. Run it only as a read-only gate; require fresh live backup and maintenance confirmation before any mutating command.
+
+### Offline renderer — порядок использования и обязательные снимки
+
+Снимки нужно снять **до staging `PROXY_PORT=443` и до `mtproxyl web enable`**:
+- `settings.conf` в состоянии `WEB_ENABLED=false`, `PROXY_MODE=mtproto`, прежний `PROXY_PORT=24443`;
+- активный `haproxy-custom.cfg` с единственной полной парой bootstrap markers.
+
+Хранить оба файла вне перезаписываемых MTProxyL путей, root-only, с контрольными суммами. После WEB activation custom-конфиг должен остаться byte-identical; если изменился — renderer блокирует работу. Baseline settings используется для воспроизведения исходного WEB-disabled config; target settings — для WEB-enabled candidate. Допустимый diff между snapshots ограничен `WEB_ENABLED`, `PROXY_MODE`, `PROXY_PORT` и возможной инициализацией `WEB_FP_SEED`.
+
+Пример запуска после успешного pre-enable gate и WEB activation на Disposable VM (пути snapshot подставляются из проверенной recovery-копии):
+
+```bash
+sudo python3 checks/mtproxyl-offline-render.py \\
+  --mtproxyl-dir /opt/mtproxyl \\
+  --settings /opt/mtproxyl/settings.conf \\
+  --baseline-settings /root/mtproxyl-pre-web/settings.conf \\
+  --domains config/domains.env \\
+  --ports config/ports.env \\
+  --services config/services.env \\
+  --active-config /opt/mtproxyl/haproxy-custom.cfg \\
+  --baseline-config /root/mtproxyl-pre-web/haproxy-custom.cfg \\
+  --output /root/mtproxyl-candidates/haproxy-web-candidate.cfg \\
+  --haproxy-binary /opt/mtproxyl-haproxy/sbin/haproxy \\
+  --lets-encrypt-dir /etc/letsencrypt/live \\
+  --show-diff
+```
+
+Candidate создаётся новым файлом с mode 0600; существующий путь не перезаписывается. Успех означает только `CANDIDATE READY`: он не даёт разрешения на reload/cutover. Diff необходимо просмотреть, после чего отдельно провести disposable-VM traffic/rollback acceptance.
 
 ### Проверки по уровням
 
