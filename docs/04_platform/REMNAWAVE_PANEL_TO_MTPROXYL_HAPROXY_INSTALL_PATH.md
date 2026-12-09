@@ -395,7 +395,7 @@ cd /opt/server-deployment
 sudo ./install.sh --check
 
 # Состояние нужных listeners
-sudo ss -H -lntp '( sport = :80 or sport = :443 or sport = :1443 or sport = :24443 )'
+sudo ss -H -lntp '( sport = :80 or sport = :443 or sport = :1443 or sport = :24443 or sport = :24444 )'
 
 # Контейнеры Panel + Node
 sudo bash checks/remnawave-container-audit.sh
@@ -404,8 +404,11 @@ sudo docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}
 # Проверка Nginx
 sudo docker exec remnawave-nginx nginx -t
 
-# Проверка MTProxyL/HAProxy stage без применения
+# WEB + Selfmask shared-layout check; use only when WEB_ENABLED=true
 sudo ./install.sh --check --stage haproxy
+
+# Bootstrap-only SNI check for the current WEB-disabled MTProxyL runtime
+sudo ./install.sh --check --stage haproxy-bootstrap
 
 # Проверка HAProxy config штатным бинарником MTProxyL
 sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -q -f /opt/mtproxyl/haproxy-custom.cfg
@@ -417,12 +420,13 @@ sudo systemctl cat mtproxyl-haproxy.service
 
 Ожидаемые sockets зависят от фазы:
 
-| Фаза | TCP/443 | TCP/1443 | TCP/24443 |
-|---|---|---|---|
-| После Panel, до adapter | Xray | отсутствует | отсутствует |
-| После подготовки второго inbound | Xray | Xray loopback | отсутствует |
-| Bootstrap MTProxyL/HAProxy | Xray | Xray loopback | HAProxy |
-| После финального cutover | HAProxy | Xray loopback | временный HAProxy bootstrap, пока не отключён |
+| Фаза | TCP/443 | TCP/1443 | TCP/24443 | TCP/24444 |
+|---|---|---|---|---|
+| После Panel, до adapter | Xray | отсутствует | отсутствует | отсутствует |
+| После подготовки второго inbound | Xray | Xray loopback | отсутствует | отсутствует |
+| MTProxyL direct engine (текущий runtime) | Xray | Xray loopback | Telemt | отсутствует |
+| Bootstrap SNI mux | Xray | Xray loopback | Telemt | HAProxy |
+| После отдельного финального cutover | HAProxy | Xray loopback | Telemt direct backend (до отдельного решения о закрытии) | временный HAProxy SNI mux, пока не отключён |
 
 TCP/80 нужен только при включённом HTTP frontend/ACME сценарии и должен проверяться отдельно. Наличие UFW allow rule не доказывает, что listener поднят; наличие listener не доказывает, что firewall и внешний маршрут пропускают трафик.
 
@@ -433,7 +437,7 @@ TCP/80 нужен только при включённом HTTP frontend/ACME с
 | Профиль завершился, но HAProxy не появился | Выбран Standard, либо необязательный этап MTProxyL/HAProxy был пропущен |
 | MTProxyL stage пропущен | Не задан MTPROXYL_INSTALLER_LOCAL, нет проверенного локального installer либо пользователь отказался от hand-off |
 | MTProxyL stage блокируется до запуска | TCP/80 занят или bootstrap port занят/некорректен |
-| MTProxyL readiness NOT READY | Не совпадают domains/settings, выбран External HAProxy, не включён Custom config, отсутствуют WEB/Selfmask или нарушен SNI allowlist |
+| MTProxyL WEB-shared readiness NOT READY | Это проверка только WEB + Selfmask shared layout; при `WEB_ENABLED=false` используй отдельный `haproxy-bootstrap` stage. Для него нужны Selfmask, включённый Custom config и подтверждённый Xray PROXY inbound |
 | HAProxy stage сообщает missing prerequisites | Не установлены MTProxyL config/binary/settings либо MTProxyL systemd unit не активен |
 | HAProxy stage отказывается работать с service | Unit использует другой binary или другой config path; не менять чужой unit автоматически |
 | Xray backend not listening on 127.0.0.1:1443 | Значение 1443 есть только в defaults; inbound не добавлен/не включён в Node Core Configuration или Node не загрузила новый профиль |
@@ -501,7 +505,10 @@ Adapter выводит ручную инструкцию и сам не дока
 - Установка Panel: modules/02-remnawave.sh.
 - Ручной Xray adapter: modules/03-network-adapter.sh.
 - MTProxyL hand-off и портовые safety checks: modules/04-mtproxyl.sh.
-- HAProxy adapter: modules/05-haproxy.sh.
+- HAProxy adapter: modules/05-haproxy.sh (WEB + Selfmask shared layout).
+- Bootstrap-only SNI adapter: modules/13-haproxy-bootstrap.sh.
+- Bootstrap-only config builder: lib/haproxy_bootstrap_config.py.
+- Bootstrap-only operating runbook: [MTPROXYL_BOOTSTRAP_SNI_STAGED_ROUTING.md](MTPROXYL_BOOTSTRAP_SNI_STAGED_ROUTING.md).
 - MTProxyL layout checks: checks/mtproxyl-readiness.py.
 - HAProxy port discovery и backend listener checks: lib/port-discovery.sh.
 - HAProxy config patcher: lib/haproxy_config.py.
