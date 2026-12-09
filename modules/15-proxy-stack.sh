@@ -14,6 +14,13 @@ run_component() {
 
 confirm_xray_ready() {
   local answer send_proxy="${XRAY_SEND_PROXY:-0}" accept_confirmed="${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}"
+  case "$send_proxy:$accept_confirmed" in
+    0:0|1:1) ;;
+    *)
+      warn "XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED must match (both 0 or both 1)."
+      return 2
+      ;;
+  esac
   if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
     return 0
   fi
@@ -46,7 +53,14 @@ else
   warn "Could not display the Xray adapter preparation step (exit $result)."
   exit "$result"
 fi
-if ! confirm_xray_ready; then
+if confirm_xray_ready; then
+  :
+else
+  result=$?
+  if [[ "$result" == "2" ]]; then
+    warn "Proxy stack cannot proceed while the PROXY-protocol flags are inconsistent."
+    exit 1
+  fi
   info "Proxy stack skipped; Xray loopback readiness was not confirmed."
   exit 10
 fi
