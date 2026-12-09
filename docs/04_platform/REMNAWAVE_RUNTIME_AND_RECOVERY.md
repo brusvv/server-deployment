@@ -442,7 +442,7 @@ HTTP-код приложения (например, 200, 301, 302 или 401) с
 | `streamSettings.sockopt` | отсутствует |
 | REALITY `dest` | `/dev/shm/nginx.sock` |
 | REALITY `xver` | `1` |
-| REALITY `serverNames` | `storage.blockverse.pl` |
+| REALITY `serverNames` | `the Node vhost` |
 | `settings.fallbacks` | отсутствует |
 
 Интерпретация и ограничения:
@@ -518,16 +518,16 @@ Official references reviewed:
 
 Read-only output from `docker exec remnawave-nginx nginx -T` was filtered for socket listeners, PROXY protocol, real-IP directives and virtual hosts. Findings:
 
-- Four HTTP virtual hosts use `listen unix:/dev/shm/nginx.sock ssl proxy_protocol`: `api.blockverse.pl`, `sync.blockverse.pl`, `storage.blockverse.pl`, and the default server.
+- Four HTTP virtual hosts use `listen unix:/dev/shm/nginx.sock ssl proxy_protocol`: `the Panel vhost`, `the subscription vhost`, `the Node vhost`, and the default server.
 - Nginx was built with both `--with-http_realip_module` and `--with-stream_realip_module`.
 - The expanded Nginx configuration contained no `set_real_ip_from` and no `real_ip_header` directives.
-- In the `sync.blockverse.pl` server block, lines 287–288 explicitly set `X-Real-IP` and `X-Forwarded-For` to `$proxy_protocol_addr`.
+- In the `the subscription vhost` server block, lines 287–288 explicitly set `X-Real-IP` and `X-Forwarded-For` to `$proxy_protocol_addr`.
 - The filtered output did not show equivalent explicit `proxy_set_header` directives in the other three virtual hosts. Their complete `proxy_pass` / header behavior must be checked from the relevant server-block context before drawing a conclusion about application-visible IP.
 
 Interpretation:
 
 - `listen ... proxy_protocol` makes Nginx parse the PROXY header and expose `$proxy_protocol_addr`. The HTTP real-IP module being compiled does not mean it is configured or active.
-- Without `set_real_ip_from` and `real_ip_header proxy_protocol`, do not assume `$remote_addr` is rewritten to the client address. An application can still receive the client IP when a specific proxy location explicitly forwards `$proxy_protocol_addr`, as seen in `sync.blockverse.pl`.
+- Without `set_real_ip_from` and `real_ip_header proxy_protocol`, do not assume `$remote_addr` is rewritten to the client address. An application can still receive the client IP when a specific proxy location explicitly forwards `$proxy_protocol_addr`, as seen in `the subscription vhost`.
 - Nginx documents `set_real_ip_from unix:` as the trust declaration for Unix-domain socket peers. This should be evaluated only with the actual intended peer and full trust boundary, not applied blindly. Official references: [HTTP Real-IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [Nginx PROXY protocol guide](https://nginx.org/en/docs/http/ngx_http_realip_module.html), [PROXY protocol configuration guide](https://github.com/nginx/documentation/blob/main/content/nginx/admin-guide/load-balancer/using-proxy-protocol.md).
 - The existing Xray REALITY `xver=1` → Unix socket path and Nginx `listen ... proxy_protocol` are structurally compatible, but the IP seen by each upstream application depends on the individual vhost's proxy headers and Nginx real-IP configuration.
 
@@ -569,9 +569,9 @@ A fuller read-only `nginx -T` inspection showed the relevant upstream behavior:
 
 | Virtual host | Upstream behavior / client-IP header |
 |---|---|
-| `api.blockverse.pl` | `proxy_pass http://remnawave`; `X-Real-IP $remote_addr`; `X-Forwarded-For $proxy_add_x_forwarded_for` |
-| `sync.blockverse.pl` | `proxy_pass http://json`; `X-Real-IP $proxy_protocol_addr`; `X-Forwarded-For $proxy_protocol_addr` |
-| `storage.blockverse.pl` | No `proxy_pass` was present in the captured vhost excerpt; no upstream client-IP forwarding was evidenced |
+| `the Panel vhost` | `proxy_pass http://remnawave`; `X-Real-IP $remote_addr`; `X-Forwarded-For $proxy_add_x_forwarded_for` |
+| `the subscription vhost` | `proxy_pass http://json`; `X-Real-IP $proxy_protocol_addr`; `X-Forwarded-For $proxy_protocol_addr` |
+| `the Node vhost` | No `proxy_pass` was present in the captured vhost excerpt; no upstream client-IP forwarding was evidenced |
 | default `server_name _` | `ssl_reject_handshake on`; returns 444 |
 
 The shared socket metadata on the host was:
@@ -583,8 +583,8 @@ mode=666 owner=root group=root type=socket path=/dev/shm/nginx.sock
 Interpretation:
 
 - Nginx's PROXY listener exposes the source address in `$proxy_protocol_addr`. The HTTP real-IP module only changes `$remote_addr` when explicitly configured with `set_real_ip_from` and `real_ip_header proxy_protocol`; merely compiling the module or setting `listen ... proxy_protocol` does not configure this rewrite. Official reference: [ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
-- Therefore `api.blockverse.pl` currently does not explicitly pass the PROXY-derived address: its configured `X-Real-IP` uses `$remote_addr`, and its `X-Forwarded-For` appends that same variable to any incoming XFF. Since no real-IP rewrite directives were found, the config does not establish that either header contains the original client address.
-- `sync.blockverse.pl` explicitly passes `$proxy_protocol_addr`, so its upstream headers use the address parsed from the PROXY preamble without depending on `$remote_addr` rewriting.
+- Therefore `the Panel vhost` currently does not explicitly pass the PROXY-derived address: its configured `X-Real-IP` uses `$remote_addr`, and its `X-Forwarded-For` appends that same variable to any incoming XFF. Since no real-IP rewrite directives were found, the config does not establish that either header contains the original client address.
+- `the subscription vhost` explicitly passes `$proxy_protocol_addr`, so its upstream headers use the address parsed from the PROXY preamble without depending on `$remote_addr` rewriting.
 - Do not globally add `set_real_ip_from unix:` just to repair API headers. Nginx defines `unix:` as trusting **all** UNIX-domain sockets, not only `/dev/shm/nginx.sock`. The observed socket has mode `0666`, making it potentially connectable by any local process that can see the path and is permitted by the surrounding mount/namespace boundary. A local peer able to connect could provide a forged PROXY header. Verify the actual trust boundary and restrict socket access before considering global Unix-socket trust.
 - A narrower candidate is to use `$proxy_protocol_addr` explicitly in the intended upstream headers for the affected vhost, matching the established `sync` pattern. This is a design candidate only; do not edit the generated eGamesAPI Nginx configuration by hand without identifying its source/template and update lifecycle.
 - The captured output does not show what IP the Remnawave backend actually logs or trusts. A backend-side controlled probe/log check is still required to confirm runtime behavior. No request was made to change headers or permissions.
