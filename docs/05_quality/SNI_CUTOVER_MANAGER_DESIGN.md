@@ -20,53 +20,55 @@ The existing read-only runtime inspector remains read-only. It is not an apply c
 
 The pinned upstream is `Liafanx/MTProxyL` commit `10b789b29a079be295a3bf850660832716a8bb83`.
 
-For the deployment where Selfmask must remain enabled, use:
+The target for this deployment is **MTProxyL's own embedded HAProxy** as the single SNI multiplexer and TLS holder for both Selfmask and WEB:
 
-- `FRONT_SERVER=haproxy` — MTProxyL's embedded HAProxy service.
-- `WEB_FRONTEND=haproxy-nginx` — HAProxy owns the public TCP port; MTProxyL Nginx continues to terminate WEB TLS and serve Selfmask/WEB.
-- `WEB_LAYOUT=shared`.
-- `PROXY_MODE=combined` / `WEB_ENABLED=true` after the maintenance gate.
+- `FRONT_SERVER=haproxy` — selects MTProxyL's integrated HAProxy service `mtproxyl-haproxy.service`.
+- `NGINX_CUSTOM_ENABLED=true` — the exact active custom HAProxy configuration is the file Server Deployment may patch.
+- `SELFMASK_ENABLED=true` — Selfmask remains served by the same HAProxy process.
+- `WEB_LAYOUT=shared`, `PROXY_MODE=combined`, `WEB_ENABLED=true` — WEB and FakeTLS/MTProto share the public port, distinguished by SNI.
+- `WEB_FRONTEND` is not the selector for this topology. Do not set `WEB_FRONTEND=haproxy-nginx`: that mode is for `FRONT_SERVER=nginx` with an external HAProxy in front of MTProxyL Nginx. It is not the one-daemon embedded-HAProxy design.
 
-Do **not** use `WEB_FRONTEND=haproxy` for this topology: pinned upstream `web_preflight_problems()` rejects that mode when `SELFMASK_ENABLED=true`. The `haproxy-nginx` mode explicitly keeps Nginx as the TLS terminator and supports the active Selfmask frontend.
+The earlier design assumption that `haproxy-nginx` was needed to preserve Selfmask was incorrect. With `FRONT_SERVER=haproxy`, the pinned upstream's `_front_haproxy_conf()` generates both the Selfmask and WEB frontends in the same HAProxy configuration. The `web_preflight_problems()` restriction for `WEB_FRONTEND=haproxy` applies to the `FRONT_SERVER=nginx` path and does not describe this embedded-HAProxy path.
 
 Relevant pinned upstream behavior:
 - `web enable` is a supported CLI command (`handle_web_command` dispatches `enable` to `web_enable`).
-- `web haproxy-config` prints the required HAProxy fragment; it does not apply that fragment to the custom config automatically.
-- `web_frontend_is_haproxy_nginx()` treats HAProxy as the public frontend and Nginx as the WEB TLS backend.
-- In shared mode, Telemt's MTProto listener moves to `WEB_MTPROXY_PORT` (default `15443`) on the configured private/loopback address and expects PROXY protocol.
-- WEB HTTP processing uses the Telemt `web` listener (default `15080`); the Nginx TLS frontend defaults to `WEB_TLS_PORT=15444` and accepts PROXY protocol.
-- `web_haproxy_config()` emits the shared public SNI frontend with WEB route to `mtproxyl_web_nginx`, plus MTProto default backend `mtproxyl_mtproto`; both backends send PROXY protocol.
-- `web_enable()` regenerates the Telemt config, restarts the engine, prepares the WEB snapshot and configures/restarts the managed Nginx frontend. With an HAProxy frontend it warns that HAProxy may still need its fragment applied.
+- In shared mode, `mtproxyl_public` binds `PROXY_PORT`, inspects the TLS ClientHello, sends the WEB SNI branch to `mtproxyl_web_tls`, and sends all other traffic to `mtproxyl_mtproto`.
+- `mtproxyl_web_tls` sends PROXY v1 to `127.0.0.1:WEB_TLS_PORT` (default `15444`). The same HAProxy process has a loopback `frontend mtproxyl_web` on that port with `accept-proxy ssl`; it terminates WEB TLS and routes HTTP to `backend mtproxyl_web`.
+- `backend mtproxyl_web` forwards to the Telemt WEB HTTP listener (default `WEB_LISTEN_ADDR:WEB_LISTEN_PORT`, normally `127.0.0.1:15080`) **without** a PROXY header because the Telemt WEB listener is configured with `proxy_protocol=false`.
+- `mtproxyl_mtproto` sends PROXY v1 to the private Telemt MTProto listener (default `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT`, normally `127.0.0.1:15443`), which is configured to accept PROXY protocol.
+- `mtproxyl_selfmask` remains a separate loopback TLS frontend in the same HAProxy process, normally `127.0.0.1:8444`, routed to the site's static-file backend. When configured for Let's Encrypt, `mtproxyl_http` also remains in this same config for HTTP-01 and redirect/reject handling.
+- `web_enable()` regenerates the Telemt configuration, restarts the engine, prepares the WEB snapshot and runs the configured front-holder lifecycle. Since the holder is the embedded HAProxy, the generated active config must be checked and reconciled through the MTProxyL custom-config lifecycle; Server Deployment must not replace its unowned sections.
 
-This has a material migration consequence: the current bootstrap Telemt listener on `:24443` is not the final shared-mode MTProto listener. Enabling shared WEB moves the engine to its private MTProto listener (normally `127.0.0.1:15443`); the HAProxy default backend must be changed to that endpoint with `send-proxy`. Existing direct links using public `:24443` must be treated as a separate compatibility/migration concern, not assumed to survive the transition.
+This has a material migration consequence: the bootstrap Telemt listener on public `:24443` is not the final shared-mode MTProto listener. Enabling shared WEB moves the engine to its private MTProto listener (normally `127.0.0.1:15443`). The final HAProxy SNI default backend must target that private endpoint with `send-proxy`. Existing direct links using public `:24443` must be treated as a separate compatibility/migration concern, not assumed to survive the transition.
 
 ## 3. Final intended traffic graph
 
 ```text
 Internet TCP/443
-  -> existing MTProxyL-managed HAProxy (mtproxyl-haproxy.service)
+  -> one MTProxyL-managed HAProxy process (mtproxyl-haproxy.service)
        |
        +-- Remnawave SNI allowlist
-       |      -> 127.0.0.1:1443 + send-proxy
-       |      -> dedicated Xray VLESS/REALITY inbound
+       |      -> backend remnawave_xray, send-proxy
+       |      -> 127.0.0.1:1443, dedicated Xray VLESS/REALITY inbound
        |      -> existing REALITY fallback /dev/shm/nginx.sock
        |
        +-- WEB SNI (WEB_DOMAIN)
-       |      -> 127.0.0.1:15444 + send-proxy
-       |      -> MTProxyL Nginx TLS frontend (accept-proxy)
-       |      -> Telemt WEB listener 127.0.0.1:15080
+       |      -> backend mtproxyl_web_tls, send-proxy
+       |      -> same HAProxy: frontend mtproxyl_web
+       |         127.0.0.1:WEB_TLS_PORT, accept-proxy ssl
+       |      -> backend mtproxyl_web
+       |      -> Telemt WEB listener 127.0.0.1:WEB_LISTEN_PORT
        |
        +-- default / FakeTLS SNI
-              -> 127.0.0.1:15443 + send-proxy
-              -> Telemt MTProto listener (PROXY protocol enabled)
+              -> backend mtproxyl_mtproto, send-proxy
+              -> Telemt MTProto listener 127.0.0.1:WEB_MTPROXY_PORT
 
-Separate existing services:
-  - Selfmask HTTP frontend :80 (subject to the current ACME/firewall design)
-  - Selfmask private Nginx frontend 127.0.0.1:8444
+Same HAProxy process:
+  - Selfmask TLS: 127.0.0.1:SELFMASK_NGINX_BACKEND_PORT (default 8444)
+  - HTTP/ACME: public :80 when Let's Encrypt is configured
 ```
 
-The actual generated ports and bind addresses must be read from the installed pinned MTProxyL `settings.conf` and generated configuration. Defaults are not evidence of live values.
-
+The actual generated ports and bind addresses must be read from the installed pinned MTProxyL `settings.conf` and generated config. Defaults are not evidence of live values. The `:15444` receiver is a loopback HAProxy frontend, not an Nginx listener or a second HAProxy daemon.
 ## 4. State machine
 
 The manager should expose a small state-driven menu, not a flat list of enable/disable buttons:
@@ -106,7 +108,8 @@ All gates below are mandatory before any operation releases the existing Xray :4
 ### C. MTProxyL / WEB
 - Installed MTProxyL version and commit match the reviewed pinned version.
 - `FRONT_SERVER=haproxy`, `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`.
-- `WEB_FRONTEND=haproxy-nginx`, `WEB_LAYOUT=shared`, WEB domain is configured and differs from the FakeTLS/Selfmask domain.
+- `WEB_LAYOUT=shared`, `PROXY_MODE=combined`, `WEB_ENABLED=true`; WEB domain is configured and differs from the FakeTLS/Selfmask domain.
+- Do not select `WEB_FRONTEND=haproxy-nginx`: it is the separate external-HAProxy-to-Nginx path and is not used by the embedded HAProxy holder.
 - WEB DNS A/AAAA, certificate/ACME prerequisites and public reachability are verified for the actual deployment's DNS topology. If DNS is behind a CDN/proxy, explicitly validate the upstream's documented mode instead of pretending the origin A record must equal this VPS.
 - WEB preflight passes using the pinned MTProxyL CLI without taking over public :443.
 - Telemt version supports the selected WEB carrier and config keys.
@@ -116,9 +119,11 @@ All gates below are mandatory before any operation releases the existing Xray :4
 ### D. HAProxy candidate
 - Exactly one managed `mtproxyl_public` frontend owns the candidate public bind in the candidate config.
 - SNI routing precedence is explicit: Remnawave allowlist first, WEB domain next, MTProto default last.
-- WEB backend is `mtproxyl_web_nginx` to the actual loopback Nginx TLS listener with `send-proxy`.
-- MTProto backend is `mtproxyl_mtproto` to the actual loopback MTProto listener with `send-proxy`.
+- WEB SNI backend is `mtproxyl_web_tls` to the same HAProxy process's loopback `mtproxyl_web` frontend at the actual `WEB_TLS_PORT`, using `send-proxy`; the receiver must use `accept-proxy ssl`.
+- The `mtproxyl_web` HTTP backend must target the actual Telemt WEB listener at `WEB_LISTEN_ADDR:WEB_LISTEN_PORT` without `send-proxy`.
+- MTProto backend is `mtproxyl_mtproto` to the actual private Telemt listener at `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` with `send-proxy`.
 - Remnawave backend is loopback Xray with `send-proxy`.
+- Selfmask remains on the same HAProxy process via `mtproxyl_selfmask`; its site/static backends and optional HTTP/ACME frontend remain intact.
 - No duplicate bind on :443, no duplicate ACL/backend identifiers, no ambiguous default backend.
 - HAProxy syntax check passes using the exact installed binary and candidate config.
 - A dry-run service invocation confirms the exact unit/binary/config relationship; no reload during preflight.
@@ -134,7 +139,7 @@ All gates below are mandatory before any operation releases the existing Xray :4
 
 1. Re-run all read-only preflight gates immediately before applying; invalidate stale prepared plans if settings, config hashes, listeners, service state or Node state changed.
 2. Write and validate a candidate config beside the active config; preserve the current active config and backup.
-3. Invoke pinned `mtproxyl web enable` only after all WEB prerequisites pass. Verify Telemt remains running, the private MTProto and WEB listeners appear, Nginx WEB TLS listener accepts PROXY, Selfmask remains active, and MTProxyL reports WEB enabled.
+3. Invoke pinned `mtproxyl web enable` only after all WEB prerequisites pass. Verify Telemt remains running, private MTProto and WEB listeners appear, the same HAProxy process's WEB TLS frontend accepts PROXY before TLS, the Selfmask frontend remains active, and MTProxyL reports WEB enabled.
 4. Re-read settings and generated runtime config. Do not rely on expected defaults or only the CLI exit code.
 5. Build the final HAProxy candidate with the three SNI branches and verify syntax.
 6. Confirm the exact old Xray :443 inbound can be stopped without stopping the dedicated :1443 inbound or taking the Node offline. This requires a tested Remnawave-side operation; the manager must not kill `rw-core` or edit generated Node config directly.
@@ -174,21 +179,21 @@ Rollback must be an explicit first-class operation, not a generic reinstall.
 
 A socket connect, HAProxy syntax pass, SNI ACL text match or PROXY preamble smoke test is not a substitute for these end-to-end checks.
 
-## 9. Inspector changes required before cutover implementation
+## 9. Runtime inspector and regression coverage
 
-The current `checks/mtproxyl-runtime-inspect.py` fixture models a different WEB topology:
-- It requires a HAProxy frontend named `mtproxyl_web` and a HAProxy WEB TLS backend named `mtproxyl_web_tls`.
-- It expects a WEB HTTP backend inside HAProxy.
-- It does not validate `WEB_FRONTEND=haproxy-nginx`.
-- Its fixture therefore does not represent the pinned MTProxyL 1.8.21 `haproxy-nginx` mode required to retain Selfmask.
+The inspector targets the native embedded-HAProxy topology. Its original mocked fixture had the right broad frontend/backend shape but was not fully faithful to pinned MTProxyL 1.8.21: it used an alternate WEB backend name, omitted TLS on the loopback WEB receiver, did not assert the configured WEB ports, and did not prove PROXY sender/receiver agreement.
 
-Before reusing the inspector as a cutover gate, add a pinned-upstream fixture for `haproxy-nginx`:
-- validate `mtproxyl_public` SNI route to `mtproxyl_web_nginx`;
-- validate `send-proxy` on that backend and the configured Nginx WEB TLS listener at `WEB_TLS_PORT`;
-- validate `mtproxyl_mtproto` targets the configured private MTProto listener and sends PROXY;
-- validate Selfmask frontend and backend against the generated upstream config;
-- validate Remnawave route order and its dedicated Xray backend;
-- fail closed for unsupported `WEB_FRONTEND` values or topology mismatches.
+The inspector and its fixture must explicitly verify:
+- `FRONT_SERVER=haproxy`, Selfmask enabled, WEB shared mode, and custom-config mode;
+- `mtproxyl_public` TCP mode, TLS ClientHello inspection, Remnawave route before WEB route, and MTProto default backend;
+- `mtproxyl_web_tls` sends PROXY to `127.0.0.1:WEB_TLS_PORT`, while `frontend mtproxyl_web` binds that same loopback port with both `accept-proxy` and `ssl`;
+- `backend mtproxyl_web` targets the configured Telemt WEB HTTP listener without PROXY;
+- `mtproxyl_mtproto` targets the configured private MTProto listener with PROXY;
+- `mtproxyl_selfmask`, `mtproxyl_site`, `mtproxyl_static`, and optional HTTP/ACME routes remain consistent;
+- the Remnawave backend is exactly the configured loopback Xray endpoint and carries `send-proxy`;
+- HAProxy syntax, the actual service's binary/config relationship, socket owners and local TCP reachability.
+
+The mocked integration suite can prove command parsing, port mapping, required PROXY directives, listener ownership and read-only behavior. It does **not** prove actual HAProxy PROXY negotiation, Xray acceptance, MTProto/WEB protocol negotiation, client IP propagation, certificates, DNS, or client sessions. Those remain separate disposable-host and live end-to-end checks.
 
 The existing inspector's `READY WITH WARNINGS` exit code is intentionally not a cutover authorization. A separate cutover gate must require zero BLOCK and zero WARN, plus the external and operator attestations above.
 
