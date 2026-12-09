@@ -65,10 +65,12 @@ def sections(lines: list[str]) -> dict[tuple[str, str], list[str]]:
     return result
 
 
-def remove_managed_block(text: str) -> str:
+def remove_managed_block(text: str, *, required: bool = False) -> str:
     starts = [m.start() for m in re.finditer(re.escape(BEGIN), text)]
     ends = [m.start() for m in re.finditer(re.escape(END), text)]
     if not starts and not ends:
+        if required:
+            raise ValueError("managed SNI bootstrap block is not present")
         return text
     if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
         raise ValueError("managed SNI bootstrap markers are incomplete or duplicated")
@@ -224,23 +226,39 @@ def patch(args: argparse.Namespace) -> None:
     target.write_text(result, encoding="utf-8")
 
 
+def remove_patch(source: pathlib.Path, target: pathlib.Path) -> None:
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f"active HAProxy config is not a regular non-symlink file: {source}")
+    text = source.read_text(encoding="utf-8")
+    result = remove_managed_block(text, required=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(result, encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=pathlib.Path)
     parser.add_argument("target", type=pathlib.Path)
-    parser.add_argument("--settings", required=True, type=pathlib.Path)
-    parser.add_argument("--port", required=True)
+    parser.add_argument("--remove-bootstrap", action="store_true")
+    parser.add_argument("--settings", type=pathlib.Path)
+    parser.add_argument("--port")
     parser.add_argument("--xray-host", default="127.0.0.1")
     parser.add_argument("--xray-port", default="1443")
     parser.add_argument("--telemt-host", default="127.0.0.1")
-    parser.add_argument("--telemt-port", required=True)
-    parser.add_argument("--domains", required=True)
+    parser.add_argument("--telemt-port")
+    parser.add_argument("--domains")
     parser.add_argument("--xray-send-proxy", choices=("0", "1"), default="0")
     for key in ("panel-domain", "subscription-domain", "selfsteal-domain"):
         parser.add_argument(f"--{key}", default="")
     args = parser.parse_args()
     try:
-        patch(args)
+        if args.remove_bootstrap:
+            remove_patch(args.source, args.target)
+        else:
+            missing = [name for name in ("settings", "port", "telemt_port", "domains") if getattr(args, name) is None]
+            if missing:
+                parser.error("required unless --remove-bootstrap is used: " + ", ".join("--" + name.replace("_", "-") for name in missing))
+            patch(args)
     except (OSError, UnicodeError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
