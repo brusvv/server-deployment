@@ -830,9 +830,26 @@ def status_report(
         try:
             journal_data = extended_plus_journal.status(journal_path)
             latest = journal_data["runs"][-1] if journal_data["runs"] else None
+            unresolved = [
+                {
+                    "run_id": item["run_id"],
+                    "profile": item["profile"],
+                    "status": item["status"],
+                    "updated_at": item["updated_at"],
+                }
+                for item in journal_data["runs"]
+                if item.get("status") not in extended_plus_journal.TERMINAL
+            ]
+            journal_status = (
+                "RECOVERY_REQUIRED"
+                if any(item["status"] == "RECOVERY_REQUIRED" for item in unresolved)
+                else "IN_PROGRESS" if unresolved
+                else latest["status"] if latest else "EMPTY"
+            )
             report["extended_plus_journal"] = {
-                "status": latest["status"] if latest else "EMPTY",
+                "status": journal_status,
                 "path": str(journal_path),
+                "unresolved_runs": unresolved,
                 "latest_run": (
                     {
                         "run_id": latest["run_id"],
