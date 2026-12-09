@@ -114,16 +114,16 @@ def main() -> None:
         )
         write_executable(
             bin_dir / "git",
-            "#!/bin/sh\\n"
-            "case \"$*\" in\\n"
-            "  *mtproxyl.sh) echo a254dd5c74080972840b55e6b8b17e6f707eeadb ;;\\n"
-            "  *lib/front.sh) if [ \"$TEST_SOURCE_DRIFT\" = \"1\" ]; then echo drifted; else echo b38e88033fb096d0230354077f1f186b35459709; fi ;;\\n"
-            "  *lib/web.sh) echo f83f0ceb9cc0f8cbae4845500e14734bca28dd5c ;;\\n"
-            "  *lib/web_hosts.sh) echo 2523df418e48af32a7d13f139b3d3d1eecc7cb75 ;;\\n"
-            "  *lib/selfmask.sh) echo c342d49508b2f3ae74f3b5eaf52eafe6c62d638b ;;\\n"
-            "  *lib/settings.sh) echo 8b132745ca22ab325662f0ba953d00169057853e ;;\\n"
-            "  *) exit 1 ;;\\n"
-            "esac\\n",
+            "#!/bin/sh\n"
+            "case \"$*\" in\n"
+            "  *mtproxyl.sh) echo a254dd5c74080972840b55e6b8b17e6f707eeadb ;;\n"
+            "  *lib/front.sh) if [ \"$TEST_SOURCE_DRIFT\" = \"1\" ]; then echo drifted; else echo b38e88033fb096d0230354077f1f186b35459709; fi ;;\n"
+            "  *lib/web.sh) echo f83f0ceb9cc0f8cbae4845500e14734bca28dd5c ;;\n"
+            "  *lib/web_hosts.sh) echo 2523df418e48af32a7d13f139b3d3d1eecc7cb75 ;;\n"
+            "  *lib/selfmask.sh) echo c342d49508b2f3ae74f3b5eaf52eafe6c62d638b ;;\n"
+            "  *lib/settings.sh) echo 8b132745ca22ab325662f0ba953d00169057853e ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n",
         )
         write_executable(
             bin_dir / "ss",
