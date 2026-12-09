@@ -636,4 +636,110 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
 
     web_backend = section_rows(sections, "backend", "mtproxyl_web_backend")
     _, web_server = find_server(web_backend, "web")
-    if parse_endpoint(web_server) != ("127.0.
+    if parse_endpoint(web_server) != ("127.0.0.0.1", state["web_http"]):
+        raise PreflightError("WEB HTTP backend must target the private Telemt WEB listener")
+    if has_option(web_server.group(5), "send-proxy") or has_option(web_server.group(5), "send-proxy-v2"):
+        raise PreflightError("Telemt WEB HTTP listener must not receive a PROXY header")
+
+    selfmask_front = section_rows(sections, "frontend", "mtproxyl_selfmask")
+    selfmask_binds = [row for row in selfmask_front if re.match(r"^\s*bind\s+", row)]
+    if len(selfmask_binds) != 1 or not re.search(rf"\bbind\s+127\.0\.0\.1:{state['selfmask']}\b", selfmask_binds[0]):
+        raise PreflightError("Selfmask frontend must have exactly one loopback bind on its configured port")
+
+    bootstrap = section_rows(sections, "frontend", "sd_bootstrap_sni")
+    if not any(re.search(rf"\bbind\s+\*:{state['bootstrap_listener']}\b", row) for row in bootstrap):
+        raise PreflightError("managed SNI bootstrap frontend was not retained on its configured port")
+    boot_xray = section_rows(sections, "backend", "sd_bootstrap_xray")
+    _, boot_xray_server = find_server(boot_xray, "xray")
+    if parse_endpoint(boot_xray_server) != ("127.0.0.1", 1443) or not has_option(boot_xray_server.group(5), "send-proxy"):
+        raise PreflightError("bootstrap Xray backend is not preserved with send-proxy")
+    boot_telemt = section_rows(sections, "backend", "sd_bootstrap_telemt")
+    _, boot_telemt_server = find_server(boot_telemt, "telemt")
+    if parse_endpoint(boot_telemt_server) != ("127.0.0.1", state["mtproto"]) or not has_option(boot_telemt_server.group(5), "send-proxy"):
+        raise PreflightError("bootstrap Telemt backend was not migrated to the private PROXY-aware listener")
+
+    http = section_rows(sections, "frontend", "mtproxyl_http")
+    http_binds = [re.match(r"^\s*bind\s+(\S+)", row).group(1)
+                  for row in http if re.match(r"^\s*bind\s+", row)]
+    if not http_binds or any(not re.search(r":80(?:\s|$)", token) for token in http_binds):
+        raise PreflightError("all Let's Encrypt HTTP frontend binds must use TCP/80")
+
+    for (kind, name), rows in sections.items():
+        if kind not in {"frontend", "listen"}:
+            continue
+        for row in rows:
+            match = re.match(r"^\s*bind\s+(\S+)", row)
+            if not match:
+                continue
+            target = match.group(1)
+            port_match = re.search(r":(\d+)$", target)
+            if not port_match:
+                continue
+            port = int(port_match.group(1))
+            if port in {state["mtproto"], state["web_tls"], state["web_http"], state["selfmask"]}:
+                if not target.startswith("127.0.0.1:") and not target.startswith("[::1]:"):
+                    raise PreflightError(f"private port {port} is not loopback-bound in {kind} {name}")
+
+
+def listener_snapshot(ss_command: str) -> list[tuple[str, int, set[str]]]:
+    result = subprocess.run(
+        [ss_command, "-H", "-lntp"], text=True, capture_output=True,
+        check=False, timeout=10,
+    )
+    if result.returncode:
+        raise PreflightError(f"ss listener inspection failed: {(result.stderr or result.stdout).strip()}")
+    listeners = []
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 4 or fields[0] != "LISTEN" or ":" not in fields[3]:
+            continue
+        host, raw_port = fields[3].rsplit(":", 1)
+        try:
+            port = int(raw_port)
+        except ValueError:
+            continue
+        owners = set(re.findall(r'users:\(\("([^"]+)"', line))
+        listeners.append((host.strip("[]"), port, owners))
+    return listeners
+
+
+def check_runtime_handoff(args: argparse.Namespace, services: dict[str, str], state: dict[str, object], report: Report) -> None:
+    listeners = listener_snapshot(args.ss_command)
+
+    def for_port(port: int):
+        return [(host, owners) for host, value, owners in listeners if value == port]
+
+    def owner_hint(port: int, hint: str, label: str, loopback: bool = False) -> None:
+        found = for_port(port)
+        ok = bool(found) and all(
+            bool(owners) and all(hint.lower() in owner.lower() for owner in owners)
+            and (not loopback or host in {"127.0.0.1", "::1", "localhost"})
+            for host, owners in found
+        )
+        if not ok:
+            raise PreflightError(f"{label} on :{port} is not exclusively owned by expected process {hint!r}: {found}")
+        report.ok(label, f":{port} -> {hint}")
+
+    xray_hint = services.get("XRAY_LISTENER_PROCESS_HINT", "rw-core")
+    telemt_hint = services.get("MTPROXYL_LISTENER_PROCESS_HINT", "logwatchd")
+    haproxy_hint = "haproxy"
+    owner_hint(443, xray_hint, "Public Xray :443 remains owner", loopback=False)
+    owner_hint(80, haproxy_hint, "HTTP/ACME frontend remains on HAProxy", loopback=False)
+    public = for_port(443)
+    if any(any("haproxy" in owner.lower() for owner in owners) for _, owners in public):
+        raise PreflightError("HAProxy must not own public :443 before the approved cutover")
+    owner_hint(1443, xray_hint, "Dedicated loopback Xray inbound", loopback=True)
+    owner_hint(int(state["mtproto"]), telemt_hint, "Private Telemt MTProto listener", loopback=True)
+    owner_hint(int(state["web_http"]), telemt_hint, "Private Telemt WEB HTTP listener", loopback=True)
+    owner_hint(int(state["bootstrap_listener"]), haproxy_hint, "Temporary SNI bootstrap listener", loopback=False)
+    owner_hint(int(state["selfmask"]), haproxy_hint, "Existing Selfmask frontend", loopback=True)
+
+    for port, label in (
+        (int(state["bootstrap_telemt"]), "Old direct Telemt listener"),
+        (int(state["web_tls"]), "Future WEB TLS receiver"),
+    ):
+        if for_port(port):
+            raise PreflightError(f"{label} port :{port} must be free before candidate activation; found {for_port(port)}")
+    report.ok("Port ownership handoff", "old direct Telemt port stopped; WEB TLS receiver remains free until candidate apply")
+
+    unit = subpr
