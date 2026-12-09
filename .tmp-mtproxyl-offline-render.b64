@@ -147,3 +147,106 @@ def parse_web_hosts(settings: dict[str, str], web_domain: str) -> list[str]:
         # The pinned embedded-HAProxy renderer emits literal `req.ssl_sni -i`
         # values, not wildcard ACL patterns. Do not pretend a wildcard works.
         if "*" in item:
+            raise PreflightError(
+                f"WEB_HOSTS wildcard {item!r} is unsupported by the pinned native HAProxy SNI renderer"
+            )
+        if not valid_domain(item):
+            raise PreflightError(f"invalid WEB_HOSTS hostname {item!r}")
+        result.append(item)
+    return list(dict.fromkeys(result))
+
+
+def host_sets_overlap(web_names: list[str], remnawave_names: list[str]) -> list[str]:
+    return sorted(set(web_names) & set(remnawave_names))
+
+
+def port_value(label: str, value: str) -> int:
+    if not value.isdigit() or not 1 <= int(value) <= 65535:
+        raise PreflightError(f"{label} is not a valid TCP port: {value!r}")
+    return int(value)
+
+
+def assert_target_settings(settings: dict[str, str], domains: dict[str, str],
+                           ports: dict[str, str], services: dict[str, str],
+                           report: Report) -> dict[str, object]:
+    for key, expected in (
+        ("FRONT_SERVER", "haproxy"),
+        ("NGINX_CUSTOM_ENABLED", "true"),
+        ("SELFMASK_ENABLED", "true"),
+        ("SELFMASK_CERT_MODE", "letsencrypt"),
+        ("WEB_ENABLED", "true"),
+        ("WEB_LAYOUT", "shared"),
+        ("PROXY_MODE", "combined"),
+    ):
+        actual = settings.get(key, "")
+        if actual.lower() != expected:
+            raise PreflightError(f"target settings require {key}={expected}; found {actual or '<missing>'}")
+    if settings.get("WEB_FRONTEND", "").strip().lower() == "haproxy-nginx":
+        raise PreflightError("WEB_FRONTEND=haproxy-nginx is not the embedded MTProxyL HAProxy topology")
+    if settings.get("PROXY_PORT", "") != "443":
+        raise PreflightError("native embedded shared-WEB candidate requires PROXY_PORT=443")
+    listen_addr = settings.get("WEB_LISTEN_ADDR", "127.0.0.1").strip().lower()
+    if listen_addr != "127.0.0.1":
+        raise PreflightError(f"WEB_LISTEN_ADDR must be 127.0.0.1 for this deployment; found {listen_addr!r}")
+    if settings.get("PROXY_PROTOCOL", "false").lower() == "true":
+        raise PreflightError("global PROXY_PROTOCOL=true is not supported by this renderer")
+    bind_ip = settings.get("PROXY_BIND_IP", "").strip()
+    if bind_ip:
+        try:
+            parsed_bind_ip = ipaddress.ip_address(bind_ip)
+        except ValueError as exc:
+            raise PreflightError(f"PROXY_BIND_IP is not a valid IP literal: {bind_ip!r}") from exc
+        if parsed_bind_ip.is_unspecified or parsed_bind_ip.is_loopback or parsed_bind_ip.is_multicast or parsed_bind_ip.is_link_local:
+            raise PreflightError(f"PROXY_BIND_IP must be a unicast interface address, found {bind_ip!r}")
+    report.ok("Public bind address", f"PROXY_BIND_IP={bind_ip or '<wildcard>'}")
+    for setting_key, port_key in (
+        ("WEB_TLS_PORT", "WEB_TLS_PORT"),
+        ("WEB_MTPROXY_PORT", "MTPROTO_BACKEND_PORT"),
+        ("WEB_LISTEN_PORT", "WEB_HTTP_PORT"),
+    ):
+        saved = settings.get(setting_key, "")
+        configured = ports.get(port_key, "")
+        if saved and configured and saved != configured:
+            raise PreflightError(f"port configuration drift: settings.{setting_key}={saved} but ports.env {port_key}={configured}")
+    report.ok("WEB fingerprint seed", "saved seed" if settings.get("WEB_FP_SEED") else "deterministic render-only seed; settings remain untouched")
+
+    web_domain = domains.get("WEB_DOMAIN", "").strip().lower().rstrip(".")
+    selfmask_domain = domains.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
+    saved_web = settings.get("WEB_DOMAIN", "").strip().lower().rstrip(".")
+    if not saved_web:
+        saved_web = "web." + settings.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
+    saved_selfmask = settings.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
+    if not valid_domain(web_domain) or web_domain != saved_web:
+        raise PreflightError(f"WEB_DOMAIN mismatch: domains.env={web_domain!r}, MTProxyL={saved_web!r}")
+    if not valid_domain(selfmask_domain) or selfmask_domain != saved_selfmask:
+        raise PreflightError(f"SELFMASK_DOMAIN mismatch: domains.env={selfmask_domain!r}, MTProxyL={saved_selfmask!r}")
+    if web_domain == selfmask_domain:
+        raise PreflightError("WEB_DOMAIN and SELFMASK_DOMAIN must be distinct")
+
+    remnawave = parse_domain_set(domains.get("REMNAWAVE_SNI_DOMAINS", ""), "REMNAWAVE_SNI_DOMAINS")
+    for key in ("PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN", "SELFSTEAL_DOMAIN"):
+        value = domains.get(key, "").strip().lower().rstrip(".")
+        if value and value not in remnawave:
+            raise PreflightError(f"{key}={value!r} is not present in REMNAWAVE_SNI_DOMAINS")
+    if web_domain in remnawave or selfmask_domain in remnawave:
+        raise PreflightError("WEB or Selfmask domain overlaps REMNAWAVE_SNI_DOMAINS")
+    names = parse_web_hosts(settings, web_domain)
+    conflicts = host_sets_overlap(names, remnawave)
+    if conflicts:
+        raise PreflightError("WEB host selector(s) overlap Remnawave SNI: " + ", ".join(conflicts))
+
+    bootstrap_telemt = port_value(
+        "MTPROXYL_BOOTSTRAP_PORT",
+        ports.get("MTPROXYL_BOOTSTRAP_PORT", services.get("MTPROXYL_BOOTSTRAP_PORT", "24443")),
+    )
+    bootstrap_listener = port_value(
+        "HAPROXY_SNI_BOOTSTRAP_PORT", services.get("HAPROXY_SNI_BOOTSTRAP_PORT", "24444")
+    )
+    mtproto = port_value("WEB_MTPROXY_PORT", settings.get("WEB_MTPROXY_PORT", ports.get("MTPROTO_BACKEND_PORT", "15443")))
+    web_tls = port_value("WEB_TLS_PORT", settings.get("WEB_TLS_PORT", ports.get("WEB_TLS_PORT", "15444")))
+    web_http = port_value("WEB_LISTEN_PORT", settings.get("WEB_LISTEN_PORT", ports.get("WEB_HTTP_PORT", "15080")))
+    selfmask = port_value("SELFMASK_NGINX_BACKEND_PORT", settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444"))
+    all_ports = [80, 443, bootstrap_telemt, bootstrap_listener, mtproto, web_tls, web_http, selfmask]
+    if len(set(all_ports)) != len(all_ports):
+        raise PreflightError("HTTP/HTTPS, bootstrap, WEB private and Selfmask ports must all be distinct")
+    if s
