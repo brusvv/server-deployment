@@ -185,10 +185,11 @@ def update(
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
         if run is None:
             raise JournalError("Extended+ run was not found in the journal")
-        if action != "resolve-recovery" and (
-            run.get("status") in TERMINAL or _effective_status(run) == "RECOVERY_REQUIRED"
-        ):
-            raise JournalError(f"Extended+ run cannot be changed without recovery reconciliation: {_effective_status(run)}")
+        if action != "resolve-recovery":
+            if run.get("status") in TERMINAL:
+                raise JournalError(f"Extended+ run is already terminal: {run['status']}")
+            if _effective_status(run) == "RECOVERY_REQUIRED":
+                raise JournalError("interrupted Extended+ run requires manual recovery reconciliation")
         if action == "component-start":
             if component not in COMPONENTS:
                 raise JournalError("unknown Extended+ component")
