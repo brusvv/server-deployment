@@ -22,7 +22,7 @@ cat <<'EOF'
 HAProxy must own public TCP/443 only after the guarded cutover. Do not leave the
 public Xray inbound bound to 0.0.0.0:443 once HAProxy takes that port.
 
-In the currently active Remnawave Config Profile (observed profile name:
+In the selected Remnawave Config Profile (currently observed profile name:
 StealConfig), add a second inbound with:
 - unique tag, for example Steal-Haproxy;
 - listen=127.0.0.1 and port=1443 (or XRAY_LOOPBACK_HOST/XRAY_LOOPBACK_PORT);
