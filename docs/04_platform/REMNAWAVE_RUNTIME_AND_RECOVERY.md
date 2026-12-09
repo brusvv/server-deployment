@@ -101,6 +101,55 @@ sudo ss -6 -lntp
 
 Не вставляйте полные nftables ruleset в публичные issues без редактирования: они могут раскрывать дополнительные сетевые детали.
 
+### Повторный фактический read-only baseline VPS (2026-12-09)
+
+Этот снимок получен после проверки установки MTProxyL и подготовки к добавлению loopback Xray inbound. Он дополняет, а не заменяет исторический baseline от 2026-12-08. Все команды в этой проверке были read-only.
+
+**TCP/UDP listeners по целевым портам 80, 443, 1443 и 24443:**
+
+```text
+tcp LISTEN 0 4096 *:443 *:* users:(("rw-core",pid=117778,fd=7))
+```
+
+В проверенном фильтре обнаружен только `rw-core` на `*:443`:
+- публичный TCP/443 остаётся за действующим Xray;
+- listener на TCP/80 не обнаружен;
+- listener на TCP/1443 не обнаружен — дополнительный Xray inbound ещё не создан или не применён;
+- listener на TCP/24443 не обнаружен — временный MTProxyL bootstrap-порт свободен на момент проверки;
+- в выводе фильтра других TCP/UDP listeners на этих четырёх портах не было.
+
+**UFW:**
+
+- статус `active`;
+- defaults: `deny (incoming)`, `allow (outgoing)`, `deny (routed)`;
+- правила: TCP/22 и TCP/443 разрешены для Anywhere по IPv4 и IPv6; TCP/2222 разрешён только от `172.30.0.0/16`;
+- правила для TCP/80 нет; TCP/1443 и TCP/24443 не открывались.
+
+Следствие: свободный локальный TCP/80 не означает, что HTTP-01 уже доступен извне. Входящий TCP/80 блокируется текущей политикой UFW, если нет другого вышестоящего разрешающего пути. Firewall провайдера этим снимком не проверялся. Не запускайте выдачу сертификата/HTTP-01, предполагая, что порт уже открыт. MTProxyL может самостоятельно менять host firewall при выпуске сертификата; такой шаг требует отдельного согласованного окна и повторного аудита.
+
+**Контейнеры и процессы:**
+
+| Компонент | Результат проверки |
+|---|---|
+| `remnanode` | `Up 33 hours` |
+| `remnawave` | `Up 33 hours (healthy)` |
+| `remnawave-db` | `Up 33 hours (healthy)` |
+| `remnawave-subscription-page` | `Up 18 hours (healthy)` |
+| `remnawave-redis` | `Up 33 hours` |
+| `remnawave-nginx` | `Up 33 hours` |
+
+В `docker top remnanode` присутствуют процессы `rw-node` и `rw-core`; `rw-core` соответствует PID 117778 из listener snapshot. `nginx -t` внутри `remnawave-nginx` завершился успешно, а `/dev/shm/nginx.sock` существует. Фильтр логов Node за последние 10 минут по словам `error|failed|started|stopped|xray` не вернул строк; это ограниченный фильтр, а не доказательство отсутствия любых ошибок.
+
+**Вывод / статус Xray loopback gate: NOT READY.**
+
+На момент снимка публичный inbound Xray продолжает работать на `*:443`, но отдельный backend `127.0.0.1:1443` не слушает. Запущенный Docker-контейнер `remnanode` и наличие процесса `rw-node` не подтверждают существование второго inbound. До его создания и проверки запрещено:
+- удалять/отключать существующий публичный inbound на 443;
+- освобождать или передавать публичный 443 HAProxy;
+- включать HAProxy `send-proxy` без включённого и применённого `acceptProxyProtocol=true` на loopback inbound;
+- считать проектный default `XRAY_LOOPBACK_HOST=127.0.0.1`, `XRAY_LOOPBACK_PORT=1443` фактическим listener.
+
+**Условие закрытия gate:** создать отдельный inbound в Remnawave Config Profile с bind `127.0.0.1:1443`, согласованными VLESS/TCP/REALITY параметрами, уникальным tag и `streamSettings.sockopt.acceptProxyProtocol=true`; применить конфигурацию Node; подтвердить Online в Panel, наличие обоих listeners `*:443` и `127.0.0.1:1443`, а также корректный backend handshake с PROXY protocol. Секреты, UUID, REALITY private key и short IDs в документацию и диагностические логи не копировать.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
