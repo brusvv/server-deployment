@@ -1,7 +1,7 @@
 # HAProxy + MTProxyL: план установки и приёмки
 
 **Ветка:** `feature/domain-route-inspector-mvp`  
-**Область:** профиль Extended, один сервер; каскад A/B не входит в эту приёмку.
+**Область:** профили Extended и Extended+ на одном сервере; каскад A/B не входит в эту приёмку.
 
 ## Целевая схема
 
@@ -411,4 +411,76 @@ This is based on the official Remnawave docs for
 [Internal Squads](https://docs.rw/learn-en/squads/), and
 [server-side routing / managed clients](https://docs.rw/learn-en/server-routing/),
 plus the [Xray Sockopt reference](https://xtls.github.io/ru/config/transports/sockopt.html).
+
+
+
+## Дополнение: согласование Extended+ с Routing & Protection (2026-12-09)
+
+Область этого плана расширена: проверяется не только профиль Extended, но и **Extended+ на одном VPS**. Каскад A/B по-прежнему вне scope.
+
+### Что делает Routing & Protection и что именно меняется
+
+Extended+ выполняет три независимых применения. Это не единая транзакция: если второй или третий шаг не проходит, предыдущие успешные изменения могут остаться активными.
+
+| Компонент | Где применяется | Что меняет | Зависимость от inbound-портов Xray |
+|---|---|---|---|
+| Client Whitelist | Remnawave Subscription Templates | Включает Whitelist-only для пяти поддерживаемых форматов подписок. Сохраняет исходный baseline шаблонов для точного восстановления. | Не зависит от 443/1443 и не меняет серверные inbound |
+| Xray Server RU Guard | Один выбранный Remnawave Config Profile локальной Node | Добавляет в начало routing.rules 16 ручных ALLOW domain suffix правил → DIRECT, 9 RU domain rules → BLOCK и geoip:ru → BLOCK. Существующие неуправляемые rules сохраняются. | Порт не участвует в matcher. Правила применяются ко всему трафику этого Config Profile, независимо от того, через какой inbound он вошёл |
+| nftables RU Guard | Хостовая таблица inet rw-guard | Фильтрует новые исходящие OUTPUT и транзитные FORWARD IPv4-соединения к адресам из ru.zone. Состояние и файлы правил принадлежат Server Deployment. | Не привязан к Xray, inbound или номеру порта. Не создаёт INPUT-правило для блокировки входящих подключений к 443/1443 |
+
+**Ответ по портам Remnawave:** 443 и 1443 важны для ingress / HAProxy / доступности Xray listener и согласования PROXY protocol. Они не являются условием генерации или матчинга Server RU Guard. Если оба inbound находятся в одном выбранном Config Profile и включены на одной Node, то один и тот же набор routing.rules действует для обоих. Server Guard не выбирает inbound по tag/port и не разделяет политику по слушающим портам.
+
+Реализация Server Guard делает deepcopy полного Config Profile и заменяет только routing.rules; inbounds, их listen/port, transport, REALITY и sockopt не являются целями этого генератора. При PATCH отправляется конфигурация профиля целиком, поэтому изменения оператора между preview и apply защищаются повторным чтением и сверкой checksum. После успешного применения Node необходимо redeploy/restart, чтобы Xray загрузил новые routing rules.
+
+**Граница nftables:** текущая таблица содержит OUTPUT и FORWARD, но не INPUT. Условие фильтрации — ct state new и destination IPv4 ∈ ru.zone; это не портовый ACL. Воздействие шире Xray: новые соединения локальных/транзитных процессов к RU IPv4 адресам могут блокироваться для Panel, Telemt/MTProxyL, системных служб и других процессов. Текущая реализация не управляет IPv6 nftables. До применения проверить исходящие зависимости и после применения — Panel/API, сертификаты, Telemt, WEB и клиентский трафик.
+
+### Важное поведение самого Extended+ runner
+
+Фактический порядок профиля:
+
+1. preflight
+2. backup
+3. system
+4. remnawave
+5. api
+6. adapter
+7. mtproxyl (optional)
+8. haproxy (optional)
+9. validate
+10. routing-protection (required)
+11. warp-masque (optional)
+
+Сетевой adapter — инструкция оператору, а не hard gate: он не подтверждает, что 127.0.0.1:1443 действительно появился. MTProxyL и HAProxy объявлены optional. Если любой из них возвращает код 10/11, runner продолжает профиль. Поэтому обязательный Routing & Protection будет запущен и при пропущенном HAProxy.
+
+Это допустимо технически: Server Guard может применить routing к работающему Xray на :443 без loopback inbound и без HAProxy. Но такой запуск **не доказывает готовность HAProxy** и не должен считаться успешной приёмкой всей целевой схемы. Если HAProxy нужен, его отдельные runtime/traffic gates обязательны.
+
+### Обновлённый порядок работ и acceptance gates
+
+- [ ] **G0 — Baseline / recovery:** свежий read-only аудит ss, Docker, systemd, UFW/nftables, DNS, сертификатов и доступности Panel/Node; отдельный VPS snapshot. Не считать архив Server Deployment полным backup.
+- [ ] **G1 — Xray dual-listener:** сохранить рабочий публичный inbound на :443; создать второй inbound 127.0.0.1:1443 в том же Config Profile; включить его в Node Core Configuration; настроить нужные Internal Squads. Проверить Node Online, оба sockets и реальный loopback протокол. Не включать PROXY на старом публичном inbound.
+- [ ] **G2 — PROXY protocol:** подтвердить acceptProxyProtocol=true только на loopback inbound и выполнить protocol-level test с PROXY header. Лишь после этого допустимы XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 и XRAY_SEND_PROXY=1.
+- [ ] **G3 — MTProxyL bootstrap:** проверить локальный installer, версию/commit и SHA-256; разрешить отдельно вопрос TCP/80 и provider firewall; установить встроенный MTProxyL HAProxy frontend на свободном временном TCP/24443. Существующий Xray :443 не останавливать.
+- [ ] **G4 — HAProxy bootstrap:** проверить custom config, unit/binary, все backend listeners; применить SNI route через HAProxy stage. Выполнить VLESS/REALITY, WEB, MTProto и Selfmask traffic tests через 24443. Одного syntax check/TCP connect недостаточно.
+- [ ] **G5 — Extended+ Routing & Protection:** выполнить подготовку RU-zone/DLC и previews. Подтвердить локальный Config Profile, применить Client Whitelist, Xray Server Guard и nftables Guard по отдельности. Сохранить backup/report каждого слоя. Учитывать, что nftables — host-wide и IPv4-only.
+- [ ] **G6 — Node reload после Server Guard:** redeploy/restart локальной Node после изменения Config Profile. Повторно доказать Node Online, наличие *:443 и 127.0.0.1:1443, затем повторить клиентские тесты через bootstrap :24443. Этот restart нужен для загрузки новых routing.rules; портовая конфигурация при этом не должна исчезнуть.
+- [ ] **G7 — Final :443 cutover:** только после успешных G1–G6 убрать старый публичный Xray listener, убедиться, что :443 свободен, применить HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443, проверить HAProxy bind, затем переключить публичные Remnawave Hosts на loopback inbound с внешним Host Port = 443.
+- [ ] **G8 — Post-cutover:** проверить подписки, реальное подключение, исходящий маршрут DIRECT/BLOCK, влияние nftables на host services, IPv4 и отдельно IPv6. Оставить временный bootstrap port до подтверждения финального :443.
+
+### Приоритет ближайших задач по текущему checkpoint 2026-12-09
+
+1. **Сейчас:** G1 — добиться появления 127.0.0.1:1443 в effective Node config. Последний подтверждённый snapshot показывал только rw-core *:443; loopback listener отсутствовал.
+2. **После G1:** решить HTTP-01/firewall для MTProxyL и проверить сторонний installer до запуска.
+3. **После G2/G3:** пройти HAProxy bootstrap на :24443, не трогая публичный :443.
+4. **После G4:** применить Extended+ Routing & Protection и выполнить G6 повторную проверку listeners/трафика.
+5. **Только после этого:** G7 final cutover.
+
+HAProxy не считается включённым по факту завершения Extended+ profile: его optional stage может быть пропущен. Источник истины — успешный runtime inspector и end-to-end traffic acceptance на bootstrap/final port.
+
+### Регрессионные проверки для дальнейшей автоматизации
+
+- [ ] Тест, что Server Guard меняет только routing.rules и сохраняет inbounds[] byte-for-byte/структурно, включая оба inbound, listen/port и sockopt.
+- [ ] Тест одного Config Profile с inbound :443 и loopback :1443: одинаковая серверная routing policy, без port-based branching.
+- [ ] Тест, что Extended+ не отображает HAProxy как READY, если optional stage был пропущен или вернул 10/11.
+- [ ] Отдельное acceptance подтверждение, что nftables Guard имеет только ожидаемые OUTPUT/FORWARD hooks, не добавляет INPUT drop policy и не управляет IPv6.
+- [ ] PTY/disposable-VM сценарий полного Extended+ runner, где optional HAProxy failure не маскируется как успешно включённый HAProxy, а обязательный Routing & Protection остаётся отдельным результатом.
 
