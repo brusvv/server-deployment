@@ -424,9 +424,12 @@ def main() -> int:
 
     xray_hint = services.get("XRAY_LISTENER_PROCESS_HINT", services.get("XRAY_SERVICE_HINT", "rw-core"))
     public_owners = owners_for(443)
-    xray_ok = any(xray_hint in owner or "rw-core" in owner for owner in public_owners)
+    xray_ok = bool(public_owners) and all(
+        xray_hint in owner or "rw-core" in owner for owner in public_owners
+    )
     report.add("PASS" if xray_ok else "BLOCK", "Public Xray :443 preserved",
-               ", ".join(sorted(public_owners)) if xray_ok else f"expected owner hint {xray_hint!r}; found {sorted(public_owners)}")
+               ", ".join(sorted(public_owners)) if xray_ok else
+               f"expected only Xray owner hint {xray_hint!r}; found {sorted(public_owners)}")
     if any("haproxy" in owner for owner in public_owners):
         report.add("BLOCK", "No premature HAProxy :443 bind", "HAProxy must not own public :443 before the Xray handover")
 
