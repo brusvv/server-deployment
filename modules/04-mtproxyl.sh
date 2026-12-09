@@ -11,8 +11,10 @@ assert_public_ports_free() {
   (( port >= 1 && port <= 65535 )) || die "Configured public TCP port is out of range: $port"
   output="$(ss -H -lnt "( sport = :$port )" 2>/dev/null)" ||
    die "Could not inspect TCP port $port; refusing MTProxyL installer hand-off."
-  [[ -z "$output" ]] ||
-   die "Public TCP port $port is already occupied. MTProxyL may activate its frontend during Selfmask/WEB setup; stop here and use the coordinated cutover plan. Existing listeners are never stopped by this stage."
+  if [[ -n "$output" ]]; then
+   warn "SKIPPED: public TCP port $port is already occupied. MTProxyL needs a coordinated Selfmask/WEB cutover; the existing listener is left untouched and the profile may continue without MTProxyL."
+   return 10
+  fi
  done
 }
 
@@ -53,7 +55,7 @@ if [[ -x "$mtproxyl_bin" && -s "$mtproxyl_version_file" ]]; then
  exit 10
 fi
 
-assert_public_ports_free
+assert_public_ports_free || exit $?
 work_dir="$(mktemp -d /tmp/mtproxyl-installer.XXXXXX)"
 cleanup() { rm -rf -- "$work_dir"; }
 trap cleanup EXIT
