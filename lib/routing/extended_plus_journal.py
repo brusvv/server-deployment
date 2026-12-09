@@ -128,11 +128,11 @@ def _mutate(path: Path, callback):
         os.close(fd)
 
 
-def begin(path: Path, profile: str) -> str:
+def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
     if not profile or len(profile) > 256:
         raise JournalError("a valid Config Profile name is required")
     run_id = uuid.uuid4().hex
-    owner_pid = os.getppid()
+    owner_pid = os.getppid() if owner_pid is None else int(owner_pid)
     owner_start_ticks = _process_start_ticks(owner_pid)
     boot_id = _boot_id()
     blocked: list[str] = []
@@ -255,6 +255,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     start = sub.add_parser("begin")
     start.add_argument("--profile", required=True)
+    start.add_argument("--owner-pid", type=int, default=os.getppid())
     for action in ("component-start", "component-success", "component-fail"):
         item = sub.add_parser(action)
         item.add_argument("run_id")
@@ -269,7 +270,7 @@ def main(argv=None) -> int:
     path = Path(args.journal)
     try:
         if args.action == "begin":
-            print(begin(path, args.profile))
+            print(begin(path, args.profile, args.owner_pid))
         elif args.action == "status":
             print(json.dumps(status(path), ensure_ascii=False, indent=2))
         else:
