@@ -337,7 +337,7 @@ def main() -> int:
             print(json.dumps(status, ensure_ascii=False))
         else:
             print_status(status)
-        return 0 if status["state"] != "UNKNOWN" else 1
+        return 0
     if args.command == "enable":
         return enable(args)
     if args.command == "disable":
