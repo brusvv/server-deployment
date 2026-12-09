@@ -577,9 +577,19 @@ def assert_old_base_matches(active_without_marker: str, expected: str) -> None:
 
 def validate_candidate(text: str, state: dict[str, object]) -> None:
     sections = section_map(text)
+
+    def require_mode(rows: list[str], expected: str, label: str) -> None:
+        modes = [match.group(1).lower() for row in rows
+                 if (match := re.match(r"^\s*mode\s+(\S+)", row))]
+        if modes != [expected]:
+            raise PreflightError(f"{label} must declare mode {expected}; found {modes}")
+
     public = section_rows(sections, "frontend", "mtproxyl_public")
-    if not any(re.match(r"^\s*mode\s+tcp\b", row) for row in public):
-        raise PreflightError("mtproxyl_public must run in TCP mode")
+    require_mode(public, "tcp", "mtproxyl_public")
+    if not any(re.match(r"^\s*tcp-request\s+inspect-delay\b", row) for row in public):
+        raise PreflightError("mtproxyl_public must inspect ClientHello before SNI routing")
+    if not any(re.match(r"^\s*tcp-request\s+content\s+accept\s+if\s+\{\s*req\.ssl_hello_type\s+1\s*\}", row) for row in public):
+        raise PreflightError("mtproxyl_public must accept a parsed TLS ClientHello")
     public_binds = [re.match(r"^\s*bind\s+(\S+)", row).group(1)
                     for row in public if re.match(r"^\s*bind\s+", row)]
     if not public_binds or any(not re.search(r":443(?:\s|$)", token) for token in public_binds):
@@ -607,15 +617,20 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
         raise PreflightError("Remnawave Xray backend must target 127.0.0.1:1443 with send-proxy")
 
     mtproto = section_rows(sections, "backend", "mtproxyl_mtproto")
+    require_mode(mtproto, "tcp", "mtproxyl_mtproto")
     _, mtproto_server = find_server(mtproto, "mtproto")
     if parse_endpoint(mtproto_server) != ("127.0.0.1", state["mtproto"]) or not has_option(mtproto_server.group(5), "send-proxy"):
         raise PreflightError("MTProto backend must target the private Telemt listener with send-proxy")
 
     web_tls = section_rows(sections, "backend", "mtproxyl_web_tls")
+    require_mode(web_tls, "tcp", "mtproxyl_web_tls")
     _, web_tls_server = find_server(web_tls, "web_tls")
     if parse_endpoint(web_tls_server) != ("127.0.0.1", state["web_tls"]) or not has_option(web_tls_server.group(5), "send-proxy"):
         raise PreflightError("WEB TLS backend must send PROXY to the local accept-proxy frontend")
     web_front = section_rows(sections, "frontend", "mtproxyl_web")
+    web_defaults = [row for row in web_front if re.match(r"^\s*default_backend\s+\S+", row)]
+    if web_defaults != ["    default_backend mtproxyl_web_backend"]:
+        raise PreflightError("WEB TLS frontend must route to mtproxyl_web_backend")
     web_tls_binds = [row for row in web_front if re.match(r"^\s*bind\s+", row)]
     if len(web_tls_binds) != 1 or not (
         re.search(rf"\bbind\s+127\.0\.0\.1:{state['web_tls']}\b", web_tls_binds[0])
@@ -632,11 +647,23 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
         raise PreflightError("Telemt WEB HTTP listener must not receive a PROXY header")
 
     selfmask_front = section_rows(sections, "frontend", "mtproxyl_selfmask")
+    if not any(re.match(r"^\s*default_backend\s+mtproxyl_site\s*$", row) for row in selfmask_front):
+        raise PreflightError("Selfmask frontend must route to mtproxyl_site")
     selfmask_binds = [row for row in selfmask_front if re.match(r"^\s*bind\s+", row)]
     if len(selfmask_binds) != 1 or not re.search(rf"\bbind\s+127\.0\.0\.1:{state['selfmask']}\b", selfmask_binds[0]):
         raise PreflightError("Selfmask frontend must have exactly one loopback bind on its configured port")
 
     bootstrap = section_rows(sections, "frontend", "sd_bootstrap_sni")
+    require_mode(bootstrap, "tcp", "sd_bootstrap_sni")
+    bootstrap_acl = [row for row in bootstrap if re.match(r"^\s*acl\s+sd_remnawave_sni\b", row)]
+    bootstrap_route = [row for row in bootstrap if re.match(r"^\s*use_backend\s+sd_bootstrap_xray\s+if\s+sd_remnawave_sni\b", row)]
+    bootstrap_default = [row for row in bootstrap if re.match(r"^\s*default_backend\s+sd_bootstrap_telemt\s*$", row)]
+    if len(bootstrap_acl) != 1 or len(bootstrap_route) != 1 or len(bootstrap_default) != 1:
+        raise PreflightError("managed bootstrap SNI frontend is missing its unique ACL, Xray route or Telemt default")
+    if not (bootstrap.index(bootstrap_acl[0]) < bootstrap.index(bootstrap_route[0]) < bootstrap.index(bootstrap_default[0])):
+        raise PreflightError("bootstrap SNI ACL, Xray route and Telemt default are out of order")
+    if [x.lower() for x in bootstrap_acl[0].split("-i", 1)[-1].split()] != state["remnawave"]:
+        raise PreflightError("candidate bootstrap SNI allowlist differs from domains.env")
     if not any(re.search(rf"\bbind\s+\*:{state['bootstrap_listener']}\b", row) for row in bootstrap):
         raise PreflightError("managed SNI bootstrap frontend was not retained on its configured port")
     boot_xray = section_rows(sections, "backend", "sd_bootstrap_xray")
@@ -648,7 +675,17 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
     if parse_endpoint(boot_telemt_server) != ("127.0.0.1", state["mtproto"]) or not has_option(boot_telemt_server.group(5), "send-proxy"):
         raise PreflightError("bootstrap Telemt backend was not migrated to the private PROXY-aware listener")
 
+    site = section_rows(sections, "backend", "mtproxyl_site")
+    _, site_server = find_server(site, "site")
+    static = section_rows(sections, "backend", "mtproxyl_static")
+    _, static_server = find_server(static, "static")
+    expected_static = ("127.0.0.1", state["static"])
+    if parse_endpoint(site_server) != expected_static or parse_endpoint(static_server) != expected_static:
+        raise PreflightError("Selfmask site and HTTP static backends must share the pinned loopback static service")
+
     http = section_rows(sections, "frontend", "mtproxyl_http")
+    if not any(re.match(r"^\s*default_backend\s+mtproxyl_static\s*$", row) for row in http):
+        raise PreflightError("HTTP/ACME frontend must route challenges to mtproxyl_static")
     http_binds = [re.match(r"^\s*bind\s+(\S+)", row).group(1)
                   for row in http if re.match(r"^\s*bind\s+", row)]
     if not http_binds or any(not re.search(r":80(?:\s|$)", token) for token in http_binds):
