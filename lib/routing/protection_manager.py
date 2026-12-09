@@ -840,6 +840,9 @@ def status_report(
                         "started_at": latest["started_at"],
                         "updated_at": latest["updated_at"],
                         "components": latest["components"],
+                        "recovery_reason": latest.get("recovery_reason"),
+                        "recovery_note": latest.get("recovery_note"),
+                        "reconciled_at": latest.get("reconciled_at"),
                     } if latest else None
                 ),
                 "retained_runs": len(journal_data["runs"]),
