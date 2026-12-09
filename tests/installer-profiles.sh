@@ -9,6 +9,7 @@ source "$ROOT/profiles/remnawave-standard/profile.sh"
 # The standard profile must stay free of optional components and adapters.
 [[ ! " ${PROFILE_STAGES[*]} " =~ " mtproxyl " ]]
 [[ ! " ${PROFILE_STAGES[*]} " =~ " haproxy " ]]
+[[ ! " ${PROFILE_STAGES[*]} " =~ " proxy-stack " ]]
 [[ ! " ${PROFILE_STAGES[*]} " =~ " warp-masque " ]]
 [[ ! " ${PROFILE_STAGES[*]} " =~ " adapter " ]]
 
