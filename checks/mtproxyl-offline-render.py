@@ -602,10 +602,16 @@ def validate_candidate(text: str, state: dict[str, object]) -> None:
         raise PreflightError("all mtproxyl_public binds must use public TCP/443")
     acl_line = next((row for row in public if re.match(r"^\s*acl\s+remnawave_sni\b", row)), "")
     route_line = next((row for row in public if re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", row)), "")
-    web_line = next((row for row in public if re.match(r"^\s*use_backend\s+mtproxyl_web_tls\s+if\b", row) and "req.ssl_sni" in row), "")
+    web_routes = [row for row in public if re.match(
+        r"^\s*use_backend\s+mtproxyl_web_tls\s+if\b", row
+    ) and "req.ssl_sni" in row]
+    web_line = web_routes[0] if len(web_routes) == 1 else ""
     default_line = next((row for row in public if re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", row)), "")
     if not all((acl_line, route_line, web_line, default_line)):
         raise PreflightError("public SNI frontend is missing the Remnawave, WEB or MTProto route")
+    actual_web_names = [item.lower() for item in web_line.split("-i", 1)[-1].replace("}", " ").split()]
+    if actual_web_names != state["web_names"]:
+        raise PreflightError("rendered WEB SNI names differ from WEB_DOMAIN / WEB_HOSTS settings")
     if public.index(acl_line) >= public.index(route_line) or public.index(route_line) >= public.index(web_line):
         raise PreflightError("SNI precedence must be Remnawave first, WEB second, MTProto default last")
     if [x.lower() for x in acl_line.split("-i", 1)[-1].strip().split()] != state["remnawave"]:
