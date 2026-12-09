@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 run_case() {
-  local name="$1" mtproxyl_status="$2" haproxy_status="$3" expected_status="$4" expected_trace="$5"
+  local name="$1" adapter_status="$2" mtproxyl_status="$3" haproxy_status="$4" expected_status="$5" expected_trace="$6"
   local tmp repo status trace output
   tmp="$(mktemp -d)"
   repo="$tmp/repo"
@@ -19,6 +19,11 @@ require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }
 EOF
+  cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'adapter\n' >> "$TEST_TRACE"
+exit "${TEST_ADAPTER_STATUS:-0}"
+EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'mtproxyl\n' >> "$TEST_TRACE"
@@ -31,7 +36,7 @@ exit "${TEST_HAPROXY_STATUS:-0}"
 EOF
 
   set +e
-  output="$(SD_ROOT="$repo" TEST_TRACE="$trace" TEST_MTPROXYL_STATUS="$mtproxyl_status" TEST_HAPROXY_STATUS="$haproxy_status" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  output="$(SD_ROOT="$repo" SD_MODE=check TEST_TRACE="$trace" TEST_ADAPTER_STATUS="$adapter_status" TEST_MTPROXYL_STATUS="$mtproxyl_status" TEST_HAPROXY_STATUS="$haproxy_status" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
 
@@ -58,10 +63,26 @@ EOF
   rm -rf "$tmp"
 }
 
-run_case "both stages succeed" 0 0 0 $'mtproxyl\nhaproxy'
-run_case "MTProxyL declined" 10 0 10 "mtproxyl"
-run_case "MTProxyL optional hand-off incomplete" 11 0 11 "mtproxyl"
-run_case "HAProxy cancelled" 0 10 11 $'mtproxyl\nhaproxy'
-run_case "HAProxy fatal error" 0 42 42 $'mtproxyl\nhaproxy'
+run_case "all stages succeed" 0 0 0 0 
+
+printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
+adapter\nmtproxyl\nhaproxy'
+run_case "adapter failed" 42 0 0 42 "adapter"
+run_case "MTProxyL declined" 0 10 0 10 
+
+printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
+adapter\nmtproxyl'
+run_case "MTProxyL optional hand-off incomplete" 0 11 0 11 
+
+printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
+adapter\nmtproxyl'
+run_case "HAProxy cancelled" 0 0 10 11 
+
+printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
+adapter\nmtproxyl\nhaproxy'
+run_case "HAProxy fatal error" 0 0 42 42 
+
+printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
+adapter\nmtproxyl\nhaproxy'
 
 printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
