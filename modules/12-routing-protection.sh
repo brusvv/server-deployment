@@ -166,7 +166,7 @@ python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\nAll previews passed. Each apply below asks for the exact word APPLY.\n'
 
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME" --owner-pid "$")" ||
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME" --owner-pid "$$")" ||
   die "Could not initialize the durable Extended+ execution journal."
 info "Extended+ execution journal: $JOURNAL_FILE (run $RUN_ID)"
 
