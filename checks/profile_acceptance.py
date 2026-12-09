@@ -166,7 +166,7 @@ def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
         "limitations": [
             "No configuration, service, firewall, Panel or subscription state is modified.",
             "PASS covers only the automated local checks listed; it is not proof of live client traffic, reboot persistence, IPv4 packet policy or external reachability.",
-            "Extended, Extended+ and Cascade Exit remain NOT_READY until the Network Adapter manual hand-off is independently completed and verified.",
+            "Extended, Extended+ and Cascade Exit remain NOT_READY until the Network Adapter runtime hand-off is independently completed and verified; a stored-profile API inspection alone is insufficient.",
             "Extended+ protection checks verify local readiness and journal completion; they do not exercise real client traffic.",
         ],
     }
