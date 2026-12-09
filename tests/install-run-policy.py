@@ -74,6 +74,13 @@ def run_case(*, fail_stage: str = "", skip_stages: str = "") -> tuple[int, list[
 
 
 def main() -> None:
+    source = (ROOT / "install.sh").read_text(encoding="utf-8")
+    profile_context = 'export SD_INSTALL_PROFILE="remnawave-extended-plus"'
+    assert profile_context in source, "direct full-run must declare its Extended+ API contract"
+    assert source.index(profile_context) < source.index("run_stage api 11-remnawave-api.sh")
+    assert 'if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]' not in source, \
+        "direct full-run must not launch the unrelated Shadowsocks bridge wizard"
+
     # Optional proxy components may be skipped, but required API and protection
     # must still run in the complete direct Extended+ route.
     code, stages, output = run_case(skip_stages="mtproxyl haproxy warp-masque")
