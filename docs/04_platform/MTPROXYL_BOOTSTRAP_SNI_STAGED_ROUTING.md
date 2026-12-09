@@ -83,28 +83,26 @@ Confirm all of these before enabling PROXY protocol in the Server Deployment con
 
 Do not enable PROXY protocol on the existing public :443 inbound. HAProxy's `send-proxy` is only configured on the Xray backend; the Telemt backend receives an unchanged TCP stream without a PROXY header.
 
-After the above facts are read back, set these values in the local `config/services.env`:
+After the above facts are read back, leave the two lifecycle flags at their safe default `0`:
 
-```bash
-XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"
-XRAY_SEND_PROXY="1"
+```ini
+XRAY_SEND_PROXY="0"
+XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"
 ```
 
-Do not set these flags merely because the :1443 socket is open. The first is an operator confirmation of the saved/effective Config Profile, not an automatic Panel API assertion.
+Do not edit them manually. The combined SNI-bootstrap manager asks for a typed `READY` attestation, creates a backup of `config/services.env`, sets both flags to `1`, runs the read-only HAProxy preflight, applies the marked block and verifies the listener. If the operation fails, the original flag values are restored. The manager does not read or modify the Remnawave Config Profile; the typed confirmation remains an operator assertion.
 
 ### 4.2 Enable MTProxyL custom frontend config
 
-The active HAProxy service must read the custom file before Server Deployment edits it. With the current MTProxyL state, use the MTProxyL interactive menu:
+The unified **MTProxyL + HAProxy ingress** profile stage performs this step automatically through the supported MTProxyL CLI after the pinned MTProxyL installer has completed:
 
-1. Open MTProxyL.
-2. Enter **Selfmask**.
-3. Open **Свой конфиг HAProxy** (Selfmask menu item **[5]**).
-4. Choose **[1] Включить режим** and confirm.
-5. Verify that `NGINX_CUSTOM_ENABLED=true` is saved and that the service now references `/opt/mtproxyl/haproxy-custom.cfg`.
+```bash
+/opt/mtproxyl/mtproxyl.sh selfmask nginx-config on
+```
 
-MTProxyL warns that it will stop rebuilding that custom file automatically. This is intentional: Server Deployment will maintain only its marked bootstrap block, while the existing Selfmask/HTTP configuration is preserved.
+MTProxyL asks for confirmation before it stops rebuilding the generated config. The stage verifies the read-only status JSON and proceeds only when `nginx_custom_enabled=true`, `nginx_custom_active=true` and `front=haproxy`. It never edits `settings.conf` directly and never writes a replacement base config itself.
 
-Do not edit the generated file under `/opt/mtproxyl-haproxy/conf/` directly. Do not enable WEB Proxy during this step.
+Do not edit the generated file under `/opt/mtproxyl-haproxy/conf/` directly. Keep `WEB_ENABLED=false` throughout this bootstrap phase.
 
 ### 4.3 Confirm runtime prerequisites
 
@@ -144,7 +142,7 @@ Only after the check passes, run the interactive stage:
 sudo ./install.sh --run --stage haproxy-bootstrap
 ```
 
-The stage shows the selected listener and both backend targets, creates a permission-restricted backup, and requires confirmation before replacing the custom config and reloading `mtproxyl-haproxy.service`. If reload or post-reload listener verification fails, it restores the previous config and attempts to reload it.
+The combined profile stage first installs MTProxyL in MTProto-only mode with `WEB_ENABLED=false`, enables its custom HAProxy config through the native CLI, then invokes `haproxy_bootstrap_manager.py enable`. The manager asks for typed `READY`, backs up and enables the PROXY flags, runs the read-only stage check, and applies only the marked listener on TCP/24444. Its apply stage creates a restricted HAProxy config backup and verifies the bootstrap listener plus the existing Xray and Telemt listeners. On failure it restores the previous config and the original flag values.
 
 **The stage does not modify UFW or nftables.** After the listener is confirmed on TCP/24444, add a source-restricted UFW rule for the test client only:
 
@@ -180,4 +178,4 @@ This bootstrap stage does not authorize cutover. The final public bind must rema
 - the intended REALITY fallback and client-IP preservation are tested;
 - backup and rollback are available for a maintenance window.
 
-Only then should a separate cutover plan release the current Xray :443 listener and move the HAProxy frontend to :443. WEB Proxy remains a separate design step because the pinned MTProxyL 1.8.21 WEB client path expects public TCP/443.
+Only then should a separate cutover plan enable MTProxyL WEB/shared mode and release the current Xray :443 listener before moving the HAProxy frontend to :443. The current combined profile stage intentionally does not enable WEB and does not perform this cutover: pinned MTProxyL 1.8.21 WEB requires public TCP/443, while Xray owns it during bootstrap.
