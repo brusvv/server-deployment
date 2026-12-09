@@ -298,16 +298,16 @@ def patch(args):
         newline = newline_for(block)
         indent = "    "
         if acl:
-            indent = re.match(r"^\\s*", block[acl[0]]).group(0)
-            if block[acl[0]].endswith("\\r\\n"):
-                newline = "\\r\\n"
+            indent = re.match(r"^\s*", block[acl[0]]).group(0)
+            if block[acl[0]].endswith("\r\n"):
+                newline = "\r\n"
         acl_line = f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(domains)}{newline}"
         route_line = f"{indent}use_backend remnawave_xray if remnawave_sni{newline}"
         owned = set(acl + route)
         block = [line for index, line in enumerate(block) if index not in owned]
         web_indexes = [
             index for index, line in enumerate(block)
-            if re.search(r"^\\s*use_backend\\s+mtproxyl_web_tls\\s+if\\b", line)
+            if re.search(r"^\s*use_backend\s+mtproxyl_web_tls\s+if\b", line)
             and "req.ssl_sni" in line and args.web_domain.lower() in line.lower()
         ]
         if len(web_indexes) != 1:
