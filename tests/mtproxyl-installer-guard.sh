@@ -114,8 +114,8 @@ SS_FAKE_OCCUPIED=443 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
  MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied.out" 2>&1
 status=$?
 set -e
-[[ "$status" -ne 0 ]] || { echo "Occupied public port unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
-grep -q "Public TCP port 443 is already occupied" "$tmp/occupied.out" || {
+[[ "$status" -eq 10 ]] || { cat "$tmp/occupied.out" >&2; echo "Occupied public port must return optional-stage skip 10, got $status" >&2; exit 1; }
+grep -q "SKIPPED: public TCP port 443 is already occupied" "$tmp/occupied.out" || {
   cat "$tmp/occupied.out" >&2
   echo "Expected occupied 443 safety guard was not reported" >&2
   exit 1
@@ -128,8 +128,8 @@ SS_FAKE_OCCUPIED=80 PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" \
  MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied80.out" 2>&1
 status=$?
 set -e
-[[ "$status" -ne 0 ]] || { echo "Occupied public port 80 unexpectedly passed MTProxyL hand-off" >&2; exit 1; }
-grep -q "Public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
+[[ "$status" -eq 10 ]] || { cat "$tmp/occupied80.out" >&2; echo "Occupied public port 80 must return optional-stage skip 10, got $status" >&2; exit 1; }
+grep -q "SKIPPED: public TCP port 80 is already occupied" "$tmp/occupied80.out" || {
   cat "$tmp/occupied80.out" >&2
   echo "Expected occupied 80 safety guard was not reported" >&2
   exit 1
