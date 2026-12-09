@@ -46,5 +46,28 @@ Automatic mutation remains disabled until the installed panel's OpenAPI schema,
 profile selection, inbound identifier and update payload are pinned and tested.
 EOF
 
-warn "MANUAL HAND-OFF REQUIRED: no Remnawave Config Profile was changed or verified. Complete the coordinated Xray loopback/PROXY-protocol cutover manually, redeploy the Node, and verify the listener before enabling HAProxy."
+# When the least-privilege Config Profile token is already configured, offer a
+# read-only inspection of the selected profile. This never patches the Panel.
+api_state_file="${SD_REMNAWAVE_API_STATE_FILE:-${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
+if [[ -r /dev/tty && -w /dev/tty ]] && \
+   python3 "$SD_ROOT/lib/remnawave_api.py" status --state-file "$api_state_file" >/dev/null 2>&1; then
+  info "A read-only Config Profile inspection is available. Select the profile by number."
+  if python3 "$SD_ROOT/lib/remnawave_api.py" inspect-config-profile \
+      --state-file "$api_state_file" \
+      --loopback-host "$XRAY_LOOPBACK_HOST" \
+      --loopback-port "$XRAY_LOOPBACK_PORT" </dev/tty >/dev/tty 2>&1; then
+    info "Config Profile settings passed the read-only loopback/PROXY-protocol check."
+  else
+    inspect_result=$?
+    if (( inspect_result == 2 )); then
+      warn "Selected Config Profile does not yet satisfy the loopback/PROXY-protocol requirements."
+    else
+      info "Config Profile inspection was skipped or unavailable; manual verification is still required."
+    fi
+  fi
+else
+  info "Config Profile API token is not configured; skipping optional read-only Panel inspection."
+fi
+
+warn "MANUAL RUNTIME HAND-OFF REQUIRED: this stage never changes the Config Profile. Even after a read-only configuration PASS, redeploy the Node and independently verify the loopback listener before enabling HAProxy."
 exit 12
