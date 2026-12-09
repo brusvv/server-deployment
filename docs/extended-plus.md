@@ -63,6 +63,33 @@ is retained for audit. Do not use this command as a substitute for inspecting
 the live state, and do not rerun Extended+ while any component remains
 unverified.
 
+### nftables kernel preflight and backup references
+
+The nftables RU Guard preview and apply now attempt a second, kernel-level
+preflight inspired by MTProxyL's `lib/nft.sh` implementation. When
+`unshare --net` is available, the generated candidate table is applied with
+`nft -f` inside a disposable network namespace. This exercises the real
+kernel nftables parser and table/set creation without touching the host
+ruleset. If network namespaces are unavailable, the result is explicitly
+reported as `SKIPPED`; the mandatory `nft -c` check of the complete live
+transactional batch still runs before host mutation. A failure inside an
+available test namespace blocks the apply.
+
+The source reviewed was MTProxyL upstream commit
+`e497304729727b0f31c1e542c30ab4b2a0de3711`, in particular
+`lib/nft.sh:apply_nft_rules()`. MTProxyL generates a temporary script and
+tries it in `unshare -n` before replacing its limiter tables. Its live script
+then deletes and recreates tables using separate nft commands, so that
+replacement pattern is not copied: Server Deployment retains ownership checks,
+a single checked batch, pre-apply backup, read-back and compensating rollback.
+
+Each successful Extended+ component journal entry now retains the exact
+pre-apply backup path returned by its component. If an apply fails after
+creating a recovery backup, the journal records that path with role
+`recovery`. The temporary captured CLI output is created with private
+permissions, shown to the operator in the terminal, parsed for the backup
+reference and deleted after the journal update.
+
 ## Scope and operational cautions
 
 **Client Whitelist** updates the five supported Remnawave Subscription Templates (Xray JSON, sing-box, Mihomo, Stash and Clash). It changes templates on the Panel, not one individual user.
