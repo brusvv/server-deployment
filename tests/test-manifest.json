@@ -667,6 +667,18 @@
         "bash"
       ],
       "notes": "Runs the real Network Adapter module against disposable config/common stubs; verifies run mode returns manual hand-off status 12 and check mode remains read-only with a clear MANUAL status."
+    },
+    {
+      "id": "profile-acceptance",
+      "path": "tests/profile-acceptance.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_local_checks",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection, Extended and Cascade Exit remain MANUAL_REQUIRED until the Config Profile hand-off is independently verified, Extended+ requires protection checks, and Cascade Entry checks host tools only."
     }
   ],
   "required_coverage": [
