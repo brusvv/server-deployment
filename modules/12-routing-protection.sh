@@ -71,7 +71,6 @@ run_tty() {
 
   output_dir="$STATE_ROOT/routing/staging"
   mkdir -p -- "$output_dir"
-  chown root:root "$output_dir"
   chmod 0700 "$output_dir"
   output_file="$(mktemp "$output_dir/.extended-plus-output.XXXXXX")"
   chmod 0600 "$output_file"
