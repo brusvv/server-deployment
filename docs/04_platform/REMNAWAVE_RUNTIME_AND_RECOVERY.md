@@ -250,6 +250,21 @@ MISSING: /opt/mtproxyl/haproxy-custom.cfg
 
 Не выполнять installer, не менять firewall и не переключать публичный `443` только на основании того, что MTProxyL отсутствует. Сначала закрепить и просмотреть точный локальный installer и его побочные эффекты.
 
+**UFW snapshot, предоставленный оператором (2026-12-09; время/часовой пояс не записаны):**
+
+```text
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+22/tcp       ALLOW IN Anywhere
+443/tcp      ALLOW IN Anywhere
+2222/tcp     ALLOW IN 172.30.0.0/16
+22/tcp (v6)  ALLOW IN Anywhere (v6)
+443/tcp (v6) ALLOW IN Anywhere (v6)
+```
+
+В текущем snapshot нет UFW ALLOW для TCP/80 и TCP/24443. При `Default: deny (incoming)` входящие HTTP-01/WEB подключения на TCP/80 и внешние подключения к bootstrap TCP/24443 будут блокироваться UFW, если соответствующий путь используется и отдельные разрешающие правила не добавлены. Это не доказывает, что сами TCP-порты свободны: перед изменениями обязательно проверить `ss`. Пока не добавлять firewall rules. Сначала проверить точный installer, определить ACME challenge method, проверить socket ownership и решить, нужно ли ограничить bootstrap-порт адресами тестовых клиентов. Firewall/security group у VPS-провайдера проверяется отдельно.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
