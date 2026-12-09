@@ -21,6 +21,7 @@ done
 python3 -m py_compile \
   lib/backup_archive.py \
   lib/haproxy_config.py \
+  lib/haproxy_bootstrap_config.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
   lib/domain_route_inspector.py \
@@ -51,6 +52,7 @@ python3 -m py_compile \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
+  tests/haproxy-bootstrap-sni.py \
   tests/installer-confirmation-ux.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
@@ -87,6 +89,7 @@ bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
+python3 tests/haproxy-bootstrap-sni.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
