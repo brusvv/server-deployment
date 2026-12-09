@@ -32,16 +32,6 @@ text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 decoder = json.JSONDecoder()
 found = []
 
-def walk(value):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in {"backup", "recovery_backup"} and isinstance(item, str) and item.startswith("/"):
-                found.append(item)
-            walk(item)
-    elif isinstance(value, list):
-        for item in value:
-            walk(item)
-
 for offset, char in enumerate(text):
     if char != "{":
         continue
@@ -49,8 +39,19 @@ for offset, char in enumerate(text):
         value, _ = decoder.raw_decode(text[offset:])
     except json.JSONDecodeError:
         continue
-    if isinstance(value, (dict, list)):
-        walk(value)
+    if not isinstance(value, dict):
+        continue
+    # Accept only the known top-level component result shapes. Do not search
+    # arbitrary Panel/config payloads for a user-controlled key named backup.
+    template_result = value.get("template_apply")
+    if isinstance(template_result, dict):
+        candidate = template_result.get("backup")
+    elif value.get("applied") is True:
+        candidate = value.get("backup")
+    else:
+        candidate = None
+    if isinstance(candidate, str) and candidate.startswith("/"):
+        found.append(candidate)
 
 if not found:
     for match in re.finditer(r"(?:Recovery backup|recovery backup):\s*(/[^\s]+)", text, re.IGNORECASE):
