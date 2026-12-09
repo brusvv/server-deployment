@@ -11,6 +11,11 @@ if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  info "Using the pending HAProxy port plan as the Xray target."
 fi
 
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+ info "MANUAL HAND-OFF: this stage only describes the required Remnawave Config Profile changes; it does not configure or verify them."
+ exit 0
+fi
+
 printf 'Target Xray inbound: %s:%s\n' "$XRAY_LOOPBACK_HOST" "$XRAY_LOOPBACK_PORT"
 printf 'Expected fallback socket: %s\n' "$NGINX_SOCKET"
 if [[ -S "$NGINX_SOCKET" ]]; then
@@ -40,3 +45,6 @@ No Remnawave profile was changed by this helper.
 Automatic mutation remains disabled until the installed panel's OpenAPI schema,
 profile selection, inbound identifier and update payload are pinned and tested.
 EOF
+
+warn "MANUAL HAND-OFF REQUIRED: no Remnawave Config Profile was changed or verified. Complete the coordinated Xray loopback/PROXY-protocol cutover manually, redeploy the Node, and verify the listener before enabling HAProxy."
+exit 12
