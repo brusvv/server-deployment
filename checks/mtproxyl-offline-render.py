@@ -523,27 +523,6 @@ if [ "$_FC_WEB" = "true" ]; then
 fi
 _front_haproxy_conf
 '''
-YPT_LIVE_DIR" "$SELFMASK_DOMAIN"
-}
-web_own_cert_dir() {
-    printf '%s/%s' "$LETSENCRYPT_LIVE_DIR" "$(web_domain)"
-}
-
-_front_context
-[ "$_FC_SELFMASK" = "true" ] || { echo "Selfmask context is not enabled" >&2; exit 31; }
-[ "$_FC_WEB" = "${RENDER_EXPECT_WEB:-true}" ] || { echo "WEB context does not match render mode" >&2; exit 32; }
-[ -f "${_FC_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_CERT_DIR}/privkey.pem" ] || {
-    echo "Selfmask certificate pair is missing" >&2
-    exit 33
-}
-if [ "$_FC_WEB" = "true" ]; then
-    [ -f "${_FC_WEB_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_WEB_CERT_DIR}/privkey.pem" ] || {
-        echo "WEB certificate pair is missing" >&2
-        exit 34
-    }
-fi
-_front_haproxy_conf
-'''
 
 
 def render_upstream(mtproxyl_dir: pathlib.Path, settings: dict[str, str],
