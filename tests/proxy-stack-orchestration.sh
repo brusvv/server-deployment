@@ -10,9 +10,9 @@ make_common() {
 #!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
-info() { printf 'INFO: %s\\n' "$*"; }
-warn() { printf 'WARN: %s\\n' "$*"; }
-die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
+info() { printf 'INFO: %s\n' "$*"; }
+warn() { printf 'WARN: %s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 EOF
   cp "$ROOT/modules/15-proxy-stack.sh" "$repo/modules/15-proxy-stack.sh"
 }
@@ -27,12 +27,12 @@ run_fresh_case() {
 
   cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'adapter\\n' >> "$TEST_TRACE"
+printf 'adapter\n' >> "$TEST_TRACE"
 exit "${TEST_ADAPTER_STATUS:-0}"
 EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'mtproxyl-preflight\\n' >> "$TEST_TRACE"
+printf 'mtproxyl-preflight\n' >> "$TEST_TRACE"
 exit "${TEST_MTPROXYL_STATUS:-0}"
 EOF
 
@@ -44,12 +44,12 @@ EOF
   local actual_trace=""
   [[ ! -f "$trace" ]] || actual_trace="$(cat "$trace")"
   if [[ "$status" != "$expected_status" ]]; then
-    printf 'FAIL %s: exit %s expected %s\\n%s\\n' "$name" "$status" "$expected_status" "$output" >&2
+    printf 'FAIL %s: exit %s expected %s\n%s\n' "$name" "$status" "$expected_status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
   if [[ "$actual_trace" != "$expected_trace" ]]; then
-    printf 'FAIL %s: trace %q expected %q\\n%s\\n' "$name" "$actual_trace" "$expected_trace" "$output" >&2
+    printf 'FAIL %s: trace %q expected %q\n%s\n' "$name" "$actual_trace" "$expected_trace" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
@@ -95,25 +95,25 @@ EOF
   set -e
 
   if [[ "$status" != "$expected_status" ]]; then
-    printf 'FAIL %s: exit %s expected %s\\n%s\\n' "$name" "$status" "$expected_status" "$output" >&2
+    printf 'FAIL %s: exit %s expected %s\n%s\n' "$name" "$status" "$expected_status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
   if [[ -n "$expected_text" ]] && ! grep -Fq "$expected_text" <<< "$output"; then
-    printf 'FAIL %s: expected output %q\\n%s\\n' "$name" "$expected_text" "$output" >&2
+    printf 'FAIL %s: expected output %q\n%s\n' "$name" "$expected_text" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
   rm -rf "$tmp"
 }
 
-run_fresh_case "clean install preflight" 0 0 0 $'adapter\\nmtproxyl-preflight'
+run_fresh_case "clean install preflight" 0 0 0 $'adapter\nmtproxyl-preflight'
 run_fresh_case "adapter guidance failure" 42 0 42 "adapter"
-run_fresh_case "MTProxyL preflight failure" 0 42 42 $'adapter\\nmtproxyl-preflight'
+run_fresh_case "MTProxyL preflight failure" 0 42 42 $'adapter\nmtproxyl-preflight'
 
 run_installed_case "custom config missing" false OFF 11 "custom HAProxy config is not active"
 run_installed_case "bootstrap already active" true ACTIVE 0 "already ACTIVE"
 run_installed_case "custom config active bootstrap off check-only" true OFF 0 "not enabled yet"
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
-printf 'Combined MTProxyL bootstrap orchestration tests passed.\\n'
+printf 'Combined MTProxyL bootstrap orchestration tests passed.\n'
