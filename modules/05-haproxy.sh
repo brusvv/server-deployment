@@ -121,10 +121,8 @@ haproxy_bind_ready() {
 
 # Use the active MTProxyL layout automatically. A previously saved pending
 # plan is resumed without asking the operator to re-enter every backend port.
-HAS_PENDING=0
 if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  load_port_plan
- HAS_PENDING=1
  info "Using the saved HAProxy port plan: $SD_PORT_PLAN_FILE"
 else
  for key in "${!DISCOVERED[@]}"; do printf -v "$key" '%s' "${DISCOVERED[$key]}"; done
