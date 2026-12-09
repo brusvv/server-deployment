@@ -99,6 +99,13 @@ run_check "$fixture" >"$TMP/baseline.out" 2>&1 || {
 }
 grep -Fq 'Preflight only: no MTProxyL installer' "$TMP/baseline.out"
 grep -Fq 'Pinned upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline.out"
+# The first install is MTProto-only on the temporary port; WEB stays disabled
+# until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
+grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+! grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+! grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+! grep -Fq -- '--web-domain "$WEB_DOMAIN"' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
 
 # Shared WEB and Selfmask names must not collide.
 sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
