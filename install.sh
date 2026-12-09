@@ -246,6 +246,20 @@ run_check_stage() {
   return 0
  fi
 }
+
+run_manual_stage() {
+ local name="$1" file="$2" result
+ if run_stage "$name" "$file"; then
+  return 0
+ else
+  result=$?
+  if (( result == 12 )); then
+   warn "Stage $name requires manual completion and verification; continuing without claiming it was configured."
+   return 0
+  fi
+  return "$result"
+ fi
+}
 if [[ "$STAGE" == all ]]; then
  if [[ "$MODE" == run ]]; then
   # The direct full-run route is Extended+; pass its API contract to every child stage.
@@ -256,7 +270,7 @@ if [[ "$STAGE" == all ]]; then
   # The direct --run path is the complete Extended+ route. API authorization
   # and Routing & Protection are required; only proxy extras and WARP are optional.
   run_stage api 11-remnawave-api.sh
-  run_stage adapter 03-network-adapter.sh
+  run_manual_stage adapter 03-network-adapter.sh
   run_optional_stage mtproxyl 04-mtproxyl.sh
   run_optional_stage haproxy 05-haproxy.sh
   run_stage validate 06-validation.sh
