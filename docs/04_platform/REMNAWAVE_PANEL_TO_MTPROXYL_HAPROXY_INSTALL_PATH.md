@@ -228,6 +228,8 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 
 Wrapper проверяет локальные `config/domains.env`, раздельность WEB/Selfmask/Remnawave SNI, DNS A-записи, свободные TCP/80 и TCP/24443, текущие Xray listeners `*:443` и `127.0.0.1:1443`, отсутствие прежней установки и Git blob hash pinned entrypoint. Он экспортирует immutable `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и передаёт согласованные install arguments. Сам entrypoint скачивает остальные файлы MTProxyL только из этого commit.
 
+**Ограничение DNS preflight:** текущий wrapper проверяет успешное IPv4-разрешение WEB_DOMAIN и SELFMASK_DOMAIN через системный resolver, но не сравнивает полученные адреса с публичным IPv4 этого VPS. Перед установкой оператор должен самостоятельно убедиться, что обе A-записи указывают на правильный публичный адрес сервера и DNS-провайдер не проксирует запросы через сторонний CDN/proxy, несовместимый с выбранным HTTP-01 сценарием. Не записывайте фактические домены или IP в этот runbook.
+
 Сначала запустить read-only preflight:
 
 ~~~bash
