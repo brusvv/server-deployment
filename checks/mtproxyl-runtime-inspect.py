@@ -135,7 +135,7 @@ def backend_server(sections, name: str, server_name: str) -> Endpoint:
 
 
 def has_option(options: str, expected: str) -> bool:
-    return re.search(rf"(?:^|\\s){re.escape(expected)}(?:\\s|$)", options) is not None
+    return re.search(rf"(?:^|\s){re.escape(expected)}(?:\s|$)", options) is not None
 
 
 def frontend_has_directive(sections, kind: str, name: str, pattern: str) -> bool:
@@ -266,7 +266,10 @@ def inspect(args) -> int:
         return report.finish()
 
     parsed_binds = {}
-    for name in ("mtproxyl_http", "mtproxyl_public", "mtproxyl_web", "mtproxyl_selfmask"):
+    frontend_names = ["mtproxyl_public", "mtproxyl_web", "mtproxyl_selfmask"]
+    if settings.get("SELFMASK_CERT_MODE", "letsencrypt").lower() != "selfsigned":
+        frontend_names.insert(0, "mtproxyl_http")
+    for name in frontend_names:
         try:
             parsed_binds[name] = frontend_binds(sections, name)
             report.add("PASS", f"frontend {name}", f"{len(parsed_binds[name])} bind(s)")
@@ -294,7 +297,7 @@ def inspect(args) -> int:
     if not web_domain and settings.get("SELFMASK_DOMAIN"):
         web_domain = "web." + settings["SELFMASK_DOMAIN"].strip().lower()
 
-    public_tcp = any(re.match(r"^\\s*mode\\s+tcp\\b", line) for line in public_lines)
+    public_tcp = any(re.match(r"^\s*mode\s+tcp\b", line) for line in public_lines)
     report.add("PASS" if public_tcp else "BLOCK", "Public SNI frontend mode",
                "mtproxyl_public runs in TCP mode" if public_tcp else "missing mode tcp")
     hello_inspection = any("req.ssl_hello_type" in line and "tcp-request content accept" in line
@@ -303,14 +306,14 @@ def inspect(args) -> int:
                "public frontend waits for a TLS ClientHello" if hello_inspection
                else "missing tcp-request content accept if req.ssl_hello_type 1")
 
-    mtproto_default = any(re.match(r"^\\s*default_backend\\s+mtproxyl_mtproto\\b", line)
+    mtproto_default = any(re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)
                           for line in public_lines)
     report.add("PASS" if mtproto_default else "BLOCK", "MTProto fallback",
                "default_backend mtproxyl_mtproto" if mtproto_default else "missing MTProto default backend")
 
     web_route_indexes = [
         index for index, line in enumerate(public_lines)
-        if re.search(r"\\buse_backend\\s+mtproxyl_web_tls\\s+if\\b", line)
+        if re.search(r"\buse_backend\s+mtproxyl_web_tls\s+if\b", line)
         and "req.ssl_sni" in line and web_domain and web_domain in line
     ]
     report.add("PASS" if web_route_indexes else "BLOCK", "WEB SNI route",
@@ -322,11 +325,11 @@ def inspect(args) -> int:
     remnawave_route_index = None
     xray_options = ""
     if args.require_xray:
-        acl = any(re.match(r"^\\s*acl\\s+remnawave_sni\\s+req\\.ssl_sni\\b", line)
+        acl = any(re.match(r"^\s*acl\s+remnawave_sni\s+req\.ssl_sni\b", line)
                   for line in public_lines)
         route_indexes = [
             index for index, line in enumerate(public_lines)
-            if re.match(r"^\\s*use_backend\\s+remnawave_xray\\s+if\\s+remnawave_sni\\b", line)
+            if re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", line)
         ]
         remnawave_route_index = route_indexes[0] if route_indexes else None
         route_ok = acl and remnawave_route_index is not None
@@ -433,7 +436,7 @@ def inspect(args) -> int:
                    f"expected 127.0.0.1:{configured_selfmask} ssl; found {target.host}:{target.port} {options}")
         selfmask_routes_to_site = frontend_has_directive(
             sections, "frontend", "mtproxyl_selfmask",
-            r"^default_backend\\s+mtproxyl_site\\b"
+            r"^default_backend\s+mtproxyl_site\b"
         )
         report.add("PASS" if selfmask_routes_to_site else "BLOCK", "Selfmask site route",
                    "default_backend mtproxyl_site" if selfmask_routes_to_site
@@ -451,7 +454,7 @@ def inspect(args) -> int:
 
     if "mtproxyl_http" in parsed_binds:
         http_lines = [row.strip().lower() for row in sections.get(("frontend", "mtproxyl_http"), [])]
-        http_route_ok = any(re.match(r"^default_backend\\s+mtproxyl_static\\b", line)
+        http_route_ok = any(re.match(r"^default_backend\s+mtproxyl_static\b", line)
                             for line in http_lines)
         report.add("PASS" if http_route_ok else "BLOCK", "HTTP/ACME route",
                    "mtproxyl_http -> mtproxyl_static" if http_route_ok
