@@ -615,7 +615,7 @@ manage_routing_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
       2) manage_client_whitelist_menu ;;
@@ -670,6 +670,58 @@ manage_network_services_menu() {
   done
 }
 
+manage_external_panel_launch() {
+  local description="$1"
+  shift
+  printf '\n  %s\n\n' "$description"
+  if "$@"; then
+    printf '\n  %s\n' "$(_menu_t manage_external_returned)"
+  else
+    local status=$?
+    _menu_warn "$(_menu_t manage_external_failed): $status"
+  fi
+  manage_pause
+}
+
+manage_external_panels_menu() {
+  local choice
+  while true; do
+    _menu_title "$(_menu_t manage_external_panels)" "$(_menu_t manage_external_panels_notice)"
+    _menu_option '1.' "$(_menu_t manage_egames_menu)"
+    _menu_option '2.' "$(_menu_t manage_mtproxyl_menu)"
+    printf '\n  ──────────────────────────────────────────────────────\n'
+    _menu_option '0.' "$(_menu_t back)"
+    printf '\n'
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    case "$choice" in
+      1)
+        if [[ -x /usr/local/bin/remnawave_reverse ]]; then
+          manage_external_panel_launch "$(_menu_t manage_egames_menu)" /usr/local/bin/remnawave_reverse
+        elif command -v remnawave_reverse >/dev/null 2>&1; then
+          manage_external_panel_launch "$(_menu_t manage_egames_menu)" remnawave_reverse
+        elif [[ -x /usr/local/remnawave_reverse/remnawave_reverse ]]; then
+          manage_external_panel_launch "$(_menu_t manage_egames_menu)" /usr/local/remnawave_reverse/remnawave_reverse
+        else
+          _menu_warn "$(_menu_t manage_egames_not_installed)"
+          manage_pause
+        fi
+        ;;
+      2)
+        if command -v mtproxyl >/dev/null 2>&1; then
+          manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" mtproxyl
+        elif [[ -x "${MTProxyL_DIR:-/opt/mtproxyl}/mtproxyl.sh" ]]; then
+          manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" bash "${MTProxyL_DIR:-/opt/mtproxyl}/mtproxyl.sh"
+        else
+          _menu_warn "$(_menu_t manage_mtproxyl_not_installed)"
+          manage_pause
+        fi
+        ;;
+      0) return 0 ;;
+      *) _menu_warn "$(_menu_t manage_invalid)" ;;
+    esac
+  done
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -682,7 +734,8 @@ manage_menu() {
     _menu_option '4.' "$(_menu_t manage_network_services)"
     _menu_option '5.' "$(_menu_t manage_data_transfer)"
     _menu_option '6.' "$(_menu_t manage_api)"
-    _menu_option '7.' "$(_menu_t manage_uninstall)"
+    _menu_option '7.' "$(_menu_t manage_external_panels)"
+    _menu_option '8.' "$(_menu_t manage_uninstall)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
@@ -694,7 +747,8 @@ manage_menu() {
       4) manage_network_services_menu ;;
       5) manage_data_transfer_menu ;;
       6) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
-      7) manage_uninstall_menu ;;
+      7) manage_external_panels_menu ;;
+      8) manage_uninstall_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
