@@ -50,11 +50,18 @@ run_layout_check() {
 }
 
 # --check / --dry-run must never start an operator-supplied third-party installer.
+# The initial bootstrap deliberately uses WEB_ENABLED=false; the WEB + Selfmask
+# shared-layout readiness checker is reserved for the later public :443 cutover.
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
- if ! run_layout_check; then
-  warn "MTProxyL integration is not ready; this was a read-only inspection."
+ if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
+  warn "MTPROXYL_INSTALLER_LOCAL is not set; optional proxy-stack installer preflight was skipped."
+  exit 10
  fi
- info "Read-only MTProxyL check complete; no installer or service was started."
+ [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
+ [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "Installer must be a regular, non-symlink file."
+ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
+ "$MTPROXYL_INSTALLER_LOCAL" --check
+ info "Read-only MTProxyL bootstrap preflight complete; no installer or service was started."
  exit 0
 fi
 bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
