@@ -74,9 +74,10 @@ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash synta
 
 assert_bootstrap_ports_safe
 cat <<EOF
-MTProxyL hand-off. Pin and review its installer before execution.
-Use temporary public PROXY_PORT=$bootstrap_port during initial setup; do not choose 443 while another service owns it.
-MTProxyL's WEB + Selfmask setup activates its managed HAProxy frontend; Server Deployment will move that listener to 443 only through the explicit cutover gate.
+MTProxyL bootstrap hand-off. Pin and review the local installer before execution.
+Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the pinned MTProxyL 1.8.21 WEB path requires public TCP/443.
+MTProxyL installs the Telemt engine and embedded HAProxy/Selfmask holder. Server Deployment then enables MTProxyL's native custom-config mode and adds only the temporary SNI listener on TCP/24444.
+The existing Xray public :443 is not moved or modified.
 EOF
 
 if confirm "Run reviewed local MTProxyL installer?"; then
