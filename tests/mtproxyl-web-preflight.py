@@ -240,7 +240,7 @@ def main() -> None:
         assert "MTProxyL source integrity lib/front.sh" in drifted_source.stdout
 
         # Missing WEB_ENABLED/WEB_LAYOUT must not silently inherit safe defaults.
-        missing_flags = original_settings.replace("WEB_ENABLED='false'\\n", "").replace("WEB_LAYOUT='shared'\\n", "")
+        missing_flags = original_settings.replace("WEB_ENABLED='false'\n", "").replace("WEB_LAYOUT='shared'\n", "")
         settings.write_text(missing_flags, encoding="utf-8")
         missing = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert missing.returncode == 1
@@ -248,7 +248,7 @@ def main() -> None:
         settings.write_text(original_settings, encoding="utf-8")
 
         # The Telemt WEB listener must never bind to a public interface.
-        public_web_bind = original_settings + "WEB_LISTEN_ADDR='0.0.0.0'\\n"
+        public_web_bind = original_settings + "WEB_LISTEN_ADDR='0.0.0.0'\n"
         settings.write_text(public_web_bind, encoding="utf-8")
         exposed = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert exposed.returncode == 1 and "Telemt WEB bind scope" in exposed.stdout
