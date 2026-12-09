@@ -35,7 +35,6 @@ with tempfile.TemporaryDirectory() as temp:
     interrupted = journal.status(path)["runs"][-1]
     assert interrupted["status"] == "IN_PROGRESS"
     assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
-    assert interrupted["components"]["Client Whitelist"]["capture_path"] == interrupted_capture
     assert interrupted["components"]["Client Whitelist"]["capture_path"] == client_capture
 
     # A subsequent component failure records partial application accurately.
@@ -147,6 +146,7 @@ with tempfile.TemporaryDirectory() as temp:
 
     interrupted = journal.status(path)["runs"][-1]
     assert interrupted["status"] == "RECOVERY_REQUIRED"
+    assert interrupted["components"]["Client Whitelist"]["capture_path"] == interrupted_capture
     assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
     try:
         journal.begin(path, "Profile retry")
