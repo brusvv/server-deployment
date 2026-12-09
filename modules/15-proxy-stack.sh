@@ -140,7 +140,7 @@ else
   else
     result=$?
     warn "Could not complete the Xray adapter preparation step (exit $result)."
-    exit "$result"
+    exit 11
   fi
 
   # The lifecycle manager sets both guard flags after its READY attestation.
