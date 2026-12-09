@@ -25,7 +25,7 @@ _installer_stage_title() {
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
       adapter) printf 'Сетевой адаптер' ;;
-      proxy-stack) if [[ "$language" == "ru" ]]; then printf 'Входящий прокси MTProxyL + HAProxy'; else printf 'MTProxyL + HAProxy ingress'; fi ;;
+      proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
       mtproxyl) printf 'MTProxyL (ручной этап)' ;;
       haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Проверка компонентов' ;;
