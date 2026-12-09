@@ -33,7 +33,7 @@ run_tty() {
     return 0
   else
     local result=$?
-    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-fail "$RUN_ID" --component "$label" >/dev/null ||
+    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-fail "$RUN_ID" --component "$label" --exit-code "$result" --error "$label apply command exited with status $result" >/dev/null ||
       warn "Could not persist the failed component state; journal may remain IN_PROGRESS."
     printf "\nERROR: %s failed (exit %s).\n" "$label" "$result" >&2
     if (("${#applied_components[@]}" > 0)); then
