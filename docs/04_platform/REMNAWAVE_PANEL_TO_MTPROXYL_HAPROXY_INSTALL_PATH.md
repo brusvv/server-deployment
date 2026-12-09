@@ -207,17 +207,16 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 
 **Не запускать интерактивный wizard с дефолтами для текущего занятого `*:443`.** В `lib/install.sh` режим `MTProto + WEB` с `PROXY_PORT != 443` автоматически получает `WEB_LAYOUT=split`. В split WEB frontend пытается занять `WEB_PUBLIC_PORT` (по умолчанию `443`), который сейчас занят `rw-core`. Это конфликт с действующим Xray listener.
 
-Для нашей схемы обязательны явные параметры one-shot install:
+Для первого этапа нашей схемы используется **bootstrap-only MTProto + Selfmask**:
 
 ~~~bash
---mode manager --engine binary --proxy-mode combined --port 24443
---web yes --web-layout shared --front haproxy
+--mode manager --engine binary --proxy-mode mtproto --port 24443
+--web no --front haproxy
 --selfmask SELFMask.example --selfmask-cert letsencrypt
---web-domain WEB.example
 --zapret2 no --syn-limiter off --meko no
 ~~~
 
-Заменить оба домена на собственные DNS-имена этого VPS. `--web-layout shared` задаётся явно, чтобы не сработал автоматический split. `--front haproxy` выбирает **встроенный HAProxy MTProxyL**. Не добавлять `--web-frontend haproxy`: это другой режим (внешний HAProxy), а сочетание внешнего `--web-frontend haproxy` и Selfmask на публичном :443 валидатор MTProxyL запрещает.
+`--front haproxy` выбирает **встроенный HAProxy MTProxyL** как держатель Selfmask. WEB намеренно выключен: pinned MTProxyL 1.8.21 рассчитывает публичный WEB endpoint на TCP/443 и отклоняет WEB на `PROXY_PORT=24443`. Не добавлять `--web-domain` и `--web-layout` при `--web no`: upstream install-args validator отклоняет WEB-параметры без `--web yes`. Не добавлять `--web-frontend haproxy`: это отдельный режим внешнего WEB frontend, не встроенный MTProxyL HAProxy.
 
 Для текущей ветки подготовлены реальные pinned-файлы:
 
@@ -226,7 +225,7 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 - local wrapper: `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`;
 - fixture checks: `tests/mtproxyl-pinned-wrapper.sh`.
 
-Wrapper проверяет локальные `config/domains.env`, раздельность WEB/Selfmask/Remnawave SNI, DNS A-записи, свободные TCP/80 и TCP/24443, текущие Xray listeners `*:443` и `127.0.0.1:1443`, отсутствие прежней установки и Git blob hash pinned entrypoint. Он экспортирует immutable `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и передаёт согласованные install arguments. Сам entrypoint скачивает остальные файлы MTProxyL только из этого commit.
+Wrapper проверяет локальные `config/domains.env`, разделение Selfmask/WEB/Remnawave SNI, DNS A-запись Selfmask, свободные TCP/80 и TCP/24443, текущие Xray listeners `*:443` и `127.0.0.1:1443`, отсутствие прежней установки и Git blob hash pinned entrypoint. WEB DNS и WEB preflight отложены до отдельного этапа cutover. Wrapper экспортирует immutable `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и передаёт согласованные MTProto-only install arguments. Сам entrypoint скачивает остальные файлы MTProxyL только из этого commit.
 
 **Ограничение DNS preflight:** текущий wrapper проверяет успешное IPv4-разрешение WEB_DOMAIN и SELFMASK_DOMAIN через системный resolver, но не сравнивает полученные адреса с публичным IPv4 этого VPS. Перед установкой оператор должен самостоятельно убедиться, что обе A-записи указывают на правильный публичный адрес сервера и DNS-провайдер не проксирует запросы через сторонний CDN/proxy, несовместимый с выбранным HTTP-01 сценарием. Не записывайте фактические домены или IP в этот runbook.
 
@@ -241,9 +240,9 @@ sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
 
 **Зафиксированный результат VPS preflight (2026-12-09): PASS.** Wrapper подтвердил pinned MTProxyL 1.8.21, DNS-разрешение WEB/Selfmask, разделение SNI, свободные bootstrap prerequisites и ожидаемые Xray listeners. Реальные домены и IP в документацию не записываются.
 
-**Результат фактического installer hand-off (2026-12-09, около 10:55 UTC): PARTIAL / EXIT 1.** Установщик загрузил и проверил Telemt 3.5.17, установил MTProxyL-managed HAProxy 3.2.25/OpenSSL 3.5.7, получил Let's Encrypt сертификат и установил renewal hook. Selfmask HAProxy прошёл локальную проверку HTTP 200; его проверка также сообщила, что подходящий PQ OpenSSL binary не найден. После настройки Selfmask MTProxyL не запустил proxy engine автоматически. Затем WEB preflight остановил установку: для переданной комбинации `PROXY_PORT=24443`, `--front haproxy` и `--web-layout shared` вычисленный публичный WEB port оказался 24443, тогда как WEB-клиент MTProxyL рассчитан на публичный TCP/443. Установщик завершился с кодом 1. Проверка внешнего подключения к bootstrap endpoint на 24443 получила HTTP 000; полноценный proxy listener этим не подтверждён.
+**Результат фактического прежнего installer hand-off (2026-12-09, около 10:55 UTC): PARTIAL / EXIT 1.** Установщик загрузил и проверил Telemt 3.5.17, установил MTProxyL-managed HAProxy 3.2.25/OpenSSL 3.5.7, получил Let's Encrypt сертификат и установил renewal hook. Selfmask HAProxy прошёл локальную проверку HTTP 200; его проверка также сообщила, что подходящий PQ OpenSSL binary не найден. После настройки Selfmask MTProxyL не запустил proxy engine автоматически. Затем WEB preflight остановил установку: для переданной комбинации `PROXY_PORT=24443`, `--front haproxy` и `--web-layout shared` вычисленный публичный WEB port оказался 24443, тогда как WEB-клиент MTProxyL рассчитан на публичный TCP/443. Установщик завершился с кодом 1. Это исторический результат ошибочной WEB-enabled bootstrap-комбинации; новый wrapper переводит первую фазу в MTProto-only и не запускает WEB.
 
-**Важное исправление плана:** предыдущая инструкция ошибочно предлагала включать WEB в shared layout на bootstrap-порту 24443. Pinned MTProxyL 1.8.21 этого не поддерживает для данной комбинации. В `lib/web.sh` функция `web_public_port()` возвращает `PROXY_PORT`, а `web_preflight_problems()` блокирует WEB, если публичный port не 443. `--front haproxy` выбирает MTProxyL HAProxy как Selfmask frontend; это не эквивалентно `--web-frontend haproxy`. Последний — отдельный режим внешнего WEB frontend, и валидатор MTProxyL требует для него `--front nginx`.
+**Важное исправление плана:** WEB нельзя включать на временном `PROXY_PORT=24443`. В `lib/web.sh` функция `web_public_port()` возвращает `PROXY_PORT`, а `web_preflight_problems()` блокирует WEB, если публичный port не 443. Поэтому первая фаза — MTProto-only + Selfmask + встроенный MTProxyL HAProxy; Server Deployment добавляет независимый SNI listener на TCP/24444. WEB/shared включается только в отдельной финальной cutover-фазе после освобождения публичного TCP/443. `--front haproxy` выбирает MTProxyL HAProxy как Selfmask frontend; это не эквивалентно `--web-frontend haproxy`.
 
 Не повторять текущий wrapper/install hand-off: wrapper предназначен для чистой первой установки и теперь должен увидеть существующие каталоги MTProxyL. Не запускать вслепую `mtproxyl start`, не выполнять cutover и не освобождать Xray TCP/443. Сначала снять read-only состояние listeners, systemd units, MTProxyL settings и HAProxy config; далее отдельно спроектировать bootstrap SNI frontend так, чтобы Remnawave SNI попадал в Xray loopback, а fallback — в Telemt, не занимая текущий :443.
 
