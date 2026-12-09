@@ -243,6 +243,12 @@ LISTEN 0 4096 127.0.0.1:15080 0.0.0.0:* users:(("logwatchd",pid=2,fd=2))
 LISTEN 0 4096 0.0.0.0:24444 0.0.0.0:* users:(("haproxy",pid=3,fd=1))
 LISTEN 0 4096 127.0.0.1:8444 0.0.0.0:* users:(("haproxy",pid=3,fd=2))
 EOF
+if [ "${TEST_STATIC_DOWN:-0}" != "1" ]; then
+ echo 'LISTEN 0 4096 127.0.0.1:15481 0.0.0.0:* users:(("mtproxyl-static",pid=4,fd=1))'
+fi
+if [ "${TEST_BOOTSTRAP_LOOPBACK:-0}" = "1" ]; then
+ echo 'LISTEN 0 4096 127.0.0.1:24444 0.0.0.0:* users:(("haproxy",pid=3,fd=6))'
+fi
 if [ "${TEST_WEB_TLS_BUSY:-0}" = "1" ]; then
  echo 'LISTEN 0 4096 127.0.0.1:15444 0.0.0.0:* users:(("haproxy",pid=3,fd=5))'
 fi
@@ -408,6 +414,8 @@ def main() -> None:
         ({"TEST_WEB_TLS_BUSY": "1"}, None, "WEB TLS receiver"),
         ({"TEST_OLD_TELEMT_BUSY": "1"}, None, "Old direct Telemt listener"),
         ({"TEST_WRONG_XRAY_OWNER": "1"}, None, "Public Xray :443"),
+        ({"TEST_STATIC_DOWN": "1"}, None, "Selfmask static content listener"),
+        ({"TEST_BOOTSTRAP_LOOPBACK": "1"}, None, "public/non-loopback"),
         ({"TEST_BAD_SAN": "1"}, None, "certificate lacks SAN"),
         ({"TEST_HAPROXY_FAIL": "1"}, None, "HAProxy rejected offline candidate"),
     ]
