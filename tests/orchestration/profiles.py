@@ -15,7 +15,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", language: str = "ru"):
+def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", language: str = "ru", manual_stages: str = ""):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
         (fixture / "installer").mkdir()
@@ -59,6 +59,9 @@ esac
 case " $TEST_OPTIONAL_STAGES " in
   *" $stage "*) exit 10 ;;
 esac
+case " $TEST_MANUAL_STAGES " in
+  *" $stage "*) exit 12 ;;
+esac
 exit 0
 """,
             encoding="utf-8",
@@ -72,12 +75,13 @@ exit 0
             TEST_FAIL_STAGE=fail_stage,
             TEST_OPTIONAL_STAGES=optional_stages,
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
+            TEST_MANUAL_STAGES=manual_stages,
             SD_LANGUAGE=language,
         )
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -123,8 +127,8 @@ exit 0
         profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
         return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
-def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
-    output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
+def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", manual="", expected_code=0, output_contains=()):
+    output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail, manual_stages=manual)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
     if expected:
         expected_profiles = [profile] * len(expected)
@@ -336,6 +340,15 @@ def run():
         profile="remnawave-extended-plus",
         optional="backup mtproxyl haproxy warp-masque",
         output_contains=("Extended+ — защита и whitelist", "╭─ 04/11", "Установка Remnawave", "routing-protection", "Результат этапа mtproxyl: пропущен", "Результат этапа haproxy: пропущен", "Результат этапа warp-masque: пропущен"),
+    )
+    assert_case(
+        "adapter manual hand-off is reported without stopping Extended",
+        "1\\n2\\n1\\n",
+        ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
+        profile="remnawave-extended",
+        optional="api mtproxyl haproxy warp-masque",
+        manual="adapter",
+        output_contains=("ручная настройка", "Требуют ручной настройки и проверки: adapter", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
         "optional API setup failure does not abort profile",
