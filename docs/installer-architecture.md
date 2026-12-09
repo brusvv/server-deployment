@@ -135,5 +135,5 @@ the upstream warning before using this profile for a production deployment.
 - Any other non-zero status: failure; abort the profile.
 
 The standard profile has no optional stages. The extended and B-side profiles
-currently mark MTProxyL, HAProxy integration and WARP/MASQUE as optional. The
+mark the combined MTProxyL + HAProxy proxy stack and WARP/MASQUE as optional. The
 system preparation and eGamesAPI stages are mandatory and abort on refusal.
