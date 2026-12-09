@@ -27,10 +27,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
 
     # A process interruption leaves a durable IN_PROGRESS marker and component.
-    journal.update(path, run_id, "component-start", "Client Whitelist")
+    client_capture = str(Path(temp) / "client-whitelist-output.txt")
+    journal.update(
+        path, run_id, "component-start", "Client Whitelist",
+        capture_path=client_capture,
+    )
     interrupted = journal.status(path)["runs"][-1]
     assert interrupted["status"] == "IN_PROGRESS"
     assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
+    assert interrupted["components"]["Client Whitelist"]["capture_path"] == interrupted_capture
+    assert interrupted["components"]["Client Whitelist"]["capture_path"] == client_capture
 
     # A subsequent component failure records partial application accurately.
     client_backup = str(Path(temp) / "client-whitelist-backup.json")
@@ -49,6 +55,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert failed["components"]["Client Whitelist"]["status"] == "APPLIED"
     assert failed["components"]["Client Whitelist"]["backup_path"] == client_backup
     assert failed["components"]["Client Whitelist"]["backup_role"] == "pre_apply"
+    assert "capture_path" not in failed["components"]["Client Whitelist"]
     assert failed["components"]["Xray Server Guard"]["status"] == "FAILED"
     assert failed["components"]["Xray Server Guard"]["error"] == "simulated profile apply failure"
     assert failed["components"]["Xray Server Guard"]["exit_code"] == 23
@@ -128,7 +135,11 @@ with tempfile.TemporaryDirectory() as temp:
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "journal.json"
     run_id = journal.begin(path, "Profile interrupted")
-    journal.update(path, run_id, "component-start", "Client Whitelist")
+    interrupted_capture = str(Path(temp) / "interrupted-component-output.txt")
+    journal.update(
+        path, run_id, "component-start", "Client Whitelist",
+        capture_path=interrupted_capture,
+    )
     data = json.loads(path.read_text(encoding="utf-8"))
     data["runs"][-1]["owner_pid"] = 2147483647
     data["runs"][-1]["owner_start_ticks"] = "1"
