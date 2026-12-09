@@ -71,7 +71,10 @@ require_root() { :; }
     settings.write_text(BASE_SETTINGS, encoding="utf-8")
     config.write_text(BASE_CONFIG, encoding="utf-8")
     binary.write_text(
-        "#!/usr/bin/env bash\\nprintf '%s\\n' \"$*\" >> \"$HAPROXY_SYNTAX_LOG\"\\nexit 0\\n",
+        """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$HAPROXY_SYNTAX_LOG"
+exit 0
+""",
         encoding="utf-8",
     )
     binary.chmod(0o755)
@@ -112,31 +115,31 @@ esac
         path.chmod(0o755)
 
     (repo / "config" / "ports.env").write_text(
-        'XRAY_LOOPBACK_HOST="127.0.0.1"\\n'
-        'XRAY_LOOPBACK_PORT="1443"\\n',
+        'XRAY_LOOPBACK_HOST="127.0.0.1"\n'
+        'XRAY_LOOPBACK_PORT="1443"\n',
         encoding="utf-8",
     )
     (repo / "config" / "services.env").write_text(
-        f'MTPROXYL_SETTINGS="{settings}"\\n'
-        f'HAPROXY_CONFIG="{config}"\\n'
-        f'HAPROXY_BIN="{binary}"\\n'
-        'HAPROXY_SERVICE="mtproxyl-haproxy.service"\\n'
-        'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\\n'
-        'MTPROXYL_DIRECT_BACKEND_HOST="127.0.0.1"\\n'
-        'MTPROXYL_LISTENER_PROCESS_HINT="logwatchd"\\n'
-        'XRAY_LISTENER_REQUIRED="1"\\n'
-        'XRAY_LISTENER_PROCESS_HINT="rw-core"\\n'
-        'XRAY_SEND_PROXY="1"\\n'
-        'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\\n',
+        f'MTPROXYL_SETTINGS="{settings}"\n'
+        f'HAPROXY_CONFIG="{config}"\n'
+        f'HAPROXY_BIN="{binary}"\n'
+        'HAPROXY_SERVICE="mtproxyl-haproxy.service"\n'
+        'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
+        'MTPROXYL_DIRECT_BACKEND_HOST="127.0.0.1"\n'
+        'MTPROXYL_LISTENER_PROCESS_HINT="logwatchd"\n'
+        'XRAY_LISTENER_REQUIRED="1"\n'
+        'XRAY_LISTENER_PROCESS_HINT="rw-core"\n'
+        'XRAY_SEND_PROXY="1"\n'
+        'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n',
         encoding="utf-8",
     )
     (repo / "config" / "domains.env").write_text(
-        'PANEL_DOMAIN="panel.example.com"\\n'
-        'SUBSCRIPTION_DOMAIN="sub.example.com"\\n'
-        'SELFSTEAL_DOMAIN="node.example.com"\\n'
-        'SELFMASK_DOMAIN="mask.example.com"\\n'
-        'WEB_DOMAIN="cdn.example.com"\\n'
-        'REMNAWAVE_SNI_DOMAINS="panel.example.com sub.example.com node.example.com"\\n',
+        'PANEL_DOMAIN="panel.example.com"\n'
+        'SUBSCRIPTION_DOMAIN="sub.example.com"\n'
+        'SELFSTEAL_DOMAIN="node.example.com"\n'
+        'SELFMASK_DOMAIN="mask.example.com"\n'
+        'WEB_DOMAIN="cdn.example.com"\n'
+        'REMNAWAVE_SNI_DOMAINS="panel.example.com sub.example.com node.example.com"\n',
         encoding="utf-8",
     )
     env = os.environ.copy()
