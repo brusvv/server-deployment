@@ -786,6 +786,10 @@ def main() -> int:
     parser.add_argument("--ports", type=pathlib.Path, required=True)
     parser.add_argument("--services", type=pathlib.Path, required=True)
     parser.add_argument("--active-config", type=pathlib.Path, required=True)
+    parser.add_argument("--baseline-config", type=pathlib.Path, required=True,
+                        help="byte-for-byte copy of the custom config captured before WEB enable")
+    parser.add_argument("--baseline-settings", type=pathlib.Path, required=True,
+                        help="settings.conf snapshot captured in the WEB-disabled bootstrap state")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--haproxy-binary", type=pathlib.Path, required=True)
     parser.add_argument("--lets-encrypt-dir", type=pathlib.Path, default=pathlib.Path("/etc/letsencrypt/live"))
@@ -805,10 +809,29 @@ def main() -> int:
             raise PreflightError(f"MTProxyL installation directory is missing or symlinked: {mtproxyl_dir}")
         verify_upstream(mtproxyl_dir, args.git_command, report)
         settings = read_values(args.settings)
+        baseline_settings = read_values(args.baseline_settings)
         domains_env = read_values(args.domains)
         ports = read_values(args.ports)
         services = read_values(args.services)
         state = assert_target_settings(settings, domains_env, ports, services, report)
+
+        # WEB enable changes three intended state keys; WEB_FP_SEED may also
+        # be initialized by upstream. Require the pre-enable snapshot so the
+        # old HAProxy baseline can be rendered from its actual saved settings.
+        allowed_transition = {"WEB_ENABLED", "PROXY_MODE", "PROXY_PORT", "WEB_FP_SEED"}
+        all_keys = set(settings) | set(baseline_settings)
+        changed = {key for key in all_keys if settings.get(key) != baseline_settings.get(key)}
+        unexpected = sorted(changed - allowed_transition)
+        if unexpected:
+            raise PreflightError("settings changed outside the supported WEB transition: " + ", ".join(unexpected))
+        if baseline_settings.get("WEB_ENABLED", "").lower() != "false":
+            raise PreflightError("baseline settings snapshot must have WEB_ENABLED=false")
+        if baseline_settings.get("PROXY_MODE", "").lower() != "mtproto":
+            raise PreflightError("baseline settings snapshot must have PROXY_MODE=mtproto")
+        if baseline_settings.get("PROXY_PORT", "") != str(state["bootstrap_telemt"]):
+            raise PreflightError("baseline settings PROXY_PORT does not match the old direct Telemt port")
+        report.ok("Pre-enable settings snapshot", "only WEB_ENABLED / PROXY_MODE / PROXY_PORT (and optional WEB_FP_SEED initialization) changed")
+
         certificate_paths = verify_certificates(settings, state, args.lets_encrypt_dir, args.openssl_command, report)
 
         active = args.active_config
@@ -824,28 +847,34 @@ def main() -> int:
         if args.haproxy_binary.is_symlink() or not args.haproxy_binary.is_file() or not os.access(args.haproxy_binary, os.X_OK):
             raise PreflightError(f"HAProxy binary is not an executable regular file: {args.haproxy_binary}")
 
+        baseline_config = args.baseline_config
+        if baseline_config.is_symlink() or not baseline_config.is_file() or not os.access(baseline_config, os.R_OK):
+            raise PreflightError(f"baseline HAProxy config is not a readable regular file: {baseline_config}")
+        baseline_settings_path = args.baseline_settings
+        baseline_bytes = baseline_config.read_bytes()
         active_bytes = active.read_bytes()
+        if active_bytes != baseline_bytes:
+            raise PreflightError("active custom HAProxy config differs from the pre-WEB snapshot; refuse rebase")
         active_digest = hashlib.sha256(active_bytes).hexdigest()
-        watched_paths = [args.settings, args.domains, args.ports, args.services, active,
-                         mtproxyl_dir / ".branch"] + [mtproxyl_dir / item for item in PINNED_SOURCE_BLOBS]
+        watched_paths = [args.settings, args.baseline_settings, args.domains, args.ports,
+                         args.services, active, baseline_config, mtproxyl_dir / ".branch"] + [
+                             mtproxyl_dir / item for item in PINNED_SOURCE_BLOBS
+                         ]
         watched_paths.extend(certificate_paths)
         watched_paths.append(args.haproxy_binary)
         watched_hashes = {path: sha256(path.read_bytes()) for path in watched_paths}
         active_text = active_bytes.decode("utf-8")
-        bootstrap, active_base = marker_block(active_text)
+        baseline_text = baseline_bytes.decode("utf-8")
+        bootstrap, baseline_base = marker_block(baseline_text)
 
-        # Only our single managed bootstrap marker may differ from the pinned
-        # old MTProxyL config. This prevents dropping arbitrary operator blocks.
-        old_settings = dict(settings)
-        old_settings["WEB_ENABLED"] = "false"
-        old_settings["PROXY_MODE"] = "mtproto"
-        old_settings["PROXY_PORT"] = str(state["bootstrap_telemt"])
+        # Re-render from the saved WEB-disabled settings snapshot, not current
+        # settings after WEB enable may have initialized WEB_FP_SEED.
         old_base = render_upstream(
-            mtproxyl_dir, old_settings, domains_env, ports, services,
+            mtproxyl_dir, baseline_settings, domains_env, ports, services,
             args.lets_encrypt_dir, str(state["bootstrap_telemt"]),
         )
-        assert_old_base_matches(active_base, old_base)
-        report.ok("Active config ownership", "exact pinned WEB-disabled MTProxyL output plus the one managed bootstrap block")
+        assert_old_base_matches(baseline_base, old_base)
+        report.ok("Active config ownership", "active config is byte-identical to the pre-WEB snapshot and its base matches pinned upstream")
 
         check_runtime_handoff(args, services, state, report)
         updated_bootstrap = retarget_bootstrap(
