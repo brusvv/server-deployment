@@ -404,6 +404,10 @@ def retarget_bootstrap(block: str, port: int, old_telemt_port: int,
     defaults = [line for line in frontend if re.match(r"^\s*default_backend\s+sd_bootstrap_telemt\b", line)]
     if len(acl_lines) != 1 or len(routes) != 1 or len(defaults) != 1:
         raise PreflightError("managed bootstrap frontend must contain one SNI ACL, Xray route and Telemt default")
+    if not (frontend.index(acl_lines[0]) < frontend.index(routes[0]) < frontend.index(defaults[0])):
+        raise PreflightError("bootstrap SNI ACL, Xray route and Telemt default are out of order")
+    if not any(re.match(r"^\\s*mode\\s+tcp\\b", row) for row in frontend):
+        raise PreflightError("managed bootstrap frontend must run in TCP mode")
     actual_domains = acl_lines[0].split("-i", 1)[-1].strip().split()
     if [item.lower() for item in actual_domains] != domains:
         raise PreflightError("bootstrap Remnawave SNI allowlist differs from domains.env")
