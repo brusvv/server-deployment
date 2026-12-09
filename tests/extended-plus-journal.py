@@ -86,4 +86,59 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("unsupported journal schema was accepted")
 
+# A live orchestrator cannot start a second overlapping Extended+ run.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    first = journal.begin(path, "Profile live")
+    try:
+        journal.begin(path, "Profile overlapping")
+    except journal.JournalError as exc:
+        assert "already in progress" in str(exc)
+    else:
+        raise AssertionError("overlapping Extended+ run was allowed")
+    assert journal.status(path)["runs"][-1]["run_id"] == first
+
+# A dead owner is surfaced as RECOVERY_REQUIRED and blocks another apply until
+# an operator explicitly records the manual reconciliation performed.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile interrupted")
+    journal.update(path, run_id, "component-start", "Client Whitelist")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    interrupted = journal.status(path)["runs"][-1]
+    assert interrupted["status"] == "RECOVERY_REQUIRED"
+    assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
+    try:
+        journal.begin(path, "Profile retry")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("new apply bypassed interrupted run recovery")
+
+    reconciled = journal.update(
+        path, run_id, "resolve-recovery",
+        "Inspected Panel profile and host firewall; no automatic retry performed.",
+    )
+    assert reconciled["status"] == "PARTIALLY_APPLIED"
+    assert reconciled["components"]["Client Whitelist"]["status"] == "UNKNOWN"
+    assert "Inspected Panel profile" in reconciled["recovery_note"]
+    next_run = journal.begin(path, "Profile after reconciliation")
+    assert journal.status(path)["runs"][-1]["run_id"] == next_run
+
+# A run interrupted before any component starts is failed, not reported applied.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile pre-apply interruption")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert journal.status(path)["runs"][-1]["status"] == "RECOVERY_REQUIRED"
+    failed = journal.update(path, run_id, "resolve-recovery", "Verified no component apply began.")
+    assert failed["status"] == "FAILED"
+
 print("Extended+ execution journal tests passed.")
