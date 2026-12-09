@@ -145,18 +145,18 @@ def main() -> None:
 
         env_file = root / "services.env"
         env_file.write_text(
-            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\\n'
-            'XRAY_SEND_PROXY="0"\\n'
-            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\\n',
+            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
+            'XRAY_SEND_PROXY="0"\n'
+            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\n',
             encoding="utf-8",
         )
         active_config = root / "active.cfg"
         active_config.write_text(
             baseline
             + manager.MANAGED_BEGIN
-            + "\\nfrontend sd_bootstrap_sni\\n    bind *:24444\\n"
+            + "\nfrontend sd_bootstrap_sni\n    bind *:24444\n"
             + manager.MANAGED_END
-            + "\\n",
+            + "\n",
             encoding="utf-8",
         )
 
@@ -166,7 +166,7 @@ def main() -> None:
             if command[0] == "ss":
                 return subprocess.CompletedProcess(
                     command, 0,
-                    'LISTEN 0 128 0.0.0.0:24444 users:(( "haproxy",pid=303,fd=6))\\n',
+                    'LISTEN 0 128 0.0.0.0:24444 users:(( "haproxy",pid=303,fd=6))\n',
                     "",
                 )
             raise AssertionError(command)
