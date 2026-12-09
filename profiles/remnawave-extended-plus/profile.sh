@@ -14,7 +14,6 @@ PROFILE_STAGES=(
   system
   remnawave
   api
-  adapter
   proxy-stack
   validate
   routing-protection
