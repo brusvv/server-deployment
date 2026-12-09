@@ -46,6 +46,18 @@
       "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
     },
     {
+      "id": "proxy-stack-orchestration",
+      "path": "tests/proxy-stack-orchestration.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Runs the combined MTProxyL + HAProxy profile orchestrator with fixture sub-stages. Verifies execution order, optional decline handling, partial status after HAProxy cancellation and fatal error propagation; does not install MTProxyL or change host services."
+    },
+    {
       "id": "backup-dry-run",
       "path": "tests/backup-dry-run.sh",
       "area": "backup",
