@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -85,6 +86,15 @@ with tempfile.TemporaryDirectory() as temp:
         assert "unsupported" in str(exc)
     else:
         raise AssertionError("unsupported journal schema was accepted")
+
+# The shell orchestrator passes its own PID explicitly; the command-substitution
+# helper process must not be mistaken for the long-lived owner.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile owner identity", owner_pid=os.getpid())
+    run = journal.status(path)["runs"][-1]
+    assert run["run_id"] == run_id
+    assert journal._owner_alive(run) is True
 
 # A live orchestrator cannot start a second overlapping Extended+ run.
 with tempfile.TemporaryDirectory() as temp:
