@@ -699,30 +699,40 @@ def check_runtime_handoff(args: argparse.Namespace, services: dict[str, str], st
     def for_port(port: int):
         return [(host, owners) for host, value, owners in listeners if value == port]
 
-    def owner_hint(port: int, hint: str, label: str, loopback: bool = False) -> None:
+    def owner_hint(port: int, hint: str, label: str, *,
+                   loopback: bool = False, public: bool = False) -> None:
         found = for_port(port)
+
+        def host_is_loopback(host: str) -> bool:
+            try:
+                return ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                return host.lower() in {"localhost", "localhost."}
+
         ok = bool(found) and all(
             bool(owners) and all(hint.lower() in owner.lower() for owner in owners)
-            and (not loopback or host in {"127.0.0.1", "::1", "localhost"})
+            and (not loopback or host_is_loopback(host))
+            and (not public or not host_is_loopback(host))
             for host, owners in found
         )
         if not ok:
-            raise PreflightError(f"{label} on :{port} is not exclusively owned by expected process {hint!r}: {found}")
+            scope = "loopback" if loopback else ("public/non-loopback" if public else "any bind scope")
+            raise PreflightError(
+                f"{label} on :{port} is not exclusively owned by {hint!r} at {scope}: {found}"
+            )
         report.ok(label, f":{port} -> {hint}")
 
     xray_hint = services.get("XRAY_LISTENER_PROCESS_HINT", "rw-core")
     telemt_hint = services.get("MTPROXYL_LISTENER_PROCESS_HINT", "logwatchd")
     haproxy_hint = "haproxy"
-    owner_hint(443, xray_hint, "Public Xray :443 remains owner", loopback=False)
-    owner_hint(80, haproxy_hint, "HTTP/ACME frontend remains on HAProxy", loopback=False)
-    public = for_port(443)
-    if any(any("haproxy" in owner.lower() for owner in owners) for _, owners in public):
-        raise PreflightError("HAProxy must not own public :443 before the approved cutover")
+    owner_hint(443, xray_hint, "Public Xray :443 remains owner", public=True)
+    owner_hint(80, haproxy_hint, "HTTP/ACME frontend remains on HAProxy", public=True)
     owner_hint(1443, xray_hint, "Dedicated loopback Xray inbound", loopback=True)
     owner_hint(int(state["mtproto"]), telemt_hint, "Private Telemt MTProto listener", loopback=True)
     owner_hint(int(state["web_http"]), telemt_hint, "Private Telemt WEB HTTP listener", loopback=True)
-    owner_hint(int(state["bootstrap_listener"]), haproxy_hint, "Temporary SNI bootstrap listener", loopback=False)
+    owner_hint(int(state["bootstrap_listener"]), haproxy_hint, "Temporary SNI bootstrap listener", public=True)
     owner_hint(int(state["selfmask"]), haproxy_hint, "Existing Selfmask frontend", loopback=True)
+    owner_hint(int(state["static"]), "mtproxyl-static", "Selfmask static content listener", loopback=True)
 
     for port, label in (
         (int(state["bootstrap_telemt"]), "Old direct Telemt listener"),
