@@ -95,7 +95,7 @@ def main() -> None:
         patched = target.read_text(encoding="utf-8")
         assert "acl remnawave_sni req.ssl_sni -i extra.example.com" in patched
         assert "use_backend remnawave_xray if remnawave_sni" in patched
-        public = patched.split("frontend mtproxyl_public", 1)[1].split("\\nbackend ", 1)[0]
+        public = patched.split("frontend mtproxyl_public", 1)[1].split("\nbackend ", 1)[0]
         assert public.index("acl remnawave_sni") < public.index("use_backend remnawave_xray")
         assert public.index("use_backend remnawave_xray") < public.index("use_backend mtproxyl_web_tls")
         for app_domain in ("panel.example.com", "sub.example.com", "node.example.com"):
@@ -115,7 +115,7 @@ def main() -> None:
         )
         assert result.returncode == 0, result.stderr
         dual_stack_patched = target.read_text(encoding="utf-8")
-        dual_public = dual_stack_patched.split("frontend mtproxyl_public", 1)[1].split("\\nbackend ", 1)[0]
+        dual_public = dual_stack_patched.split("frontend mtproxyl_public", 1)[1].split("\nbackend ", 1)[0]
         assert "bind *:443" in dual_public
         assert "bind :::443 v6only" in dual_public
         assert ":9443" not in dual_public
