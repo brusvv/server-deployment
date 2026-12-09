@@ -204,7 +204,8 @@ The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third
 - public TCP/80 must be free because the MTProxyL WEB / HTTP-01 frontend may use it;
 - set `MTPROXYL_BOOTSTRAP_PORT` to an unused TCP port from 1024–65535, not 80 or 443 (normally 24443);
 - public TCP/443 may remain occupied by the current Xray during bootstrap; do not release it at this stage;
-- inspect firewall/ACME side effects of the reviewed third-party installer before execution and capture a recovery baseline.
+- inspect firewall/ACME side effects of the reviewed third-party installer before execution and capture a recovery baseline;
+- compare current UFW policy with the intended exposure. In the operator's 2026-12-09 snapshot, incoming default is `deny`; TCP/80 and TCP/24443 have no ALLOW rules, while 22/443 are public and 2222 is allowed only from `172.30.0.0/16`. This means HTTP-01 on 80 and public bootstrap on 24443 need a separately reviewed firewall change if those paths are used. Do not add rules until socket availability, ACME method and source-IP restriction are decided.
 
 The module prompts for explicit confirmation and sends installer output directly to the terminal rather than the run log. Do not run this stage with `--check` and assume installation happened: check mode is read-only and never starts the supplied installer.
 ## 8. Stop conditions
