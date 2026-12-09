@@ -36,6 +36,9 @@ READING_NEW = '''reading() {
     read -rp " $(question "$prompt")" "$var"
 }'''
 
+WEBSERVER_OLD = "show_webserver_select() {\n    echo -e \"\"\n    echo -e \"${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}\"\n    echo -e \"\"\n    echo -e \"${COLOR_YELLOW}1. Nginx${COLOR_RESET}\"\n    echo -e \"${COLOR_YELLOW}2. Caddy${COLOR_RESET}\"\n    echo -e \"\"\n    echo -e \"${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}\"\n    echo -e \"\"\n    reading \"${LANG[SELECT_WEBSERVER_PROMPT]}\" WEBSERVER_OPTION\n}"
+WEBSERVER_NEW = "show_webserver_select() {\n    # Server Deployment post-install audits and hardening target remnawave-nginx.\n    # Caddy is not supported by this wrapper; select the compatible backend explicitly.\n    WEBSERVER_OPTION=1\n    echo -e \"${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}\"\n    echo -e \"${COLOR_YELLOW}Nginx selected automatically (required by Server Deployment).${COLOR_RESET}\"\n}"
+
 
 def replace_once(path: pathlib.Path, old: str, new: str) -> None:
     content = path.read_text(encoding="utf-8")
@@ -82,6 +85,7 @@ def main() -> int:
     try:
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, READING_OLD, READING_NEW)
+        replace_once(installer, WEBSERVER_OLD, WEBSERVER_NEW)
     except (OSError, RuntimeError) as exc:
         print(f"Could not safely patch latest eGamesAPI installer: {exc}", file=sys.stderr)
         return 1
