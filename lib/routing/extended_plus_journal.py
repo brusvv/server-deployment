@@ -143,9 +143,9 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
                 previous["status"] = "RECOVERY_REQUIRED"
                 previous["recovery_reason"] = "orchestrator process ended or host rebooted before completion"
                 previous["updated_at"] = _now()
-        latest = data["runs"][-1] if data["runs"] else None
-        if latest and latest.get("status") not in TERMINAL:
-            blocked.append(_effective_status(latest))
+        unresolved = [item for item in data["runs"] if item.get("status") not in TERMINAL]
+        if unresolved:
+            blocked.extend(_effective_status(item) for item in unresolved)
             return
         data["runs"].append({
             "run_id": run_id,
@@ -166,7 +166,7 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
         ]
     _mutate(path, change)
     if blocked:
-        if blocked[0] == "RECOVERY_REQUIRED":
+        if "RECOVERY_REQUIRED" in blocked:
             raise JournalError("previous Extended+ run requires manual reconciliation before a new run")
         raise JournalError("another Extended+ run is already in progress")
     return run_id
