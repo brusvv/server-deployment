@@ -20,25 +20,90 @@ API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$STATE_ROOT/remnawave/client-whitelist-api.json}"
 applied_components=()
 
+extract_component_backup_path() {
+  local output_file="$1"
+  python3 - "$output_file" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+decoder = json.JSONDecoder()
+found = []
+
+def walk(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"backup", "recovery_backup"} and isinstance(item, str) and item.startswith("/"):
+                found.append(item)
+            walk(item)
+    elif isinstance(value, list):
+        for item in value:
+            walk(item)
+
+for offset, char in enumerate(text):
+    if char != "{":
+        continue
+    try:
+        value, _ = decoder.raw_decode(text[offset:])
+    except json.JSONDecodeError:
+        continue
+    if isinstance(value, (dict, list)):
+        walk(value)
+
+if not found:
+    for match in re.finditer(r"(?:Recovery backup|recovery backup):\\s*(/[^\\s]+)", text, re.IGNORECASE):
+        found.append(match.group(1).rstrip(".,;:"))
+
+print(found[-1] if found else "")
+PY
+}
+
 run_tty() {
   local label="$1"
   shift
+  local output_dir output_file backup_path result
+  local -a journal_args
   [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before component apply."
   python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-start "$RUN_ID" --component "$label" >/dev/null ||
     die "Could not record the start of $label in the Extended+ journal."
-  if "$@" </dev/tty >/dev/tty 2>/dev/tty; then
-    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-success "$RUN_ID" --component "$label" >/dev/null ||
-      die "The $label apply succeeded, but its journal update failed. Inspect the Extended+ journal before retrying."
-    applied_components+=("$label")
-    return 0
+
+  output_dir="$STATE_ROOT/routing/staging"
+  install -d -o root -g root -m 0700 "$output_dir"
+  output_file="$(mktemp "$output_dir/.extended-plus-output.XXXXXX")"
+  chmod 0600 "$output_file"
+
+  # Preserve the interactive TTY while capturing the final JSON result so the
+  # exact component backup path can be written to the durable execution journal.
+  if "$@" </dev/tty 2>&1 | tee /dev/tty >"$output_file"; then
+    backup_path="$(extract_component_backup_path "$output_file")"
+    journal_args=(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-success "$RUN_ID" --component "$label")
+    if [[ -n "$backup_path" ]]; then
+      journal_args+=(--backup-path "$backup_path" --backup-role pre_apply)
+    fi
+    if "${journal_args[@]}" >/dev/null; then
+      rm -f -- "$output_file"
+      applied_components+=("$label")
+      return 0
+    fi
+    rm -f -- "$output_file"
+    die "The $label apply succeeded, but its journal update failed. Inspect the Extended+ journal before retrying."
   else
-    local result=$?
-    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-fail "$RUN_ID" --component "$label" --exit-code "$result" --error "$label apply command exited with status $result" >/dev/null ||
+    result=$?
+    backup_path="$(extract_component_backup_path "$output_file")"
+    journal_args=(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-fail "$RUN_ID" --component "$label" --exit-code "$result" --error "$label apply command exited with status $result")
+    if [[ -n "$backup_path" ]]; then
+      journal_args+=(--backup-path "$backup_path" --backup-role recovery)
+    fi
+    if ! "${journal_args[@]}" >/dev/null; then
       warn "Could not persist the failed component state; journal may remain IN_PROGRESS."
-    printf "\nERROR: %s failed (exit %s).\n" "$label" "$result" >&2
+    fi
+    rm -f -- "$output_file"
+    printf "\\nERROR: %s failed (exit %s).\\n" "$label" "$result" >&2
     if (("${#applied_components[@]}" > 0)); then
-      printf "Already applied successfully: %s\n" "${applied_components[*]}" >&2
-      printf "Review these components before retrying; the stage does not pretend to be a cross-system transaction.\n" >&2
+      printf "Already applied successfully: %s\\n" "${applied_components[*]}" >&2
+      printf "Review these components before retrying; the stage does not pretend to be a cross-system transaction.\\n" >&2
     fi
     exit "$result"
   fi
