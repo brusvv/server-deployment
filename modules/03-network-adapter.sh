@@ -71,11 +71,12 @@ free, then run the HAProxy stage with HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443.
 Do not enable acceptProxyProtocol on the original public listener while clients
 connect directly to it: direct clients do not send a PROXY header.
 
-In config/services.env, keep XRAY_SEND_PROXY=0 until the loopback inbound is
-confirmed to have acceptProxyProtocol=true and Node has loaded the updated
-profile. Then set XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 and XRAY_SEND_PROXY=1.
-The HAProxy stage refuses to add send-proxy unless the listener requirement
-and this explicit operator confirmation are enabled.
+Keep XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED coordinated:
+when PROXY protocol is enabled, set both to 1 only after acceptProxyProtocol=true
+is saved on the loopback inbound and the Node has loaded the updated profile.
+When XRAY_SEND_PROXY=0, acceptProxyProtocol must remain false/absent. The
+HAProxy stage refuses to add send-proxy unless the listener requirement and
+explicit operator confirmation are enabled.
 
 No Remnawave profile, Node or Host is changed by this helper.
 Automatic Remnawave mutation remains disabled until the installed Panel's
