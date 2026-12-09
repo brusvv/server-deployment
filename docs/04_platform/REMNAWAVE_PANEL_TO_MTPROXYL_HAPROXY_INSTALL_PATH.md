@@ -219,11 +219,35 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 
 Заменить оба домена на собственные DNS-имена этого VPS. `--web-layout shared` задаётся явно, чтобы не сработал автоматический split. `--front haproxy` выбирает **встроенный HAProxy MTProxyL**. Не добавлять `--web-frontend haproxy`: это другой режим (внешний HAProxy), а сочетание внешнего `--web-frontend haproxy` и Selfmask на публичном :443 валидатор MTProxyL запрещает.
 
-Эти аргументы передаются в `mtproxyl install` через `install.sh -- <args>`. Поскольку `modules/04-mtproxyl.sh` запускает локальный installer без дополнительных аргументов, для них нужен локальный wrapper-файл, который экспортирует `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и вызывает закреплённый upstream `install.sh -- <args>`. Передавать в `MTPROXYL_INSTALLER_LOCAL` именно wrapper; он должен быть обычным non-symlink файлом и пройти `bash -n`. Сам upstream `install.sh` также сохранить локально из URL с этим commit SHA. Не использовать `main` как branch pin: установщик с `BRANCH=main` динамически читает актуальную version и выбирает релизный архив.
+Для текущей ветки подготовлены реальные pinned-файлы:
 
-В этой конфигурации MTProxyL Selfmask с Let's Encrypt вызывает `_selfmask_open_public_ports`: при активном UFW helper добавляет `80/tcp` и `443/tcp`. Это ожидаемый firewall side effect, который надо учитывать до установки. При этом summary MTProxyL отдельно напоминает оператору открыть `PROXY_PORT`; не предполагать, что TCP/24443 будет разрешён автоматически. После установки проверить UFW, nftables и внешний firewall заново.
+- upstream entrypoint: `vendor/mtproxyl/1.8.21/install.sh`;
+- upstream MIT license и commit metadata: `vendor/mtproxyl/1.8.21/`;
+- local wrapper: `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`;
+- fixture checks: `tests/mtproxyl-pinned-wrapper.sh`.
 
-Флаги `--zapret2 no --syn-limiter off --meko no` явно отключают необязательные сетевые фиксы/лимитеры MTProxyL на первом проходе, чтобы не смешивать их с проверкой HAProxy/Xray. Их можно оценить отдельно после базовой приёмки.
+Wrapper проверяет локальные `config/domains.env`, раздельность WEB/Selfmask/Remnawave SNI, DNS A-записи, свободные TCP/80 и TCP/24443, текущие Xray listeners `*:443` и `127.0.0.1:1443`, отсутствие прежней установки и Git blob hash pinned entrypoint. Он экспортирует immutable `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и передаёт согласованные install arguments. Сам entrypoint скачивает остальные файлы MTProxyL только из этого commit.
+
+Сначала запустить read-only preflight:
+
+~~~bash
+cd /opt/server-deployment
+sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
+~~~
+
+Ожидается завершение с `Preflight only`; команда не запускает installer, не открывает firewall и не создаёт сервисы. При ошибке доменов/DNS/listeners сначала исправить условие, не обходить проверку.
+
+Только после успешного preflight запустить MTProxyL hand-off через штатный stage:
+
+~~~bash
+cd /opt/server-deployment
+sudo env MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/scripts/mtproxyl-1.8.21-pinned-wrapper.sh \\
+  ./install.sh --run --stage mtproxyl
+~~~
+
+Stage покажет отдельное подтверждение. После него wrapper запускает pinned one-shot install. Важные параметры фиксированы внутри wrapper: Manager, binary Telemt, combined, порт из `MTPROXYL_BOOTSTRAP_PORT` (24443), WEB shared layout и встроенный MTProxyL HAProxy.
+
+**Firewall:** pinned Selfmask Let's Encrypt path сам добавляет UFW allow на TCP/80 и TCP/443. Wrapper не меняет UFW. Он отдельно предупреждает, что bootstrap TCP/24443 останется закрытым. После установки сначала проверить UFW и listener; затем открыть 24443 только для известного тестового source IP (не добавлять глобальный ALLOW без необходимости).
 
 #### Режим MTProxyL
 
