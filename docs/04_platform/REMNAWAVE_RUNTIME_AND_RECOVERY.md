@@ -265,6 +265,29 @@ Default: deny (incoming), allow (outgoing), deny (routed)
 
 В текущем snapshot нет UFW ALLOW для TCP/80 и TCP/24443. При `Default: deny (incoming)` входящие HTTP-01/WEB подключения на TCP/80 и внешние подключения к bootstrap TCP/24443 будут блокироваться UFW, если соответствующий путь используется и отдельные разрешающие правила не добавлены. Это не доказывает, что сами TCP-порты свободны: перед изменениями обязательно проверить `ss`. Пока не добавлять firewall rules. Сначала проверить точный installer, определить ACME challenge method, проверить socket ownership и решить, нужно ли ограничить bootstrap-порт адресами тестовых клиентов. Firewall/security group у VPS-провайдера проверяется отдельно.
 
+### Socket availability for MTProxyL bootstrap (2026-12-09)
+
+The operator ran read-only TCP listener checks:
+
+```text
+=== TCP/80 ===
+(no listener)
+=== TCP/24443 ===
+(no listener)
+=== TCP/443 and 1443 ===
+LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:( ("rw-core",pid=1769798,fd=8) )
+LISTEN 0 4096 *:443 *:* users:( ("rw-core",pid=1769798,fd=7) )
+```
+
+Interpretation:
+- TCP/80 is currently unoccupied at the host socket level;
+- TCP/24443 is currently unoccupied at the host socket level and can be considered as the provisional bootstrap candidate;
+- TCP/443 remains owned by `rw-core` and must stay untouched during bootstrap;
+- `127.0.0.1:1443` remains the dedicated Xray loopback backend;
+- this socket snapshot does not prove external reachability. The supplied UFW policy has no ALLOW rules for 80 or 24443 and defaults to `deny (incoming)`. Do not conflate 'free to bind' with 'allowed through the firewall'.
+
+No UFW rules were added. Before any MTProxyL installation, confirm the exact installer and ACME challenge mode; then decide the narrowest required exposure for TCP/80 and the bootstrap port. Re-run `ss` immediately before installer hand-off because socket ownership can change.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
