@@ -2,6 +2,7 @@
 """Unit regressions for the staged MTProxyL SNI bootstrap config builder."""
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import subprocess
 import sys
@@ -133,6 +134,74 @@ def main() -> None:
         occupied.write_text(baseline.replace("bind *:80", "bind *:24444"), encoding="utf-8")
         result = run(command(occupied, root / "occupied-target.cfg", settings))
         assert result.returncode != 0 and "already used" in (result.stdout + result.stderr)
+
+        # The lifecycle manager edits only the two explicit guard flags and
+        # classifies actual config/listener state rather than trusting flags.
+        manager_path = ROOT / "lib" / "haproxy_bootstrap_manager.py"
+        spec = importlib.util.spec_from_file_location("haproxy_bootstrap_manager", manager_path)
+        assert spec and spec.loader
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+
+        env_file = root / "services.env"
+        env_file.write_text(
+            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\\n'
+            'XRAY_SEND_PROXY="0"\\n'
+            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\\n',
+            encoding="utf-8",
+        )
+        active_config = root / "active.cfg"
+        active_config.write_text(
+            baseline
+            + manager.MANAGED_BEGIN
+            + "\\nfrontend sd_bootstrap_sni\\n    bind *:24444\\n"
+            + manager.MANAGED_END
+            + "\\n",
+            encoding="utf-8",
+        )
+
+        def fake_runner(command):
+            if command[:2] == ["systemctl", "is-active"]:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            if command[0] == "ss":
+                return subprocess.CompletedProcess(
+                    command, 0,
+                    'LISTEN 0 128 0.0.0.0:24444 users:(( "haproxy",pid=303,fd=6))\\n',
+                    "",
+                )
+            raise AssertionError(command)
+
+        status = manager.get_status(env_file, active_config, "mtproxyl-haproxy.service", fake_runner)
+        assert status["state"] == "DEGRADED", status
+        manager.update_flags(env_file, True)
+        status = manager.get_status(env_file, active_config, "mtproxyl-haproxy.service", fake_runner)
+        assert status["state"] == "ACTIVE", status
+
+        disabled_config = root / "disabled.cfg"
+        removed = run([
+            sys.executable, str(BUILDER), str(active_config), str(disabled_config),
+            "--remove-bootstrap",
+        ])
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert disabled_config.read_text(encoding="utf-8") == baseline
+        missing_block = run([
+            sys.executable, str(BUILDER), str(source), str(root / "missing-disabled.cfg"),
+            "--remove-bootstrap",
+        ])
+        assert missing_block.returncode != 0
+        assert "not present" in (missing_block.stdout + missing_block.stderr)
+
+        off_status = manager.get_status(
+            env_file, source, "mtproxyl-haproxy.service",
+            lambda command: subprocess.CompletedProcess(command, 0, "", ""),
+        )
+        assert off_status["state"] == "DEGRADED", off_status
+        manager.update_flags(env_file, False)
+        off_status = manager.get_status(
+            env_file, source, "mtproxyl-haproxy.service",
+            lambda command: subprocess.CompletedProcess(command, 0, "", ""),
+        )
+        assert off_status["state"] == "OFF", off_status
 
     print("HAProxy staged SNI bootstrap config tests passed.")
 
