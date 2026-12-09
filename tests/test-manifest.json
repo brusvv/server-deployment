@@ -674,7 +674,7 @@
       "area": "installer",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "mocked_local_checks",
+      "evidence_level": "unit",
       "requires": [
         "python3"
       ],
