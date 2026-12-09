@@ -5,7 +5,7 @@
 The interactive installer exposes three top-level choices:
 
 1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page and reverse proxy), without additional repository components.
-2. **Remnawave + дополнительные компоненты** — the extended single-host stack with network adapter, MTProxyL, HAProxy integration and optional WARP/MASQUE.
+2. **Remnawave + дополнительные компоненты** — the extended single-host stack with one optional MTProxyL + HAProxy ingress stage and optional WARP/MASQUE.
 3. **Каскад Remnawave** — choose the role:
    - **VPS A / Entry** — Russian client-facing node.
    - **VPS B / Panel + Exit** — foreign Panel host and local Exit Node.
@@ -26,15 +26,14 @@ The interactive installer exposes three top-level choices:
 | Profile | Stage sequence |
 |---|---|
 | Standard Remnawave | preflight → backup → system → remnawave → validate |
-| Extended Remnawave | preflight → backup → system → remnawave → adapter → proxy-stack → validate → warp-masque |
+| Extended Remnawave | preflight → backup → system → remnawave → proxy-stack → validate → warp-masque |
 | Cascade A / Entry | preflight → backup → system → validate |
-| Cascade B / Panel + Exit | preflight → backup → system → remnawave → adapter → proxy-stack → validate → warp-masque |
+| Cascade B / Panel + Exit | preflight → backup → system → remnawave → proxy-stack → validate → warp-masque |
 
 These stage maps describe the current repository capabilities, not a claim that every step fully provisions a production topology.
 
 - eGamesAPI is fetched at a pinned commit (`93e6631aae5f7bff28eadfc45faab43150cc22c6`, v3.8.4), checked out and syntax-validated before its interactive installer is launched. MTProxyL remains an operator-supplied, reviewed local installer.
-- The network adapter stage documents/checks the intended Xray listener arrangement; it does not mutate a Remnawave Config Profile.
-- Extended and Cascade B expose one optional `proxy-stack` profile stage. It runs the reviewed MTProxyL installer first, then the existing HAProxy adapter; the HAProxy adapter is not a standalone installer and requires the MTProxyL-managed custom config plus a live Xray loopback listener (default `127.0.0.1:1443`). The individual `mtproxyl` and `haproxy` CLI stages remain available for advanced/manual recovery.
+- Extended and Cascade B expose one optional `proxy-stack` profile stage. It displays the Xray adapter guidance from `modules/03-network-adapter.sh`, requires a `READY` attestation for the dedicated loopback inbound, then runs the reviewed MTProxyL installer and the existing HAProxy adapter. It does not edit a Remnawave Config Profile. The HAProxy adapter is not a standalone installer and requires the MTProxyL-managed custom config plus a live Xray loopback listener (default `127.0.0.1:1443`). Individual `adapter`, `mtproxyl` and `haproxy` CLI stages remain available for advanced/manual recovery.
 - Cascade profiles do not create the live Shadowsocks inbound/outbound, service user/squad, routing rules or firewall rules. Those remain in the eGamesAPI Server Routing workflow.
 - Entry does not install a Panel. Panel belongs on B.
 - WARP/MASQUE is optional and independent of the A→B Shadowsocks bridge.
@@ -64,7 +63,7 @@ Non-interactive no-argument invocation retains check-only behavior. Explicit CLI
 - No package installation, service action, firewall mutation, Remnawave API call or filesystem mutation occurs before confirmation.
 - Required system preparation and eGamesAPI installation fail closed when declined.
 - The eGamesAPI Panel + Node combined mode is explicitly warned as not recommended for production by its upstream documentation.
-- Existing component confirmations remain in force inside the combined proxy stage; declining MTProxyL skips the whole optional stack, while cancelling HAProxy after MTProxyL installation is reported as a partial optional integration.
+- Existing component confirmations remain in force inside the combined proxy stage; Xray loopback readiness is attested before MTProxyL is installed. Declining readiness or the MTProxyL hand-off skips the stack, while cancelling HAProxy after MTProxyL installation is reported as a partial optional integration.
 - Check-only and dry-run behavior remain non-mutating.
 - A role-specific profile must never execute the other role's stages.
 - No profile may claim a complete cascade until cross-node provisioning, source-restricted firewall configuration and end-to-end routing validation are implemented and tested.
