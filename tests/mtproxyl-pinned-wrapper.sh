@@ -103,9 +103,18 @@ grep -Fq 'Pinned upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TM
 # until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
 grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
 grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-! grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-! grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-! grep -Fq -- '--web-domain "$WEB_DOMAIN"' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+  echo "Bootstrap wrapper must not enable WEB" >&2
+  exit 1
+fi
+if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+  echo "Bootstrap wrapper must not request WEB shared layout" >&2
+  exit 1
+fi
+if grep -Fq -- '--web-domain "$WEB_DOMAIN"' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+  echo "Bootstrap wrapper must defer WEB domain setup" >&2
+  exit 1
+fi
 
 # Shared WEB and Selfmask names must not collide.
 sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
