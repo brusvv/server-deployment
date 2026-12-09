@@ -56,7 +56,6 @@ print_custom_config_status() {
 }
 
 enable_custom_config() {
-  local status
   if custom_config_is_active; then
     info "MTProxyL custom HAProxy config is already enabled."
     return 0
