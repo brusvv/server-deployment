@@ -216,6 +216,8 @@ The actual hand-off uses `MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/script
 
 Do not run the install stage until the read-only wrapper preflight passes. The pinned upstream Selfmask Let's Encrypt code may add UFW `80/tcp` and `443/tcp`; it does not add an ALLOW rule for 24443. Keep bootstrap exposure source-restricted and make the firewall change separately after install has created the actual listener.
 
+GitHub Actions run [48280726030](https://github.com/brusvv/server-deployment/actions/runs/48280726030) passed both Fast/static and Integration/filesystem jobs on commit `bb3dc777d567454d7dbf5642dadb7d6d8a96a85a`. The wrapper fixture confirms preflight behavior only; it does not install MTProxyL or alter the target VPS.
+
 ### Подтверждение Docker Node state и отсутствия MTProxyL (2026-12-09)
 
 Следующий read-only вывод оператора уточнил предыдущий снимок:
