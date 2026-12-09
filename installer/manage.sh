@@ -739,7 +739,7 @@ manage_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–7/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
     case "$choice" in
       1) manage_backups_menu ;;
       2) manage_diagnostics_menu ;;
