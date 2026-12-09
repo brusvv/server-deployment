@@ -189,9 +189,10 @@ def main():
 
         config.write_text(
             original_config.replace(
-                "use_backend remnawave_xray if remnawave_sni\n"
-                "    use_backend mtproxyl_web_tls",
-                "use_backend mtproxyl_web_tls",
+                "    use_backend remnawave_xray if remnawave_sni\n"
+                "    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }",
+                "    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.org }\n"
+                "    use_backend remnawave_xray if remnawave_sni",
             ),
             encoding="utf-8",
         )
