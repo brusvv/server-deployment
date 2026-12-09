@@ -120,8 +120,8 @@ expect_failure "Occupied TCP/80" "TCP/80 is occupied" "$fixture" SS_BUSY_PORT=80
 expect_failure "Occupied bootstrap port" "TCP/24443 is occupied" "$fixture" SS_BUSY_PORT=24443
 expect_failure "Missing Xray loopback listener" "Expected rw-core listener on 127.0.0.1:1443" "$fixture" SS_NO_XRAY_LOOPBACK=1
 
-# Both ACME names must resolve before the installer is executed.
-expect_failure "Unresolvable WEB domain" "WEB_DOMAIN has no resolvable IPv4 A record" "$fixture" DNS_FAIL_DOMAIN=cdn.example.com
+# Only Selfmask is part of the initial MTProto-only bootstrap; WEB DNS is deferred.
+expect_failure "Unresolvable Selfmask domain" "SELFMASK_DOMAIN has no resolvable IPv4 A record" "$fixture" DNS_FAIL_DOMAIN=mask.example.com
 
 # Integrity of the vendored upstream entrypoint is enforced before launch.
 printf '\n# tampered\n' >> "$fixture/vendor/mtproxyl/1.8.21/install.sh"
