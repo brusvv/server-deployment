@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert report["server_xray_guard"]["panel_api_token"]["status"] == "PRESENT"
     assert report["nftables_guard"]["status"] == "PASS"
     assert report["extended_plus_journal"]["status"] == "IN_PROGRESS"
+    assert len(report["extended_plus_journal"]["unresolved_runs"]) == 1
     assert report["extended_plus_journal"]["latest_run"]["profile"] == "StealConfig"
     assert report["extended_plus_journal"]["latest_run"]["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
     serialized = json.dumps(report)
