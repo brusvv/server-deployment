@@ -23,7 +23,7 @@ STAGES = (
 )
 
 
-def run_case(*, fail_stage: str = "", skip_stages: str = "") -> tuple[int, list[str], str]:
+def run_case(*, fail_stage: str = "", skip_stages: str = "", manual_stage: str = "") -> tuple[int, list[str], str]:
     with tempfile.TemporaryDirectory(prefix="installer-run-policy-") as directory:
         fixture = pathlib.Path(directory)
         for name in ("lib", "config", "modules"):
@@ -47,6 +47,7 @@ def run_case(*, fail_stage: str = "", skip_stages: str = "") -> tuple[int, list[
                 f"printf '%s\\n' '{stage}' >> \"$STAGE_LOG\"\n"
                 f"if [[ \"$FAIL_STAGE\" == '{stage}' ]]; then exit 10; fi\n"
                 f"case \" $SKIP_STAGES \" in *\" {stage} \"*) exit 10 ;; esac\n"
+                f"if [[ \"$MANUAL_STAGE\" == \"{stage}\" ]]; then exit 12; fi\\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
@@ -64,6 +65,7 @@ def run_case(*, fail_stage: str = "", skip_stages: str = "") -> tuple[int, list[
             STAGE_LOG=str(log),
             FAIL_STAGE=fail_stage,
             SKIP_STAGES=skip_stages,
+            MANUAL_STAGE=manual_stage,
         )
         result = subprocess.run(
             ["bash", str(fixture / "install.sh"), "--run"],
@@ -87,6 +89,14 @@ def main() -> None:
     expected = [stage for _, stage in STAGES]
     assert code == 0, output
     assert stages == expected, (stages, expected, output)
+
+    # The manual adapter hand-off must not abort the direct full-run route.
+    code, stages, output = run_case(
+        skip_stages="mtproxyl haproxy warp-masque", manual_stage="adapter"
+    )
+    assert code == 0, output
+    assert stages == expected, (stages, expected, output)
+    assert "manual completion and verification" in output, output
 
     # Declining mandatory API authorization must stop the direct full run.
     code, stages, output = run_case(fail_stage="api")
