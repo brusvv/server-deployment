@@ -25,7 +25,7 @@ _installer_stage_title() {
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
       adapter) printf 'Сетевой адаптер' ;;
-      proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
+      proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
       mtproxyl) printf 'MTProxyL (ручной этап)' ;;
       haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Проверка компонентов' ;;
@@ -41,7 +41,7 @@ _installer_stage_title() {
       remnawave) printf 'Remnawave installation' ;;
       api) printf 'Remnawave API authorization' ;;
       adapter) printf 'Network adapter' ;;
-      proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
+      proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
       mtproxyl) printf 'MTProxyL (ручной этап)' ;;
       haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Component validation' ;;
