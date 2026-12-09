@@ -172,6 +172,16 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
     return run_id
 
 
+def _record_backup(component_state: dict, backup_path: str, role: str) -> None:
+    path = str(backup_path).strip()
+    if not path or len(path) > 1024 or not Path(path).is_absolute() or any(ch in path for ch in "\\r\\n\\x00"):
+        raise JournalError("backup path must be an absolute path of at most 1024 characters")
+    if role not in {"pre_apply", "recovery"}:
+        raise JournalError("backup role must be pre_apply or recovery")
+    component_state["backup_path"] = path
+    component_state["backup_role"] = role
+
+
 def update(
     path: Path,
     run_id: str,
@@ -180,6 +190,8 @@ def update(
     *,
     error: str | None = None,
     exit_code: int | None = None,
+    backup_path: str | None = None,
+    backup_role: str | None = None,
 ) -> dict:
     def change(data):
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
@@ -201,6 +213,8 @@ def update(
             if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component success requires a matching IN_PROGRESS component")
             run["components"][component].update({"status": "APPLIED", "completed_at": _now()})
+            if backup_path:
+                _record_backup(run["components"][component], backup_path, backup_role or "pre_apply")
         elif action == "component-fail":
             if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component failure requires a matching IN_PROGRESS component")
@@ -209,6 +223,8 @@ def update(
                 run["components"][component]["error"] = str(error)[:512]
             if exit_code is not None:
                 run["components"][component]["exit_code"] = int(exit_code)
+            if backup_path:
+                _record_backup(run["components"][component], backup_path, backup_role or "recovery")
             applied = any(item["status"] == "APPLIED" for item in run["components"].values())
             run["status"] = "PARTIALLY_APPLIED" if applied else "FAILED"
         elif action == "resolve-recovery":
@@ -273,6 +289,9 @@ def main(argv=None) -> int:
         item = sub.add_parser(action)
         item.add_argument("run_id")
         item.add_argument("--component", required=True)
+        if action in {"component-success", "component-fail"}:
+            item.add_argument("--backup-path")
+            item.add_argument("--backup-role", choices=("pre_apply", "recovery"))
         if action == "component-fail":
             item.add_argument("--error")
             item.add_argument("--exit-code", type=int)
@@ -295,6 +314,8 @@ def main(argv=None) -> int:
                 path, args.run_id, args.action, detail,
                 error=getattr(args, "error", None),
                 exit_code=getattr(args, "exit_code", None),
+                backup_path=getattr(args, "backup_path", None),
+                backup_role=getattr(args, "backup_role", None),
             )
             print(json.dumps({"run_id": run["run_id"], "status": run["status"], "components": run["components"]}, ensure_ascii=False))
     except JournalError as exc:
