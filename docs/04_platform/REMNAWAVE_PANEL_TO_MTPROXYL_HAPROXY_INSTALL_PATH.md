@@ -201,6 +201,30 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 
 До запуска проверьте происхождение installer, его версию/commit и SHA-256. Это сторонний код с root-доступом. Установка MTProxyL/ACME может менять firewall rules; после завершения отдельно проверьте фактическое состояние UFW/nftables, не полагаясь только на вывод установщика.
 
+#### Важное уточнение по pinned MTProxyL 1.8.21
+
+Для аудита использован upstream commit `10b789b29a079be295a3bf850660832716a8bb83` (версия из `version` — `1.8.21`). См. [pinned install.sh](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/install.sh), [install wizard](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/install.sh), [install arguments](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/install_args.sh), [Selfmask firewall helper](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/selfmask.sh).
+
+**Не запускать интерактивный wizard с дефолтами для текущего занятого `*:443`.** В `lib/install.sh` режим `MTProto + WEB` с `PROXY_PORT != 443` автоматически получает `WEB_LAYOUT=split`. В split WEB frontend пытается занять `WEB_PUBLIC_PORT` (по умолчанию `443`), который сейчас занят `rw-core`. Это конфликт с действующим Xray listener.
+
+Для нашей схемы обязательны явные параметры one-shot install:
+
+~~~bash
+--mode manager --engine binary --proxy-mode combined --port 24443
+--web yes --web-layout shared --front haproxy
+--selfmask SELFMask.example --selfmask-cert letsencrypt
+--web-domain WEB.example
+--zapret2 no --syn-limiter off --meko no
+~~~
+
+Заменить оба домена на собственные DNS-имена этого VPS. `--web-layout shared` задаётся явно, чтобы не сработал автоматический split. `--front haproxy` выбирает **встроенный HAProxy MTProxyL**. Не добавлять `--web-frontend haproxy`: это другой режим (внешний HAProxy), а сочетание внешнего `--web-frontend haproxy` и Selfmask на публичном :443 валидатор MTProxyL запрещает.
+
+Эти аргументы передаются в `mtproxyl install` через `install.sh -- <args>`. Поскольку `modules/04-mtproxyl.sh` запускает локальный installer без дополнительных аргументов, для них нужен локальный wrapper-файл, который экспортирует `MTPROXYL_BRANCH=10b789b29a079be295a3bf850660832716a8bb83` и вызывает закреплённый upstream `install.sh -- <args>`. Передавать в `MTPROXYL_INSTALLER_LOCAL` именно wrapper; он должен быть обычным non-symlink файлом и пройти `bash -n`. Сам upstream `install.sh` также сохранить локально из URL с этим commit SHA. Не использовать `main` как branch pin: установщик с `BRANCH=main` динамически читает актуальную version и выбирает релизный архив.
+
+В этой конфигурации MTProxyL Selfmask с Let's Encrypt вызывает `_selfmask_open_public_ports`: при активном UFW helper добавляет `80/tcp` и `443/tcp`. Это ожидаемый firewall side effect, который надо учитывать до установки. При этом summary MTProxyL отдельно напоминает оператору открыть `PROXY_PORT`; не предполагать, что TCP/24443 будет разрешён автоматически. После установки проверить UFW, nftables и внешний firewall заново.
+
+Флаги `--zapret2 no --syn-limiter off --meko no` явно отключают необязательные сетевые фиксы/лимитеры MTProxyL на первом проходе, чтобы не смешивать их с проверкой HAProxy/Xray. Их можно оценить отдельно после базовой приёмки.
+
 #### Режим MTProxyL
 
 Для текущей схемы выбирается встроенный **HAProxy MTProxyL frontend**, а не режим **External HAProxy**.
