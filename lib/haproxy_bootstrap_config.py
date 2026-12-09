@@ -15,10 +15,10 @@ import sys
 BEGIN = "# BEGIN SERVER-DEPLOYMENT SNI BOOTSTRAP"
 END = "# END SERVER-DEPLOYMENT SNI BOOTSTRAP"
 DOMAIN_RE = re.compile(
-    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$"
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$"
 )
-SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\\s*$""")
-SECTION_RE = re.compile(r"^\\s*(global|defaults|frontend|backend|listen)\\b")
+SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
+SECTION_RE = re.compile(r"^\s*(global|defaults|frontend|backend|listen)\b")
 
 
 def read_settings(path: pathlib.Path) -> dict[str, str]:
@@ -35,7 +35,7 @@ def read_settings(path: pathlib.Path) -> dict[str, str]:
 
 
 def parse_domains(raw: str) -> list[str]:
-    domains = [item for item in re.split(r"[\\s,]+", raw.strip()) if item]
+    domains = [item for item in re.split(r"[\s,]+", raw.strip()) if item]
     if not domains:
         raise ValueError("REMNAWAVE_SNI_DOMAINS must contain at least one hostname")
     result: list[str] = []
@@ -72,15 +72,15 @@ def remove_managed_block(text: str) -> str:
         return text
     if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
         raise ValueError("managed SNI bootstrap markers are incomplete or duplicated")
-    end_match = re.search(r"\\r?\\n", text[ends[0]:])
+    end_match = re.search(r"\r?\n", text[ends[0]:])
     end = ends[0] + (end_match.end() if end_match else len(text[ends[0]:]))
     return text[:starts[0]] + text[end:]
 
 
 def bind_uses_port(line: str, port: int) -> bool:
-    if not re.match(r"^\\s*bind\\s+", line):
+    if not re.match(r"^\s*bind\s+", line):
         return False
-    return bool(re.search(rf":{port}(?:\\s|$)", line))
+    return bool(re.search(rf":{port}(?:\s|$)", line))
 
 
 def patch(args: argparse.Namespace) -> None:
@@ -176,11 +176,11 @@ def patch(args: argparse.Namespace) -> None:
 
     selfmask_section = found[("frontend", "mtproxyl_selfmask")]
     selfmask_binds = [
-        line for line in selfmask_section if re.match(r"^\\s*bind\\s+", line)
+        line for line in selfmask_section if re.match(r"^\s*bind\s+", line)
     ]
     if (
         len(selfmask_binds) != 1
-        or not re.search(rf"\\b127\\.0\\.0\\.1:{selfmask_port}(?:\\s|$)", selfmask_binds[0])
+        or not re.search(rf"\b127\.0\.0\.1:{selfmask_port}(?:\s|$)", selfmask_binds[0])
     ):
         raise ValueError(
             f"Selfmask must keep exactly one loopback bind on 127.0.0.1:{selfmask_port}"
@@ -196,7 +196,7 @@ def patch(args: argparse.Namespace) -> None:
         if (kind, name) in found:
             raise ValueError(f"unmanaged HAProxy section already exists: {kind} {name}")
 
-    newline = "\\r\\n" if "\\r\\n" in source.read_text(encoding="utf-8") else "\\n"
+    newline = "\r\n" if "\r\n" in source.read_text(encoding="utf-8") else "\n"
     block = [
         BEGIN,
         "frontend sd_bootstrap_sni",
@@ -218,7 +218,7 @@ def patch(args: argparse.Namespace) -> None:
         END,
         "",
     ]
-    suffix = "" if not text or text.endswith(("\\n", "\\r")) else newline
+    suffix = "" if not text or text.endswith(("\n", "\r")) else newline
     result = text + suffix + newline.join(block)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result, encoding="utf-8")
