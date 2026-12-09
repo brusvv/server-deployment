@@ -15,10 +15,17 @@ def inspect_profile(
     name = profile.get("name") if isinstance(profile, dict) else None
     uuid = profile.get("uuid") if isinstance(profile, dict) else None
     config = profile.get("config") if isinstance(profile, dict) else None
+    raw_nodes = profile.get("nodes", []) if isinstance(profile, dict) else []
+    nodes = [
+        {"name": item.get("name"), "countryCode": item.get("countryCode")}
+        for item in raw_nodes
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    ] if isinstance(raw_nodes, list) else []
+    profile_summary = {"name": name, "uuid": uuid, "nodes": nodes}
     if not isinstance(config, dict):
         return {
             "status": "NOT_READY",
-            "profile": {"name": name, "uuid": uuid},
+            "profile": profile_summary,
             "detail": "Config Profile response has no config object; refusing to infer settings.",
             "inbound": None,
         }
@@ -27,7 +34,7 @@ def inspect_profile(
     if not isinstance(inbounds, list):
         return {
             "status": "NOT_READY",
-            "profile": {"name": name, "uuid": uuid},
+            "profile": profile_summary,
             "detail": "Config Profile config has no inbounds array; response shape is unsupported.",
             "inbound": None,
         }
@@ -42,7 +49,7 @@ def inspect_profile(
     if len(matches) != 1:
         return {
             "status": "NOT_READY",
-            "profile": {"name": name, "uuid": uuid},
+            "profile": profile_summary,
             "detail": (
                 f"Expected exactly one Xray inbound on port {loopback_port}; "
                 f"found {len(matches)}."
@@ -70,7 +77,7 @@ def inspect_profile(
     passed = all(item["status"] == "PASS" for item in checks.values())
     return {
         "status": "PASS" if passed else "NOT_READY",
-        "profile": {"name": name, "uuid": uuid},
+        "profile": profile_summary,
         "detail": (
             "Loopback inbound configuration matches the required host and PROXY protocol."
             if passed else
