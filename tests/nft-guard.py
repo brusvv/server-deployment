@@ -8,6 +8,8 @@ import ipaddress
 import json
 from pathlib import Path
 import stat
+import subprocess
+import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -217,6 +219,18 @@ raises(
 )
 assert not Path(rejecting_runner.commands[-1][-1]).exists()
 
+# When the CI/host environment permits network namespaces and has nft installed,
+# exercise the real kernel path as well. Restricted runners report an explicit
+# skip rather than weakening the mandatory nft -c check used by live apply.
+real_nft = shutil.which("nft")
+if real_nft and shutil.which("unshare"):
+    real_preflight = _preflight_nft_namespace(
+        candidate_table,
+        nft_bin=real_nft,
+        runner=subprocess.run,
+    )
+    assert real_preflight["status"] in {"PASS", "SKIPPED"}
+    print(f"nftables isolated-kernel preflight: {real_preflight['status']}")
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
