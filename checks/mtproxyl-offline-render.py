@@ -846,7 +846,15 @@ def main() -> int:
         )
         assert_old_base_matches(active_base, old_base)
         report.ok("Active config ownership", "exact pinned WEB-disabled MTProxyL output plus the one managed bootstrap block")
-      with tempfile.TemporaryDirectory(prefix="mtproxyl-offline-render-", dir=str(output.parent)) as tmpdir:
+
+        check_runtime_handoff(args, services, state, report)
+        updated_bootstrap = retarget_bootstrap(
+            bootstrap, int(state["bootstrap_listener"]), int(state["bootstrap_telemt"]),
+            int(state["mtproto"]), state["remnawave"],
+        )
+        patcher = import_patcher()
+
+        with tempfile.TemporaryDirectory(prefix="mtproxyl-offline-render-", dir=str(output.parent)) as tmpdir:
             temp = pathlib.Path(tmpdir)
             target_base = render_upstream(
                 mtproxyl_dir, settings, domains_env, ports, services,
