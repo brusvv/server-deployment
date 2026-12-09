@@ -250,11 +250,11 @@ Profile policies:
 
 Regression coverage: `tests/profile-acceptance.py`; registered in `tests/test-manifest.json` and fast CI. User documentation: `docs/05_quality/PROFILE_ACCEPTANCE.md`.
 
-**Important boundary:** this is a strict gate for the local automated evidence currently available, not a production certification. It does not prove client traffic, remote Panel writes/read-back, reboot persistence or IPv4 packet behavior. In particular, the manual Adapter hand-off is deliberately NOT_READY until separately implemented and independently verified. Extended+ protection checks verify local prerequisites and journal state, not every live client template. Disposable-VM acceptance remains required.
+**Important boundary:** this is a strict gate for the local automated evidence currently available, not a production certification. It does not prove client traffic, remote Panel writes/read-back, reboot persistence or IPv4 packet behavior. In particular, the manual Adapter hand-off is deliberately NOT_READY until separately implemented and independently verified. Extended+ protection checks verify local prerequisites and journal state, not every live client template. Disposable-VM acceptance remains required. CI [#2316](https://github.com/brusvv/server-deployment/actions/runs/48274569631) passed both Fast/static and Integration/filesystem jobs after correcting the test-manifest evidence label.
 
 ### Current verification boundary
 
-- Latest source-code HEAD recorded for this follow-up (before this report-only commit): `1ade90bc3f7e7b8cab4715f33b027499fb6d9b38`.
+- Latest code HEAD for strict profile acceptance: `05e4cfbd5f7bf14a78f1f7e5872a1bd5c0870324`.
 - CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) and [#2307](https://github.com/brusvv/server-deployment/actions/runs/48267705665): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
 - The previous MTProxyL and direct-run fixes also passed their own exact-SHA CI runs (#2280 and #2282).
 - No production VPS, live Panel, host firewall, public listener, or disposable VM was changed or tested by these source commits.
