@@ -24,6 +24,7 @@ echo "== Logging and installer hand-off =="
 bash tests/common-logging.sh
 bash tests/stage-logging.sh
 bash tests/mtproxyl-installer-guard.sh
+bash tests/mtproxyl-pinned-wrapper.sh
 python3 tests/mtproxyl-tty-handoff.py
 python3 tests/mtproxyl-runtime-inspect.py
 python3 tests/egamesapi-tty-handoff.py
