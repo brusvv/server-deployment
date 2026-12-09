@@ -70,7 +70,9 @@ run_tty() {
     die "Could not record the start of $label in the Extended+ journal."
 
   output_dir="$STATE_ROOT/routing/staging"
-  install -d -o root -g root -m 0700 "$output_dir"
+  mkdir -p -- "$output_dir"
+  chown root:root "$output_dir"
+  chmod 0700 "$output_dir"
   output_file="$(mktemp "$output_dir/.extended-plus-output.XXXXXX")"
   chmod 0600 "$output_file"
 
