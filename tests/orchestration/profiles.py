@@ -317,7 +317,7 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "warp-masque"],
         profile="remnawave-extended",
         optional="api proxy-stack warp-masque",
-        output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
         "Extended+ includes mandatory Routing & Protection",
@@ -325,7 +325,7 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "proxy-stack", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
-        output_contains=("Extended+ — защита и whitelist", "╭─ 04/10", "Установка Remnawave", "routing-protection", "Результат этапа proxy-stack: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Extended+ — защита и whitelist", "╭─ 04/10", "Установка Remnawave", "routing-protection", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
     )
     assert_case(
         "optional API setup failure does not abort profile",
