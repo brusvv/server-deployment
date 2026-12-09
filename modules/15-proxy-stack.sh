@@ -195,6 +195,17 @@ else
   esac
 fi
 
+# The pinned MTProxyL installer normally starts its selected engine. Calling
+# the native start command is idempotent and also repairs an installed-but-
+# stopped Telemt service before the SNI preflight checks its backend listener.
+if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
+  info "Ensuring the MTProxyL-managed Telemt engine is running."
+  if ! bash "$MTPROXYL_CLI" start; then
+    warn "MTProxyL could not start its selected proxy engine; SNI bootstrap is not safe to apply."
+    exit 11
+  fi
+fi
+
 status_json="$(bootstrap_status)" || {
   warn "Could not inspect SNI bootstrap state."
   exit 1
