@@ -199,9 +199,9 @@ No public port cutover or MTProxyL/HAProxy activation is authorized by these obs
 
 #### Pinned wrapper CI result (2026-12-09)
 
-GitHub Actions run [48280726030](https://github.com/brusvv/server-deployment/actions/runs/48280726030) completed successfully for commit `bb3dc777d567454d7dbf5642dadb7d6d8a96a85a`: Fast/static regressions and Integration/filesystem regressions both passed.
+GitHub Actions run [48281040681](https://github.com/brusvv/server-deployment/actions/runs/48281040681) completed successfully for branch HEAD commit `7628244bf457454d7dbf5642dadb7d6d8a96a85a`: Fast/static regressions and Integration/filesystem regressions both passed.
 
-The run includes `tests/mtproxyl-pinned-wrapper.sh`, `tests/mtproxyl-installer-guard.sh` and `tests/mtproxyl-tty-handoff.py`. The new wrapper test uses mocked DNS/socket/process checks and a disposable Git fixture. It verifies pinned-file integrity, SNI collision rejection, free-port requirements and read-only `--check`; it does **not** run the MTProxyL installer or modify firewall/services.
+The run includes `tests/mtproxyl-pinned-wrapper.sh`, `tests/mtproxyl-installer-guard.sh` and `tests/mtproxyl-tty-handoff.py`. Both CI jobs ended with `success`. The new wrapper test uses mocked DNS/socket/process checks and a disposable Git fixture. It verifies pinned-file integrity, SNI collision rejection, free-port requirements and read-only `--check`; it does **not** run the MTProxyL installer or modify firewall/services.
 
 CI validates the repo wrapper, not the target VPS runtime. P7 stays BLOCKED until the operator runs the read-only wrapper preflight on the VPS, then separately confirms the MTProxyL installer hand-off.
 ### Prepared pinned wrapper — operator steps
