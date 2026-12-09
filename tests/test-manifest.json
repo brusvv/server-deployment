@@ -149,6 +149,19 @@
       "notes": "PTY fixture runs the real HAProxy stage with mocked systemctl/ss/haproxy; verifies unready backends and an occupied explicit public HTTPS cutover target both save a pending plan without modifying active config or reloading the service."
     },
     {
+      "id": "haproxy-bootstrap-stage",
+      "path": "tests/haproxy-bootstrap-stage.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_runtime_and_filesystem",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the real WEB-disabled bootstrap stage in read-only mode using fake systemctl, ss and HAProxy. Verifies Xray/Telemt listeners, SNI candidate syntax invocation, no active config/settings mutation, temp-file cleanup and fail-closed handling when acceptProxyProtocol confirmation is absent or the bootstrap port is occupied."
+    },
+    {
       "id": "egamesapi-bridge-adapters",
       "path": "tests/egamesapi-bridge-adapters.sh",
       "area": "cascade",
