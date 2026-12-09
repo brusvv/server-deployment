@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
 make_common() {
   local repo="$1"
@@ -28,12 +29,12 @@ run_fresh_case() {
   cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'adapter\n' >> "$TEST_TRACE"
-exit "\${TEST_ADAPTER_STATUS:-0}"
+exit "${TEST_ADAPTER_STATUS:-0}"
 EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'mtproxyl-preflight\n' >> "$TEST_TRACE"
-exit "\${TEST_MTPROXYL_STATUS:-0}"
+exit "${TEST_MTPROXYL_STATUS:-0}"
 EOF
 
   set +e
@@ -142,11 +143,11 @@ run_resume_start_case() {
   printf '#!/usr/bin/env bash\nexit 0\n' > "$bin"
   cat > "$cli" <<'EOF'
 #!/usr/bin/env bash
-if [[ "\${1:-} \${2:-} \${3:-}" == "selfmask nginx-config status" ]]; then
+if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
   echo '{"enabled":true,"active":true,"front":"haproxy"}'
   exit 0
 fi
-if [[ "\${1:-}" == "start" ]]; then
+if [[ "${1:-}" == "start" ]]; then
   touch "$START_MARKER"
   exit 0
 fi
