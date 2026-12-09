@@ -253,7 +253,7 @@ sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
 - `--front haproxy` — встроенный MTProxyL HAProxy, выбранный как holder для Selfmask/TLS.
 - `--web-frontend haproxy` — внешний WEB frontend; это другой режим и он не является способом превратить встроенный Selfmask HAProxy в универсальный bootstrap SNI mux.
 
-Для WEB в pinned 1.8.21 нужен публичный endpoint TCP/443. Пока Xray занимает `*:443`, не включать WEB способом, который пытается привязать его к этому порту. Сначала требуется отдельный bootstrap-план и подтверждённая схема маршрута MTProxyL HAProxy → Telemt/Xray; затем WEB можно включать после безопасного освобождения :443 или на отдельном публичном IP, если архитектура это поддерживает.
+Для WEB в pinned 1.8.21 нужен публичный endpoint TCP/443. Пока Xray занимает `*:443`, WEB оставляется выключенным. Bootstrap SNI на TCP/24444 уже реализован отдельным этапом; он проверяет путь HAProxy → Xray/Telemt, не забирая :443. WEB/shared и публичный cutover выполняются позднее после успешных end-to-end тестов и отдельного read-only preflight.
 
 Встроенный frontend MTProxyL — это уже сам HAProxy. Отдельный второй HAProxy daemon upstream installer не устанавливает.
 
@@ -287,13 +287,7 @@ sudo ./install.sh --run --stage haproxy
 
 Также проверяется, что systemd unit ссылается именно на ожидаемые binary и config, что FRONT_SERVER=haproxy, включён NGINX_CUSTOM_ENABLED=true, а MTProxyL WEB + Selfmask readiness проходит без blockers. Это защита от изменения неактивного или чужого HAProxy конфига.
 
-После discovery появляется меню:
-
-- **1** — использовать layout, обнаруженный в активном MTProxyL HAProxy config (предпочтительный вариант);
-- **2** — вручную задать порты внутренних backend;
-- **0** — выйти без изменений.
-
-В ручном режиме можно указать порт Xray backend и другие backend ports. Публичные HTTP/HTTPS binds по умолчанию сохраняются такими, какими они найдены в активном конфиге. Для изменения публичного HTTPS bind требуется отдельное явное значение HAPROXY_TARGET_PUBLIC_HTTPS_PORT.
+После discovery модуль автоматически использует layout, найденный в активном MTProxyL HAProxy config, или восстанавливает ранее сохранённый pending port plan. В обычном сценарии больше нет отдельного port-picker меню. Публичные HTTP/HTTPS binds сохраняются такими, какими они найдены в активном config. Для изменения публичного HTTPS bind по-прежнему требуется отдельное явное значение HAPROXY_TARGET_PUBLIC_HTTPS_PORT.
 
 #### Что именно патчит адаптер
 
