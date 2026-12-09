@@ -35,10 +35,12 @@ with tempfile.TemporaryDirectory() as temp:
     # A subsequent component failure records partial application accurately.
     journal.update(path, run_id, "component-success", "Client Whitelist")
     journal.update(path, run_id, "component-start", "Xray Server Guard")
-    failed = journal.update(path, run_id, "component-fail", "Xray Server Guard")
+    failed = journal.update(path, run_id, "component-fail", "Xray Server Guard", error="simulated profile apply failure", exit_code=23)
     assert failed["status"] == "PARTIALLY_APPLIED"
     assert failed["components"]["Client Whitelist"]["status"] == "APPLIED"
     assert failed["components"]["Xray Server Guard"]["status"] == "FAILED"
+    assert failed["components"]["Xray Server Guard"]["error"] == "simulated profile apply failure"
+    assert failed["components"]["Xray Server Guard"]["exit_code"] == 23
     assert failed["components"]["nftables Guard"]["status"] == "PENDING"
 
     try:
