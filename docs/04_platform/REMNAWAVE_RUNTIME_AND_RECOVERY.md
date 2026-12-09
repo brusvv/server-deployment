@@ -287,6 +287,61 @@ HTTP-код приложения (например, 200, 301, 302 или 401) с
 
 Текущий read-only срез не менял Config Profile, Node, listeners или firewall.
 
+### 3.5.1 Remnawave profile, Node, Host and Squad semantics (reviewed 2026-12-09)
+
+The Remnawave object model adds an important sequencing constraint to the loopback
+inbound preparation:
+
+- A Config Profile is a complete Xray configuration. A Node uses one Config Profile
+  at a time, but can enable multiple Inbounds from that profile. Add the second
+  inbound to the currently active `StealConfig`; do not switch the Node to a
+  partial/new profile unless a complete copy of all existing Xray settings has
+  been independently reviewed.
+- The Node's Core Configuration decides which profile inbounds are active on that
+  Node. Keep the existing public `Steal` enabled during bootstrap and enable
+  `Steal-Haproxy` alongside it.
+- Internal Squads define which inbounds a user's account can access. Enable the
+  new loopback inbound in the same squad(s) that currently enable `Steal`, so
+  the existing users are provisioned for the new VLESS inbound. Remnawave manages
+  VLESS client provisioning; its server-side routing guide notes that it clears
+  the `clients` array from the Node config by design. Do not manually paste or
+  duplicate user UUIDs into the profile's `settings.clients`.
+- A Host is separately bound to exactly one inbound and controls the client-facing
+  address/port. Remnawave's Host documentation states that the port normally
+  inherits from the selected inbound, but can be overridden for advanced setups.
+  During bootstrap, leave existing public Host(s) bound to the original `Steal`
+  inbound. Do not create a public Host for `Steal-Haproxy` and do not expose
+  `1443` in a subscription.
+- After the HAProxy listener is successfully cut over to public `:443`, change
+  each public Host that currently points to `Steal` so it points to
+  `Steal-Haproxy`; explicitly override its Host port to `443`, because the
+  inbound's local listening port is `1443`. Preserve the existing public address,
+  Host visibility, SNI and other Advanced Options. Review all Hosts that use the
+  old inbound; do not assume there is only one.
+
+This gives the intended two-layer model:
+
+```text
+Node runtime:   Steal-Haproxy listens 127.0.0.1:1443
+HAProxy public: listens :443 and sends PROXY protocol to 127.0.0.1:1443
+Remnawave Host: public address + port 443 -> Steal-Haproxy inbound
+Squad access:   same user squads authorize users on the second VLESS inbound
+```
+
+Important distinction: adding the inbound to a Squad grants user authorization
+for that inbound; the public Host is the separate object that publishes a
+client-facing endpoint. While there is no Host referencing the loopback inbound,
+it should not appear as a usable public subscription endpoint. Confirm the
+actual subscription output during acceptance and before cutover.
+
+Official references reviewed:
+- [Config Profiles: full Xray configuration and adding inbounds](https://docs.rw/learn-en/config-profiles/)
+- [Nodes: one profile per Node, multiple active inbounds](https://docs.rw/learn-en/nodes/)
+- [Internal Squads: user access is controlled separately from Node inbounds](https://docs.rw/learn-en/squads/)
+- [Hosts: one inbound per Host, inherited port and override capability](https://docs.rw/learn-en/hosts/)
+- [Server-side routing: Remnawave clears the clients array from Node config](https://docs.rw/learn-en/server-routing/)
+- [Xray Sockopt: acceptProxyProtocol is inbound-only and requires PROXY v1/v2 immediately after TCP connect](https://xtls.github.io/ru/config/transports/sockopt.html)
+
 ### 3.6 Nginx PROXY protocol and real-IP configuration (2026-12-08)
 
 Read-only output from `docker exec remnawave-nginx nginx -T` was filtered for socket listeners, PROXY protocol, real-IP directives and virtual hosts. Findings:
