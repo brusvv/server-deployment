@@ -5,7 +5,8 @@
 - [TEST_LIFECYCLE_AND_STATUS.md](TEST_LIFECYCLE_AND_STATUS.md) — canonical lifecycle, result and evidence labels.
 - [TEST_CATALOG.md](TEST_CATALOG.md) — inventory of existing tests, CI grouping, gaps and update plan.
 - [DEFECT_BACKLOG.md](DEFECT_BACKLOG.md) — centralized register of defects found during testing; fixes are grouped into batches and closed only after regression verification.
-- [INSTALLER_AUDIT_FINDINGS.md](INSTALLER_AUDIT_FINDINGS.md) — source-review findings and dependency version policy.
+- [INSTALLER_AUDIT_FINDINGS.md](INSTALLER_AUDIT_FINDINGS.md) — historical source-review findings and dependency version policy.
+- [INSTALLER_AUDIT_2026-12-09.md](INSTALLER_AUDIT_2026-12-09.md) — source audit of all current installation paths, confirmed defects, exact-SHA CI evidence and the disposable-VM acceptance matrix.
 - [HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md) — detailed HAProxy/MTProxyL runtime and rollback acceptance.
 - [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) — template for recording a test run against an exact commit.
 
