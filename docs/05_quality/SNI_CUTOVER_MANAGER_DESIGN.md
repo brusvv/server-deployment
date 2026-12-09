@@ -110,22 +110,25 @@ All gates below are mandatory before any operation releases the existing Xray :4
 - `FRONT_SERVER=haproxy`, `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`.
 - `WEB_LAYOUT=shared`, `PROXY_MODE=combined`, `WEB_ENABLED=true`; WEB domain is configured and differs from the FakeTLS/Selfmask domain.
 - Do not select `WEB_FRONTEND=haproxy-nginx`: it is the separate external-HAProxy-to-Nginx path and is not used by the embedded HAProxy holder.
+- In this native embedded-HAProxy path, `web_public_port()` resolves to `PROXY_PORT` and `web_port_is_443()` requires `443`. Therefore `PROXY_PORT=24443` is not a supported WEB shared-mode staging port. Do not claim official WEB client acceptance on `:24443`.
 - WEB DNS A/AAAA, certificate/ACME prerequisites and public reachability are verified for the actual deployment's DNS topology. If DNS is behind a CDN/proxy, explicitly validate the upstream's documented mode instead of pretending the origin A record must equal this VPS.
-- WEB preflight passes using the pinned MTProxyL CLI without taking over public :443.
+- WEB preflight passes against the intended `PROXY_PORT=443` settings before any disruptive port handover.
 - Telemt version supports the selected WEB carrier and config keys.
 - WEB TLS listener and Telemt WEB/MTProto private listeners are free, correct and reachable.
 - The manager must not guess ports; it reads the post-`web enable` settings/config and validates exact endpoints.
+- With Selfmask enabled, missing WEB SANs can make upstream `web enable` run `_web_obtain_cert()` → `_selfmask_obtain_cert()` → temporary ACME-only HAProxy config on :80. Verify port-80 DNS/firewall reachability and preserve the existing config for restoration.
 
 ### D. HAProxy candidate
-- Exactly one managed `mtproxyl_public` frontend owns the candidate public bind in the candidate config.
+- Exactly one managed `mtproxyl_public` frontend owns the candidate public bind `:443`.
 - SNI routing precedence is explicit: Remnawave allowlist first, WEB domain next, MTProto default last.
 - WEB SNI backend is `mtproxyl_web_tls` to the same HAProxy process's loopback `mtproxyl_web` frontend at the actual `WEB_TLS_PORT`, using `send-proxy`; the receiver must use `accept-proxy ssl`.
 - The `mtproxyl_web` HTTP backend must target the actual Telemt WEB listener at `WEB_LISTEN_ADDR:WEB_LISTEN_PORT` without `send-proxy`.
 - MTProto backend is `mtproxyl_mtproto` to the actual private Telemt listener at `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` with `send-proxy`.
 - Remnawave backend is loopback Xray with `send-proxy`.
 - Selfmask remains on the same HAProxy process via `mtproxyl_selfmask`; its site/static backends and optional HTTP/ACME frontend remain intact.
+- The candidate must be generated offline from the pinned installed MTProxyL upstream renderer, not by running `nginx-config reset` on the active installation.
 - No duplicate bind on :443, no duplicate ACL/backend identifiers, no ambiguous default backend.
-- HAProxy syntax check passes using the exact installed binary and candidate config.
+- HAProxy syntax check passes using the exact installed binary and candidate config while Xray still owns public :443; `haproxy -c` must not attempt to bind.
 - A dry-run service invocation confirms the exact unit/binary/config relationship; no reload during preflight.
 - Existing HTTP :80 and Selfmask :8444 frontends remain intact.
 
@@ -138,16 +141,18 @@ All gates below are mandatory before any operation releases the existing Xray :4
 ## 6. Apply sequence (maintenance window only)
 
 1. Re-run all read-only preflight gates immediately before applying; invalidate stale prepared plans if settings, config hashes, listeners, service state or Node state changed.
-2. Write and validate a candidate config beside the active config; preserve the current active config and backup.
-3. Invoke pinned `mtproxyl web enable` only after all WEB prerequisites pass. Verify Telemt remains running, private MTProto and WEB listeners appear, the same HAProxy process's WEB TLS frontend accepts PROXY before TLS, the Selfmask frontend remains active, and MTProxyL reports WEB enabled.
-4. Re-read settings and generated runtime config. Do not rely on expected defaults or only the CLI exit code.
-5. Build the final HAProxy candidate with the three SNI branches and verify syntax.
-6. Confirm the exact old Xray :443 inbound can be stopped without stopping the dedicated :1443 inbound or taking the Node offline. This requires a tested Remnawave-side operation; the manager must not kill `rw-core` or edit generated Node config directly.
-7. During the approved maintenance window, disable/remove only the old public Xray inbound through the supported Remnawave workflow. Verify :443 is released while :1443 stays listening and the Node remains online.
-8. Atomically activate the final HAProxy config using the existing MTProxyL-managed service lifecycle. Reload/start and verify HAProxy owns public :443.
-9. Verify local backends and route ordering. If any hard check fails, initiate rollback immediately.
-10. Update the Remnawave Host to public port 443 (never 1443), verify the saved Host and client subscription, then perform actual external client tests.
-11. Only mark `ACTIVE` after real VLESS/REALITY, WEB HTTPS and Telegram MTProto client sessions pass.
+2. Verify the existing custom HAProxy config, its owner markers and a full recovery snapshot. Record its hashes and exact :24444 bootstrap route.
+3. Prepare WEB certificate prerequisites. When the Selfmask certificate does not cover WEB hostnames, pinned `web enable` can replace the active embedded HAProxy config temporarily with an ACME-only :80 config; bootstrap :24444 may be interrupted during certificate issuance. Public Xray :443 is not moved by this ACME handoff. Confirm port 80 reachability and a recovery path first.
+4. Keep `NGINX_CUSTOM_ENABLED=true` and invoke pinned `mtproxyl web enable` with `PROXY_PORT=443` only after the preflight is prepared. The existing custom config is merely reactivated by `_selfmask_configure_nginx()`; it is **not** regenerated with the new WEB sections. Verify Telemt remains running, the private MTProto and WEB listeners appear, and Selfmask remains active. Confirm Xray still owns public :443.
+5. Update the temporary bootstrap backend: shared WEB moves Telemt from direct :24443 to `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` (normally `127.0.0.1:15443`) and enables PROXY on that backend. A bootstrap route still targeting old :24443 without PROXY is invalid.
+6. Render the new native HAProxy base config offline using the exact pinned installed MTProxyL 1.8.21 renderer, with no service reload or writes to the active config. Merge the Server Deployment Remnawave route and any retained bootstrap marker into this separate candidate. Do not use `mtproxyl selfmask nginx-config reset/recreate`: upstream replaces the custom file wholesale with the generated config, backs up only to `.bak`, and activates it immediately, which would drop managed SNI routes.
+7. Validate candidate structure, route ordering, WEB TLS PROXY sender/receiver, Telemt HTTP/MTProto backend options, Selfmask/ACME sections, exact binary syntax and rollback metadata. `haproxy -c` is safe while Xray owns :443 because it validates syntax without binding; do not start/reload the candidate yet.
+8. Run private endpoint probes and, on a Disposable VM, an alternate-port test copy of the candidate if full pre-cutover WEB/SNI rehearsal is required. Such a copy is test-only; official WEB client endpoint remains :443, so this is not external production WEB acceptance.
+9. Confirm the exact old Xray :443 inbound can be removed without stopping the dedicated :1443 inbound or taking the Node offline. This requires a tested Remnawave-side operation; the manager must not kill `rw-core` or edit generated Node config directly.
+10. During the approved maintenance window, disable/remove only the old public Xray inbound through the supported Remnawave workflow. Verify :443 is released while :1443 stays listening and the Node remains online.
+11. Atomically activate the reviewed HAProxy candidate with the public bind on :443 using the existing MTProxyL-managed service lifecycle. Verify HAProxy owns :443 and all local backends.
+12. Update the Remnawave Host to public port 443 (never 1443), verify the saved Host and client subscription, then perform actual external VLESS/REALITY, WEB HTTPS and Telegram MTProto tests over IPv4 and IPv6.
+13. Only mark `ACTIVE` after real clients pass, Selfmask/ACME works and original client-IP expectations are measured.
 
 No automatic Host update or Config Profile update may be claimed until a supported, tested Remnawave API workflow exists.
 
@@ -155,10 +160,11 @@ No automatic Host update or Config Profile update may be claimed until a support
 
 Rollback must be an explicit first-class operation, not a generic reinstall.
 
-- Restore the previous HAProxy custom config from the verified backup and validate it before reload.
-- Restore the previous MTProxyL settings and Telemt config snapshot using the supported MTProxyL lifecycle where possible; do not overwrite generated files while their manager is active.
-- If WEB shared mode was enabled, disable it only after the previous route/listener topology can accept the returning MTProto traffic. Upstream `web disable` refuses while HAProxy owns shared :443; rollback ordering must first restore the previous HAProxy ingress or temporarily release its bind in a controlled sequence.
-- Restore the previous public Xray :443 inbound through the supported Remnawave workflow and verify the Node remains Online.
+- Stop/release the final HAProxy :443 candidate before restoring the old Xray inbound.
+- Restore the previous HAProxy custom config (the one that does not bind :443) from the verified backup and validate it before activating it; preserve the bootstrap :24444 route.
+- Restore the previous `PROXY_PORT` value (normally 24443) and use the supported MTProxyL WEB disable/lifecycle path to return Telemt to its former direct listener. Verify the bootstrap backend/PROXY flags match the restored Telemt listener.
+- Restore the previous MTProxyL settings and Telemt config snapshot using the supported MTProxyL lifecycle where possible; do not overwrite generated files while their manager is active. Never use `nginx-config reset` as an automatic rollback.
+- Restore the previous public Xray :443 inbound through the supported Remnawave workflow only after HAProxy no longer owns :443; verify the Node remains Online and the loopback :1443 listener remains correct.
 - Restore `services.env` flags to their exact pre-cutover values.
 - Restore only firewall rules introduced by this operation; do not flush UFW/nftables or overwrite unrelated rules.
 - Verify Xray :443, Xray :1443 (if still intended), Telemt direct/bootstrap endpoint, Selfmask :80/:8444, Panel HTTPS and Node health.
