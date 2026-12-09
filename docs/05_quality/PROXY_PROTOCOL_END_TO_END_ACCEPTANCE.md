@@ -197,6 +197,28 @@ The operator reported the following after applying the second inbound:
 No public port cutover or MTProxyL/HAProxy activation is authorized by these observations. Keep Xray on public `443`.
 ### P7 / G3 pre-install guard
 
+#### Prepared pinned wrapper — operator steps
+
+The repository now contains `vendor/mtproxyl/1.8.21/install.sh` and `scripts/mtproxyl-1.8.21-pinned-wrapper.sh`. Before installer hand-off, run:
+
+```bash
+cd /opt/server-deployment
+sudo bash scripts/mtproxyl-1.8.21-pinned-wrapper.sh --check
+```
+
+This is read-only. It checks `config/domains.env`, SNI separation, IPv4 DNS resolution, free TCP/80 and TCP/24443, the expected `rw-core` listeners on `*:443` and `127.0.0.1:1443`, absence of a prior MTProxyL install, and the exact vendored installer blob. It exits before any upstream installer or firewall action.
+
+After a clean preflight, the operator may invoke the existing confirmed stage:
+
+```bash
+cd /opt/server-deployment
+sudo env MTPROXYL_INSTALLER_LOCAL=/opt/server-deployment/scripts/mtproxyl-1.8.21-pinned-wrapper.sh \
+  ./install.sh --run --stage mtproxyl
+```
+
+This command is an installation action, not a dry-run. The MTProxyL stage asks for explicit confirmation. The wrapper pins the exact upstream commit and forces `--web-layout shared`; it does not add UFW rules. The pinned Selfmask Let's Encrypt routine adds TCP/80 and TCP/443 ALLOW rules when UFW is active, but TCP/24443 remains closed until a separate source-restricted rule is approved.
+
+
 The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third-party installer execution, not a read-only check. Before approving it:
 
 - review and pin the local installer source; `MTPROXYL_INSTALLER_LOCAL` must be an absolute path to a regular non-symlink file;
