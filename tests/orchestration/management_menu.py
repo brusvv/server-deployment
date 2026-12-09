@@ -25,8 +25,20 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
+        shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
-        (fixture / "config" / "services.env").write_text(f'BACKUP_DIR="{fixture / "backups"}"\n', encoding="utf-8")
+        (fixture / "config" / "services.env").write_text(
+            'BACKUP_DIR="' + str(fixture / "backups") + '"\\n'
+            'MTProxyL_DIR="/opt/mtproxyl"\\n'
+            'MTPROXYL_SETTINGS="' + str(fixture / "settings.conf") + '"\\n'
+            'HAPROXY_CONFIG="' + str(fixture / "haproxy.cfg") + '"\\n'
+            'HAPROXY_BIN="/usr/sbin/haproxy"\\n'
+            'HAPROXY_SERVICE="mtproxyl-haproxy.service"\\n'
+            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\\n'
+            'XRAY_SEND_PROXY="0"\\n'
+            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\\n',
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
@@ -96,6 +108,14 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
             )
             assert all(label in plain for label in diagnostic_actions), plain
+        if inputs.startswith(b"4\\n4"):
+            sni_labels = (
+                ["Remnawave → MTProxyL SNI ingress", "Show detailed SNI ingress status"]
+                if language == "en"
+                else ["SNI-вход Remnawave → MTProxyL", "Показать подробное состояние SNI-входа"]
+            )
+            assert all(label in plain for label in sni_labels), plain
+            assert "[1/2/3/4/0]" in plain, plain
         if inputs.startswith(b"7"):
             external_labels = (
                 ["Open eGamesAPI / Remnawave menu", "Open MTProxyL / Telemt menu"]
