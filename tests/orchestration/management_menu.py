@@ -70,10 +70,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "Uninstall"]
+             "Shared Remnawave API credentials", "External management panels", "Uninstall"]
             if language == "en"
             else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
-                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Удаление"]
+                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Внешние панели управления", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
@@ -96,6 +96,16 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
             )
             assert all(label in plain for label in diagnostic_actions), plain
+        if inputs.startswith(b"7"):
+            external_labels = (
+                ["Open eGamesAPI / Remnawave menu", "Open MTProxyL / Telemt menu"]
+                if language == "en"
+                else ["Открыть меню eGamesAPI / Remnawave", "Открыть меню MTProxyL / Telemt"]
+            )
+            assert all(label in plain for label in external_labels), plain
+            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            assert "/usr/local/bin/remnawave_reverse" in manage_source
+            assert 'manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" mtproxyl' in manage_source
         if inputs.startswith(b"5"):
             migration = "Migrate Remnawave users (API, Dry-run / Apply)" if language == "en" else "Перенос пользователей Remnawave (API, Dry-run / Apply)"
             audit = "Audit related Remnawave data" if language == "en" else "Аудит связанных данных Remnawave"
@@ -202,6 +212,7 @@ def run():
         run_management_menu(language, b"2\n0\n0\n")
         run_management_menu(language, b"3\n0\n0\n")
         run_management_menu(language, b"5\n0\n0\n")
+        run_management_menu(language, b"7\n0\n0\n")
         run_management_menu(language, b"4\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
