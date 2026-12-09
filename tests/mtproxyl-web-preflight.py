@@ -163,7 +163,7 @@ def main() -> None:
             "  *-pubkey*) echo PUBKEY; exit 0 ;;\n"
             "  *pkey*) echo PUBKEY; exit 0 ;;\n"
             "esac\n"
-            "exit 1\n",
+            "exit 0\n",
         )
         write_executable(
             bin_dir / "systemctl",
