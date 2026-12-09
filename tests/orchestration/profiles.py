@@ -343,7 +343,7 @@ def run():
     )
     assert_case(
         "adapter manual hand-off is reported without stopping Extended",
-        "1\\n2\\n1\\n",
+        "1\n2\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "adapter", "mtproxyl", "haproxy", "validate", "warp-masque"],
         profile="remnawave-extended",
         optional="api mtproxyl haproxy warp-masque",
