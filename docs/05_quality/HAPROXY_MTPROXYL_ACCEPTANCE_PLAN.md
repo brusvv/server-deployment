@@ -325,3 +325,38 @@ The inspector checks MTProxyL frontend settings; the selected systemd unit's loa
 Only loopback backend endpoints are actively probed. Non-loopback backend targets are reported as WARN and are not contacted. WARN also covers a bootstrap port that is not yet the final public 443, or an unenabled unit whose reboot persistence needs review. Any BLOCK produces a non-zero exit code.
 
 This remains a local runtime gate, not external acceptance. It does not verify DNS, public TLS certificates, external SNI traffic, MTProto protocol negotiation, REALITY fallback source-IP preservation, or client connectivity. The public 443 cutover remains a separate explicitly confirmed operation.
+
+## Live checkpoint: Xray loopback and MTProxyL installation state (2026-12-09)
+
+This checkpoint records the operator-provided read-only VPS audit from 2026-12-09. It supersedes the assumption that the first Xray/loopback preparation gate may already have been completed; it does not claim that any server-side changes were made by this documentation update.
+
+### Observed state
+
+- `rw-core` is the only process shown listening on the filtered target ports, bound to `*:443` (PID 117778).
+- No listener was shown on TCP/80, TCP/1443 or TCP/24443. The bootstrap port 24443 was free at the time of the snapshot.
+- UFW is active with incoming default deny. TCP/22 and TCP/443 are allowed from Anywhere for IPv4/IPv6; TCP/2222 is allowed only from `172.30.0.0/16`. There is no TCP/80 allow rule.
+- Docker reports `remnanode` Up, Panel/DB/Subscription healthy, Redis Up, and `remnawave-nginx` Up. `docker top remnanode` shows both `rw-node` and `rw-core`.
+- Nginx configuration test passed and `/dev/shm/nginx.sock` exists.
+- The filtered Node log command for the last 10 minutes returned no matching lines. This is not a full log audit.
+- MTProxyL is not installed: `/opt/mtproxyl`, `/opt/mtproxyl-haproxy` and `mtproxyl-haproxy.service` were absent in the preceding runtime inspection. Therefore the runtime inspector's BLOCK on the missing `/opt/mtproxyl/settings.conf` is expected at this stage, not evidence of a broken HAProxy installation.
+
+### Gate status: Xray loopback backend NOT READY
+
+The required second inbound has **not** been observed. The only verified Xray listener remains public `*:443`; `127.0.0.1:1443` is not listening. A running `remnanode` container or a visible `rw-node` process does not prove that the second inbound exists or that Node applied it.
+
+Do not proceed to the public 443 cutover, disable the current inbound, or enable HAProxy `send-proxy`. Keep both project flags at their safe defaults until the loopback inbound is independently configured and confirmed to accept PROXY protocol:
+
+- `XRAY_SEND_PROXY=0`
+- `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=0`
+
+### Required next steps
+
+1. In the Remnawave Config Profile, add a **second** inbound with a unique tag, `listen=127.0.0.1`, port `1443`, VLESS/TCP/REALITY settings copied consistently from the currently working inbound, and `streamSettings.sockopt.acceptProxyProtocol=true`. Preserve the required REALITY fallback to `/dev/shm/nginx.sock` with `xver=1` where applicable. Do not edit or remove the existing public inbound on 443.
+2. Apply/redeploy the Node configuration in a maintenance window. Verify Node is Online and confirm `ss -lntp` shows both `*:443` and `127.0.0.1:1443`. Run an explicit local protocol/backend test that sends a PROXY header; a plain TCP connect alone does not prove PROXY protocol compatibility.
+3. Only after this gate passes, continue with the reviewed MTProxyL installer hand-off on the free bootstrap port `24443`. Keep the existing Xray listener on 443 throughout bootstrap.
+4. Before a Selfmask Let's Encrypt HTTP-01 flow, resolve the TCP/80/firewall plan. The current audit has no TCP/80 listener and no UFW allow rule. Provider firewall reachability is unknown. MTProxyL's certificate path may mutate UFW/firewalld/raw iptables automatically; do not treat the install/setup action as read-only.
+
+### Safety boundary
+
+This checkpoint changes documentation only. It does not create the Xray inbound, modify a Remnawave Config Profile, install MTProxyL, open TCP/80, change firewall rules, start HAProxy, or move public TCP/443. Re-run the runtime checks immediately before any live change; this snapshot is not a substitute for a fresh baseline.
+
