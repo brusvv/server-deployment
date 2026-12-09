@@ -400,7 +400,58 @@ TCP/80 нужен только при включённом HTTP frontend/ACME с
 | После cutover 443 занят | Старый публичный Xray inbound не освобождён; не пытаться принудительно запускать HAProxy поверх него |
 | Host публикует порт 1443 | В Host не установлен внешний Port = 443 после переключения на loopback inbound |
 
-## 8. Связанные документы и исходники
+## 8. Как применяется Routing & Protection и зависят ли правила от Xray ports
+
+В Extended+ этот этап выполняется **после HAProxy и общей Validation**. Его нельзя смешивать с SNI-маршрутизацией HAProxy: это три разных слоя.
+
+| Компонент | Точка применения | Действие | Зависимость от 443/1443 |
+|---|---|---|---|
+| Client Whitelist | Remnawave Subscription Templates | Включает Whitelist-only во всех пяти поддерживаемых форматах клиентских шаблонов и сохраняет исходный baseline для восстановления | Нет. Не меняет серверные inbounds и их ports |
+| Xray Server RU Guard | Config Profile выбранной локальной Node | Ставит перед сохранёнными правилами ALLOW suffix domains → DIRECT, RU domains → BLOCK и geoip:ru → BLOCK | Не использует порт как matcher. Действует на весь трафик профиля, независимо от входного inbound |
+| nftables RU Guard | Хостовая таблица inet rw-guard | Отбрасывает новые OUTPUT/FORWARD IPv4-соединения к адресам из ru.zone | Не зависит от Xray ports; это host-wide фильтр, не inbound ACL |
+
+### Xray Server Guard подробнее
+
+На этапе Extended+ сначала выбирается Config Profile по номеру из локальной Panel API. Оператор должен подтвердить, что это профиль, который действительно загружен локальной Node на этом VPS.
+
+Текущий source manifest задаёт 16 доменов ручного ALLOW, 9 RU domain rules и BLOCK для geoip:ru. В конфигурации профиля требуются существующие outbounds:
+
+- DIRECT с protocol freedom;
+- BLOCK с protocol blackhole.
+
+Генератор создаёт копию полного config и меняет только routing.rules: сохраняет неуправляемые правила и ставит управляемые ALLOW/BLOCK правила в начало. Он не переписывает inbounds, listen, port, VLESS/REALITY, transport или sockopt. Значит, если в одном профиле присутствуют оба inbound — старый публичный :443 и новый loopback :1443, — оба используют одну и ту же серверную политику маршрутизации. Разделения правил по портам или inbound tag здесь нет.
+
+После применения требуется redeploy/restart локальной Node, чтобы активный Xray загрузил новые правила. Затем повторно проверьте оба listeners и реальные клиентские egress. Изменение профиля не доказывает, что HAProxy уже слушает публичный порт.
+
+### nftables RU Guard подробнее
+
+Текущая реализация создаёт таблицу inet rw-guard с цепочками output и forward и условием ct state new + IPv4 destination in ru.zone → drop. Цепочки input в этой таблице нет; она не предназначена для блокировки входящих клиентских подключений к :443 или :1443. Номер порта не участвует в правиле.
+
+Но правило шире Xray: оно может блокировать новые исходящие/транзитные соединения любых host services к RU IPv4 адресам — например, зависимостей Panel, MTProxyL/Telemt, ACME и системных сервисов, если их назначения находятся в ru.zone. Сама nftables реализация IPv6 не фильтрует. Это требует отдельной проверки внешних зависимостей и фактических IPv4/IPv6 маршрутов.
+
+### Последовательность применения и связь с HAProxy
+
+Текущий Extended+ runner следует порядку:
+
+~~~text
+adapter → mtproxyl (optional) → haproxy (optional)
+        → validate → routing-protection (required) → warp-masque (optional)
+~~~
+
+Adapter выводит ручную инструкцию и сам не доказывает, что 127.0.0.1:1443 уже слушает. MTProxyL и HAProxy — optional: при их пропуске/неуспехе runner всё равно продолжает обязательный Routing & Protection.
+
+Это означает:
+
+- Routing & Protection может примениться даже когда HAProxy не установлен или его stage был пропущен.
+- Это не ошибка Xray routing: Server Guard по-прежнему может работать через существующий inbound :443.
+- Но профиль Extended+ при этом не является полностью принятым как Panel → MTProxyL → HAProxy путь.
+- Если Server Guard применился после HAProxy bootstrap, Node нужно перезапустить повторно и после этого заново протестировать backend на :1443 и входящий bootstrap traffic на :24443.
+- Финальный перенос :443 разрешён только после проверки HAProxy, Node и egress policy; сам факт успешного применения Guard не является cutover gate.
+
+**Практический вывод:** порты Xray критичны для HAProxy и сетевой доступности, но не являются параметрами Server RU Guard. Server RU Guard — профильная маршрутизация исходящего трафика; nftables RU Guard — host-wide IPv4 фильтр; Client Whitelist — защита шаблонов выдачи подписок. Не путать их с SNI ACL и backend ports HAProxy.
+
+
+## 9. Связанные документы и исходники
 
 - Профили: profiles/remnawave-standard/profile.sh, profiles/remnawave-extended/profile.sh, profiles/remnawave-extended-plus/profile.sh.
 - Интерактивные меню: installer/main.sh, installer/menu.sh.
