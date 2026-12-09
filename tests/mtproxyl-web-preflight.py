@@ -263,7 +263,7 @@ def main() -> None:
 
         nft_settings.write_text("NFT_ENABLED='true'\nZAPRET2_APPLIED='false'\n", encoding="utf-8")
         active_protection = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
-        assert active_protection.returncode == 1 and "firewall rules" in active_protection.stdout
+        assert active_protection.returncode == 1 and "active protections would be migrated" in active_protection.stdout
         nft_settings.write_text("NFT_ENABLED='false'\nZAPRET2_APPLIED='false'\n", encoding="utf-8")
 
         busy = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TEST_WEB_PORT_BUSY": "1"})
