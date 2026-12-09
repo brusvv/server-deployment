@@ -39,7 +39,9 @@ confirm_xray_ready() {
 
 # The adapter stage is guidance-only; fold it into this single profile-level
 # option so users who skip the proxy stack are not asked to prepare Xray for it.
-if ! run_component "Xray network adapter preparation" "03-network-adapter.sh"; then
+if run_component "Xray network adapter preparation" "03-network-adapter.sh"; then
+  :
+else
   result=$?
   warn "Could not display the Xray adapter preparation step (exit $result)."
   exit "$result"
