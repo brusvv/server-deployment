@@ -195,7 +195,7 @@ for stage in "${PROFILE_STAGES[@]}"; do
   fi
 done
 
-if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
+if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0 || "${#manual_stages[@]}" > 0)); then
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "${skipped_stages[*]}"; fi
