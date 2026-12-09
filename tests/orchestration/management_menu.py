@@ -217,10 +217,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge",
-                 "MTProxyL / HAProxy runtime inspection (read-only)"]
+                 "MTProxyL / HAProxy runtime inspection (read-only)", "Remnawave → MTProxyL SNI ingress"]
                 if language == "en"
                 else ["Cloudflare WARP / MASQUE", "Настройка Shadowsocks Bridge",
-                      "Проверка MTProxyL / HAProxy (только чтение)"]
+                      "Проверка MTProxyL / HAProxy (только чтение)", "SNI-вход Remnawave → MTProxyL"]
             )
             assert all(label in plain for label in network_labels), plain
 
