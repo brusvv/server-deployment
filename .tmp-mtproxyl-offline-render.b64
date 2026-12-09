@@ -368,3 +368,160 @@ def section_rows(sections: dict[tuple[str, str], list[str]], kind: str, name: st
     if (kind, name) not in sections:
         raise PreflightError(f"missing HAProxy section {kind} {name}")
     return sections[(kind, name)]
+")
+    return sections[(kind, name)]
+
+
+def find_server(rows: list[str], name: str) -> tuple[int, re.Match[str]]:
+    matches = []
+    for index, row in enumerate(rows):
+        match = SERVER_RE.match(row)
+        if match and match.group(2) == name:
+            matches.append((index, match))
+    if len(matches) != 1:
+        raise PreflightError(f"expected one server {name}; found {len(matches)}")
+    return matches[0]
+
+
+def parse_endpoint(match: re.Match[str]) -> tuple[str, int]:
+    return match.group(3).strip("[]"), int(match.group(4))
+
+
+def has_option(options: str, option: str) -> bool:
+    return re.search(rf"(?:^|\s){re.escape(option)}(?:\s|$)", options) is not None
+
+
+def retarget_bootstrap(block: str, port: int, old_telemt_port: int,
+                       new_telemt_port: int, domains: list[str]) -> str:
+    sections = section_map(block)
+    frontend = section_rows(sections, "frontend", "sd_bootstrap_sni")
+    xray_backend = section_rows(sections, "backend", "sd_bootstrap_xray")
+    telemt_backend = section_rows(sections, "backend", "sd_bootstrap_telemt")
+
+    binds = [line for line in frontend if re.match(r"^\s*bind\s+", line)]
+    if len(binds) != 1 or not re.search(rf":{port}(?:\s|$)", binds[0]):
+        raise PreflightError(f"managed bootstrap frontend must bind exactly TCP/{port}")
+    acl_lines = [line for line in frontend if re.match(r"^\s*acl\s+sd_remnawave_sni\b", line)]
+    routes = [line for line in frontend if re.match(r"^\s*use_backend\s+sd_bootstrap_xray\s+if\s+sd_remnawave_sni\b", line)]
+    defaults = [line for line in frontend if re.match(r"^\s*default_backend\s+sd_bootstrap_telemt\b", line)]
+    if len(acl_lines) != 1 or len(routes) != 1 or len(defaults) != 1:
+        raise PreflightError("managed bootstrap frontend must contain one SNI ACL, Xray route and Telemt default")
+    actual_domains = acl_lines[0].split("-i", 1)[-1].strip().split()
+    if [item.lower() for item in actual_domains] != domains:
+        raise PreflightError("bootstrap Remnawave SNI allowlist differs from domains.env")
+
+    _, xray = find_server(xray_backend, "xray")
+    if parse_endpoint(xray) != ("127.0.0.1", 1443) or not has_option(xray.group(5), "send-proxy"):
+        raise PreflightError("bootstrap Xray backend must remain 127.0.0.1:1443 with send-proxy")
+
+    telemt_index, telemt = find_server(telemt_backend, "telemt")
+    if parse_endpoint(telemt) != ("127.0.0.1", old_telemt_port):
+        raise PreflightError(f"bootstrap Telemt backend must still target 127.0.0.1:{old_telemt_port}")
+    if has_option(telemt.group(5), "send-proxy") or has_option(telemt.group(5), "send-proxy-v2"):
+        raise PreflightError("old direct Telemt backend unexpectedly already sends PROXY")
+    raw_line = telemt_backend[telemt_index]
+    # section_map() intentionally strips line endings; preserve the marker's
+    # physical line boundary so the END marker cannot become a server option.
+    newline = "\r\n" if "\r\n" in block else "\n"
+    options = telemt.group(5).strip()
+    comment = ""
+    comment_match = re.search(r"(?:^|[ \t])(#.*)$", options)
+    if comment_match:
+        comment = " " + comment_match.group(1).strip()
+        options = options[:comment_match.start()].rstrip()
+    new_line = f"{telemt.group(1)}127.0.0.1:{new_telemt_port}"
+    if options:
+        new_line += " " + options
+    new_line += " send-proxy" + comment + newline
+
+    lines = block.splitlines(keepends=True)
+    indexes = [i for i, line in enumerate(lines) if (m := SERVER_RE.match(line)) and m.group(2) == "telemt"]
+    if len(indexes) != 1:
+        raise PreflightError("could not uniquely locate the managed bootstrap Telemt server line")
+    lines[indexes[0]] = new_line
+    return "".join(lines)
+
+
+def make_bash_env(settings: dict[str, str], domains: dict[str, str],
+                  ports: dict[str, str], services: dict[str, str],
+                  mtproxyl_dir: pathlib.Path, lets_encrypt_dir: pathlib.Path,
+                  proxy_port: str) -> dict[str, str]:
+    # A shell environment inherited from an interactive root session is not
+    # part of the saved MTProxyL state. Use a tight execution environment so
+    # ambient variables cannot silently alter the generated HAProxy policy.
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        "HOME": "/root",
+        "LC_ALL": "C",
+        "LANG": "C",
+        "TERM": "dumb",
+        "BASH_ENV": "",
+    }
+    env.update(settings)
+    env.update(domains)
+    env.update(ports)
+    env.update(services)
+    env["INSTALL_DIR"] = str(mtproxyl_dir)
+    env["MTPROXYL_DIR"] = str(mtproxyl_dir)
+    env["LETSENCRYPT_LIVE_DIR"] = str(lets_encrypt_dir)
+    env["PROXY_PORT"] = proxy_port
+    env["MTPROXYL_MODE"] = "manager"
+    env["RENDER_EXPECT_WEB"] = "true" if settings.get("WEB_ENABLED", "false").lower() == "true" else "false"
+    if not env.get("WEB_FP_SEED"):
+        env["WEB_FP_SEED"] = "server-deployment-offline-render-v1"
+    env["LC_ALL"] = "C"
+    env["BASH_ENV"] = ""
+    return env
+
+
+BASH_RENDER = r'''
+set -euo pipefail
+source "${INSTALL_DIR}/lib/selfmask.sh"
+source "${INSTALL_DIR}/lib/web.sh"
+source "${INSTALL_DIR}/lib/front.sh"
+
+log_error() { printf '%s\n' "$*" >&2; }
+
+# Upstream web_fp_seed() saves settings when the seed is missing. Keep the
+# offline renderer pure by returning a saved or deterministic ephemeral value.
+web_fp_seed() {
+    [ -n "${WEB_FP_SEED:-}" ] || return 1
+    printf '%s' "$WEB_FP_SEED"
+}
+
+# This deployment uses Telemt, not MTDD's native TLS mode.
+web_mtdd_native_tls() { return 1; }
+
+# Pure formatter for a configured specific bind address; no networking.
+proxy_listen_endpoint() {
+    local host="${PROXY_BIND_IP:-}"
+    if [[ "$host" == *:* && "$host" != \[*\] ]]; then
+        printf '[%s]:%s' "$host" "$1"
+    else
+        printf '%s:%s' "$host" "$1"
+    fi
+}
+
+# Retain upstream certificate selection while allowing a testable certificate root.
+_selfmask_cert_dir() {
+    printf '%s/%s' "$LETSENCRYPT_LIVE_DIR" "$SELFMASK_DOMAIN"
+}
+web_own_cert_dir() {
+    printf '%s/%s' "$LETSENCRYPT_LIVE_DIR" "$(web_domain)"
+}
+
+_front_context
+[ "$_FC_SELFMASK" = "true" ] || { echo "Selfmask context is not enabled" >&2; exit 31; }
+[ "$_FC_WEB" = "${RENDER_EXPECT_WEB:-true}" ] || { echo "WEB context does not match render mode" >&2; exit 32; }
+[ -f "${_FC_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_CERT_DIR}/privkey.pem" ] || {
+    echo "Selfmask certificate pair is missing" >&2
+    exit 33
+}
+if [ "$_FC_WEB" = "true" ]; then
+    [ -f "${_FC_WEB_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_WEB_CERT_DIR}/privkey.pem" ] || {
+        echo "WEB certificate pair is missing" >&2
+        exit 34
+    }
+fi
+_front_haproxy_conf
+'''
