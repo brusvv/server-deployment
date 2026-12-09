@@ -143,8 +143,8 @@ def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     if spec["adapter"]:
         checks["network_adapter"] = result(
             "MANUAL_REQUIRED",
-            "the installer does not modify or verify the selected Remnawave Config Profile; "
-            "complete and independently verify the loopback/PROXY-protocol hand-off",
+            "the installer offers an optional GET-only Config Profile inspection when the API token is configured; "
+            "this acceptance command does not persist the selection or prove the Node loaded it, so verify the live listener",
         )
     if spec["protection"]:
         checks["routing_protection"] = check_protection()
