@@ -247,7 +247,6 @@ if [[ "$STAGE" == all ]]; then
   run_stage backup 07-backup.sh
   run_stage system 01-system.sh; run_stage remnawave 02-remnawave.sh
   run_optional_stage api 11-remnawave-api.sh
-  run_stage adapter 03-network-adapter.sh
   run_optional_stage proxy-stack 15-proxy-stack.sh
   run_stage validate 06-validation.sh
   run_optional_stage warp-masque 08-warp-masque.sh
