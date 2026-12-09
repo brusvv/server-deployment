@@ -26,6 +26,10 @@ is_mtproxyl_installed() {
   [[ -x "$MTPROXYL_CLI" && -f "$MTPROXYL_SETTINGS" && -x "$HAPROXY_BIN" && -f "$HAPROXY_CONFIG" ]]
 }
 
+mtproxyl_footprint_exists() {
+  [[ -e "$MTPROXYL_CLI" || -e "$MTPROXYL_SETTINGS" || -e "$HAPROXY_BIN" || -e "$HAPROXY_CONFIG" ]]
+}
+
 custom_config_is_active() {
   local raw
   raw="$(bash "$MTPROXYL_CLI" selfmask nginx-config status 2>/dev/null)" || return 1
@@ -109,6 +113,10 @@ run_bootstrap_manager() {
 # configuration instead of running the clean-install-only pinned wrapper again.
 if is_mtproxyl_installed; then
   info "MTProxyL + HAProxy are already installed; resuming SNI bootstrap setup."
+elif mtproxyl_footprint_exists; then
+  warn "A partial MTProxyL installation was detected. The clean installer will not be re-run over existing files."
+  warn "Inspect MTProxyL paths and services manually, then use the SNI ingress menu to resume once the installation is consistent."
+  exit 11
 else
   # The wrapper is deliberately a clean-install-only pinned installer.
   if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
@@ -116,9 +124,14 @@ else
       info "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the reviewed pinned MTProxyL wrapper."
       exit 10
     fi
-    [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
-    [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "MTProxyL installer must be a regular, non-symlink file."
-    bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
+    if [[ "$MTPROXYL_INSTALLER_LOCAL" != /* || ! -f "$MTPROXYL_INSTALLER_LOCAL" || -L "$MTPROXYL_INSTALLER_LOCAL" ]]; then
+      warn "MTProxyL installer must be an absolute path to a regular, non-symlink file."
+      exit 11
+    fi
+    if ! bash -n "$MTPROXYL_INSTALLER_LOCAL"; then
+      warn "MTProxyL installer failed Bash syntax validation."
+      exit 11
+    fi
   fi
 
   # Xray adapter preparation is shown only when this optional stack is selected.
@@ -136,7 +149,7 @@ else
     0:0|1:1) ;;
     *)
       warn "XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED are inconsistent; inspect services.env before continuing."
-      exit 1
+      exit 11
       ;;
   esac
 
@@ -147,7 +160,8 @@ else
       exit 0
     else
       result=$?
-      exit "$result"
+      warn "MTProxyL bootstrap preflight did not pass (exit $result)."
+      exit 11
     fi
   fi
 
@@ -166,7 +180,7 @@ else
         ;;
       *)
         warn "MTProxyL installation failed (exit $result); HAProxy bootstrap was not started."
-        exit "$result"
+        exit 11
         ;;
     esac
   fi
@@ -208,7 +222,7 @@ fi
 
 status_json="$(bootstrap_status)" || {
   warn "Could not inspect SNI bootstrap state."
-  exit 1
+  exit 11
 }
 state="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "UNKNOWN"))' <<<"$status_json")"
 case "$state" in
@@ -248,7 +262,7 @@ else
       ;;
     *)
       warn "SNI bootstrap enable failed (exit $result). Review the manager diagnostics before retrying."
-      exit "$result"
+      exit 11
       ;;
   esac
 fi
