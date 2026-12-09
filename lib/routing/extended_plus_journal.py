@@ -177,7 +177,9 @@ def update(path: Path, run_id: str, action: str, component: str | None = None) -
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
         if run is None:
             raise JournalError("Extended+ run was not found in the journal")
-        if run.get("status") in TERMINAL or _effective_status(run) == "RECOVERY_REQUIRED":
+        if action != "resolve-recovery" and (
+            run.get("status") in TERMINAL or _effective_status(run) == "RECOVERY_REQUIRED"
+        ):
             raise JournalError(f"Extended+ run cannot be changed without recovery reconciliation: {_effective_status(run)}")
         if action == "component-start":
             if component not in COMPONENTS:
@@ -205,9 +207,13 @@ def update(path: Path, run_id: str, action: str, component: str | None = None) -
             for item in run["components"].values():
                 if item.get("status") == "IN_PROGRESS":
                     item.update({"status": "UNKNOWN", "reconciled_at": _now()})
-            run["status"] = "PARTIALLY_APPLIED" if any(
-                item.get("status") in {"APPLIED", "UNKNOWN"} for item in run["components"].values()
-            ) else "FAILED"
+            states = [item.get("status") for item in run["components"].values()]
+            if all(state == "APPLIED" for state in states):
+                run["status"] = "APPLIED"
+            elif any(state in {"APPLIED", "UNKNOWN"} for state in states):
+                run["status"] = "PARTIALLY_APPLIED"
+            else:
+                run["status"] = "FAILED"
             run["recovery_note"] = note
             run["reconciled_at"] = _now()
         elif action == "finish":
