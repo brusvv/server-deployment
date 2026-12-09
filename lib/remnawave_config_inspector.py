@@ -34,7 +34,10 @@ def inspect_profile(
 
     matches = [
         item for item in inbounds
-        if isinstance(item, dict) and str(item.get("port", "")) == str(loopback_port)
+        if isinstance(item, dict)
+        and isinstance(item.get("port"), (int, float))
+        and not isinstance(item.get("port"), bool)
+        and item.get("port") == loopback_port
     ]
     if len(matches) != 1:
         return {
