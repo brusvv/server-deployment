@@ -29,12 +29,13 @@ StealConfig), add a second inbound with:
 - protocol VLESS, the same transport and REALITY structure/security values as
   the current Steal inbound;
 - the same REALITY fallback target /dev/shm/nginx.sock and xver=1;
-- make PROXY-protocol acceptance match config/services.env:
-  - when XRAY_SEND_PROXY=1, set streamSettings.sockopt.acceptProxyProtocol=true
-    on this inbound only and set XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 only
-    after the updated profile is applied and the Node has restarted;
-  - when XRAY_SEND_PROXY=0, leave acceptProxyProtocol false/absent because
-    HAProxy will not send a PROXY header.
+- set streamSettings.sockopt.acceptProxyProtocol=true on this dedicated
+  inbound only. The temporary HAProxy SNI bootstrap always sends PROXY v1.
+- apply the Config Profile to the intended local Node and restart/redeploy it.
+- do not manually change XRAY_SEND_PROXY or
+  XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED in services.env. The combined
+  bootstrap manager backs up services.env and sets both flags only after
+  the operator's typed READY attestation.
 - Never enable acceptProxyProtocol on the existing public :443 inbound.
 
 Do not copy static user UUIDs into settings.clients. Remnawave manages the VLESS
