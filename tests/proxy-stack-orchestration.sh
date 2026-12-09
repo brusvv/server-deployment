@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 run_case() {
   local name="$1" adapter_status="$2" mtproxyl_status="$3" haproxy_status="$4" expected_status="$5" expected_trace="$6"
@@ -22,17 +22,17 @@ EOF
   cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'adapter\n' >> "$TEST_TRACE"
-exit "${TEST_ADAPTER_STATUS:-0}"
+exit "\${TEST_ADAPTER_STATUS:-0}"
 EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'mtproxyl\n' >> "$TEST_TRACE"
-exit "${TEST_MTPROXYL_STATUS:-0}"
+exit "\${TEST_MTPROXYL_STATUS:-0}"
 EOF
   cat > "$repo/modules/05-haproxy.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'haproxy\n' >> "$TEST_TRACE"
-exit "${TEST_HAPROXY_STATUS:-0}"
+exit "\${TEST_HAPROXY_STATUS:-0}"
 EOF
 
   set +e
@@ -63,26 +63,11 @@ EOF
   rm -rf "$tmp"
 }
 
-run_case "all stages succeed" 0 0 0 0 
-
-printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
-adapter\nmtproxyl\nhaproxy'
+run_case "all stages succeed" 0 0 0 0 $'adapter\nmtproxyl\nhaproxy'
 run_case "adapter failed" 42 0 0 42 "adapter"
-run_case "MTProxyL declined" 0 10 0 10 
-
-printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
-adapter\nmtproxyl'
-run_case "MTProxyL optional hand-off incomplete" 0 11 0 11 
-
-printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
-adapter\nmtproxyl'
-run_case "HAProxy cancelled" 0 0 10 11 
-
-printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
-adapter\nmtproxyl\nhaproxy'
-run_case "HAProxy fatal error" 0 0 42 42 
-
-printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
-adapter\nmtproxyl\nhaproxy'
+run_case "MTProxyL declined" 0 10 0 10 $'adapter\nmtproxyl'
+run_case "MTProxyL optional hand-off incomplete" 0 11 0 11 $'adapter\nmtproxyl'
+run_case "HAProxy cancelled" 0 0 10 11 $'adapter\nmtproxyl\nhaproxy'
+run_case "HAProxy fatal error" 0 0 42 42 $'adapter\nmtproxyl\nhaproxy'
 
 printf 'Combined MTProxyL + HAProxy stage orchestration tests passed.\n'
