@@ -174,7 +174,7 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
 
 def _record_backup(component_state: dict, backup_path: str, role: str) -> None:
     path = str(backup_path).strip()
-    if not path or len(path) > 1024 or not Path(path).is_absolute() or any(ch in path for ch in "\\r\\n\\x00"):
+    if not path or len(path) > 1024 or not Path(path).is_absolute() or any(ch in path for ch in ("\\r", "\\n", "\\x00")):
         raise JournalError("backup path must be an absolute path of at most 1024 characters")
     if role not in {"pre_apply", "recovery"}:
         raise JournalError("backup role must be pre_apply or recovery")
