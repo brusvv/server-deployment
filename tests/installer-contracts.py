@@ -111,6 +111,7 @@ def main() -> None:
         "unready HAProxy backend must be handled as optional skip",
     )
     require("modules/05-haproxy.sh", 'confirm_tty "Apply the selected port layout', "HAProxy port layout must require operator confirmation")
+    require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 
     # Legacy all-stage entrypoint must create backup before system mutation.
