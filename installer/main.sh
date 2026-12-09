@@ -24,7 +24,7 @@ _installer_stage_title() {
       system) printf 'Подготовка системы' ;;
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
-      adapter) printf 'Сетевой адаптер' ;;
+      adapter) printf 'Сетевой адаптер — ручная настройка' ;;
       mtproxyl) printf 'MTProxyL' ;;
       haproxy) printf 'HAProxy' ;;
       validate) printf 'Проверка компонентов' ;;
@@ -39,7 +39,7 @@ _installer_stage_title() {
       system) printf 'System preparation' ;;
       remnawave) printf 'Remnawave installation' ;;
       api) printf 'Remnawave API authorization' ;;
-      adapter) printf 'Network adapter' ;;
+      adapter) printf 'Network adapter — manual hand-off' ;;
       mtproxyl) printf 'MTProxyL' ;;
       haproxy) printf 'HAProxy' ;;
       validate) printf 'Component validation' ;;
@@ -88,7 +88,7 @@ _installer_stage_result() {
   local kind="$1" stage="$2" result="${3:-}" symbol style message
   case "$kind" in
     success) symbol='✓'; style='1;32' ;;
-    skipped|warning) symbol='!'; style='1;33' ;;
+    skipped|warning|manual) symbol='!'; style='1;33' ;;
     error) symbol='✗'; style='1;31' ;;
     *) symbol='·'; style='1;36' ;;
   esac
@@ -96,6 +96,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Результат этапа $stage: успешно." ;;
       skipped) message="Результат этапа $stage: пропущен (необязательный этап)." ;;
+      manual) message="Этап $stage: требуется ручная настройка; профиль Remnawave не изменён и не проверен." ;;
       warning) message="необязательный этап $stage не выполнен; продолжаем профиль." ;;
       error) message="Этап $stage завершился с кодом $result; профиль остановлен." ;;
     esac
@@ -103,6 +104,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Stage $stage: completed." ;;
       skipped) message="Stage $stage: skipped (optional)." ;;
+      manual) message="Stage $stage: manual hand-off required; the Remnawave profile was not changed or verified." ;;
       warning) message="Optional stage $stage failed; continuing the profile." ;;
       error) message="Stage $stage exited with code $result; profile stopped." ;;
     esac
@@ -164,6 +166,7 @@ export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
 failed_optional_stages=()
+manual_stages=()
 stage_index=0
 stage_total="${#PROFILE_STAGES[@]}"
 for stage in "${PROFILE_STAGES[@]}"; do
@@ -181,6 +184,10 @@ for stage in "${PROFILE_STAGES[@]}"; do
     elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
       failed_optional_stages+=("$stage")
       _installer_stage_result warning "$stage"
+      continue
+    elif (( result == 12 )); then
+      manual_stages+=("$stage")
+      _installer_stage_result manual "$stage"
       continue
     fi
     _installer_stage_result error "$stage" "$result" >&2
