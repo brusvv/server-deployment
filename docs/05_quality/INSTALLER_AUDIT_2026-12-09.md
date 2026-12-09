@@ -217,3 +217,23 @@ For each run record exact SHA, VM image/version, snapshot ID, selected profile, 
 6. **P0 acceptance gate:** complete the disposable-VM profile matrix before treating this branch as production-ready.
 
 **Disposition:** source audit and CI evidence recorded. No source changes, branch merges, branch deletions, live Panel changes, firewall changes or VPS operations were performed.
+
+## 8. Follow-up remediation status — 2026-12-09
+
+The audit above is the original source snapshot at `e370e611d724ccbaf8cd2285155615682f4ca7cc`. The following remediation commits were applied afterward on `feature/installer-menu-routing-protection`; the original findings and historical evidence are retained above rather than rewritten.
+
+| Finding | Status | Implementation and evidence |
+|---|---|---|
+| INST-AUD-20 — MTProxyL occupied public port aborts optional profile | **FIXED in source/tests** | `modules/04-mtproxyl.sh` now reports `SKIPPED` and returns 10 when TCP/80 or TCP/443 is occupied. It does not fetch or execute the upstream installer and does not stop existing listeners. Regression updates in `tests/mtproxyl-installer-guard.sh` verify both ports and no installer execution. Commits: `6352f97957d0d0341cb8149189a1e3ac14b5b848`, `4e6274c60c5123600dbd8bd9c62a4a587cd63735`. CI [#2280](https://github.com/brusvv/server-deployment/actions/runs/48265721990) passed both jobs. The actual module and generic dispatcher optional-exit contract are tested separately; a real full-profile VM run remains outstanding. |
+| INST-AUD-22 — direct full `--run` omits Extended+ context | **FIXED in source/tests** | Direct full `--run` now exports `SD_INSTALL_PROFILE=remnawave-extended-plus` before the API stage. The implicit interactive Shadowsocks bridge wizard was removed from this route; bridge settings remain available through explicit `--configure-bridge`. `tests/install-run-policy.py` asserts the profile context is set before the API stage and the bridge wizard is not auto-invoked. Commits: `ff708c00a73ab34bad73f9cdbee7f49c13d3459f`, `9d7bfce3374fa51f245a54690f07b4f9aa36c4c8`. CI [#2282](https://github.com/brusvv/server-deployment/actions/runs/48266009703) passed both jobs. |
+| INST-AUD-21 — eGamesAPI Caddy choice conflicts with Nginx-only checks | **FIXED in source/tests** | `lib/egamesapi-prefill.py` now applies a strict, single-anchor compatibility patch to the fetched upstream installer: `show_webserver_select()` selects Nginx automatically and does not offer Caddy. If upstream changes the expected menu function, patching fails closed before the third-party installer is executed. `modules/02-remnawave.sh` discloses this constraint before confirmation. Regression coverage is in `tests/egamesapi-prefill.py` and the PTY fixture `tests/egamesapi-tty-handoff.py`. Commits: `3e150c67ee4623666f292419e768f023e80ee569`, `69361d2f47d90efd9daec3e92383cbe41ae9a666`, `3d7ca6912188d0fc7719053e470846a3143a088f`, `ab2acecb5abad013f59dd100b079e10179d4ba30`. CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533) passed both jobs. Caddy is intentionally unsupported by this wrapper; backend-aware Caddy audit/hardening has not been implemented. |
+
+### Current verification boundary
+
+- Latest branch HEAD recorded for this follow-up: `ab2acecb5abad013f59dd100b079e10179d4ba30`.
+- CI [#2286](https://github.com/brusvv/server-deployment/actions/runs/48266419533): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
+- The previous MTProxyL and direct-run fixes also passed their own exact-SHA CI runs (#2280 and #2282).
+- No production VPS, live Panel, host firewall, public listener, or disposable VM was changed or tested by these source commits.
+- Still open: AUD-01 manual Network Adapter reporting; AUD-02 warning-only diagnostic validation; documentation drift listed in section 4; disposable-VM acceptance matrix in section 6; real integrated full-profile proof of the MTProxyL optional skip path.
+
+**Updated disposition:** the three P1 source-level blockers identified in this audit now have source fixes and regression coverage. This does not establish production readiness; complete the remaining truthful-status/documentation work and disposable-VM acceptance before deploying this branch.
