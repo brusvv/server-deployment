@@ -56,6 +56,7 @@ case "$query" in
     fi
     ;;
 esac
+exit 0
 EOF
   cat > "$dir/bin/getent" <<'EOF'
 #!/usr/bin/env bash
