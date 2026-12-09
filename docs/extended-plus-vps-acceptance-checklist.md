@@ -21,7 +21,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
 sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
-  --branch feature/domain-route-inspector-mvp \
+  --branch feature/installer-menu-routing-protection \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
@@ -46,7 +46,7 @@ sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!
 Будущие обновления можно получать через filtered remote `origin`:
 
 ```bash
-sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/installer-menu-routing-protection
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 ```
 
@@ -65,7 +65,7 @@ sudo git -C /opt/server-deployment diff --check
 Ожидаемая ветка:
 
 ```text
-feature/domain-route-inspector-mvp
+feature/installer-menu-routing-protection
 ```
 
 Подготовьте домены:
@@ -514,7 +514,7 @@ sudo python3 lib/routing/source_auto_update.py status
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка `feature/domain-route-inspector-mvp`, рабочее дерево чистое.
+- [ ] Клонирована ветка `feature/installer-menu-routing-protection`, рабочее дерево чистое.
 - [ ] `tests/ci-fast.sh` завершился успешно.
 - [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.
@@ -556,3 +556,164 @@ sudo ss -lntup
 ```
 
 Перед отправкой диагностического вывода кому-либо проверьте его на публичные/частные IP, домены и другие сведения об инфраструктуре. Никогда не прикладывайте содержимое API token JSON, admin пароль, subscription UUID, приватные ключи или полный Docker environment.
+
+
+## 12. Дополнительный план приёмки nftables Guard и журнала Extended+ — 09.12.2026
+
+Этот раздел дополняет базовую приёмку после добавления kernel-level preflight через network namespace и сохранения путей резервных копий в Extended+ journal. Проверки выполнять только на disposable VPS/VM со snapshot и доступом к консоли провайдера. Не использовать рабочий VPS как тестовую площадку для fault injection, disable или restore.
+
+### 12.1. Автоматизированные проверки на точном SHA
+
+Зафиксируйте исходный commit и запустите оба CI-набора:
+
+```bash
+cd /opt/server-deployment
+git rev-parse HEAD
+git status --short
+sudo bash tests/ci-fast.sh
+sudo bash tests/ci-integration.sh
+```
+
+Отдельно убедитесь, что в локальном наборе присутствуют и проходят регрессии:
+
+```bash
+python3 tests/nft-guard.py
+python3 tests/extended-plus-journal.py
+```
+
+Проверяемые контракты:
+
+- namespace preflight: `PASS`, явный `SKIPPED` при недоступном `unshare`, отказ apply при ошибке nftables внутри доступного namespace;
+- preflight не изменяет host ruleset;
+- полный live batch по-прежнему проходит обязательный `nft -c -f` до host mutation;
+- journal сохраняет `backup_path` и роль `pre_apply` для успешного компонента, `recovery` — для backup, созданного при неуспешном применении;
+- `capture_path` записывается до запуска компонента и остаётся доступным при прерывании процесса;
+- после штатной записи результата journal поле `capture_path` очищается; если обновить journal не удалось, staging-файл сохраняется для ручного разбора.
+
+Результат CI относится только к тестам, реально запущенным на указанном SHA. Он не заменяет kernel-level проверку на VM и не подтверждает live Panel/Xray/firewall acceptance.
+
+### 12.2. Kernel preflight на отдельной VM
+
+До любых изменений сохраните контрольный ruleset и его checksum:
+
+```bash
+sudo nft -s list ruleset > /root/nftables-before-kernel-preflight.txt
+sudo chmod 0600 /root/nftables-before-kernel-preflight.txt
+sudo sha256sum /root/nftables-before-kernel-preflight.txt
+```
+
+Запустите preview:
+
+```bash
+sudo python3 lib/routing/nft_guard.py preview --ru-zone /etc/nftables.d/ru.zone
+```
+
+В поле `kernel_preflight` допустимы два результата:
+
+| Результат | Что означает | Приёмка |
+|---|---|---|
+| `PASS` | Кандидатная таблица применена через `nft -f` внутри disposable network namespace | Kernel preflight пройден |
+| `SKIPPED` | `unshare` отсутствует или network namespace запрещён окружением | Не считать kernel preflight пройденным; продолжить можно только с обязательным `nft -c`, а VM acceptance оставить частично непроверенной |
+
+Если namespace доступен, подтвердите, что используется именно изолированный вызов `unshare --net`, а не изменение host ruleset. После preview повторно сравните checksum host ruleset с исходным: он должен совпасть.
+
+Затем проведите apply в согласованное окно:
+
+```bash
+sudo python3 lib/routing/nft_guard.py apply --ru-zone /etc/nftables.d/ru.zone
+```
+
+Требуется интерактивное подтверждение `APPLY`. До подтверждения проверьте preview. После применения зафиксируйте:
+
+- `kernel_preflight.status` из результата apply;
+- путь к pre-apply backup;
+- права backup-файла и каталога (`0600` и `0700`);
+- успешный read-back таблицы `inet rw-guard`;
+- содержимое и права persistence-файлов;
+- checksum ruleset и отсутствие неожиданных изменений других таблиц;
+- фактическую работу IPv4 policy и отдельно — отсутствие ложного вывода о защите IPv6.
+
+### 12.3. Отказы, coexistence и rollback nftables
+
+На disposable VM выполнить отдельные прогоны с восстановлением snapshot между сценариями:
+
+| ID | Сценарий | Ожидаемый результат |
+|---|---|---|
+| NFT-K-01 | `unshare` отсутствует | Preview сообщает `SKIPPED` с причиной; обязательный live `nft -c` не отключается |
+| NFT-K-02 | `unshare --net` запрещён политикой VM | Явный `SKIPPED`; нет попытки выдать это за kernel PASS |
+| NFT-K-03 | Кандидат не применяется в доступном namespace | Apply прекращается до host mutation |
+| NFT-K-04 | Полный live batch не проходит `nft -c` | Нет изменений host table и persistence-файлов |
+| NFT-K-05 | Таблица `inet rw-guard` уже принадлежит постороннему компоненту | Guard отказывается перезаписывать её |
+| NFT-K-06 | Во время apply возникает ошибка записи persistence-файла или live batch | Запускается компенсирующее восстановление; read-back сравнивается с исходным состоянием |
+| NFT-K-07 | После apply выполняется reboot | Принадлежащая Guard таблица восстанавливается persistence hook; остальные firewall tables сохранены |
+| NFT-K-08 | Перед disable/restore изменена чужая таблица или managed-файл | Операция отказывается перезаписывать состояние, которое не совпадает с ожидаемым snapshot |
+
+Для disable/recovery отдельно проверить preview, typed confirmation, создание pre-recovery snapshot, восстановление таблицы и persistence-файлов, а также read-back. При ошибке restore должен вернуть состояние, которое существовало непосредственно перед попыткой восстановления; если compensating rollback не удался, оператор должен получить путь к pre-recovery snapshot и явное сообщение о неполном rollback.
+
+### 12.4. Совместимость форматов backup — известный блокер
+
+На текущей реализации существуют два разных формата:
+
+- Apply backup: `kind = server-deployment-nft-ru-guard`.
+- Disable recovery backup: `kind = server-deployment-nft-ru-guard-disable`.
+
+Текущие CLI-действия `restore-preview` и `restore` используют загрузчик disable-backup и принимают только второй формат. Поэтому **apply backup нельзя считать проверенным средством ручного восстановления** и нельзя передавать его в текущую команду restore как будто форматы взаимозаменяемы.
+
+Статус: **BLOCKED / требует реализации**. До production acceptance необходимо либо расширить restore с отдельной строгой обработкой apply-backup schema, либо предоставить отдельную явно названную команду восстановления apply snapshot. После реализации добавить тесты:
+
+- корректное восстановление обоих форматов;
+- отклонение неизвестного `kind` и неподдерживаемой `schema_version`;
+- отклонение повреждённого JSON/base64, неверных типов, отсутствующих полей и превышения лимитов;
+- проверка hash/ownership для сохранённой таблицы и содержимого файлов;
+- отказ при symlink, foreign table, изменившихся persistence-файлах и внешнем изменении состояния после preview;
+- typed confirmation, pre-recovery snapshot, read-back и compensating rollback;
+- проверка, что попытка восстановления не меняет посторонние nftables tables.
+
+До закрытия этого блокера не отмечать пункт «проверено восстановление из apply backup» как PASS.
+
+### 12.5. Проверка Extended+ journal и захвата вывода
+
+На тестовом прогоне Extended+ проверьте journal до, во время и после каждого компонента:
+
+```bash
+sudo python3 lib/routing/extended_plus_journal.py status
+```
+
+В каждом компоненте, который успешно завершил apply, ожидается:
+
+- `status: APPLIED`;
+- абсолютный `backup_path`, если компонент вернул путь к резервной копии;
+- `backup_role: pre_apply`;
+- отсутствие `capture_path` после успешной фиксации результата.
+
+При ошибке компонента, если был создан recovery backup, ожидается `status: FAILED`, `backup_role: recovery` и путь к нему. При аварийном прерывании процесса ожидается `RECOVERY_REQUIRED`; у прерванного компонента должен остаться `capture_path`. Сначала изучите этот файл и фактическое состояние Panel, Config Profile и nftables, и только потом выполняйте ручную reconciliation. Reconciliation сама по себе не доказывает, что компонент применён или восстановлен.
+
+Не публикуйте необработанный capture output, если в нём могут оказаться чувствительные данные. Перед сохранением evidence удалите токены, пароли, JWT, приватные ключи, пользовательские UUID и адреса инфраструктуры.
+
+### 12.6. Текущая фиксация результатов
+
+На момент обновления документации:
+
+| Проверка | Статус | Основание |
+|---|---|---|
+| Fast/static regressions | PASS | GitHub Actions run [#48258423214](https://github.com/brusvv/server-deployment/actions/runs/48258423214), SHA `eaca846e942da369daca3779db8dd823a4688713` |
+| Integration/filesystem regressions | PASS | Тот же run и SHA |
+| Unit/regression coverage namespace preflight | PASS | Fake-runner сценарии входят в `tests/nft-guard.py` и CI |
+| Реальный kernel preflight в network namespace на GitHub runner | SKIPPED | Runner не предоставил требуемую возможность namespace; это не считается kernel PASS |
+| Реальный kernel preflight на отдельной VM | NOT_RUN | Требуется disposable VM с доступным `unshare --net` |
+| Live apply/disable/reboot на disposable VPS | NOT_RUN | Требуется отдельная тестовая машина и console recovery |
+| Restore apply-backup формата | BLOCKED | Текущий restore loader принимает только disable-backup format |
+| Проверка journal backup_path/backup_role/capture_path регрессиями | PASS | `tests/extended-plus-journal.py` и integration CI |
+| Live Extended+ с disposable Panel и реальным клиентским трафиком | NOT_RUN | CI не подтверждает live API, Xray runtime или egress |
+
+Evidence фиксировать по exact SHA в [шаблоне приёмки](05_quality/ACCEPTANCE_EVIDENCE_TEMPLATE.md). Не переносить PASS между разными SHA без повторного запуска CI.
+
+### Дополнение к финальному acceptance checklist
+
+- [ ] Preview/apply показывает kernel preflight `PASS` на VM с доступным `unshare --net`; `SKIPPED` записан как неполная kernel acceptance.
+- [ ] Подтверждено, что namespace preflight не меняет host nftables ruleset.
+- [ ] Проверены отказы namespace, candidate nft, live `nft -c`, foreign table и compensating rollback.
+- [ ] Проверена persistence после reboot на disposable VPS.
+- [ ] Проверены journal `backup_path`, `backup_role` и `capture_path` для success/failure/interruption.
+- [ ] Закрыт блокер совместимости restore для apply backup; проверены оба backup формата.
+- [ ] Сохранены sanitized evidence bundle и независимый VPS snapshot.
