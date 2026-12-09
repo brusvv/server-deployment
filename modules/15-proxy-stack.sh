@@ -160,6 +160,10 @@ else
       exit 0
     else
       result=$?
+      if [[ "$result" == "10" ]]; then
+        info "Proxy stack skipped: no reviewed MTProxyL installer was supplied."
+        exit 10
+      fi
       warn "MTProxyL bootstrap preflight did not pass (exit $result)."
       exit 11
     fi
