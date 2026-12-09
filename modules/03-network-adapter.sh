@@ -19,24 +19,51 @@ else
  warn "Fallback socket not found; eGamesAPI may not be installed yet."
 fi
 cat <<'EOF'
-HAProxy must own public TCP/443. Do not leave the Xray inbound bound to 0.0.0.0:443.
-In the selected Remnawave Config Profile, first ADD a second Xray inbound
-on 127.0.0.1:1443 (or XRAY_LOOPBACK_HOST:XRAY_LOOPBACK_PORT). Give it a unique
-tag. Copy the current inbound's VLESS/REALITY credentials and security settings,
-preserving dest=/dev/shm/nginx.sock and xver=1. Add
-streamSettings.sockopt.acceptProxyProtocol=true to this loopback inbound so it
-accepts the PROXY header sent by HAProxy.
+HAProxy must own public TCP/443 only after the guarded cutover. Do not leave the
+public Xray inbound bound to 0.0.0.0:443 once HAProxy takes that port.
 
-Keep the existing public inbound on :443 unchanged for now. Restart/redeploy
-the Node, then prove that both the original public inbound and the new loopback
-listener are active. Test the loopback listener through HAProxy on the temporary
-bootstrap port before removing the old public inbound.
+In the currently active Remnawave Config Profile (observed profile name:
+StealConfig), add a second inbound with:
+- unique tag, for example Steal-Haproxy;
+- listen=127.0.0.1 and port=1443 (or XRAY_LOOPBACK_HOST/XRAY_LOOPBACK_PORT);
+- protocol VLESS, the same transport and REALITY structure/security values as
+  the current Steal inbound;
+- the same REALITY fallback target /dev/shm/nginx.sock and xver=1;
+- streamSettings.sockopt.acceptProxyProtocol=true on this inbound only.
 
-Only during the final 443 cutover remove the old public :443 inbound and keep
-the loopback inbound. Restart/redeploy the Node, verify :443 is now free, then
-run the HAProxy stage with HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443. Do not enable
-acceptProxyProtocol on the original public listener while clients connect
-directly to it: direct clients do not send a PROXY header.
+Do not copy static user UUIDs into settings.clients. Remnawave manages the VLESS
+client list; the Config Profile may contain an empty clients array and the Node's
+effective config is populated by Panel/user access state. After adding the inbound,
+enable it on the Node under Nodes -> Management -> Node Card -> Core Configuration,
+keeping the existing Steal inbound enabled as well.
+
+Then edit every Internal Squad that currently grants access to Steal and enable
+Steal-Haproxy in the same squad(s). This lets the same users be provisioned on
+the loopback inbound. Do NOT create or repoint a public Host to Steal-Haproxy yet.
+Without a Host linked to it, the additional inbound is not published as a client
+endpoint; in particular, no Host/subscription must expose port 1443.
+
+Keep all existing public Host(s) bound to Steal while it is still serving public
+:443. Record their Address, visibility, Remark, SNI, fingerprint, flow and other
+Advanced Options before the later switch. At final cutover, after HAProxy has
+successfully taken public :443, repoint each applicable public Host from Steal
+to Steal-Haproxy and explicitly set the Host's external Port back to 443.
+A Host normally inherits the inbound port, so leaving the inherited value would
+publish the internal port 1443. Preserve the public Address/SNI and other
+intended client-facing overrides. Do not perform this Host change during the
+bootstrap phase.
+
+Keep the existing public inbound on :443 unchanged for now. Apply/redeploy the
+Node, then prove that both the original public inbound and the new loopback
+listener are active and that the Node remains Online. Test actual client traffic
+through the MTProxyL/HAProxy bootstrap listener (24443) with HAProxy sending
+PROXY protocol before removing the old public inbound.
+
+Only during the final 443 cutover remove or disable the old public :443 inbound
+and keep the loopback inbound. Restart/redeploy the Node, verify :443 is now
+free, then run the HAProxy stage with HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443.
+Do not enable acceptProxyProtocol on the original public listener while clients
+connect directly to it: direct clients do not send a PROXY header.
 
 In config/services.env, keep XRAY_SEND_PROXY=0 until the loopback inbound is
 confirmed to have acceptProxyProtocol=true and Node has loaded the updated
@@ -44,7 +71,8 @@ profile. Then set XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 and XRAY_SEND_PROXY=1.
 The HAProxy stage refuses to add send-proxy unless the listener requirement
 and this explicit operator confirmation are enabled.
 
-No Remnawave profile was changed by this helper.
-Automatic mutation remains disabled until the installed panel's OpenAPI schema,
-profile selection, inbound identifier and update payload are pinned and tested.
+No Remnawave profile, Node or Host is changed by this helper.
+Automatic Remnawave mutation remains disabled until the installed Panel's
+OpenAPI schema, profile selection, inbound identifier and update payload are
+pinned and tested.
 EOF
