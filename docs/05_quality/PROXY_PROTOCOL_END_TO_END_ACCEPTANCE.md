@@ -173,10 +173,10 @@ Copy this table into the change/acceptance report and fill it with actual result
 | P1 | PARTIAL | 2026-12-09; time/zone not recorded | The new `Steal-Haproxy` listener is running at `127.0.0.1:1443` after the supplied profile update | Runtime bind is confirmed; the saved Config Profile has not been read back in this run to independently verify `sockopt.acceptProxyProtocol: true`. |
 | P2 | PASS | 2026-12-09; time/zone not recorded | `rw-core` listens on both `*:443` and `127.0.0.1:1443` | The new inbound is present in the effective Xray runtime. Panel Node Online status still needs a separate check for full P4. |
 | P3 | BLOCKED | | | |
-| P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798) | Both listeners confirmed. Docker container state and Panel Online status have not yet been rechecked in this run. |
+| P4 | PARTIAL | 2026-12-09; time/zone not recorded | `ss` shows `rw-core` on `*:443` and `127.0.0.1:1443` (same PID 1769798); `docker inspect` reports `/remnanode status=running network_mode=host`; `docker top` shows `rw-node` and `rw-core` | Runtime container and process state confirmed. Panel's explicit Node Online status has not been separately captured, so keep P4 PARTIAL. |
 | P5 | INCONCLUSIVE | 2026-12-09; time/zone not recorded | `TCP connected; PROXY v1 preamble sent.` / `No immediate reply; Xray may be waiting for VLESS/REALITY data.` | Consistent with the expected waiting behavior, but no real VLESS/REALITY handshake or log-based parse confirmation. P8 remains required. |
 | P6 | BLOCKED | | | |
-| P7 | BLOCKED | 2026-12-09; time/zone not recorded | `systemctl is-active mtproxyl-haproxy.service` → `inactive`; listener check shows no `*:24443` | HAProxy bootstrap is not active. Confirm MTProxyL installation/unit/container before the next stage. |
+| P7 | BLOCKED | 2026-12-09; time/zone not recorded | No `mtproxyl*` unit files; no matching MTProxyL/HAProxy Docker container; `/opt/mtproxyl`, `/opt/mtproxyl-haproxy`, expected HAProxy binary and custom config are all missing; no `*:24443` listener | MTProxyL is not installed at the expected paths. This is not merely an inactive service. G3 requires a reviewed local installer and port-80/bootstrap-port preflight. |
 | P8 | BLOCKED | | | |
 | P9 | BLOCKED | | | |
 | P10 | BLOCKED | | | |
@@ -191,10 +191,22 @@ The operator reported the following after applying the second inbound:
 
 - `ss` showed `rw-core` listening on both `*:443` and `127.0.0.1:1443` (same process PID in the captured output). This confirms the two runtime listeners are present; it does not by itself confirm Panel Node Online or end-to-end client traffic.
 - The local smoke probe connected to `127.0.0.1:1443` and sent a syntactically valid PROXY v1 preamble. It received no immediate reply. This is **INCONCLUSIVE**, not a full PASS: the probe did not send VLESS/REALITY bytes and did not verify the parsed source address.
-- `systemctl is-active remnanode` returned `inactive`. In the documented eGamesAPI deployment, `remnanode` is a Docker container (`network_mode: host`), not a host systemd unit. The result must not be interpreted as Node being stopped; check `docker inspect`, `docker top`, and Node status in Panel.
-- `systemctl is-active mtproxyl-haproxy.service` returned `inactive`, and no listener on `24443` was shown. HAProxy bootstrap is not ready. Verify whether MTProxyL is installed and identify its actual service/container before proceeding.
+- `remnanode` is `Up 35 hours`; `docker inspect` reports `status=running network_mode=host`; `docker top` shows `rw-node` and `rw-core`. The earlier `systemctl is-active remnanode → inactive` is expected for this Docker-managed Node and is not a failure signal.
+- No `mtproxyl*` systemd unit files or matching Docker containers were found. `/opt/mtproxyl`, `/opt/mtproxyl-haproxy`, the expected HAProxy binary and `/opt/mtproxyl/haproxy-custom.cfg` are missing. Together with no `24443` listener, this confirms MTProxyL/HAProxy is not installed in this VPS layout.
 
 No public port cutover or MTProxyL/HAProxy activation is authorized by these observations. Keep Xray on public `443`.
+### P7 / G3 pre-install guard
+
+The MTProxyL installer hand-off in `modules/04-mtproxyl.sh` is an explicit third-party installer execution, not a read-only check. Before approving it:
+
+- review and pin the local installer source; `MTPROXYL_INSTALLER_LOCAL` must be an absolute path to a regular non-symlink file;
+- the project checks `bash -n` before hand-off and requires an interactive controlling TTY;
+- public TCP/80 must be free because the MTProxyL WEB / HTTP-01 frontend may use it;
+- set `MTPROXYL_BOOTSTRAP_PORT` to an unused TCP port from 1024–65535, not 80 or 443 (normally 24443);
+- public TCP/443 may remain occupied by the current Xray during bootstrap; do not release it at this stage;
+- inspect firewall/ACME side effects of the reviewed third-party installer before execution and capture a recovery baseline.
+
+The module prompts for explicit confirmation and sends installer output directly to the terminal rather than the run log. Do not run this stage with `--check` and assume installation happened: check mode is read-only and never starts the supplied installer.
 ## 8. Stop conditions
 
 Stop and do not proceed to public :443 cutover if any of these applies:
