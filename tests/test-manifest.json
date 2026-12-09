@@ -627,7 +627,7 @@
         "python3",
         "bash"
       ],
-      "notes": "Runs the real direct install.sh --run orchestrator against fake stage modules. Verifies API authorization and Extended+ Routing & Protection are mandatory, while MTProxyL, HAProxy and WARP may be skipped."
+      "notes": "Runs the real direct install.sh --run orchestrator against fake stage modules. Verifies Extended+ API context, mandatory API/Routing Protection, optional proxy stages, and continuation when the adapter reports a manual hand-off."
     },
     {
       "id": "mtproxyl-status",
@@ -655,6 +655,18 @@
         "symlink_support"
       ],
       "notes": "Tests durable private journal writes, component lifecycle transitions, partial/failed/completed runs, interruption persistence and schema rejection. It does not prove cross-system rollback or live Panel/firewall state."
+    },
+    {
+      "id": "network-adapter-manual",
+      "path": "tests/network-adapter-manual.sh",
+      "area": "network",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Runs the real Network Adapter module against disposable config/common stubs; verifies run mode returns manual hand-off status 12 and check mode remains read-only with a clear MANUAL status."
     }
   ],
   "required_coverage": [
