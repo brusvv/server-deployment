@@ -53,7 +53,7 @@ for offset, char in enumerate(text):
         walk(value)
 
 if not found:
-    for match in re.finditer(r"(?:Recovery backup|recovery backup):\\s*(/[^\\s]+)", text, re.IGNORECASE):
+    for match in re.finditer(r"(?:Recovery backup|recovery backup):\s*(/[^\s]+)", text, re.IGNORECASE):
         found.append(match.group(1).rstrip(".,;:"))
 
 print(found[-1] if found else "")
