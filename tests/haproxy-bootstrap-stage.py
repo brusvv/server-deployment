@@ -214,6 +214,23 @@ def main() -> None:
         assert settings.read_bytes() == original_settings
         assert not any(root.glob("haproxy-custom.cfg.bootstrap.*"))
 
+        # The previous busy-port case changed the fake ss response. Reset it
+        # to model a listener that has already disappeared during disable.
+        ss.write_text(
+            """#!/usr/bin/env bash
+set -Eeuo pipefail
+case "$*" in
+  *"sport = :24443"*) printf 'LISTEN 0 1024 0.0.0.0:24443 0.0.0.0:* users:(("logwatchd",pid=101,fd=3))\\n' ;;
+  *"sport = :1443"*) printf 'LISTEN 0 128 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=202,fd=4))\\n' ;;
+  *"sport = :443"*) printf 'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=202,fd=5))\\n' ;;
+  *"sport = :24444"*) : ;;
+  *) exit 91 ;;
+esac
+""",
+            encoding="utf-8",
+        )
+        ss.chmod(0o755)
+
         # The disable stage removes only the marked SNI block and preserves
         # the existing public Xray, dedicated loopback Xray and Telemt listeners.
         enabled = root / "enabled.cfg"
