@@ -230,7 +230,7 @@ The audit above is the original source snapshot at `e370e611d724ccbaf8cd22851556
 
 ### INST-AUD-01 — Network Adapter stage reports manual guidance as success
 
-<badge color="success">FIXED in source/tests</badge>
+**Status: FIXED in source/tests**
 
 `modules/03-network-adapter.sh` now returns reserved status 12 in run mode after clearly stating that no Config Profile was changed or verified; check mode remains read-only and returns 0 with an explicit MANUAL hand-off notice. The profile dispatcher records a manual stage, continues, and includes it in the final incomplete-deployment summary. The direct full-run path has equivalent handling.
 
