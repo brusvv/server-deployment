@@ -20,7 +20,7 @@ It checks the profile's Xray `config.inbounds` and requires exactly one inbound 
 - `listen` equal to the configured loopback host (normally `127.0.0.1`);
 - `streamSettings.sockopt.acceptProxyProtocol` explicitly set to boolean `true`.
 
-Missing fields, an unsupported response shape, duplicate inbounds on the target port or a mismatched value produce `NOT_READY`. The output intentionally includes only the selected profile name/UUID and the small set of inbound fields needed for diagnosis; it does not dump the full Xray config or credentials.
+Missing fields, an unsupported response shape, duplicate inbounds on the target port or a mismatched value produce `NOT_READY`. The output includes the selected profile name/UUID, its assigned Node names/country codes, and the small set of inbound fields needed for diagnosis; it does not dump the full Xray config or credentials.
 
 ## What PASS means — and does not mean
 
