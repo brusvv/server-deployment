@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / "modules" / "13-haproxy-bootstrap.sh"
+DISABLE_MODULE = ROOT / "modules" / "14-haproxy-bootstrap-disable.sh"
 HELPER = ROOT / "lib" / "haproxy_bootstrap_config.py"
 
 BASE_SETTINGS = """FRONT_SERVER='haproxy'
@@ -51,6 +52,7 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 require_root() { :; }
+confirm() { [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]; }
 """,
         encoding="utf-8",
     )
@@ -58,6 +60,8 @@ require_root() { :; }
     (repo / "lib" / "haproxy_bootstrap_config.py").write_bytes(HELPER.read_bytes())
     module = repo / "modules" / "13-haproxy-bootstrap.sh"
     module.write_bytes(MODULE.read_bytes())
+    disable_module = repo / "modules" / "14-haproxy-bootstrap-disable.sh"
+    disable_module.write_bytes(DISABLE_MODULE.read_bytes())
 
     bindir = root / "bin"
     bindir.mkdir()
@@ -86,6 +90,7 @@ case "${1:-}" in
     printf 'ExecStart=%s -W -f %s\\n' "$HAPROXY_BIN" "$HAPROXY_CONFIG"
     ;;
   is-active) exit 0 ;;
+  reload) exit 0 ;;
   *) printf 'unexpected systemctl call: %s\\n' "$*" >&2; exit 90 ;;
 esac
 """,
@@ -152,7 +157,7 @@ esac
         HAPROXY_SYNTAX_LOG=str(syntax_log),
         PATH=str(bindir) + os.pathsep + env.get("PATH", ""),
     )
-    return module, settings, config, syntax_log, env
+    return module, disable_module, settings, config, syntax_log, env
 
 
 def run(module: pathlib.Path, env: dict[str, str]):
@@ -164,7 +169,7 @@ def run(module: pathlib.Path, env: dict[str, str]):
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="haproxy-bootstrap-stage-") as directory:
         root = pathlib.Path(directory)
-        module, settings, config, syntax_log, env = fixture(root)
+        module, disable_module, settings, config, syntax_log, env = fixture(root)
         original_settings = settings.read_bytes()
         original_config = config.read_bytes()
 
@@ -209,7 +214,52 @@ def main() -> None:
         assert settings.read_bytes() == original_settings
         assert not any(root.glob("haproxy-custom.cfg.bootstrap.*"))
 
-    print("HAProxy bootstrap stage read-only and fail-closed tests passed.")
+        # The disable stage removes only the marked SNI block and preserves
+        # the existing public Xray, dedicated loopback Xray and Telemt listeners.
+        enabled = root / "enabled.cfg"
+        build = subprocess.run(
+            [
+                "python3", str(HELPER), str(config), str(enabled),
+                "--settings", str(settings),
+                "--port", "24444",
+                "--xray-host", "127.0.0.1",
+                "--xray-port", "1443",
+                "--telemt-host", "127.0.0.1",
+                "--telemt-port", "24443",
+                "--domains", "panel.example.com sub.example.com node.example.com",
+                "--panel-domain", "panel.example.com",
+                "--subscription-domain", "sub.example.com",
+                "--selfsteal-domain", "node.example.com",
+                "--xray-send-proxy", "1",
+            ],
+            text=True, capture_output=True, check=False,
+        )
+        assert build.returncode == 0, build.stdout + build.stderr
+        config.write_bytes(enabled.read_bytes())
+        active_bytes = config.read_bytes()
+
+        check_env = env.copy()
+        check_env["SD_MODE"] = "check"
+        checked_disable = subprocess.run(
+            ["bash", str(disable_module)], env=check_env, text=True,
+            capture_output=True, check=False,
+        )
+        assert checked_disable.returncode == 0, checked_disable.stdout + checked_disable.stderr
+        assert config.read_bytes() == active_bytes, "read-only disable preflight changed the active config"
+
+        apply_env = env.copy()
+        apply_env.update(SD_MODE="run", SD_ASSUME_YES="1")
+        disabled = subprocess.run(
+            ["bash", str(disable_module)], env=apply_env, text=True,
+            capture_output=True, check=False,
+        )
+        assert disabled.returncode == 0, disabled.stdout + disabled.stderr
+        assert config.read_bytes() == original_config, "disable did not restore the original custom config"
+        assert "Managed SNI bootstrap listener removed" in (disabled.stdout + disabled.stderr)
+        backups = list(root.glob("haproxy-custom.cfg.before-sni-bootstrap-disable.*"))
+        assert len(backups) == 1, backups
+
+    print("HAProxy bootstrap enable-preflight and disable-stage tests passed.")
 
 
 if __name__ == "__main__":
