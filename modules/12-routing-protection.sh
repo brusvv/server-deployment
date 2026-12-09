@@ -88,8 +88,7 @@ run_tty() {
       applied_components+=("$label")
       return 0
     fi
-    rm -f -- "$output_file"
-    die "The $label apply succeeded, but its journal update failed. Inspect the Extended+ journal before retrying."
+    die "The $label apply succeeded, but its journal update failed. Captured output (including any backup path) was retained at $output_file. Inspect the journal before retrying."
   else
     result=$?
     backup_path="$(extract_component_backup_path "$output_file")"
@@ -98,9 +97,10 @@ run_tty() {
       journal_args+=(--backup-path "$backup_path" --backup-role recovery)
     fi
     if ! "${journal_args[@]}" >/dev/null; then
-      warn "Could not persist the failed component state; journal may remain IN_PROGRESS."
+      warn "Could not persist the failed component state; journal may remain IN_PROGRESS. Captured output was retained at $output_file."
+    else
+      rm -f -- "$output_file"
     fi
-    rm -f -- "$output_file"
     printf "\\nERROR: %s failed (exit %s).\\n" "$label" "$result" >&2
     if (("${#applied_components[@]}" > 0)); then
       printf "Already applied successfully: %s\\n" "${applied_components[*]}" >&2
