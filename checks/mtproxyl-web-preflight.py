@@ -461,7 +461,6 @@ def main() -> int:
         "WEB_MTPROXY_PORT": settings.get("WEB_MTPROXY_PORT", ports.get("MTPROTO_BACKEND_PORT", "15443")),
         "WEB_TLS_PORT": settings.get("WEB_TLS_PORT", ports.get("WEB_TLS_PORT", "15444")),
         "WEB_LISTEN_PORT": settings.get("WEB_LISTEN_PORT", ports.get("WEB_HTTP_PORT", "15080")),
-        "SELFMASK_NGINX_BACKEND_PORT": settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444"),
     }
     private_numbers: set[int] = set()
     for key, raw in web_private.items():
@@ -474,6 +473,16 @@ def main() -> int:
         report.add("PASS" if distinct and not found else "BLOCK", f"{key} reservation",
                    f":{raw} is free for the future WEB/Telemt listener" if distinct and not found
                    else f"invalid/duplicate port or already occupied by {sorted(found)}")
+
+    selfmask_port = settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444")
+    if selfmask_port.isdigit() and 1 <= int(selfmask_port) <= 65535:
+        same_as_private = int(selfmask_port) in private_numbers
+        report.add("BLOCK" if same_as_private else "PASS",
+                   "Selfmask / WEB port separation",
+                   f"Selfmask :{selfmask_port} conflicts with a WEB private listener"
+                   if same_as_private else f"Selfmask :{selfmask_port} is distinct from WEB private ports")
+    else:
+        report.add("BLOCK", "Selfmask backend port", f"invalid TCP port {selfmask_port!r}")
 
     if args.haproxy_config.is_symlink() or not args.haproxy_config.is_file():
         report.add("BLOCK", "Active HAProxy config", f"not a regular non-symlink file: {args.haproxy_config}")
