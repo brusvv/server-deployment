@@ -42,6 +42,7 @@ if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
   ui_confirm="Понимаю ограничение комбинированной установки Panel + Node; продолжить?"
   ui_declined="Установка eGamesAPI не подтверждена."
   ui_choice_hint="Путь выбора eGamesAPI: 1 → 1 (Panel + Node на одном сервере)."
+  ui_backend_note="Nginx будет выбран автоматически: локальные проверки и hardening Server Deployment рассчитаны на remnawave-nginx; Caddy не поддерживается."
 else
   ui_title="Remnawave installation"
   ui_source="Source: eGamesAPI current upstream branch $EGAMES_BRANCH."
@@ -60,6 +61,7 @@ else
   ui_confirm="I understand the single-server Panel + Node limitation; continue with eGamesAPI?"
   ui_declined="eGamesAPI installation was not confirmed."
   ui_choice_hint="eGamesAPI menu path: 1 → 1 (Panel + Node on one server)."
+  ui_backend_note="Nginx will be selected automatically: Server Deployment post-install checks and hardening target remnawave-nginx; Caddy is not supported."
 fi
 
 _ui_heading "$ui_title"
@@ -246,6 +248,7 @@ info "Resolved eGamesAPI latest upstream: branch=$EGAMES_BRANCH version=$EGAMES_
 info "Upstream installer SHA-256: $upstream_installer_sha256."
 info "Patched installer SHA-256: $patched_installer_sha256."
 info "$ui_choice_hint"
+warn "$ui_backend_note"
 confirm "$ui_confirm" || die "$ui_declined"
 write_component_state "resolved"
 
