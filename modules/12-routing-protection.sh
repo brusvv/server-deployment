@@ -67,14 +67,18 @@ run_tty() {
   local output_dir output_file backup_path result
   local -a journal_args
   [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before component apply."
-  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-start "$RUN_ID" --component "$label" >/dev/null ||
-    die "Could not record the start of $label in the Extended+ journal."
 
   output_dir="$STATE_ROOT/routing/staging"
   mkdir -p -- "$output_dir"
   chmod 0700 "$output_dir"
+  output_dir="$(cd -- "$output_dir" && pwd -P)"
   output_file="$(mktemp "$output_dir/.extended-plus-output.XXXXXX")"
   chmod 0600 "$output_file"
+
+  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" component-start "$RUN_ID" --component "$label" --capture-path "$output_file" >/dev/null || {
+    rm -f -- "$output_file"
+    die "Could not record the start and capture path of $label in the Extended+ journal."
+  }
 
   # Preserve the interactive TTY while capturing the final JSON result so the
   # exact component backup path can be written to the durable execution journal.
