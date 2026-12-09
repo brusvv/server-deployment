@@ -94,11 +94,11 @@ def main() -> None:
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
     require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
-    require("modules/15-proxy-stack.sh", "03-network-adapter.sh", "combined proxy stage must start with Xray adapter guidance")
-    require("modules/15-proxy-stack.sh", "Type READY", "combined proxy stage must attest Xray loopback readiness before installation")
-    require("modules/15-proxy-stack.sh", "04-mtproxyl.sh", "combined proxy stage must run MTProxyL after Xray preparation")
-    require("modules/15-proxy-stack.sh", "05-haproxy.sh", "combined proxy stage must run HAProxy after MTProxyL")
-    require("modules/15-proxy-stack.sh", "proxy stack is PARTIAL", "a cancelled HAProxy step must not be reported as fully configured")
+    require_order("modules/15-proxy-stack.sh", ["03-network-adapter.sh", "04-mtproxyl.sh", "selfmask nginx-config on", "haproxy_bootstrap_manager.py", "enable"], "combined proxy stage must prepare Xray, install MTProxyL, activate its custom config, then enable SNI bootstrap")
+    require("modules/15-proxy-stack.sh", "WEB disabled during bootstrap", "the bootstrap phase must not enable WEB before public :443 is released")
+    require("modules/15-proxy-stack.sh", "haproxy-bootstrap", "the combined stage must apply only the temporary SNI bootstrap, not the final WEB cutover")
+    require("modules/15-proxy-stack.sh", "Proxy stack is PARTIAL", "a cancelled custom-config/bootstrap operation must not be reported as complete")
+    require("lib/haproxy_bootstrap_manager.py", 'env["SD_ASSUME_YES"] = "1"', "the lifecycle manager's READY attestation must be the single confirmation before bootstrap apply")
 
     # HAProxy optionality and backend safety.
     require("installer/main.sh", "PROFILE_OPTIONAL_STAGES", "profile optional-stage contract must be consumed")
