@@ -206,6 +206,50 @@ sudo ss -lntp | grep -E ':(80|443|1443|24443)\b' || true
 
 Не запускайте restart/enable/install или firewall-команды на основании одного `systemctl inactive`. До подтверждения Docker Node state и реального VLESS/REALITY handshake не меняйте текущий публичный `443`, не включайте HAProxy `send-proxy` и не выполняйте cutover.
 
+### Подтверждение Docker Node state и отсутствия MTProxyL (2026-12-09)
+
+Следующий read-only вывод оператора уточнил предыдущий снимок:
+
+**RemnaNode:**
+
+```text
+NAMES       STATUS        PORTS
+remnanode   Up 35 hours
+/remnanode status=running network_mode=host
+21118 s6-svscan
+21242 rw-node
+1769798 rw-core
+```
+
+Интерпретация:
+- контейнер `remnanode` работает (`status=running`, `Up 35 hours`);
+- `network_mode=host` соответствует ожидаемой eGamesAPI-схеме;
+- внутри присутствуют `rw-node` и `rw-core`; вместе с предыдущим `ss` это подтверждает, что Xray runtime активен на `*:443` и `127.0.0.1:1443`;
+- `systemctl is-active remnanode → inactive` не является проблемой: в этой схеме RemnaNode — Docker container, а не host systemd service.
+
+**MTProxyL / HAProxy:**
+
+```text
+No matching mtproxyl* unit files
+No matching MTProxyL / HAProxy Docker container
+MISSING: /opt/mtproxyl
+MISSING: /opt/mtproxyl-haproxy
+MISSING: /opt/mtproxyl-haproxy/sbin/haproxy
+MISSING: /opt/mtproxyl/haproxy-custom.cfg
+```
+
+Вместе с отсутствием listener `24443` это подтверждает: MTProxyL/HAProxy не установлен в ожидаемой конфигурации. Это не ситуация «служба установлена, но остановлена».
+
+**Решение по этапам:**
+- G1 (оба Xray listeners) подтверждён;
+- Docker Node runtime проверен; для полного P4 ещё отдельно зафиксировать Node Online в Panel;
+- P5 остаётся INCONCLUSIVE: smoke probe не заменяет настоящий VLESS/REALITY handshake;
+- G3 / MTProxyL installer пока BLOCKED до проверки локального installer source, порта 80, выбранного свободного bootstrap-порта (обычно 24443), firewall/ACME side effects и recovery baseline.
+
+В `modules/04-mtproxyl.sh` предусмотрен явный confirmation hand-off. Он требует `MTPROXYL_INSTALLER_LOCAL` с абсолютным путём к регулярному non-symlink файлу; перед запуском выполняется `bash -n`, проверяются свободный публичный TCP/80 и свободный bootstrap TCP-порт 1024–65535. Занятый Xray TCP/443 допускается во время bootstrap. `--check` / dry-run только проверяют готовность и не запускают сторонний установщик.
+
+Не выполнять installer, не менять firewall и не переключать публичный `443` только на основании того, что MTProxyL отсутствует. Сначала закрепить и просмотреть точный локальный installer и его побочные эффекты.
+
 ## 2. Портовая карта
 
 ### Публичные и связанные с Remnawave порты
