@@ -663,7 +663,7 @@
         "python3",
         "socket"
       ],
-      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Verifies service state/ExecStart, HAProxy syntax, listener ownership, SNI routes, Xray loopback target, local backend reachability and no file changes. No live VPS or firewall/service changes."
+      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Models pinned MTProxyL 1.8.21 native FRONT_SERVER=haproxy shared-WEB topology. Verifies service state/ExecStart, HAProxy syntax, listener ownership, Remnawave-before-WEB SNI route order, exact WEB_TLS_PORT / WEB_MTPROXY_PORT / WEB_LISTEN_PORT mapping, send-proxy and accept-proxy agreement, Selfmask routing, WEB HTTP without PROXY, local backend reachability, fail-closed negative cases and no file changes. Does not prove actual HAProxy PROXY negotiation, live Xray/Telemt behavior, certificates, DNS, client-IP propagation or real client sessions."
     }
   ],
   "required_coverage": [
