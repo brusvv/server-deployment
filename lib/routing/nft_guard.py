@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -541,6 +542,86 @@ def _apply_nft_batch(
             pass
 
 
+def _preflight_nft_namespace(
+    table_text: str,
+    *,
+    nft_bin: str,
+    runner: Callable[..., Any] = subprocess.run,
+    unshare_bin: str | None = None,
+) -> dict[str, str]:
+    """Apply the candidate table in a disposable network namespace.
+
+    This borrows MTProxyL's useful kernel-level preflight, but deliberately
+    tests only the candidate table in an empty namespace. The live host table
+    is never deleted or modified by this check. The regular nft -c batch check
+    remains mandatory during the actual apply.
+    """
+    namespace_tool = unshare_bin or shutil.which("unshare")
+    if not namespace_tool:
+        return {
+            "status": "SKIPPED",
+            "method": "isolated_network_namespace",
+            "reason": "unshare is not installed; nft -c remains the mandatory pre-apply check",
+        }
+
+    try:
+        probe = runner(
+            [namespace_tool, "--net", "--", "true"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
+        return {
+            "status": "SKIPPED",
+            "method": "isolated_network_namespace",
+            "reason": f"network namespace is unavailable: {str(exc)[:240]}",
+        }
+    if getattr(probe, "returncode", 1) != 0:
+        detail = (getattr(probe, "stderr", "") or "").strip()
+        return {
+            "status": "SKIPPED",
+            "method": "isolated_network_namespace",
+            "reason": (
+                f"network namespace is unavailable: {detail[:240]}"
+                if detail else "unshare --net probe returned a non-zero status"
+            ),
+        }
+
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=".ru-guard-netns-preflight.", suffix=".nft"
+    )
+    path = Path(temporary)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(table_text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            _run(
+                runner,
+                [namespace_tool, "--net", "--", nft_bin, "-f", str(path)],
+                timeout=60,
+            )
+        except NftGuardError as exc:
+            raise NftGuardError(
+                f"isolated network-namespace nftables preflight failed: {exc}"
+            ) from exc
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+    return {
+        "status": "PASS",
+        "method": "isolated_network_namespace",
+        "reason": "candidate nft table was applied successfully in a disposable network namespace",
+    }
+
+
 def _restore_live_table(
     plan: NftPlan,
     *,
@@ -595,7 +676,12 @@ def preview_nft_guard(
         hook_file=hook_file,
         runner=runner,
     )
-    return plan.summary()
+    kernel_preflight = _preflight_nft_namespace(
+        plan.table_text,
+        nft_bin=nft_bin,
+        runner=runner,
+    )
+    return {**plan.summary(), "kernel_preflight": kernel_preflight}
 
 
 def apply_nft_guard(
@@ -632,6 +718,14 @@ def apply_nft_guard(
     if latest_state != plan.current:
         raise NftGuardError("nftables table or persistent files changed after preview; no overwrite was attempted")
 
+    # Kernel-level smoke test in an isolated namespace before any live host
+    # mutation. If unshare is unavailable, the mandatory nft -c check below
+    # still runs against the exact transactional batch.
+    kernel_preflight = _preflight_nft_namespace(
+        plan.table_text,
+        nft_bin=nft_bin,
+        runner=runner,
+    )
     backup = _backup(Path(backup_dir), plan)
     rules_path = Path(rules_file)
     hook_path = Path(hook_file)
@@ -725,6 +819,7 @@ def apply_nft_guard(
         "rules_file": str(rules_path),
         "hook_file": str(hook_path),
         "hook_installed": True,
+        "kernel_preflight": kernel_preflight,
     }
 
 
@@ -1348,7 +1443,7 @@ def main(argv: list[str] | None = None) -> int:
                 answer_prompt = "Type RESTORE to continue: "
             elif args.action == "apply":
                 print("This will replace only the owned inet rw-guard table.")
-                print("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.")
+                print("The candidate is kernel-tested in an isolated network namespace when available; the live batch is syntax-checked, backed up and rollback-protected.")
                 expected = "APPLY"
                 answer_prompt = "Type APPLY to continue: "
             else:
