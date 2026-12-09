@@ -525,3 +525,115 @@ if [ "$_FC_WEB" = "true" ]; then
 fi
 _front_haproxy_conf
 '''
+YPT_LIVE_DIR" "$SELFMASK_DOMAIN"
+}
+web_own_cert_dir() {
+    printf '%s/%s' "$LETSENCRYPT_LIVE_DIR" "$(web_domain)"
+}
+
+_front_context
+[ "$_FC_SELFMASK" = "true" ] || { echo "Selfmask context is not enabled" >&2; exit 31; }
+[ "$_FC_WEB" = "${RENDER_EXPECT_WEB:-true}" ] || { echo "WEB context does not match render mode" >&2; exit 32; }
+[ -f "${_FC_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_CERT_DIR}/privkey.pem" ] || {
+    echo "Selfmask certificate pair is missing" >&2
+    exit 33
+}
+if [ "$_FC_WEB" = "true" ]; then
+    [ -f "${_FC_WEB_CERT_DIR}/fullchain.pem" ] && [ -f "${_FC_WEB_CERT_DIR}/privkey.pem" ] || {
+        echo "WEB certificate pair is missing" >&2
+        exit 34
+    }
+fi
+_front_haproxy_conf
+'''
+
+
+def render_upstream(mtproxyl_dir: pathlib.Path, settings: dict[str, str],
+                    domains: dict[str, str], ports: dict[str, str],
+                    services: dict[str, str], lets_encrypt_dir: pathlib.Path,
+                    proxy_port: str) -> str:
+    env = make_bash_env(settings, domains, ports, services, mtproxyl_dir, lets_encrypt_dir, proxy_port)
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", BASH_RENDER],
+        text=True, capture_output=True, check=False, env=env, timeout=30,
+        cwd=str(mtproxyl_dir),
+    )
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise PreflightError(f"isolated upstream renderer failed (exit {result.returncode}): {detail}")
+    if not result.stdout.startswith("# MTProxyL"):
+        raise PreflightError("upstream renderer returned an unexpected or empty HAProxy config")
+    return result.stdout
+
+
+def import_patcher():
+    path = ROOT / "lib" / "haproxy_config.py"
+    spec = importlib.util.spec_from_file_location("server_deployment_haproxy_config", path)
+    if not spec or not spec.loader:
+        raise PreflightError(f"cannot load local HAProxy patcher: {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def assert_old_base_matches(active_without_marker: str, expected: str) -> None:
+    if active_without_marker == expected:
+        return
+    diff = "".join(list(difflib.unified_diff(
+        expected.splitlines(keepends=True),
+        active_without_marker.splitlines(keepends=True),
+        fromfile="pinned-upstream-bootstrap-base",
+        tofile="active-config-with-managed-block-removed",
+    ))[:100])
+    raise PreflightError(
+        "active HAProxy config contains unowned edits or does not match pinned MTProxyL output; "
+        "refusing to overwrite it. First diff lines:\n" + diff
+    )
+
+
+def validate_candidate(text: str, state: dict[str, object]) -> None:
+    sections = section_map(text)
+    public = section_rows(sections, "frontend", "mtproxyl_public")
+    if not any(re.match(r"^\s*mode\s+tcp\b", row) for row in public):
+        raise PreflightError("mtproxyl_public must run in TCP mode")
+    public_binds = [re.match(r"^\s*bind\s+(\S+)", row).group(1)
+                    for row in public if re.match(r"^\s*bind\s+", row)]
+    if not public_binds or any(not re.search(r":443(?:\s|$)", token) for token in public_binds):
+        raise PreflightError("all mtproxyl_public binds must use public TCP/443")
+    acl_line = next((row for row in public if re.match(r"^\s*acl\s+remnawave_sni\b", row)), "")
+    route_line = next((row for row in public if re.match(r"^\s*use_backend\s+remnawave_xray\s+if\s+remnawave_sni\b", row)), "")
+    web_line = next((row for row in public if re.match(r"^\s*use_backend\s+mtproxyl_web_tls\s+if\b", row) and "req.ssl_sni" in row), "")
+    default_line = next((row for row in public if re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", row)), "")
+    if not all((acl_line, route_line, web_line, default_line)):
+        raise PreflightError("public SNI frontend is missing the Remnawave, WEB or MTProto route")
+    if public.index(acl_line) >= public.index(route_line) or public.index(route_line) >= public.index(web_line):
+        raise PreflightError("SNI precedence must be Remnawave first, WEB second, MTProto default last")
+    if [x.lower() for x in acl_line.split("-i", 1)[-1].strip().split()] != state["remnawave"]:
+        raise PreflightError("rendered Remnawave SNI ACL differs from domains.env")
+
+    xray = section_rows(sections, "backend", "remnawave_xray")
+    _, xray_server = find_server(xray, "remnawave")
+    if parse_endpoint(xray_server) != ("127.0.0.1", 1443) or not has_option(xray_server.group(5), "send-proxy"):
+        raise PreflightError("Remnawave Xray backend must target 127.0.0.1:1443 with send-proxy")
+
+    mtproto = section_rows(sections, "backend", "mtproxyl_mtproto")
+    _, mtproto_server = find_server(mtproto, "mtproto")
+    if parse_endpoint(mtproto_server) != ("127.0.0.1", state["mtproto"]) or not has_option(mtproto_server.group(5), "send-proxy"):
+        raise PreflightError("MTProto backend must target the private Telemt listener with send-proxy")
+
+    web_tls = section_rows(sections, "backend", "mtproxyl_web_tls")
+    _, web_tls_server = find_server(web_tls, "web_tls")
+    if parse_endpoint(web_tls_server) != ("127.0.0.1", state["web_tls"]) or not has_option(web_tls_server.group(5), "send-proxy"):
+        raise PreflightError("WEB TLS backend must send PROXY to the local accept-proxy frontend")
+    web_front = section_rows(sections, "frontend", "mtproxyl_web")
+    web_tls_binds = [row for row in web_front if re.match(r"^\s*bind\s+", row)]
+    if len(web_tls_binds) != 1 or not (
+        re.search(rf"\bbind\s+127\.0\.0\.1:{state['web_tls']}\b", web_tls_binds[0])
+        and has_option(web_tls_binds[0], "accept-proxy")
+        and has_option(web_tls_binds[0], "ssl")
+    ):
+        raise PreflightError("WEB TLS frontend must have exactly one loopback bind and accept PROXY before SSL")
+
+    web_backend = section_rows(sections, "backend", "mtproxyl_web_backend")
+    _, web_server = find_server(web_backend, "web")
+    if parse_endpoint(web_server) != ("127.0.
