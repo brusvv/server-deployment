@@ -24,6 +24,45 @@ During Routing & Protection the installer:
 
 If a later component fails, earlier successful components are not rolled back as one cross-system transaction. The stage reports which earlier steps completed; review the live state before retrying.
 
+## Durable execution journal and interrupted runs
+
+Before the first live apply, Extended+ creates a durable journal at
+`/var/lib/server-deployment/routing/extended-plus-journal.json`. It records a
+run ID, selected Config Profile, timestamps and the state of each component.
+Writes are atomic and locked; the journal and its directory are restricted to
+root. The journal stores no API tokens.
+
+The routing status report exposes the latest run. A normal run is
+`IN_PROGRESS` until all three components have passed their apply/read-back
+steps; it then becomes `APPLIED`. A component failure is recorded as
+`FAILED` or `PARTIALLY_APPLIED`, depending on whether an earlier component
+was already applied.
+
+If the orchestrator process exits unexpectedly or the host reboots before the
+run is finalized, status reports `RECOVERY_REQUIRED`. A new Extended+ run is
+blocked until the interrupted run has been manually reconciled. This prevents
+a blind retry over partially changed Panel templates, a Config Profile or the
+host firewall.
+
+Recovery is an operator action, not an automatic rollback. First inspect the
+latest run in the routing status report, then independently inspect the actual
+Panel templates, selected Config Profile, nftables table and persistence files,
+and the component backups. Only after that inspection, record the reconciliation
+with the exact run ID:
+
+```bash
+sudo python3 /opt/server-deployment/lib/routing/extended_plus_journal.py \
+  --journal /var/lib/server-deployment/routing/extended-plus-journal.json \
+  resolve-recovery RUN_ID \
+  --note "Describe what was inspected and what remains uncertain"
+```
+
+Components interrupted while applying are retained as `UNKNOWN`; the run is
+not upgraded to `APPLIED` merely because the journal was reconciled. The note
+is retained for audit. Do not use this command as a substitute for inspecting
+the live state, and do not rerun Extended+ while any component remains
+unverified.
+
 ## Scope and operational cautions
 
 **Client Whitelist** updates the five supported Remnawave Subscription Templates (Xray JSON, sing-box, Mihomo, Stash and Clash). It changes templates on the Panel, not one individual user.
