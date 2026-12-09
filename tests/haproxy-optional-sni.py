@@ -95,8 +95,30 @@ def main() -> None:
         patched = target.read_text(encoding="utf-8")
         assert "acl remnawave_sni req.ssl_sni -i extra.example.com" in patched
         assert "use_backend remnawave_xray if remnawave_sni" in patched
+        public = patched.split("frontend mtproxyl_public", 1)[1].split("\\nbackend ", 1)[0]
+        assert public.index("acl remnawave_sni") < public.index("use_backend remnawave_xray")
+        assert public.index("use_backend remnawave_xray") < public.index("use_backend mtproxyl_web_tls")
         for app_domain in ("panel.example.com", "sub.example.com", "node.example.com"):
             assert app_domain not in patched
+
+        # Rebase the public bind on both IPv4 and IPv6 lines; neither address
+        # may be left on the old port when the candidate is generated.
+        dual_stack = FIXTURE.read_text(encoding="utf-8").replace(
+            "    bind :443\\n",
+            "    bind *:9443\\n    bind :::9443 v6only\\n",
+            1,
+        )
+        source.write_text(dual_stack, encoding="utf-8")
+        result = subprocess.run(
+            config_args(source, target, "extra.example.com", "1"),
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        dual_stack_patched = target.read_text(encoding="utf-8")
+        dual_public = dual_stack_patched.split("frontend mtproxyl_public", 1)[1].split("\\nbackend ", 1)[0]
+        assert "bind *:443" in dual_public
+        assert "bind :::443 v6only" in dual_public
+        assert ":9443" not in dual_public
 
         # The PROXY option is opt-in and is scoped to the Remnawave backend.
         source.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
