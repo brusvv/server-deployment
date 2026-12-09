@@ -5,9 +5,9 @@
   "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
   "run_status": {
     "result": "CI_PASS_PINNED_MTPROXYL_WRAPPER_PREFLIGHT_PENDING",
-    "scope": "GitHub Actions run 48280726030 passed Fast/static and Integration/filesystem regressions for commit bb3dc777d567454d7dbf5642dadb7d6d8a96a85a. Coverage includes the pinned MTProxyL 1.8.21 wrapper preflight, exact vendored installer Git blob verification, domain/SNI collision checks, IPv4 DNS preflight, required/free listener checks, read-only --check behavior, existing MTProxyL installer handoff guards and TTY behavior. The wrapper test uses fixture DNS, ss and id commands; it does not execute the third-party MTProxyL installer or change firewall/services. Target-VPS wrapper --check and actual MTProxyL installation remain pending.",
-    "last_verified_sha": "bb3dc777d567454d7dbf5642dadb7d6d8a96a85a",
-    "workflow_run_id": 48280726030
+    "scope": "GitHub Actions run 48281040681 passed Fast/static and Integration/filesystem regressions for branch HEAD commit 7628244bf457454d7dbf5642dadb7d6d8a96a. Coverage includes the pinned MTProxyL 1.8.21 wrapper preflight, exact vendored installer Git blob verification, domain/SNI collision checks, IPv4 DNS preflight, required/free listener checks, read-only --check behavior, existing MTProxyL installer handoff guards and TTY behavior. The wrapper test uses fixture DNS, ss and id commands; it does not execute the third-party MTProxyL installer or change firewall/services. Target-VPS wrapper --check and actual MTProxyL installation remain pending.",
+    "last_verified_sha": "7628244bf45711d7ae37b5ee7bc8e743cafdc199",
+    "workflow_run_id": 48281040681
   },
   "tests": [
     {
