@@ -28,15 +28,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(
-            'BACKUP_DIR="' + str(fixture / "backups") + '"\\n'
-            'MTProxyL_DIR="/opt/mtproxyl"\\n'
-            'MTPROXYL_SETTINGS="' + str(fixture / "settings.conf") + '"\\n'
-            'HAPROXY_CONFIG="' + str(fixture / "haproxy.cfg") + '"\\n'
-            'HAPROXY_BIN="/usr/sbin/haproxy"\\n'
-            'HAPROXY_SERVICE="mtproxyl-haproxy.service"\\n'
-            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\\n'
-            'XRAY_SEND_PROXY="0"\\n'
-            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\\n',
+            'BACKUP_DIR="' + str(fixture / "backups") + '"\n'
+            'MTProxyL_DIR="/opt/mtproxyl"\n'
+            'MTPROXYL_SETTINGS="' + str(fixture / "settings.conf") + '"\n'
+            'HAPROXY_CONFIG="' + str(fixture / "haproxy.cfg") + '"\n'
+            'HAPROXY_BIN="/usr/sbin/haproxy"\n'
+            'HAPROXY_SERVICE="mtproxyl-haproxy.service"\n'
+            'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
+            'XRAY_SEND_PROXY="0"\n'
+            'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\n',
             encoding="utf-8",
         )
         env = os.environ.copy()
@@ -108,7 +108,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Аудит сервера / каскада", "Проверка конфигурации и preflight"]
             )
             assert all(label in plain for label in diagnostic_actions), plain
-        if inputs.startswith(b"4\\n4"):
+        if inputs.startswith(b"4\n4"):
             sni_labels = (
                 ["Remnawave → MTProxyL SNI ingress", "Show detailed SNI ingress status"]
                 if language == "en"
