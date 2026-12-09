@@ -216,7 +216,7 @@ sudo env MTPROXYL_INSTALLER_LOCAL=/absolute/path/to/reviewed-mtproxyl-installer.
 
 Встроенный frontend MTProxyL — это уже сам HAProxy. Отдельный второй HAProxy daemon проектом не устанавливается.
 
-После установки layout checker checks/mtproxyl-readiness.py проверяет, в частности:
+Перед применением HAProxy stage запускает layout checker checks/mtproxyl-readiness.py, который проверяет, в частности:
 
 - FRONT_SERVER=haproxy;
 - NGINX_CUSTOM_ENABLED=true;
@@ -357,7 +357,7 @@ sudo ss -H -lntp '( sport = :80 or sport = :443 or sport = :1443 or sport = :244
 
 # Контейнеры Panel + Node
 sudo bash checks/remnawave-container-audit.sh
-sudo docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}'
+sudo docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 
 # Проверка Nginx
 sudo docker exec remnawave-nginx nginx -t
