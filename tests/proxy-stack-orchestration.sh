@@ -64,6 +64,7 @@ run_installed_case() {
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
   make_common "$repo"
+  mkdir -p "$mtproxyl"
   settings="$mtproxyl/settings.conf"
   cfg="$mtproxyl/haproxy-custom.cfg"
   cli="$mtproxyl/mtproxyl.sh"
@@ -113,6 +114,7 @@ run_partial_footprint_case() {
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
   make_common "$repo"
+  mkdir -p "$mtproxyl"
   : > "$mtproxyl/settings.conf"
   set +e
   output="$(SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$mtproxyl/settings.conf" HAPROXY_CONFIG="$mtproxyl/haproxy-custom.cfg" HAPROXY_BIN="$tmp/haproxy" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
@@ -132,6 +134,7 @@ run_resume_start_case() {
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
   make_common "$repo"
+  mkdir -p "$mtproxyl"
   settings="$mtproxyl/settings.conf"
   cfg="$mtproxyl/haproxy-custom.cfg"
   cli="$mtproxyl/mtproxyl.sh"
