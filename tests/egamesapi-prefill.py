@@ -20,6 +20,17 @@ load_language() {
 reading() {
     read -rp " $(question "$1")" "$2"
 }
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+}
 '''
 
 MODULE = '''install_panel_node() {
@@ -54,6 +65,9 @@ def main() -> None:
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
+        assert "WEBSERVER_OPTION=1" in patched
+        assert "Nginx selected automatically (required by Server Deployment)." in patched
+        assert "2. Caddy" not in patched
 
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
