@@ -113,6 +113,19 @@ def main() -> None:
             "exit 1\n",
         )
         write_executable(
+            bin_dir / "git",
+            "#!/bin/sh\\n"
+            "case \"$*\" in\\n"
+            "  *mtproxyl.sh) echo a254dd5c74080972840b55e6b8b17e6f707eeadb ;;\\n"
+            "  *lib/front.sh) if [ \"$TEST_SOURCE_DRIFT\" = \"1\" ]; then echo drifted; else echo b38e88033fb096d0230354077f1f186b35459709; fi ;;\\n"
+            "  *lib/web.sh) echo f83f0ceb9cc0f8cbae4845500e14734bca28dd5c ;;\\n"
+            "  *lib/web_hosts.sh) echo 2523df418e48af32a7d13f139b3d3d1eecc7cb75 ;;\\n"
+            "  *lib/selfmask.sh) echo c342d49508b2f3ae74f3b5eaf52eafe6c62d638b ;;\\n"
+            "  *lib/settings.sh) echo 8b132745ca22ab325662f0ba953d00169057853e ;;\\n"
+            "  *) exit 1 ;;\\n"
+            "esac\\n",
+        )
+        write_executable(
             bin_dir / "ss",
             "#!/bin/sh\n"
             "cat <<'EOF'\n"
@@ -186,6 +199,7 @@ def main() -> None:
             "--systemctl-command", str(bin_dir / "systemctl"),
             "--getent-command", str(bin_dir / "getent"),
             "--openssl-command", str(bin_dir / "openssl"),
+            "--git-command", str(bin_dir / "git"),
             "--letsencrypt-dir", str(letsencrypt),
             "--server-public-ip", "203.0.113.10",
         ]
@@ -197,7 +211,8 @@ def main() -> None:
         good = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert good.returncode == 0, good.stdout + good.stderr
         for label in (
-            "MTProxyL version", "MTProxyL pinned commit", "PROXY_PORT change side effects",
+            "MTProxyL version", "MTProxyL commit marker",
+            "MTProxyL source integrity lib/front.sh", "PROXY_PORT change side effects",
             "WEB DNS origin agreement", "WEB TLS certificate", "Public Xray :443 preserved",
             "Telemt listener handover state", "Temporary SNI listener",
             "WEB_MTPROXY_PORT reservation", "HAProxy syntax", "systemd ExecStart",
@@ -215,6 +230,28 @@ def main() -> None:
         })
         assert old_port.returncode == 1
         assert "native embedded-HAProxy shared WEB requires PROXY_PORT=443" in old_port.stdout
+        settings.write_text(original_settings, encoding="utf-8")
+
+        drifted_source = run(command, {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "TEST_SOURCE_DRIFT": "1",
+        })
+        assert drifted_source.returncode == 1
+        assert "MTProxyL source integrity lib/front.sh" in drifted_source.stdout
+
+        # Missing WEB_ENABLED/WEB_LAYOUT must not silently inherit safe defaults.
+        missing_flags = original_settings.replace("WEB_ENABLED='false'\\n", "").replace("WEB_LAYOUT='shared'\\n", "")
+        settings.write_text(missing_flags, encoding="utf-8")
+        missing = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        assert missing.returncode == 1
+        assert "WEB activation state" in missing.stdout and "WEB_LAYOUT" in missing.stdout
+        settings.write_text(original_settings, encoding="utf-8")
+
+        # The Telemt WEB listener must never bind to a public interface.
+        public_web_bind = original_settings + "WEB_LISTEN_ADDR='0.0.0.0'\\n"
+        settings.write_text(public_web_bind, encoding="utf-8")
+        exposed = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        assert exposed.returncode == 1 and "Telemt WEB bind scope" in exposed.stdout
         settings.write_text(original_settings, encoding="utf-8")
 
         stuck_telemt = run(command, {
