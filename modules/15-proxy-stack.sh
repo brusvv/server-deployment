@@ -44,6 +44,19 @@ confirm_xray_ready() {
   [[ "$answer" == "READY" ]]
 }
 
+# Check the reviewed local MTProxyL installer before asking the operator
+# to prepare Xray. A missing optional installer should be reported as a skip,
+# not discovered only after the READY attestation.
+if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
+  if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
+    info "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the reviewed local MTProxyL installer."
+    exit 10
+  fi
+  [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "MTPROXYL_INSTALLER_LOCAL must be an absolute path."
+  [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "MTProxyL installer must be a regular, non-symlink file."
+  bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "MTProxyL installer failed Bash syntax validation."
+fi
+
 # The adapter stage is guidance-only; fold it into this single profile-level
 # option so users who skip the proxy stack are not asked to prepare Xray for it.
 if run_component "Xray network adapter preparation" "03-network-adapter.sh"; then
