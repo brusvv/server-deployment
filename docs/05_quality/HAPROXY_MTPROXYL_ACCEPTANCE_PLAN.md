@@ -1,6 +1,6 @@
 # HAProxy + MTProxyL: план установки и приёмки
 
-**Ветка:** `feature/domain-route-inspector-mvp`  
+**Ветка:** `feature/mtproxyl-runtime-inspector`  
 **Область:** профили Extended и Extended+ на одном сервере; каскад A/B не входит в эту приёмку.
 
 ## Целевая схема
