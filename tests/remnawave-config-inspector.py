@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import sys
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -11,6 +13,11 @@ SPEC = importlib.util.spec_from_file_location(
 )
 inspector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(inspector)
+
+API_SPEC = importlib.util.spec_from_file_location("remnawave_api", ROOT / "lib" / "remnawave_api.py")
+api = importlib.util.module_from_spec(API_SPEC)
+sys.modules[API_SPEC.name] = api
+API_SPEC.loader.exec_module(api)
 
 
 def profile(inbounds):
@@ -51,5 +58,38 @@ for bad in (
 assert inspector.inspect_profile(profile([{"port": 1443}]))["status"] == "NOT_READY"
 assert inspector.inspect_profile(profile([inbound()]), loopback_host="::1")["status"] == "NOT_READY"
 assert inspector.inspect_profile(profile([inbound()]), loopback_port=2443)["status"] == "NOT_READY"
+
+# The Panel detail endpoint is GET-only here; no PATCH/POST is issued.
+panel = {"url": "http://127.0.0.1:3000", "token": "fixture-token"}
+profile_data = {
+    "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "Production",
+    "config": {"inbounds": [inbound()]},
+    "inbounds": [],
+}
+requests = []
+def fake_http(url, method, headers, body=None):
+    requests.append((url, method, body))
+    return {"response": profile_data}
+
+with patch.object(api, "get_managed_config", return_value=panel):
+    fetched = api.get_config_profile(
+        profile_data["uuid"], http_json_fn=fake_http
+    )
+    report = api.inspect_config_profile(
+        profile_data["uuid"], http_json_fn=fake_http
+    )
+assert fetched["name"] == "Production"
+assert report["status"] == "PASS"
+assert requests and all(method == "GET" and body is None for _, method, body in requests)
+assert all(url.endswith("/api/config-profiles/" + profile_data["uuid"]) for url, _, _ in requests)
+
+with patch.object(api, "get_managed_config", return_value=panel):
+    try:
+        api.get_config_profile("../not-a-uuid", http_json_fn=fake_http)
+    except api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError("invalid UUID was accepted")
 
 print("Remnawave Config Profile inspector regressions passed.")
