@@ -16,6 +16,16 @@ import sys
 
 PINNED_VERSION = "1.8.21"
 PINNED_COMMIT = "10b789b29a079be295a3bf850660832716a8bb83"
+# Git blob IDs from the reviewed upstream commit. Version/.branch files are
+# metadata only; these hashes verify the renderer/lifecycle source itself.
+PINNED_SOURCE_BLOBS = {
+    "mtproxyl.sh": "a254dd5c74080972840b55e6b8b17e6f707eeadb",
+    "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
+    "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
+    "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+    "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
+    "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e",
+}
 SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
 DOMAIN_RE = re.compile(
     r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$",
@@ -197,6 +207,7 @@ def main() -> int:
     parser.add_argument("--systemctl-command", default="systemctl")
     parser.add_argument("--getent-command", default="getent")
     parser.add_argument("--openssl-command", default="openssl")
+    parser.add_argument("--git-command", default="git")
     parser.add_argument("--server-public-ip", default="")
     parser.add_argument("--letsencrypt-dir", type=pathlib.Path, default=pathlib.Path("/etc/letsencrypt/live"))
     parser.add_argument("--nft-settings", type=pathlib.Path)
@@ -234,8 +245,22 @@ def main() -> int:
             branch = branch_file.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             branch = ""
-        report.add("PASS" if branch == PINNED_COMMIT else "BLOCK", "MTProxyL pinned commit",
+        report.add("PASS" if branch == PINNED_COMMIT else "BLOCK", "MTProxyL commit marker",
                    branch or "missing .branch marker; expected " + PINNED_COMMIT)
+        for relative, expected_blob in PINNED_SOURCE_BLOBS.items():
+            try:
+                digest = run([
+                    args.git_command, "-C", str(args.mtproxyl_dir),
+                    "hash-object", "--", relative,
+                ])
+                actual_blob = digest.stdout.strip() if digest.returncode == 0 else ""
+                matches = actual_blob == expected_blob
+                detail = f"expected {expected_blob}, found {actual_blob or digest.stdout.strip() or 'hash failed'}"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                matches, detail = False, str(exc)
+            report.add("PASS" if matches else "BLOCK",
+                       f"MTProxyL source integrity {relative}",
+                       "matches reviewed upstream blob" if matches else detail)
 
     for key, expected in (
         ("FRONT_SERVER", "haproxy"),
@@ -244,17 +269,28 @@ def main() -> int:
         ("SELFMASK_CERT_MODE", "letsencrypt"),
         ("WEB_LAYOUT", "shared"),
     ):
-        actual = settings.get(key, "shared" if key == "WEB_LAYOUT" else "")
+        actual = settings.get(key, "")
         report.add("PASS" if actual.lower() == expected else "BLOCK",
                    key, f"expected {expected!r}, found {actual or '<missing>'!r}")
 
-    web_enabled = settings.get("WEB_ENABLED", "false").lower() == "true"
-    report.add("PASS" if not web_enabled else "BLOCK", "WEB activation state",
-               "WEB is disabled; pre-enable gate is applicable" if not web_enabled
-               else "WEB is already enabled; use the runtime inspector and reconciliation path instead")
-    mode = settings.get("PROXY_MODE", "mtproto").lower()
+    web_enabled_value = settings.get("WEB_ENABLED", "").lower()
+    report.add("PASS" if web_enabled_value == "false" else "BLOCK", "WEB activation state",
+               "WEB is explicitly disabled; pre-enable gate is applicable" if web_enabled_value == "false"
+               else f"expected explicit false before enable, found {web_enabled_value or '<missing>'!r}")
+    mode = settings.get("PROXY_MODE", "").lower()
     report.add("PASS" if mode == "mtproto" else "BLOCK", "PROXY_MODE",
                f"expected mtproto before WEB activation, found {mode!r}")
+
+    web_frontend = settings.get("WEB_FRONTEND", "").strip().lower()
+    report.add("BLOCK" if web_frontend == "haproxy-nginx" else "PASS",
+               "WEB frontend topology",
+               "WEB_FRONTEND=haproxy-nginx selects the separate external-HAProxy/Nginx topology"
+               if web_frontend == "haproxy-nginx"
+               else f"native embedded HAProxy selected (WEB_FRONTEND={web_frontend or '<unset>'})")
+    web_listen_addr = settings.get("WEB_LISTEN_ADDR", "127.0.0.1").strip().lower()
+    web_listen_ok = web_listen_addr in {"127.0.0.1", "::1", "localhost"}
+    report.add("PASS" if web_listen_ok else "BLOCK", "Telemt WEB bind scope",
+               f"WEB_LISTEN_ADDR={web_listen_addr or '<empty>'}; expected loopback-only")
 
     current_proxy_port = settings.get("PROXY_PORT", "")
     bootstrap_port = ports.get("MTPROXYL_BOOTSTRAP_PORT", services.get("MTPROXYL_BOOTSTRAP_PORT", "24443"))
@@ -425,12 +461,13 @@ def main() -> int:
         "WEB_MTPROXY_PORT": settings.get("WEB_MTPROXY_PORT", ports.get("MTPROTO_BACKEND_PORT", "15443")),
         "WEB_TLS_PORT": settings.get("WEB_TLS_PORT", ports.get("WEB_TLS_PORT", "15444")),
         "WEB_LISTEN_PORT": settings.get("WEB_LISTEN_PORT", ports.get("WEB_HTTP_PORT", "15080")),
+        "SELFMASK_NGINX_BACKEND_PORT": settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444"),
     }
     private_numbers: set[int] = set()
     for key, raw in web_private.items():
         valid = raw.isdigit() and 1 <= int(raw) <= 65535
         value = int(raw) if valid else -1
-        distinct = valid and value not in private_numbers
+        distinct = valid and value not in private_numbers and value not in {80, 443}
         if valid:
             private_numbers.add(value)
         found = owners_for(value) if valid else set()
