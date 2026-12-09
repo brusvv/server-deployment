@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""Read-only preflight for the pinned MTProxyL 1.8.21 WEB shared-mode transition.
+
+This check never invokes the upstream WEB enable command, changes settings,
+writes files, restarts services, or edits firewall rules. It verifies that the
+bootstrap state has been deliberately quiesced and that WEB prerequisites pass.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import pathlib
+import re
+import subprocess
+import sys
+
+PINNED_VERSION = "1.8.21"
+PINNED_COMMIT = "10b789b29a079be295a3bf850660832716a8bb83"
+SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
+DOMAIN_RE = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$",
+    re.IGNORECASE,
+)
+IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
+
+    def add(self, level: str, label: str, detail: str) -> None:
+        self.counts[level] += 1
+        print(f"[{level}] {label}: {detail}")
+
+    def finish(self) -> int:
+        p, w, b = (self.counts[k] for k in ("PASS", "WARN", "BLOCK"))
+        state = "BLOCKED" if b else ("READY WITH WARNINGS" if w else "READY")
+        print(f"MTProxyL WEB preflight: {state} ({p} PASS, {w} WARN, {b} BLOCK)")
+        # This is a gate, not an informational status command: warnings also
+        # require operator resolution before the mutation stage.
+        return 1 if b or w else 0
+
+
+def read_assignments(path: pathlib.Path) -> dict[str, str]:
+    if path.is_symlink() or not path.is_file():
+        raise OSError(f"not a regular non-symlink file: {path}")
+    result: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = SETTING_RE.fullmatch(line)
+        if match:
+            result[match.group(1)] = next(
+                value for value in match.groups()[1:] if value is not None
+            )
+    return result
+
+
+def run(argv: list[str], timeout: float = 8.0) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        check=False, timeout=timeout,
+    )
+
+
+def parse_systemd(text: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in text.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            result[key] = value
+    return result
+
+
+def parse_listener_line(line: str) -> tuple[str, int, set[str]] | None:
+    fields = line.split()
+    if len(fields) < 4 or fields[0] != "LISTEN":
+        return None
+    local = fields[3]
+    if ":" not in local:
+        return None
+    host, raw_port = local.rsplit(":", 1)
+    host = host.strip("[]")
+    try:
+        port = int(raw_port)
+    except ValueError:
+        return None
+    owners = set(re.findall(r'users:\(\("([^"]+)"', line))
+    return host, port, owners
+
+
+def valid_domain(value: str) -> bool:
+    return len(value) <= 253 and bool(DOMAIN_RE.fullmatch(value.rstrip(".")))
+
+
+def dns_a(command: str, domain: str) -> set[str]:
+    result = run([command, "ahostsv4", domain], timeout=8)
+    if result.returncode:
+        return set()
+    found: set[str] = set()
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if fields and IPV4_RE.fullmatch(fields[0]):
+            try:
+                ipaddress.IPv4Address(fields[0])
+                found.add(fields[0])
+            except ipaddress.AddressValueError:
+                pass
+    return found
+
+
+def cert_sans(openssl: str, cert: pathlib.Path) -> set[str] | None:
+    result = run([openssl, "x509", "-in", str(cert), "-noout", "-text"])
+    if result.returncode:
+        return None
+    return {
+        value.lower().rstrip(".")
+        for value in re.findall(r"DNS:([^,\s]+)", result.stdout, re.IGNORECASE)
+    }
+
+
+def cert_is_current(openssl: str, cert: pathlib.Path) -> bool:
+    result = run([openssl, "x509", "-in", str(cert), "-noout", "-checkend", "2592000"])
+    return result.returncode == 0
+
+
+def cert_key_match(openssl: str, cert: pathlib.Path, key: pathlib.Path) -> bool:
+    cert_pub = run([openssl, "x509", "-in", str(cert), "-pubkey", "-noout"])
+    key_pub = run([openssl, "pkey", "-in", str(key), "-pubout"])
+    return (
+        cert_pub.returncode == 0
+        and key_pub.returncode == 0
+        and cert_pub.stdout.strip() == key_pub.stdout.strip()
+    )
+
+
+def cert_pair(report: Report, openssl: str, cert_dir: pathlib.Path, domains: list[str], label: str) -> bool:
+    cert = cert_dir / "fullchain.pem"
+    key = cert_dir / "privkey.pem"
+    if not cert.is_file() or not key.is_file():
+        report.add("BLOCK", label, f"certificate/key pair is missing in {cert_dir}; provision a valid certificate before WEB enable")
+        return False
+    if not cert_is_current(openssl, cert):
+        report.add("BLOCK", label, "certificate expires within 30 days or cannot be parsed")
+        return False
+    sans = cert_sans(openssl, cert)
+    if sans is None:
+        report.add("BLOCK", label, "OpenSSL could not read certificate SANs")
+        return False
+    missing = sorted(set(domains) - sans)
+    if missing:
+        report.add("BLOCK", label, "certificate lacks exact SAN(s): " + ", ".join(missing))
+        return False
+    if not cert_key_match(openssl, cert, key):
+        report.add("BLOCK", label, "certificate and private key do not match")
+        return False
+    try:
+        cert_mode = cert.stat().st_mode & 0o777
+        key_mode = key.stat().st_mode & 0o777
+    except OSError as exc:
+        report.add("BLOCK", label, f"cannot stat certificate/key: {exc}")
+        return False
+    if key_mode & 0o077:
+        report.add("BLOCK", label, f"private key permissions are too broad: {key_mode:04o}; expected no group/other access")
+        return False
+    report.add("PASS", label, f"valid certificate covers {', '.join(domains)}; cert mode {cert_mode:04o}, key mode {key_mode:04o}")
+    return True
+
+
+def all_bind_ports(config_text: str) -> set[int]:
+    ports: set[int] = set()
+    for raw in config_text.splitlines():
+        line = raw.strip()
+        if not line.startswith("bind "):
+            continue
+        token = line.split()[1]
+        if ":" in token:
+            try:
+                ports.add(int(token.rsplit(":", 1)[1]))
+            except ValueError:
+                pass
+    return ports
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mtproxyl-dir", type=pathlib.Path, required=True)
+    parser.add_argument("--settings", type=pathlib.Path, required=True)
+    parser.add_argument("--domains", type=pathlib.Path, required=True)
+    parser.add_argument("--ports", type=pathlib.Path, required=True)
+    parser.add_argument("--services", type=pathlib.Path, required=True)
+    parser.add_argument("--haproxy-config", type=pathlib.Path, required=True)
+    parser.add_argument("--haproxy-binary", type=pathlib.Path, required=True)
+    parser.add_argument("--systemd-unit", default="mtproxyl-haproxy.service")
+    parser.add_argument("--ss-command", default="ss")
+    parser.add_argument("--systemctl-command", default="systemctl")
+    parser.add_argument("--getent-command", default="getent")
+    parser.add_argument("--openssl-command", default="openssl")
+    parser.add_argument("--server-public-ip", default="")
+    args = parser.parse_args()
+
+    report = Report()
+    try:
+        settings = read_assignments(args.settings)
+        domains = read_assignments(args.domains)
+        ports = read_assignments(args.ports)
+        services = read_assignments(args.services)
+    except (OSError, UnicodeError) as exc:
+        report.add("BLOCK", "Configuration files", str(exc))
+        return report.finish()
+
+    cli = args.mtproxyl_dir / "mtproxyl.sh"
+    branch_file = args.mtproxyl_dir / ".branch"
+    source_files = [
+        cli, args.mtproxyl_dir / "lib" / "front.sh",
+        args.mtproxyl_dir / "lib" / "web.sh",
+        args.mtproxyl_dir / "lib" / "web_hosts.sh",
+        args.mtproxyl_dir / "lib" / "selfmask.sh",
+        args.mtproxyl_dir / "lib" / "settings.sh",
+    ]
+    missing = [str(path) for path in source_files if path.is_symlink() or not path.is_file()]
+    report.add("PASS" if not missing else "BLOCK", "MTProxyL source files",
+               "required source files exist" if not missing else "missing or symlinked: " + ", ".join(missing))
+    if not missing:
+        cli_text = cli.read_text(encoding="utf-8")
+        version_match = re.search(r'^VERSION="([^"]+)"$', cli_text, re.MULTILINE)
+        version_ok = bool(version_match and version_match.group(1) == PINNED_VERSION)
+        report.add("PASS" if version_ok else "BLOCK", "MTProxyL version",
+                   version_match.group(1) if version_match else "VERSION marker not found")
+        try:
+            branch = branch_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            branch = ""
+        report.add("PASS" if branch == PINNED_COMMIT else "BLOCK", "MTProxyL pinned commit",
+                   branch or "missing .branch marker; expected " + PINNED_COMMIT)
+
+    for key, expected in (
+        ("FRONT_SERVER", "haproxy"),
+        ("NGINX_CUSTOM_ENABLED", "true"),
+        ("SELFMASK_ENABLED", "true"),
+        ("SELFMASK_CERT_MODE", "letsencrypt"),
+        ("WEB_LAYOUT", "shared"),
+    ):
+        actual = settings.get(key, "shared" if key == "WEB_LAYOUT" else "")
+        report.add("PASS" if actual.lower() == expected else "BLOCK",
+                   key, f"expected {expected!r}, found {actual or '<missing>'!r}")
+
+    web_enabled = settings.get("WEB_ENABLED", "false").lower() == "true"
+    report.add("PASS" if not web_enabled else "BLOCK", "WEB activation state",
+               "WEB is disabled; pre-enable gate is applicable" if not web_enabled
+               else "WEB is already enabled; use the runtime inspector and reconciliation path instead")
+    mode = settings.get("PROXY_MODE", "mtproto").lower()
+    report.add("PASS" if mode == "mtproto" else "BLOCK", "PROXY_MODE",
+               f"expected mtproto before WEB activation, found {mode!r}")
+
+    current_proxy_port = settings.get("PROXY_PORT", "")
+    port_ok = current_proxy_port.isdigit() and int(current_proxy_port) == 443
+    report.add("PASS" if port_ok else "BLOCK", "WEB public port prerequisite",
+               "PROXY_PORT=443 is staged in settings" if port_ok else
+               f"native embedded-HAProxy shared WEB requires PROXY_PORT=443; current value is {current_proxy_port or '<missing>'}. Do not change it while Telemt is running: upstream settings set restarts the engine.")
+
+    web_domain = domains.get("WEB_DOMAIN", "").strip().lower().rstrip(".")
+    selfmask_domain = domains.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
+    saved_web = settings.get("WEB_DOMAIN", "").strip().lower().rstrip(".")
+    saved_selfmask = settings.get("SELFMASK_DOMAIN", "").strip().lower().rstrip(".")
+    if not saved_web and saved_selfmask:
+        saved_web = "web." + saved_selfmask
+    for label, value in (("WEB_DOMAIN", web_domain), ("SELFMASK_DOMAIN", selfmask_domain)):
+        report.add("PASS" if valid_domain(value) else "BLOCK", label,
+                   value or "missing or invalid FQDN")
+    report.add("PASS" if web_domain and web_domain == saved_web else "BLOCK",
+               "WEB domain agreement", f"project={web_domain or '<missing>'}; MTProxyL effective={saved_web or '<missing>'}")
+    report.add("PASS" if selfmask_domain and selfmask_domain == saved_selfmask else "BLOCK",
+               "Selfmask domain agreement", f"project={selfmask_domain or '<missing>'}; MTProxyL={saved_selfmask or '<missing>'}")
+    report.add("PASS" if web_domain and selfmask_domain and web_domain != selfmask_domain else "BLOCK",
+               "WEB / Selfmask SNI separation", "domains are distinct" if web_domain != selfmask_domain else "domains must differ")
+
+    remnawave = {
+        item.strip().lower().rstrip(".")
+        for item in re.split(r"[\s,]+", domains.get("REMNAWAVE_SNI_DOMAINS", "").strip())
+        if item.strip()
+    }
+    required = {
+        key: domains.get(key, "").strip().lower().rstrip(".")
+        for key in ("PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN", "SELFSTEAL_DOMAIN")
+        if domains.get(key, "").strip()
+    }
+    for key, value in required.items():
+        good = valid_domain(value) and value in remnawave
+        report.add("PASS" if good else "BLOCK", f"{key} routed to Xray",
+                   f"{value} {'is' if value in remnawave else 'is not'} in REMNAWAVE_SNI_DOMAINS")
+    collisions = sorted({web_domain, selfmask_domain} & remnawave)
+    report.add("PASS" if not collisions else "BLOCK", "SNI collision check",
+               "WEB and Selfmask are outside the Remnawave SNI set" if not collisions
+               else "overlap: " + ", ".join(collisions))
+
+    dns_values = dns_a(args.getent_command, web_domain) if valid_domain(web_domain) else set()
+    report.add("PASS" if dns_values else "BLOCK", "WEB public A record",
+               ", ".join(sorted(dns_values)) if dns_values else f"no IPv4 A answer for {web_domain or '<invalid>'}")
+    dns_check = settings.get("WEB_DNS_CHECK", "true").lower() != "false"
+    expected_ip = args.server_public_ip.strip()
+    if not expected_ip:
+        custom_ip = settings.get("CUSTOM_IP", "").strip()
+        try:
+            ipaddress.IPv4Address(custom_ip)
+            expected_ip = custom_ip
+        except ipaddress.AddressValueError:
+            expected_ip = ""
+    if dns_values and dns_check:
+        try:
+            ipaddress.IPv4Address(expected_ip)
+            expected_ok = expected_ip in dns_values
+        except ipaddress.AddressValueError:
+            expected_ok = False
+        report.add("PASS" if expected_ok else "BLOCK", "WEB DNS origin agreement",
+                   f"DNS includes expected VPS IPv4 {expected_ip}" if expected_ok
+                   else f"cannot prove WEB A record matches VPS; pass --server-public-ip (DNS={sorted(dns_values)}, expected={expected_ip or '<unset>'})")
+    elif dns_values:
+        report.add("WARN", "WEB DNS origin agreement",
+                   "WEB_DNS_CHECK=false; CDN/proxy routing and HTTP-01 forwarding require operator verification")
+
+    own_cert_dir = pathlib.Path("/etc/letsencrypt/live") / web_domain
+    selfmask_cert_dir = pathlib.Path("/etc/letsencrypt/live") / selfmask_domain
+    own_pair = (own_cert_dir / "fullchain.pem").is_file() and (own_cert_dir / "privkey.pem").is_file()
+    cert_dir = own_cert_dir if own_pair else selfmask_cert_dir
+    cert_domains = [web_domain] if own_pair else [selfmask_domain, web_domain]
+    if valid_domain(web_domain) and valid_domain(selfmask_domain):
+        cert_pair(report, args.openssl_command, cert_dir, cert_domains, "WEB TLS certificate")
+    else:
+        report.add("BLOCK", "WEB TLS certificate", "invalid WEB/Selfmask domains prevent certificate lookup")
+
+    try:
+        ss_result = run([args.ss_command, "-H", "-lntp"])
+        listeners = []
+        if ss_result.returncode:
+            raise RuntimeError(ss_result.stdout.strip() or "ss failed")
+        for line in ss_result.stdout.splitlines():
+            item = parse_listener_line(line)
+            if item:
+                listeners.append(item)
+        report.add("PASS", "Socket inventory", f"{len(listeners)} TCP listener(s)")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        report.add("BLOCK", "Socket inventory", str(exc))
+        listeners = []
+
+    def owners_for(port: int) -> set[str]:
+        return {owner for _host, p, owners in listeners if p == port for owner in owners}
+
+    xray_hint = services.get("XRAY_LISTENER_PROCESS_HINT", services.get("XRAY_SERVICE_HINT", "rw-core"))
+    public_owners = owners_for(443)
+    xray_ok = any(xray_hint in owner or "rw-core" in owner for owner in public_owners)
+    report.add("PASS" if xray_ok else "BLOCK", "Public Xray :443 preserved",
+               ", ".join(sorted(public_owners)) if xray_ok else f"expected owner hint {xray_hint!r}; found {sorted(public_owners)}")
+    if any("haproxy" in owner for owner in public_owners):
+        report.add("BLOCK", "No premature HAProxy :443 bind", "HAProxy must not own public :443 before the Xray handover")
+
+    bootstrap_port = ports.get("MTPROXYL_BOOTSTRAP_PORT", services.get("MTPROXYL_BOOTSTRAP_PORT", "24443"))
+    bootstrap_sni_port = services.get("HAPROXY_SNI_BOOTSTRAP_PORT", "24444")
+    for label, raw, expected_owner in (
+        ("Telemt bootstrap listener", bootstrap_port, services.get("MTPROXYL_LISTENER_PROCESS_HINT", "telemt")),
+        ("Temporary SNI listener", bootstrap_sni_port, "haproxy"),
+    ):
+        valid = raw.isdigit() and 1 <= int(raw) <= 65535
+        found = owners_for(int(raw)) if valid else set()
+        owner_ok = any(expected_owner.lower() in owner.lower() or owner.lower() in expected_owner.lower()
+                       for owner in found)
+        report.add("PASS" if owner_ok else "BLOCK", label,
+                   f":{raw} owned by {', '.join(sorted(found))}" if owner_ok
+                   else f"expected :{raw} owned by {expected_owner}; found {sorted(found)}")
+
+    web_private = {
+        "WEB_MTPROXY_PORT": settings.get("WEB_MTPROXY_PORT", ports.get("MTPROTO_BACKEND_PORT", "15443")),
+        "WEB_TLS_PORT": settings.get("WEB_TLS_PORT", ports.get("WEB_TLS_PORT", "15444")),
+        "WEB_LISTEN_PORT": settings.get("WEB_LISTEN_PORT", ports.get("WEB_HTTP_PORT", "15080")),
+    }
+    private_numbers: set[int] = set()
+    for key, raw in web_private.items():
+        valid = raw.isdigit() and 1 <= int(raw) <= 65535
+        value = int(raw) if valid else -1
+        distinct = valid and value not in private_numbers
+        if valid:
+            private_numbers.add(value)
+        found = owners_for(value) if valid else set()
+        report.add("PASS" if distinct and not found else "BLOCK", f"{key} reservation",
+                   f":{raw} is free for the future WEB/Telemt listener" if distinct and not found
+                   else f"invalid/duplicate port or already occupied by {sorted(found)}")
+
+    if args.haproxy_config.is_symlink() or not args.haproxy_config.is_file():
+        report.add("BLOCK", "Active HAProxy config", f"not a regular non-symlink file: {args.haproxy_config}")
+        config_text = ""
+    else:
+        try:
+            config_text = args.haproxy_config.read_text(encoding="utf-8")
+            report.add("PASS", "Active HAProxy config", str(args.haproxy_config))
+        except (OSError, UnicodeError) as exc:
+            report.add("BLOCK", "Active HAProxy config", str(exc))
+            config_text = ""
+
+    current_binds = all_bind_ports(config_text)
+    target_bootstrap = bootstrap_sni_port.isdigit() and int(bootstrap_sni_port) in current_binds
+    report.add("PASS" if target_bootstrap else "BLOCK", "Bootstrap SNI config bind",
+               f"active HAProxy config contains :{bootstrap_sni_port}" if target_bootstrap
+               else f"active HAProxy config does not contain configured bootstrap port :{bootstrap_sni_port}")
+    if 443 in current_binds:
+        report.add("BLOCK", "Active config public bind", "current custom config already contains :443; refusing pre-cutover WEB preparation")
+
+    try:
+        syntax = run([str(args.haproxy_binary), "-c", "-q", "-f", str(args.haproxy_config)])
+        report.add("PASS" if syntax.returncode == 0 else "BLOCK", "HAProxy syntax",
+                   syntax.stdout.strip() or f"exit {syntax.returncode}")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        report.add("BLOCK", "HAProxy syntax", str(exc))
+
+    try:
+        unit = run([
+            args.systemctl_command, "show", args.systemd_unit, "--no-page",
+            "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
+            "-p", "UnitFileState", "-p", "ExecStart",
+        ])
+        if unit.returncode:
+            raise RuntimeError(unit.stdout.strip() or "systemctl show failed")
+        props = parse_systemd(unit.stdout)
+        for key, expected in (("LoadState", "loaded"), ("ActiveState", "active"), ("SubState", "running")):
+            actual = props.get(key, "")
+            report.add("PASS" if actual == expected else "BLOCK", f"systemd {key}",
+                       f"expected {expected}, found {actual or '<missing>'}")
+        exec_start = props.get("ExecStart", "")
+        exact = str(args.haproxy_binary) in exec_start and str(args.haproxy_config) in exec_start
+        report.add("PASS" if exact else "BLOCK", "systemd ExecStart",
+                   "unit references the configured binary and active config" if exact
+                   else f"expected both {args.haproxy_binary} and {args.haproxy_config}")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        report.add("BLOCK", "systemd unit", str(exc))
+
+    return report.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
