@@ -47,7 +47,7 @@ def run_case(*, fail_stage: str = "", skip_stages: str = "", manual_stage: str =
                 f"printf '%s\\n' '{stage}' >> \"$STAGE_LOG\"\n"
                 f"if [[ \"$FAIL_STAGE\" == '{stage}' ]]; then exit 10; fi\n"
                 f"case \" $SKIP_STAGES \" in *\" {stage} \"*) exit 10 ;; esac\n"
-                f"if [[ \"$MANUAL_STAGE\" == \"{stage}\" ]]; then exit 12; fi\\n"
+                f"if [[ \"$MANUAL_STAGE\" == \"{stage}\" ]]; then exit 12; fi\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
