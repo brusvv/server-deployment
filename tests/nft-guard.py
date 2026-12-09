@@ -175,10 +175,11 @@ class FakeNamespaceRunner:
 
 candidate_table = render_nft_table(
     ZoneSnapshot(
-        networks=(ipaddress.ip_network("198.51.100.0/24"),),
+        path="isolated-preflight-fixture",
+        sha256="a" * 64,
         raw_record_count=1,
         unique_network_count=1,
-        sha256="a" * 64,
+        networks=(ipaddress.ip_network("198.51.100.0/24"),),
     )
 )
 namespace_runner = FakeNamespaceRunner()
