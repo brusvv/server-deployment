@@ -511,6 +511,7 @@ def _assert_token_consumers(
         )
 
     required_scopes: set[str] = set()
+    shared_required_scopes: set[str] = set()
     allowed_scopes: set[str] = set()
     for consumer, requirement in TOKEN_SCOPE_REQUIREMENTS.items():
         resource_map = requirement.get("resources")
@@ -522,6 +523,7 @@ def _assert_token_consumers(
                 if isinstance(endpoint, (tuple, list)) and len(endpoint) == 3:
                     scope = endpoint[2]
                     allowed_scopes.add(scope)
+                    shared_required_scopes.add(scope)
                     if consumer in selected:
                         required_scopes.add(scope)
         optional_map = requirement.get("optional_resources", {})
@@ -544,6 +546,14 @@ def _assert_token_consumers(
         raise RemnawaveAPIError(
             "Stored managed API token scopes do not exactly match the requested consumers"
         )
+    if set(stored_consumers) == set(SHARED_TOKEN_CONSUMERS):
+        # The canonical shared token has one reviewed scope contract. Do not
+        # silently accept optional or newly introduced permissions.
+        if stored_scopes != shared_required_scopes:
+            raise RemnawaveAPIError(
+                "The shared Server Deployment token has extra or missing scopes; "
+                "expected the exact reviewed least-privilege scope set"
+            )
 
 
 
@@ -987,11 +997,11 @@ def configure_api(
             result_key = "configProfiles" if consumer == "config-profiles" else "templates"
             print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
     else:
-        counts = ", ".join(
-            f"{consumer}: {len(result[consumer].get('configProfiles' if consumer == 'config-profiles' else 'templates', []))}"
-            for consumer in consumers
+        print(
+            f"Remnawave API connected; one '{token_name}' token validated "
+            f"for {len(consumers)} consumers with {len(scopes)} exact endpoint scopes."
         )
-        print(f"Remnawave API connected; {counts}.")
+        print("Granted scopes: " + ", ".join(scopes))
     print(f"Credentials stored in {target} with directory/file permissions 0700/0600.")
     return panel
 
@@ -1083,6 +1093,12 @@ def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
         print("Remnawave API: not configured.")
         return 10
     print(f"Remnawave API: configured ({config.get('url', 'URL unavailable')}).")
+    print("Token name: server-deployment")
+    scopes = config.get("scopes")
+    if isinstance(scopes, list) and all(isinstance(scope, str) for scope in scopes):
+        print(f"Stored endpoint scopes ({len(scopes)}): " + ", ".join(scopes))
+    else:
+        print("Stored scope metadata is missing; reconfigure the shared token to audit its exact permissions.")
     print("Token value is intentionally not displayed.")
     return 0
 
