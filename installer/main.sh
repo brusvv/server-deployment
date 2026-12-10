@@ -5,6 +5,7 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 
 source "$ROOT_DIR/installer/menu.sh"
+source "$ROOT_DIR/installer/domain-wizard.sh"
 source "$ROOT_DIR/installer/lang/en.sh"
 
 installer_menu_select_language() {
@@ -150,6 +151,20 @@ if [[ "${EUID:-$(id -u)}" != 0 ]]; then
 fi
 
 printf '\n'
+# VPS A / Entry is host preparation only; all other profiles use application domains.
+if [[ "$PROFILE_ID" != "remnawave-cascade-entry" ]]; then
+  if installer_domain_wizard "$ROOT_DIR/config/domains.env"; then
+    :
+  else
+    result=$?
+    if (( result == 10 )); then
+      printf '\n%s\n' "$(_menu_t closed)"
+      exit 0
+    fi
+    exit "$result"
+  fi
+fi
+
 _menu_style '1;36'
 if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
   printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
