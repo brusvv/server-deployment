@@ -715,29 +715,37 @@ def create_api_token(
     consumers: Iterable[str] = ("config-profiles",),
     token_name: str = TOKEN_NAME,
     include_optional_scopes: bool = True,
+    admin_access_token: str | None = None,
     http_json_fn: Callable = http_json,
     input_fn: Callable = input,
     password_fn: Callable = getpass.getpass,
 ) -> tuple[str, str, str, list[str]]:
-    print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
-    username = input_fn("Panel administrator login: ").strip()
-    password = password_fn("Panel administrator password (hidden): ")
-    if not username or not password:
-        raise RemnawaveAPIError("Administrator login and password are required to create an API token")
+    if admin_access_token is None:
+        print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
+        username = input_fn("Panel administrator login: ").strip()
+        password = password_fn("Panel administrator password (hidden): ")
+        if not username or not password:
+            raise RemnawaveAPIError("Administrator login and password are required to create an API token")
 
-    headers = api_headers(url)
-    auth = unwrap_response(
-        http_json_fn(
-            url + "/api/auth/login",
-            "POST",
-            headers,
-            {"username": username, "password": password},
+        auth = unwrap_response(
+            http_json_fn(
+                url + "/api/auth/login",
+                "POST",
+                api_headers(url),
+                {"username": username, "password": password},
+            )
         )
-    )
-    access_token = auth.get("accessToken") if isinstance(auth, dict) else None
-    if not access_token or jwt_role(access_token) != "ADMIN":
+        access_token = auth.get("accessToken") if isinstance(auth, dict) else None
+    else:
+        # The pinned eGamesAPI installer already has a short-lived admin JWT
+        # in memory while it provisions Panel + Node. Accept it only over
+        # stdin, verify its ADMIN role claim, and never persist or print it.
+        access_token = admin_access_token
+        print("Using the in-memory administrator session supplied by the Remnawave installer.")
+
+    if not isinstance(access_token, str) or not access_token or jwt_role(access_token) != "ADMIN":
         raise RemnawaveAPIError(
-            "Remnawave login did not return an administrator access token"
+            "Remnawave authorization did not provide an administrator access token"
         )
 
     # Read the Panel's own permission catalog so this remains compatible
@@ -813,6 +821,7 @@ def configure_api(
     consumers: Iterable[str] = ("config-profiles",),
     token_name: str = TOKEN_NAME,
     include_optional_scopes: bool = True,
+    admin_access_token: str | None = None,
     http_json_fn: Callable = http_json,
     api_call_fn: Callable | None = None,
     input_fn: Callable = input,
@@ -885,6 +894,7 @@ def configure_api(
         consumers=consumers,
         token_name=token_name,
         include_optional_scopes=include_optional_scopes,
+        admin_access_token=admin_access_token,
         http_json_fn=http_json_fn,
         input_fn=input_fn,
         password_fn=password_fn,
@@ -1015,6 +1025,7 @@ def configure_shared_api(
     http_json_fn: Callable = http_json,
     input_fn: Callable = input,
     password_fn: Callable = getpass.getpass,
+    admin_access_token: str | None = None,
 ) -> dict:
     """Create or reuse the single least-privilege Server Deployment API token."""
     return configure_api(
@@ -1024,6 +1035,7 @@ def configure_shared_api(
         consumers=SHARED_TOKEN_CONSUMERS,
         token_name=TOKEN_NAME,
         include_optional_scopes=False,
+        admin_access_token=admin_access_token,
         http_json_fn=http_json_fn,
         input_fn=input_fn,
         password_fn=password_fn,
@@ -1104,6 +1116,16 @@ def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
 
 
 def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
+    # The eGamesAPI install hook may have already provisioned the shared token
+    # using the one-time ADMIN JWT in the same Panel install session.
+    try:
+        configured = read_config(state_file)
+        _assert_token_consumers(configured, SHARED_TOKEN_CONSUMERS)
+    except RemnawaveAPIError:
+        configured = {}
+    if configured.get("tokenSource") == "server-deployment" and configured.get("token"):
+        print("Shared Server Deployment API token is already configured; reusing it.")
+        return 0
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("Remnawave API setup skipped: an interactive terminal is required.")
         return 10
@@ -1131,12 +1153,13 @@ def main(argv: list[str] | None = None) -> int:
             "configure-client-whitelist", "status-client-whitelist",
             "configure-route-inspector", "status-route-inspector",
             "configure-subscription-settings", "status-subscription-settings",
-            "configure-extended-plus", "list-config-profiles",
+            "configure-extended-plus", "configure-from-admin-jwt", "list-config-profiles",
         ),
         help="configure/status the single shared Server Deployment API token",
     )
     parser.add_argument("--state-file", default=None)
     parser.add_argument("--whitelist-state-file", default=None)
+    parser.add_argument("--url", default=None)
     args = parser.parse_args(argv)
     try:
         state_file = args.state_file or str(DEFAULT_STATE_FILE)
@@ -1149,6 +1172,24 @@ def main(argv: list[str] | None = None) -> int:
             return initial_setup(Path(state_file))
         if args.action == "list-config-profiles":
             return print_config_profiles(state_file)
+        if args.action == "configure-from-admin-jwt":
+            raw = sys.stdin.read(16385)
+            admin_access_token = raw.strip()
+            if (
+                not admin_access_token
+                or len(admin_access_token) > 16384
+                or any(character.isspace() for character in admin_access_token)
+                or jwt_role(admin_access_token) != "ADMIN"
+            ):
+                raise RemnawaveAPIError(
+                    "Expected one ADMIN access token on stdin; token was not accepted"
+                )
+            configure_shared_api(
+                url=args.url,
+                state_file=state_file,
+                admin_access_token=admin_access_token,
+            )
+            return 0
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise RemnawaveAPIError("Interactive Remnawave API configuration requires a TTY")
         configure_shared_api(state_file=state_file)
