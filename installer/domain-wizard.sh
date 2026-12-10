@@ -82,11 +82,13 @@ _domain_wizard_prompt_domain() {
     answer="${REPLY:-$default}"
     answer="${answer,,}"
     if ! _domain_wizard_valid_domain "$answer"; then
-      _domain_wizard_warn "Enter a valid hostname, for example panel.example.com."
+      if _domain_wizard_is_ru; then _domain_wizard_warn "Укажи корректный домен, например panel.example.com."
+      else _domain_wizard_warn "Enter a valid hostname, for example panel.example.com."; fi
       continue
     fi
     if _domain_wizard_contains "$answer" "$used"; then
-      _domain_wizard_warn "This hostname is already used by another role. Use a distinct name."
+      if _domain_wizard_is_ru; then _domain_wizard_warn "Это имя уже используется. Для каждой роли нужен отдельный домен."
+      else _domain_wizard_warn "This hostname is already used by another role. Use a distinct name."; fi
       continue
     fi
     printf '%s' "$answer"
@@ -140,17 +142,20 @@ _domain_wizard_prompt_redirects() {
   shown="${current:-disabled}"
   while true; do
     if _domain_wizard_is_ru; then
-      _domain_wizard_info "Текущая политика HTTP → HTTPS: $shown"
+      _domain_wizard_info "Текущая политика HTTP → HTTPS: $shown" >&2
       _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [y/N]: " || return 1
     else
-      _domain_wizard_info "Current HTTP → HTTPS policy: $shown"
+      _domain_wizard_info "Current HTTP → HTTPS policy: $shown" >&2
       _domain_wizard_read "  Redirect all HTTP hosts to HTTPS? [y/N]: " || return 1
     fi
     answer="${REPLY,,}"
     case "$answer" in
       y|yes|д|да) printf 'all'; return 0 ;;
       n|no|н|нет|'') break ;;
-      *) _domain_wizard_warn "Answer yes or no." ;;
+      *)
+        if _domain_wizard_is_ru; then _domain_wizard_warn "Ответь да или нет."
+        else _domain_wizard_warn "Answer yes or no."; fi
+        ;;
     esac
   done
 
@@ -262,12 +267,14 @@ installer_domain_wizard() {
   answer="${REPLY,,}"
   case "$answer" in
     n|no|н|нет)
-      _domain_wizard_info "Installation cancelled. The domains file was not changed."
+      if _domain_wizard_is_ru; then _domain_wizard_info "Установка отменена. Файл доменов не изменён."
+      else _domain_wizard_info "Installation cancelled. The domains file was not changed."; fi
       return 10
       ;;
     ''|y|yes|д|да) ;;
     *)
-      _domain_wizard_warn "Answer yes or no, then run the installer again."
+      if _domain_wizard_is_ru; then _domain_wizard_warn "Ответь да или нет, затем запусти установщик повторно."
+      else _domain_wizard_warn "Answer yes or no, then run the installer again."; fi
       return 10
       ;;
   esac
