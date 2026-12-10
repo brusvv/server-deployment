@@ -184,9 +184,9 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in subscription_labels), plain
         if inputs.startswith(b"3\n2"):
             lifecycle_labels = (
-                ["Client Whitelist status", "Configure dedicated Client Whitelist API token"]
+                ["Client Whitelist status", "Configure shared Server Deployment API token"]
                 if language == "en"
-                else ["Состояние Client Whitelist", "Настроить отдельный API-токен Client Whitelist"]
+                else ["Состояние Client Whitelist", "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
         if inputs.startswith(b"3\n3"):
