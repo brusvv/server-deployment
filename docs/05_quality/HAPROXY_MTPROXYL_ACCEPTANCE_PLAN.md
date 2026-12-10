@@ -41,6 +41,41 @@
 | 8. Public `:443` cutover | **BLOCKED** | Requires passing disposable-VM rehearsal, fresh full baseline, exact Xray/Host read-back, valid WEB certificate, tested renderer/rebase, out-of-band access and rollback. Remnawave Host stays on existing public inbound; never expose `:1443`. |
 | 9. Rollback and final acceptance | **NOT RUN** | Restore Xray `:443`, MTProxyL settings/Telemt, previous HAProxy custom config, services.env flags and only firewall rules created by this operation. Record real client evidence. |
 
+
+### Зафиксированная стратегия Remnawave inbound: два на репетиции → один после приёмки
+
+Решение для этой репетиции — **вариант B**. Не преобразовывать основной публичный inbound сразу. Сначала добавить второй inbound, провести тестирование параллельно со старым, выполнить cutover и только после успешной эксплуатации консолидировать Config Profile до одного inbound.
+
+#### Фаза B1 — параллельная репетиция
+
+- Исходный `Steal` остаётся публичным `*:443`, принимает обычный VLESS/REALITY и **не** включает `acceptProxyProtocol`.
+- Управляемый helper добавляет `Steal-Haproxy` на `127.0.0.1:1443` с `streamSettings.sockopt.acceptProxyProtocol=true`. REALITY-параметры клонируются из исходного inbound; исходный inbound не переписывается.
+- Config Profile должен быть назначен только предназначенной disposable/test Node. Если Profile общий с другими Node, остановиться и подготовить отдельный тестовый Profile.
+- После сохранения Profile отдельно включить `Steal-Haproxy` на тестовой Node и в тех же Internal Squad(s), где доступен `Steal`. Проверить read-back после перезапуска Node и подтвердить одновременно `*:443` и `127.0.0.1:1443`.
+- Во время bootstrap Host остаётся привязан к старому `Steal`. Тестовый HAProxy SNI-вход на `:24444` используется только для проверки маршрута к loopback Xray backend; это не является утверждением, что native shared-WEB режим MTProxyL поддерживает публичный WEB на `:24444`.
+- До перехода далее нужны полноценные клиентские проверки VLESS/REALITY через HAProxy с PROXY Protocol, direct VLESS через старый inbound, fallback, SNI precedence и доказательство, что порт `:1443` недоступен извне.
+
+#### Фаза B2 — cutover на HAProxy
+
+- Только после успешной локальной и клиентской приёмки HAProxy получает публичный `:443`; старый Xray listener `Steal` освобождает этот порт.
+- `Steal-Haproxy` остаётся Xray backend на `127.0.0.1:1443`. Host переводится на этот inbound с сохранением внешнего порта `443`; порт `1443` никогда не публикуется.
+- Старое определение `Steal` временно сохраняется в Config Profile как rollback-кандидат, но не должно активировать публичный Xray listener после cutover. Не удалять его до завершения cutover acceptance и проверки восстановления.
+
+#### Фаза B3 — отдельная консолидация до одного inbound
+
+Это отдельная операция после успешного cutover и подтверждённой стабильной работы, а не часть первоначального переключения:
+
+1. Снять свежие резервные копии Config Profile и зафиксировать фактические привязки Node, Internal Squad(s), Hosts и используемых subscription templates.
+2. Подтвердить, что Host использует loopback backend inbound, а внешний endpoint остаётся публичным `:443` на HAProxy.
+3. Удалить из Config Profile только старый прямой `Steal` на публичном `:443`. Единственным Xray inbound остаётся бывший `Steal-Haproxy` на `127.0.0.1:1443` с `acceptProxyProtocol=true`.
+4. Для снижения риска на первом проходе сохранить тег `Steal-Haproxy`. Переименование его в `Steal` — необязательная отдельная миграция: выполнять её только после инвентаризации и согласованного обновления всех ссылок в Hosts, Squads и других объектах Remnawave.
+5. Проверить весь итоговый Config Profile через Xray config-test, выполнить API read-back и проверить Node Online, единственный listener `127.0.0.1:1443`, отсутствие Xray listener на публичном `:443` и реальные клиентские подключения через HAProxy.
+6. Проверить rollback отдельно: восстановление прежнего Profile с двумя inbound само по себе не должно занимать `:443`, пока HAProxy владеет публичным портом. Возврат прямого Xray `:443` разрешён только после согласованного освобождения порта HAProxy.
+
+**Граница реализации:** текущий `lib/routing/haproxy_xray_inbound.py` умеет безопасно добавить и удалить именно управляемый loopback inbound. Его операция `remove` удаляет `Steal-Haproxy`, поэтому **её нельзя использовать для фазы B3**. Консолидация требует отдельной транзакции/команды с собственным preview, полным backup, проверкой ссылок, Xray config-test, optimistic concurrency, PATCH/read-back и тестами на drift/rollback. До реализации и проверки этой отдельной операции фазу B3 выполнять вручную через поддерживаемые действия Remnawave нельзя.
+
+Текущая VM остаётся в состоянии до B1: Config Profile не изменён, `:1443` не создан, HAProxy/MTProxyL ещё не приняты. Эта запись фиксирует согласованную последовательность, а не подтверждает выполнение какого-либо live-этапа.
+
 ### Найденные несоответствия в installer orchestration — добавить в кодовый backlog
 
 1. **API voluntary skip в Extended отображается как failure.** В `modules/11-remnawave-api.sh` пользовательский отказ возвращает upstream status 10, но обычная ветка Extended затем завершает модуль с кодом 11. Исправить так, чтобы только Extended+ трактовал отказ как блокирующую ошибку, а Extended сохранял семантику voluntary skip (код 10). Добавить regression для обоих профилей.
