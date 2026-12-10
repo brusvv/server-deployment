@@ -5,6 +5,7 @@ cd "$ROOT"
 
 echo "== Installer orchestration =="
 python3 tests/installer-orchestration.py
+python3 tests/installer-domain-wizard.py
 python3 tests/installer-system-guard.py
 bash tests/proxy-stack-orchestration.sh
 
