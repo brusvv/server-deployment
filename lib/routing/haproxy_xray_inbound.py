@@ -54,6 +54,51 @@ class InboundError(RuntimeError):
     """Unsafe Panel, Xray, backup or lifecycle state."""
 
 
+# ANSI colors are used only for interactive terminal output. JSON output and
+# redirected logs stay plain; NO_COLOR always takes precedence.
+_COLOR_CODES = {
+    "heading": "1;36",
+    "label": "1;36",
+    "value": "1;32",
+    "number": "1;33",
+    "success": "1;32",
+    "warning": "1;33",
+    "error": "1;31",
+    "muted": "2",
+    "prompt": "1;36",
+}
+
+
+def _paint(value: str, tone: str = "info", *, stream=None) -> str:
+    stream = stream or sys.stdout
+    if os.environ.get("NO_COLOR") is not None or os.environ.get("TERM") == "dumb":
+        return value
+    force = os.environ.get("SD_FORCE_COLOR") == "1"
+    try:
+        enabled = force or bool(stream.isatty())
+    except (AttributeError, OSError):
+        enabled = force
+    code = _COLOR_CODES.get(tone)
+    return f"\\033[{code}m{value}\\033[0m" if enabled and code else value
+
+
+def _print_field(label: str, value: str) -> None:
+    print(f"{_paint(label, 'label')} {_paint(value, 'value')}")
+
+
+def _state_label(state: str) -> tuple[str, str]:
+    labels = {
+        "ACTIVE": ("АКТИВЕН", "success"),
+        "OFF": ("ВЫКЛЮЧЕН", "muted"),
+        "NOT_CONFIGURED": ("НЕ НАСТРОЕН", "warning"),
+        "PENDING": ("ТРЕБУЕТ ПРОВЕРКИ", "warning"),
+        "DRIFTED": ("ОБНАРУЖЕНО ОТКЛОНЕНИЕ", "error"),
+        "UNKNOWN": ("НЕИЗВЕСТНО", "error"),
+    }
+    return labels.get(state, (state, "muted"))
+
+
+
 def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -82,18 +127,18 @@ def _load_panel(api_state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     )
     if not isinstance(panel, dict) or not panel.get("token"):
         raise InboundError(
-            "Shared Remnawave Config Profile API credentials are not configured; "
-            "open Manage server → API and configure the shared API token first"
+            "Общие учётные данные Remnawave API для Config Profile не настроены. "
+            "Откройте «Управление сервером → API» и сначала настройте общий API-токен."
         )
     return panel
 
 
 def _validate_uuid(value: str) -> str:
     if not isinstance(value, str) or not _UUID_RE.fullmatch(value):
-        raise InboundError("Panel returned an invalid Config Profile UUID")
+        raise InboundError("Панель вернула некорректный UUID профиля конфигурации.")
     canonical = str(uuidlib.UUID(value))
     if canonical != value.lower():
-        raise InboundError("Panel returned a non-canonical Config Profile UUID")
+        raise InboundError("Панель вернула UUID профиля конфигурации в неподдерживаемом формате.")
     return canonical
 
 
@@ -101,7 +146,7 @@ def list_profiles(panel: dict[str, Any], api_call_fn: Callable | None = None) ->
     response = _api_call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn)
     items = response.get("configProfiles") if isinstance(response, dict) else None
     if not isinstance(items, list):
-        raise InboundError("Panel Config Profile list is incompatible; expected response.configProfiles")
+        raise InboundError("Панель вернула список профилей в неожиданном формате: отсутствует response.configProfiles.")
     result: list[dict[str, str]] = []
     for item in items:
         if not isinstance(item, dict):
@@ -119,11 +164,11 @@ def get_profile(panel: dict[str, Any], profile_uuid: str, profile_name: str,
         panel, "GET", PROFILE_BY_UUID_PATH + profile_uuid, api_call_fn=api_call_fn
     )
     if not isinstance(result, dict):
-        raise InboundError("Panel returned an invalid Config Profile object")
+        raise InboundError("Панель вернула некорректный объект профиля конфигурации.")
     if result.get("uuid") != profile_uuid or result.get("name") != profile_name:
-        raise InboundError("Config Profile UUID/name changed after discovery")
+        raise InboundError("UUID или имя профиля конфигурации изменились после получения списка.")
     if not isinstance(result.get("config"), dict):
-        raise InboundError("Config Profile has no Xray config object")
+        raise InboundError("В профиле конфигурации отсутствует объект конфигурации Xray.")
     return result
 
 
@@ -132,7 +177,7 @@ def discover_profile(panel: dict[str, Any], profile_name: str,
     matches = [item for item in list_profiles(panel, api_call_fn) if item["name"] == profile_name]
     if len(matches) != 1:
         raise InboundError(
-            f"Config Profile {profile_name!r} matched {len(matches)} profiles; expected exactly one"
+            f"Профиль конфигурации {profile_name!r} найден в списке {len(matches)} раз(а); ожидалось ровно одно совпадение."
         )
     return matches[0]["uuid"], matches[0]["name"]
 
@@ -144,18 +189,18 @@ def select_profile(panel: dict[str, Any], profile_uuid: str | None = None,
     if profile_uuid:
         selected = [item for item in profiles if item["uuid"] == _validate_uuid(profile_uuid)]
         if len(selected) != 1:
-            raise InboundError("Requested Config Profile UUID was not present in the current Panel list")
+            raise InboundError("Указанный UUID профиля конфигурации отсутствует в актуальном списке панели.")
         return selected[0]["uuid"], selected[0]["name"]
     if not profiles:
-        raise InboundError("Panel returned no Config Profiles")
+        raise InboundError("Панель не вернула ни одного профиля конфигурации.")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise InboundError("Select a Config Profile in a TTY or pass --profile-uuid")
+        raise InboundError("Выберите профиль в интерактивном терминале или передайте его UUID через --profile-uuid.")
     print("CONFIG PROFILES")
     for index, item in enumerate(profiles, 1):
         print(f"  {index}. {item['name']}")
     raw = input_fn("Select profile number: ").strip()
     if not raw.isdigit() or not 1 <= int(raw) <= len(profiles):
-        raise InboundError("Invalid Config Profile selection")
+        raise InboundError("Некорректный номер профиля конфигурации.")
     item = profiles[int(raw) - 1]
     return item["uuid"], item["name"]
 
@@ -163,44 +208,44 @@ def select_profile(panel: dict[str, Any], profile_uuid: str | None = None,
 def _inbounds(config: dict[str, Any]) -> list[dict[str, Any]]:
     items = config.get("inbounds")
     if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-        raise InboundError("Config Profile config.inbounds must be an array of objects")
+        raise InboundError("Поле config.inbounds в профиле должно быть массивом объектов.")
     return items
 
 
 def _one_by_tag(inbounds: list[dict[str, Any]], tag: str) -> dict[str, Any]:
     matches = [item for item in inbounds if item.get("tag") == tag]
     if len(matches) != 1:
-        raise InboundError(f"Source inbound tag {tag!r} matched {len(matches)} entries; expected exactly one")
+        raise InboundError(f"Inbound с тегом {tag!r} найден {len(matches)} раз(а); ожидалось ровно одно совпадение.")
     return matches[0]
 
 
 def _validate_source(source: dict[str, Any], source_tag: str, public_port: int) -> None:
     if source.get("tag") != source_tag:
-        raise InboundError("Source inbound tag changed during validation")
+        raise InboundError("Тег исходного inbound изменился во время проверки.")
     if source.get("port") != public_port:
-        raise InboundError(f"Source inbound {source_tag!r} must use public port {public_port}")
+        raise InboundError(f"Исходный inbound {source_tag!r} должен использовать публичный порт {public_port}.")
     protocol = source.get("protocol")
     if protocol != "vless":
-        raise InboundError("Source inbound must use VLESS")
+        raise InboundError("Исходный inbound должен использовать протокол VLESS.")
     stream = source.get("streamSettings")
     if not isinstance(stream, dict):
-        raise InboundError("Source inbound has no streamSettings object")
+        raise InboundError("В исходном inbound отсутствует объект streamSettings.")
     if stream.get("network") not in ("tcp", "raw"):
-        raise InboundError("Source inbound must use TCP (network=tcp/raw)")
+        raise InboundError("Исходный inbound должен работать по TCP (network=tcp/raw).")
     if stream.get("security") != "reality":
-        raise InboundError("Source inbound must use REALITY security")
+        raise InboundError("Для исходного inbound должна быть настроена защита REALITY.")
     reality = stream.get("realitySettings")
     if not isinstance(reality, dict):
-        raise InboundError("Source inbound has no REALITY settings")
+        raise InboundError("В исходном inbound отсутствуют настройки REALITY.")
     if not isinstance(reality.get("privateKey"), str) or not reality["privateKey"].strip():
-        raise InboundError("Source inbound has no REALITY privateKey")
+        raise InboundError("В исходном inbound отсутствует REALITY privateKey.")
     if not isinstance(reality.get("serverNames"), list) or not reality["serverNames"]:
-        raise InboundError("Source inbound has no REALITY serverNames")
+        raise InboundError("В исходном inbound отсутствует список REALITY serverNames.")
     if not isinstance(reality.get("shortIds"), list) or not reality["shortIds"]:
-        raise InboundError("Source inbound has no REALITY shortIds")
+        raise InboundError("В исходном inbound отсутствует список REALITY shortIds.")
     sockopt = stream.get("sockopt")
     if isinstance(sockopt, dict) and sockopt.get("acceptProxyProtocol") is True:
-        raise InboundError("Public source inbound already accepts PROXY protocol; refusing to clone this state")
+        raise InboundError("Публичный исходный inbound уже принимает PROXY protocol. Копирование такого состояния запрещено.")
 
 
 def build_candidate(config: dict[str, Any], *, source_tag: str = DEFAULT_SOURCE_TAG,
@@ -210,9 +255,9 @@ def build_candidate(config: dict[str, Any], *, source_tag: str = DEFAULT_SOURCE_
                     public_port: int = DEFAULT_PUBLIC_PORT) -> tuple[dict[str, Any], dict[str, Any], bool]:
     """Clone the public VLESS/REALITY inbound without changing client credentials."""
     if loopback_host != "127.0.0.1":
-        raise InboundError("Dedicated Xray inbound must bind strictly to 127.0.0.1")
+        raise InboundError("Выделенный inbound Xray должен прослушивать только 127.0.0.1.")
     if not (1024 <= loopback_port <= 65535) or loopback_port == public_port:
-        raise InboundError("Loopback Xray port must be a valid non-public TCP port")
+        raise InboundError("Порт loopback-inbound Xray должен быть допустимым непубличным TCP-портом.")
     original = copy.deepcopy(config)
     candidate = copy.deepcopy(config)
     inbounds = _inbounds(candidate)
@@ -222,9 +267,9 @@ def build_candidate(config: dict[str, Any], *, source_tag: str = DEFAULT_SOURCE_
     target_matches = [item for item in inbounds if item.get("tag") == target_tag]
     port_matches = [item for item in inbounds if item.get("port") == loopback_port]
     if len(target_matches) > 1:
-        raise InboundError(f"Target inbound tag {target_tag!r} is duplicated")
+        raise InboundError(f"Тег целевого inbound {target_tag!r} используется несколько раз.")
     if len(port_matches) > 1:
-        raise InboundError(f"Loopback port {loopback_port} is used by multiple inbounds")
+        raise InboundError(f"Loopback-порт {loopback_port} используется несколькими inbound.")
 
     expected = copy.deepcopy(source)
     expected["tag"] = target_tag
@@ -235,29 +280,29 @@ def build_candidate(config: dict[str, Any], *, source_tag: str = DEFAULT_SOURCE_
     if sockopt is None:
         sockopt = {}
     if not isinstance(sockopt, dict):
-        raise InboundError("Source inbound streamSettings.sockopt must be an object when present")
+        raise InboundError("Если задано streamSettings.sockopt исходного inbound, это поле должно быть объектом.")
     sockopt["acceptProxyProtocol"] = True
     stream["sockopt"] = sockopt
 
     if target_matches:
         if target_matches[0] != expected:
             raise InboundError(
-                f"Inbound {target_tag!r} already exists but differs from the managed loopback/PROXY candidate; "
-                "manual review is required"
+                f"Inbound {target_tag!r} уже существует, но его параметры отличаются от ожидаемой конфигурации loopback/PROXY; "
+                "требуется ручная проверка"
             )
         if len(port_matches) != 1 or port_matches[0] is not target_matches[0]:
-            raise InboundError("Managed target tag does not uniquely own the configured loopback port")
+            raise InboundError("Целевой тег не является единственным владельцем настроенного loopback-порта.")
         return original, candidate, False
 
     if port_matches:
         raise InboundError(
-            f"TCP/{loopback_port} is already used by inbound {port_matches[0].get('tag')!r}"
+            f"TCP-порт {loopback_port} уже используется inbound {port_matches[0].get('tag')!r}."
         )
     inbounds.append(expected)
     if candidate["inbounds"][:-1] != original["inbounds"]:
-        raise InboundError("Internal error: original inbound list changed while building candidate")
+        raise InboundError("Внутренняя ошибка: список исходных inbound изменился при подготовке конфигурации.")
     if _one_by_tag(_inbounds(original), source_tag) != _one_by_tag(_inbounds(candidate), source_tag):
-        raise InboundError("Internal error: public source inbound was modified")
+        raise InboundError("Внутренняя ошибка: публичный исходный inbound был изменён.")
     return original, candidate, True
 
 
@@ -272,30 +317,30 @@ def validate_xray_config(config: dict[str, Any], *, container: str = DEFAULT_CON
         result = runner(command, input=payload, text=True, capture_output=True,
                         check=False, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise InboundError(f"Could not run Xray config validation in container {container!r}: {exc}") from None
+        raise InboundError(f"Не удалось проверить конфигурацию Xray в контейнере {container!r}: {exc}") from None
     if result.returncode != 0:
         detail = " ".join((result.stderr or result.stdout or "").split())
         detail = re.sub(r'(?i)(privateKey|password|token)\s*[:=]\s*[^\s,;]+', r'\1=[redacted]', detail)
         detail = re.sub(r'(?i)("privateKey"\s*:\s*")[^"]+', r'\1[redacted]', detail)
         raise InboundError(
-            f"Xray rejected the complete Config Profile candidate (exit {result.returncode}): {detail[:400]}"
+            f"Xray отклонил полную подготовленную конфигурацию профиля (код {result.returncode}): {detail[:400]}"
         )
 
 
 def _secure_directory(path: Path) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
-            raise InboundError(f"Symlink in protected state path: {component}")
+            raise InboundError(f"В защищённом пути состояния обнаружена символическая ссылка: {component}")
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path, 0o700)
     info = path.stat()
     if not path.is_dir() or info.st_uid != os.geteuid():
-        raise InboundError(f"Protected state directory must be owned by the effective user: {path}")
+        raise InboundError(f"Защищённый каталог состояния должен принадлежать текущему пользователю: {path}")
 
 
 def _atomic_json(path: Path, document: dict[str, Any]) -> None:
     if path.is_symlink():
-        raise InboundError(f"Refusing to overwrite symlinked state file: {path}")
+        raise InboundError(f"Отказ от перезаписи файла состояния, являющегося символической ссылкой: {path}")
     _secure_directory(path.parent)
     descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
     try:
@@ -315,21 +360,21 @@ def _atomic_json(path: Path, document: dict[str, Any]) -> None:
 def read_state(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any] | None:
     target = Path(path)
     if target.is_symlink():
-        raise InboundError(f"Refusing a symlinked inbound state file: {target}")
+        raise InboundError(f"Файл состояния inbound является символической ссылкой; операция запрещена: {target}")
     if not target.exists():
         return None
     info = target.stat()
     if (not target.is_file() or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o600):
         raise InboundError(
-            f"Unsafe inbound state file {target}; expected an effective-user-owned regular file with mode 0600"
+            f"Небезопасный файл состояния inbound {target}; требуется обычный файл текущего пользователя с правами 0600."
         )
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        raise InboundError(f"Cannot read inbound state file {target}") from None
+        raise InboundError(f"Не удалось прочитать файл состояния inbound: {target}") from None
     if not isinstance(data, dict) or data.get("schema_version") != 1:
-        raise InboundError("Inbound state file has an unsupported schema")
+        raise InboundError("Файл состояния inbound имеет неподдерживаемую версию схемы.")
     return data
 
 
@@ -389,7 +434,7 @@ def _patch_transaction(panel: dict[str, Any], *, profile_uuid: str, profile_name
     latest = _get_profile_config(panel, profile_uuid, profile_name, api_call_fn)
     if latest != before:
         raise InboundError(
-            f"Config Profile changed after preview; no stale PATCH was attempted. Backup: {backup}"
+            f"Профиль конфигурации изменился после предварительной проверки. Устаревший PATCH не отправлялся. Резервная копия: {backup}"
         )
     if before_patch is not None:
         before_patch()
@@ -400,7 +445,7 @@ def _patch_transaction(panel: dict[str, Any], *, profile_uuid: str, profile_name
                   {"uuid": profile_uuid, "config": after}, api_call_fn)
         read_back = _get_profile_config(panel, profile_uuid, profile_name, api_call_fn)
         if read_back != after:
-            raise InboundError("Config Profile read-back mismatch after PATCH")
+            raise InboundError("Данные профиля конфигурации после PATCH не совпали с отправленной конфигурацией.")
         return backup
     except Exception as original:
         # A timeout can happen after the Panel has committed. Re-read before
@@ -411,28 +456,28 @@ def _patch_transaction(panel: dict[str, Any], *, profile_uuid: str, profile_name
             current = _get_profile_config(panel, profile_uuid, profile_name, api_call_fn)
         except Exception as read_error:
             raise InboundError(
-                f"PATCH outcome is uncertain; automatic retry/rollback is unsafe. "
-                f"Inspect Panel and restore from {backup}. Read-back error: {read_error}"
+                f"Результат PATCH не удалось однозначно определить; автоматический повтор или откат небезопасен. "
+                f"Проверьте панель и при необходимости восстановите профиль из копии {backup}. Ошибка повторного чтения: {read_error}"
             ) from original
         if current == after:
             return backup
         if current == before:
             raise InboundError(
-                f"Panel still has the original Config Profile; no change is active. Backup: {backup}. Cause: {original}"
+                f"В панели осталась исходная конфигурация профиля; изменение не применено. Резервная копия: {backup}. Cause: {original}"
             ) from original
         raise InboundError(
-            f"Config Profile changed concurrently after PATCH; no rollback overwrote the newer state. "
-            f"Inspect Panel and use backup {backup}. Cause: {original}"
+            f"Профиль конфигурации изменился параллельно после PATCH; откат не перезаписывал более новые данные. "
+            f"Проверьте панель и используйте резервную копию {backup}. Cause: {original}"
         ) from original
 
 
 def _require_confirmation(expected: str, prompt: str) -> None:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise InboundError("Applying a Config Profile change requires an interactive terminal")
+        raise InboundError("Для изменения профиля конфигурации требуется интерактивный терминал.")
     print(prompt)
     answer = input(f"Type {expected} to continue: ").strip()
     if answer != expected:
-        raise InboundError("Operation cancelled; the Config Profile was not changed")
+        raise InboundError("Операция отменена; профиль конфигурации не изменён.")
 
 
 def prepare(panel: dict[str, Any], *, profile_uuid: str, profile_name: str,
@@ -531,21 +576,21 @@ def remove(panel: dict[str, Any], *, state_file: str | Path = DEFAULT_STATE_FILE
            xray_validator: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     state = read_state(state_file)
     if not state or state.get("status") != "ACTIVE":
-        raise InboundError("No ACTIVE managed loopback inbound state exists; refusing an untracked removal")
+        raise InboundError("Нет активной записи об управляемом loopback-inbound; удаление незарегистрированного inbound запрещено.")
     profile_uuid = _validate_uuid(state.get("profile_uuid"))
     profile_name = state.get("profile_name")
     if not isinstance(profile_name, str) or not profile_name:
-        raise InboundError("Managed inbound state has no valid Config Profile name")
+        raise InboundError("В записи управляемого inbound отсутствует корректное имя профиля конфигурации.")
     profile = get_profile(panel, profile_uuid, profile_name, api_call_fn)
     before = copy.deepcopy(profile["config"])
     items = _inbounds(before)
     target_tag = state.get("target_tag")
     target_matches = [item for item in items if item.get("tag") == target_tag]
     if len(target_matches) != 1:
-        raise InboundError("Managed inbound tag is missing or duplicated; manual review is required")
+        raise InboundError("Тег управляемого inbound отсутствует или дублируется; требуется ручная проверка.")
     target = target_matches[0]
     if sha256_json(target) != state.get("inbound_sha256"):
-        raise InboundError("Managed inbound has drifted since creation; refusing automatic removal")
+        raise InboundError("Параметры управляемого inbound изменились после создания; автоматическое удаление запрещено.")
     expected_listen = state.get("listen")
     expected_port = state.get("port")
     if (not isinstance(expected_port, int) or isinstance(expected_port, bool)
@@ -553,13 +598,13 @@ def remove(panel: dict[str, Any], *, state_file: str | Path = DEFAULT_STATE_FILE
             or expected_listen != DEFAULT_LOOPBACK_HOST
             or target.get("listen") != expected_listen or target.get("port") != expected_port
             or target.get("protocol") != "vless"):
-        raise InboundError("Managed inbound identity no longer matches the recorded loopback VLESS endpoint")
+        raise InboundError("Параметры управляемого inbound больше не соответствуют сохранённому loopback-адресу VLESS.")
     stream = target.get("streamSettings")
     if not isinstance(stream, dict) or stream.get("security") != "reality":
-        raise InboundError("Managed inbound is no longer VLESS/REALITY")
+        raise InboundError("Управляемый inbound больше не использует VLESS/REALITY.")
     sockopt = stream.get("sockopt")
     if not isinstance(sockopt, dict) or sockopt.get("acceptProxyProtocol") is not True:
-        raise InboundError("Managed inbound no longer has acceptProxyProtocol=true")
+        raise InboundError("У управляемого inbound больше не включён acceptProxyProtocol=true.")
     source_tag = state.get("source_tag")
     source = _one_by_tag(items, source_tag)
     _validate_source(source, source_tag, DEFAULT_PUBLIC_PORT)
@@ -596,24 +641,24 @@ def inspect_status(panel: dict[str, Any], state_file: str | Path = DEFAULT_STATE
                    api_call_fn: Callable | None = None) -> dict[str, Any]:
     state = read_state(state_file)
     if not state:
-        return {"state": "NOT_CONFIGURED", "message": "No managed inbound state is recorded"}
+        return {"state": "NOT_CONFIGURED", "message": "Запись об управляемом inbound отсутствует."}
     if state.get("status") == "PENDING":
-        return {"state": "PENDING", "message": "Previous operation was interrupted; inspect Panel before retrying"}
+        return {"state": "PENDING", "message": "Предыдущая операция была прервана; перед повтором проверьте состояние панели."}
     if state.get("status") not in ("ACTIVE", "REMOVED"):
-        return {"state": "UNKNOWN", "message": "Unsupported local inbound state"}
+        return {"state": "UNKNOWN", "message": "Неизвестное локальное состояние inbound."}
     profile = get_profile(panel, _validate_uuid(state.get("profile_uuid")),
                           state.get("profile_name"), api_call_fn)
     items = _inbounds(profile["config"])
     matches = [item for item in items if item.get("tag") == state.get("target_tag")]
     if state.get("status") == "REMOVED":
         if matches:
-            return {"state": "DRIFTED", "message": "Inbound reappeared after managed removal; review required"}
+            return {"state": "DRIFTED", "message": "Inbound снова появился после управляемого удаления; требуется проверка."}
         return {"state": "OFF", "profile_name": state.get("profile_name")}
     if len(matches) != 1:
-        return {"state": "DRIFTED", "message": "Managed inbound is missing or duplicated"}
+        return {"state": "DRIFTED", "message": "Управляемый inbound отсутствует или дублируется."}
     target = matches[0]
     if sha256_json(target) != state.get("inbound_sha256"):
-        return {"state": "DRIFTED", "message": "Managed inbound differs from the recorded fingerprint"}
+        return {"state": "DRIFTED", "message": "Управляемый inbound отличается от сохранённого контрольного отпечатка."}
     return {"state": "ACTIVE", "profile_name": state.get("profile_name"),
             "listen": state.get("listen"), "port": state.get("port"),
             "target_tag": state.get("target_tag")}
@@ -635,9 +680,9 @@ def print_status(status: dict[str, Any], *, as_json: bool = False) -> None:
 def interactive_menu(state_file: str | Path = DEFAULT_STATE_FILE,
                      api_state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE) -> int:
     if os.geteuid() != 0:
-        raise InboundError("Xray inbound management must run as root to use the protected API credential store")
+        raise InboundError("Для управления inbound Xray и доступа к защищённому хранилищу API запустите команду от root.")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise InboundError("Xray inbound management requires a TTY")
+        raise InboundError("Управление inbound Xray требует интерактивного терминала.")
     panel = _load_panel(api_state_file)
     while True:
         status = inspect_status(panel, state_file)
@@ -713,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.action in ("menu", "apply", "remove") and os.geteuid() != 0:
-            raise InboundError("This operation must run as root to use the protected API credential store")
+            raise InboundError("Для этой операции и доступа к защищённому хранилищу API требуются права root.")
         if args.action == "menu":
             return interactive_menu(args.state_file, args.api_state_file)
         panel = _load_panel(args.api_state_file)
@@ -727,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
             recorded_uuid = _validate_uuid(state.get("profile_uuid"))
             if args.profile_uuid and _validate_uuid(args.profile_uuid) != recorded_uuid:
                 raise InboundError(
-                    "Requested Config Profile UUID does not match the profile recorded for this managed inbound"
+                    "UUID выбранного профиля не совпадает с профилем, записанным для этого управляемого inbound."
                 )
             _require_confirmation("REMOVE", "The managed loopback inbound will be removed from its Config Profile.")
             result = remove(panel, state_file=args.state_file, backup_dir=args.backup_dir)
@@ -753,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
             print("DRY-RUN: no Panel PATCH, backup or state change was made.")
             return 0
         if not plan["changed"]:
-            raise InboundError("Matching inbound already exists but is not tracked; refusing automatic adoption")
+            raise InboundError("Совпадающий inbound уже существует, но не зарегистрирован в Server Deployment. Автоматическое добавление в управление запрещено.")
         _require_confirmation(
             "SINGLE-NODE",
             "Confirm this Config Profile is assigned only to the intended disposable/test Node. If shared with another Node, cancel and use a dedicated profile.",
