@@ -534,7 +534,7 @@ def _assert_token_consumers(
                         allowed_scopes.add(endpoint[2])
 
     scopes = panel.get("scopes")
-    if scopes is None and selected == ("config-profiles",):
+    if scopes is None and selected == ("config-profiles",) and not is_shared_token:
         # Backwards compatibility for older Config Profiles-only tokens.
         return
     if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
