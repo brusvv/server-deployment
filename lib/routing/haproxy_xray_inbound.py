@@ -287,6 +287,9 @@ def _secure_directory(path: Path) -> None:
             raise InboundError(f"Symlink in protected state path: {component}")
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path, 0o700)
+    info = path.stat()
+    if not path.is_dir() or info.st_uid != os.geteuid():
+        raise InboundError(f"Protected state directory must be owned by the effective user: {path}")
 
 
 def _atomic_json(path: Path, document: dict[str, Any]) -> None:
@@ -314,8 +317,12 @@ def read_state(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any] | None:
         raise InboundError(f"Refusing a symlinked inbound state file: {target}")
     if not target.exists():
         return None
-    if not target.is_file() or target.stat().st_mode & 0o077:
-        raise InboundError(f"Unsafe inbound state file {target}; expected a regular file with mode 0600")
+    info = target.stat()
+    if (not target.is_file() or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o600):
+        raise InboundError(
+            f"Unsafe inbound state file {target}; expected an effective-user-owned regular file with mode 0600"
+        )
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -438,11 +445,13 @@ def prepare(panel: dict[str, Any], *, profile_uuid: str, profile_name: str,
         profile["config"], source_tag=source_tag, target_tag=target_tag,
         loopback_host=loopback_host, loopback_port=loopback_port, public_port=public_port,
     )
-    if changed:
-        if xray_validator:
-            xray_validator(after)
-        else:
-            validate_xray_config(after)
+    # Validate the complete candidate even when an identical but untracked
+    # inbound already exists. Preview must never imply validity based only on
+    # local JSON construction; apply still refuses automatic adoption.
+    if xray_validator:
+        xray_validator(after)
+    else:
+        validate_xray_config(after)
     return {
         "profile_uuid": profile_uuid,
         "profile_name": profile_name,
@@ -709,11 +718,14 @@ def main(argv: list[str] | None = None) -> int:
             print_status(inspect_status(panel, args.state_file), as_json=args.json)
             return 0
         if args.action == "remove":
-            if not args.profile_uuid:
-                # Removal is tied to the one profile recorded in local state.
-                state = read_state(args.state_file)
-                if not state:
-                    raise InboundError("No managed inbound state exists")
+            state = read_state(args.state_file)
+            if not state:
+                raise InboundError("No managed inbound state exists")
+            recorded_uuid = _validate_uuid(state.get("profile_uuid"))
+            if args.profile_uuid and _validate_uuid(args.profile_uuid) != recorded_uuid:
+                raise InboundError(
+                    "Requested Config Profile UUID does not match the profile recorded for this managed inbound"
+                )
             _require_confirmation("REMOVE", "The managed loopback inbound will be removed from its Config Profile.")
             result = remove(panel, state_file=args.state_file, backup_dir=args.backup_dir)
             print(f"Removed managed inbound; backup: {result['backup']}")
