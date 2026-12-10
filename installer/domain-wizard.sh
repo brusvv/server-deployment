@@ -96,17 +96,20 @@ _domain_wizard_prompt_domain() {
 
 _domain_wizard_prompt_list() {
   local label="$1" default="$2" used="$3" answer normalized item prompt
+  local -a normalized_items=()
   while true; do
     prompt="  $label"
     [[ -z "$default" ]] || prompt+=" [$default]"
     prompt+=": "
     _domain_wizard_read "$prompt" || return 1
     answer="${REPLY:-$default}"
+    case "${answer,,}" in none|нет) printf ''; return 0 ;; esac
     if [[ -z "$answer" ]]; then printf ''; return 0; fi
     if ! normalized="$(_domain_wizard_normalize_list "$answer" "$label" 1)"; then
       continue
     fi
-    for item in $normalized; do
+    read -r -a normalized_items <<< "$normalized"
+    for item in "${normalized_items[@]}"; do
       if _domain_wizard_contains "$item" "$used"; then
         _domain_wizard_warn "Hostname '$item' is already assigned to another role."
         normalized=""
