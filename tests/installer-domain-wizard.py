@@ -7,11 +7,23 @@ import pathlib
 import pty
 import select
 import shutil
+import subprocess
 import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WIZARD = ROOT / "installer" / "domain-wizard.sh"
+
+def read_root_file(path: pathlib.Path) -> str:
+    if os.geteuid() == 0:
+        return path.read_text(encoding="utf-8")
+    result = subprocess.run(
+        ["sudo", "-n", "cat", str(path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
 
 
 def run_wizard(directory: pathlib.Path, inputs: str, language: str = "ru") -> tuple[str, int]:
@@ -79,7 +91,7 @@ def main() -> None:
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
         domains_file = directory / "domains.env"
-        content = domains_file.read_text(encoding="utf-8")
+        content = read_root_file(domains_file)
         assert 'PANEL_DOMAIN="panel-lab.example.com"' in content
         assert 'REMNAWAVE_SNI_DOMAINS="panel-lab.example.com,sub-lab.example.com,node-lab.example.com,extra1.example.com,extra2.example.com"' in content
         assert 'HTTP_REDIRECT_DOMAINS="panel-lab.example.com,sub-lab.example.com"' in content
