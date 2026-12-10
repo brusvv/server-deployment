@@ -548,7 +548,9 @@ def remove(panel: dict[str, Any], *, state_file: str | Path = DEFAULT_STATE_FILE
         raise InboundError("Managed inbound has drifted since creation; refusing automatic removal")
     expected_listen = state.get("listen")
     expected_port = state.get("port")
-    if (expected_listen != DEFAULT_LOOPBACK_HOST or expected_port != DEFAULT_LOOPBACK_PORT
+    if (not isinstance(expected_port, int) or isinstance(expected_port, bool)
+            or not 1024 <= expected_port <= 65535 or expected_port == DEFAULT_PUBLIC_PORT
+            or expected_listen != DEFAULT_LOOPBACK_HOST
             or target.get("listen") != expected_listen or target.get("port") != expected_port
             or target.get("protocol") != "vless"):
         raise InboundError("Managed inbound identity no longer matches the recorded loopback VLESS endpoint")
