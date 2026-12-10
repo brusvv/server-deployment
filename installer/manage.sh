@@ -689,6 +689,7 @@ manage_haproxy_bootstrap_menu() {
         _menu_option '1.' "$(_menu_t manage_haproxy_bootstrap_status)"
         ;;
     esac
+    _menu_option '3.' "$(_menu_t manage_haproxy_xray_inbound)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
@@ -700,6 +701,8 @@ manage_haproxy_bootstrap_menu() {
         manage_run "$(_menu_t manage_haproxy_bootstrap_enable)" python3 "$helper" "${manager_args[@]}" enable ;;
       ACTIVE:2|DEGRADED:2)
         manage_run "$(_menu_t manage_haproxy_bootstrap_disable)" python3 "$helper" "${manager_args[@]}" disable ;;
+      *:3)
+        manage_run "$(_menu_t manage_haproxy_xray_inbound)" python3 "$ROOT_DIR/lib/routing/haproxy_xray_inbound.py" menu ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
