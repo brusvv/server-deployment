@@ -12,7 +12,7 @@ The same credential is consumed by Config Profile management, Server RU Guard, W
 
 The eGamesAPI credentials remain separate. In the pinned eGamesAPI 3.8.4 installer, eGamesAPI creates:
 - `remnawave-reverse-proxy`: its own management API token with wildcard scope `["*"]`, 3650-day expiry, stored at `/opt/remnawave/token` with mode `0600`;
-- `subscription-page`: a separate token for the eGamesAPI Subscription Page, with its own Subscription Page / subscription / metadata / user-lookup scopes, stored in the eGamesAPI compose configuration.
+- `subscription-page`: a separate token for the eGamesAPI Subscription Page, with its own Subscription Page / subscription / metadata / user-lookup scopes, 3650-day expiry, stored in the eGamesAPI compose configuration.
 
 Both belong to eGamesAPI. Server Deployment neither borrows nor revokes them. In particular, it does not reuse the wildcard management token because that would discard the least-privilege boundary of the `server-deployment` token.
 
