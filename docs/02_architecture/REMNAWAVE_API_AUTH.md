@@ -10,13 +10,19 @@ Server Deployment uses **one shared API token** for its Remnawave integrations. 
 
 The same credential is consumed by Config Profile management, Server RU Guard, WARP/MASQUE, Client Whitelist, Client Host Inspector, Subscription Settings and Domain Route Inspector. Individual modules request only the part of the shared token contract they need; they do not create new tokens.
 
-The eGamesAPI Subscription Page credential remains separate. It belongs to the eGamesAPI service and is not copied, extracted or reused by Server Deployment.
+The eGamesAPI credentials remain separate. In the pinned eGamesAPI 3.8.4 installer, eGamesAPI creates:
+- `remnawave-reverse-proxy`: its own management API token with wildcard scope `["*"]`, 3650-day expiry, stored at `/opt/remnawave/token` with mode `0600`;
+- `subscription-page`: a separate token for the eGamesAPI Subscription Page, with its own Subscription Page / subscription / metadata / user-lookup scopes, stored in the eGamesAPI compose configuration.
+
+Both belong to eGamesAPI. Server Deployment neither borrows nor revokes them. In particular, it does not reuse the wildcard management token because that would discard the least-privilege boundary of the `server-deployment` token.
 
 ## Lifecycle
 
 1. Install and start the Remnawave Panel through the selected eGamesAPI flow. API-token provisioning cannot run before the Panel API is available.
-2. After Panel readiness, Server Deployment asks for one administrator login and hidden password. This happens in the API stage or later from **Manage server → API**.
-3. The helper sends `POST /api/auth/login`, requires the returned access-token payload to identify the role as `ADMIN`, and keeps that short-lived administrator JWT only in memory.
+2. During the pinned eGamesAPI combined Panel + Node install, Server Deployment's verified compatibility hook runs immediately after the eGamesAPI Subscription Page token has been created. At that point the installer still holds the one-time ADMIN JWT returned during Panel registration.
+3. The hook passes that JWT to `lib/remnawave_api.py configure-from-admin-jwt` through stdin (never argv or an environment variable). The helper checks the ADMIN role claim and uses the JWT only in memory to create the scoped `server-deployment` token; it does not ask for the administrator password a second time.
+4. The hook is applied to the pinned eGamesAPI Caddy and Nginx install modules. The prefill patcher requires the exact reviewed source anchor and fails closed if it changes. If automatic token provisioning fails at runtime, eGamesAPI installation continues with a warning; the token can be configured later from **Manage server → API**.
+5. When configuring manually or after a missed hook, the helper asks for one administrator login and hidden password, sends `POST /api/auth/login`, requires the returned access-token payload to identify the role as `ADMIN`, and keeps that short-lived administrator JWT only in memory.
 4. It reads the deployed Panel's `GET /api/tokens/scopes` catalog. It resolves the exact endpoint scopes below by resource, HTTP method, path and scope key. Missing, ambiguous or changed entries fail closed; the helper never falls back to wildcard or resource-wide permissions.
 5. It creates one token using `POST /api/tokens` with name `server-deployment`, expiry 365 days, and the exact ten scopes listed below.
 6. The newly issued token must pass read checks for Config Profiles, Subscription Templates, Hosts, Subscription Settings and Nodes before it is saved to the shared state file.
@@ -92,7 +98,7 @@ Only records explicitly marked `tokenSource=server-deployment` are eligible. Man
 
 ## Install-time behavior
 
-The generic `api` stage runs after the Panel container audit and Nginx hardening. API token setup is optional in Standard/Extended profiles unless a selected feature requires it; Extended+ requires the token before Routing & Protection. Declining setup in a mandatory profile stops that profile before its dependent operations.
+The verified eGamesAPI hook creates the shared token during the combined Panel + Node install for both supported frontends. The generic `api` stage later verifies and reuses it; it does not mint another token. If the hook failed or was unavailable (for example, an already-installed Panel predating this integration), use **Manage server → API** to create or repair the shared token. Extended+ still requires a valid token before Routing & Protection.
 
 The same setup can be run later from **Manage server → API**:
 
