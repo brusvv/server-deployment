@@ -188,6 +188,18 @@
       "notes": "Runs the real WEB-disabled bootstrap stage in read-only mode using fake systemctl, ss and HAProxy. Verifies Xray/Telemt listeners, SNI candidate syntax invocation, no active config/settings mutation, temp-file cleanup and fail-closed handling when acceptProxyProtocol confirmation is absent or the bootstrap port is occupied."
     },
     {
+      "id": "haproxy-xray-inbound",
+      "path": "tests/haproxy-xray-inbound.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests managed Config Profile loopback inbound construction, original public inbound and REALITY credential preservation, strict loopback/PROXY settings, protected backups and state, Xray stdin config-test invocation, read-back after an ambiguous API response, drift-safe removal and optimistic concurrency. Uses a fake Panel; no live API is mutated."
+    },
+    {
       "id": "egamesapi-bridge-adapters",
       "path": "tests/egamesapi-bridge-adapters.sh",
       "area": "cascade",
