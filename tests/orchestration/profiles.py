@@ -29,13 +29,13 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         for lang in ("ru.sh", "en.sh"):
             shutil.copy(ROOT / "installer" / "lang" / lang, fixture / "installer" / "lang" / lang)
         (fixture / "config" / "domains.env").write_text(
-            'PANEL_DOMAIN="panel.example.com"\\n'
-            'SUBSCRIPTION_DOMAIN="sub.example.com"\\n'
-            'SELFSTEAL_DOMAIN="node.example.com"\\n'
-            'SELFMASK_DOMAIN="mask.example.com"\\n'
-            'WEB_DOMAIN="web.example.com"\\n'
-            'REMNAWAVE_SNI_DOMAINS="panel.example.com,sub.example.com,node.example.com"\\n'
-            'HTTP_REDIRECT_DOMAINS=""\\n',
+            'PANEL_DOMAIN="panel.example.com"\n'
+            'SUBSCRIPTION_DOMAIN="sub.example.com"\n'
+            'SELFSTEAL_DOMAIN="node.example.com"\n'
+            'SELFMASK_DOMAIN="mask.example.com"\n'
+            'WEB_DOMAIN="web.example.com"\n'
+            'REMNAWAVE_SNI_DOMAINS="panel.example.com,sub.example.com,node.example.com"\n'
+            'HTTP_REDIRECT_DOMAINS=""\n',
             encoding="utf-8",
         )
         for rel in (
@@ -136,6 +136,9 @@ exit 0
 def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
     if profile and profile != "remnawave-cascade-entry":
         # Keep the pre-populated domains, disable redirects, and accept the wizard summary.
+        inputs += "\\n" * 6 + "n\\n\\n\\n"
+    if profile and profile != "remnawave-cascade-entry":
+        # Keep the pre-populated domains, select no redirects, and accept the summary.
         inputs += "\\n" * 6 + "n\\n\\n\\n"
     output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
