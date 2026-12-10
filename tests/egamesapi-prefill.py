@@ -23,9 +23,12 @@ reading() {
 '''
 
 MODULE = '''install_panel_node() {
+    local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
     reading "Subscription domain" SUB_DOMAIN
     reading "Node domain" SELFSTEAL_DOMAIN
+    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
 }
 '''
 
@@ -55,6 +58,15 @@ def main() -> None:
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
 
+        # Both supported eGamesAPI backends provision the single scoped
+        # Server Deployment token while the installer still holds its ADMIN JWT.
+        for backend in ("caddy", "nginx"):
+            module = (root / "src" / backend / "install_panel_node.sh").read_text(encoding="utf-8")
+            assert 'printf \'%s\\n\' "$token" | python3 "$SERVER_DEPLOYMENT_API_HELPER" configure-from-admin-jwt' in module
+            assert 'name "server-deployment"' not in module
+            assert "wildcard remnawave-reverse-proxy token" in module
+            assert "set +x" in module
+
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
         wrapper = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
@@ -63,7 +75,8 @@ def main() -> None:
         assert "Домен страницы подписок" in wrapper
         assert "Домен Node Selfsteal" in wrapper
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
-        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE" in wrapper
+        assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
+        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER" in wrapper
 
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(
