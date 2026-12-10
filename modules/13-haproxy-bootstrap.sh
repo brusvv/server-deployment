@@ -115,7 +115,7 @@ if ! systemctl is-active --quiet "$service"; then
 fi
 
 tmp="$(mktemp "${config}.bootstrap.XXXXXX")"
-# shellcheck disable=SC2317 # Invoked indirectly by the EXIT trap.
+# shellcheck disable=SC2329 # Invoked indirectly by the EXIT trap.
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
