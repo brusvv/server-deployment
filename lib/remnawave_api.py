@@ -39,10 +39,6 @@ LEGACY_TOKEN_STATE_FILES = (
     DEFAULT_STATE_DIR / "remnawave" / "subscription-settings-api.json",
 )
 TOKEN_NAME = "server-deployment"
-CLIENT_WHITELIST_TOKEN_NAME = "sd-client-whitelist"
-CLIENT_HOST_INSPECTOR_TOKEN_NAME = "sd-client-host-inspector"
-ROUTE_INSPECTOR_TOKEN_NAME = "sd-route-inspector"
-SUBSCRIPTION_SETTINGS_TOKEN_NAME = "sd-subscription-settings"
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
     "config-profiles": {
@@ -67,7 +63,7 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ("GET", "/hosts", "hosts:list"),
         ),
     },
-    # Separate global Subscription Settings access for Response Rules/HWID.
+    # Global Subscription Settings access for Response Rules/HWID.
     "subscription-settings": {
         "resource": "subscription-settings",
         "endpoints": (
@@ -75,7 +71,7 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ("PATCH", "/subscription-settings", "subscription-settings:update"),
         ),
     },
-    # Separate least-privilege token used only to populate Route Inspector menus.
+    # Read-only Node/Profile discovery used by the Route Inspector.
     "route-inspector": {
         "resources": {
             "nodes": (("GET", "/nodes", "nodes:list"),),
