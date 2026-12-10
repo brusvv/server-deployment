@@ -515,10 +515,14 @@ second public client endpoint. The supported Config Profile API workflow is
 implemented in `lib/routing/haproxy_xray_inbound.py` and is exposed from the
 Manage server → Network Services → Remnawave → MTProxyL SNI ingress menu.
 
-1. Ensure the shared Remnawave API token has exactly the Config Profile access
-   required by the existing API consumer: `config-profiles:list`,
-   `config-profiles:get` and `config-profiles:update`. The helper does not
-   create or broaden API tokens.
+1. Ensure the single shared `server-deployment` API token is configured
+   through **Manage server → API**. Its exact least-privilege contract contains
+   ten granular endpoint scopes covering Config Profiles, Subscription
+   Templates, Hosts (read-only), Subscription Settings and Nodes (read-only).
+   The loopback inbound helper uses only the Config Profile list/get/update
+   subset; it never creates or broadens tokens. See
+   [Remnawave API authentication](../02_architecture/REMNAWAVE_API_AUTH.md)
+   for the complete scope audit and legacy-token migration behavior.
 2. Open **Remnawave Config Profile: loopback Xray inbound**, choose the intended
    profile and review the dry-run candidate. The profile must be assigned only
    to the disposable/test Node. If it is shared with another Node, cancel and
