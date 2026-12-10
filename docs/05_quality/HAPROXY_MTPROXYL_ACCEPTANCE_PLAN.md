@@ -31,7 +31,7 @@
 | Этап | Статус | Условие завершения / блокировка |
 |---|---|---|
 | 0. Свежий VPS baseline + recovery point | **PARTIAL — disposable VM базово установлена** | Уже зафиксированы Panel/DB/Valkey health, Node Online, `:443` → `rw-core`, отсутствие `:1443`, свободный `:80` по validation. До следующих изменений снять `ss -lntup`, systemd, Docker inspect, UFW/nftables, владельцев `:80/:443/:1443/:24443/:24444`; подтвердить provider console и snapshot/backup recovery. |
-| 1. Xray dedicated inbound | **NOT STARTED — `:1443` не слушается** | В фактически активном Config Profile создать второй VLESS/REALITY inbound ровно на `127.0.0.1:1443`, отдельный tag, существующий REALITY fallback/socket и `acceptProxyProtocol=true` только на нём. Включить inbound на нужной Node и в тех же Internal Squad. Применить профиль; доказать оба listeners `:443` и `:1443`, Node Online и успешный protocol-level probe. Старый публичный inbound не менять. |
+| 1. Xray dedicated inbound | **NOT STARTED — manager implemented; `:1443` не слушается** | Выполнить управляемое добавление в выделенный Config Profile из меню Remnawave→MTProxyL SNI ingress → loopback Xray inbound. Проверить Xray config-test, root-only backup, API read-back и отсутствие изменений публичного inbound. Затем отдельно включить новый inbound на нужной Node и в тех же Internal Squad; доказать оба listeners `:443` и `:1443`, Node Online и protocol-level probe. Старый публичный inbound не менять. |
 | 2. Временный SNI bootstrap `:24444` | **BLOCKED BY STAGE 1 — MTProxyL ещё не установлен** | После принятия inbound установить только закреплённый MTProxyL wrapper в disposable VM. Проверить Remnawave SNI → Xray и FakeTLS → Telemt реальным клиентом; отдельно direct MTProto и Selfmask. WEB shared-mode пока выключен. После возможного будущего перехода на общий WEB ingress мигрировать bootstrap default backend с direct `:24443` на private PROXY-aware MTProto endpoint. |
 | 3. Native MTProxyL shared WEB | **Read-only preflight + offline renderer implemented; live activation blocked** | Требуются завершённые stage 1–2, сохранённые pre-WEB settings/config snapshots, точные pinned upstream blob hashes, WEB DNS/certificate, готовность static listener и реальная disposable-VM проверка renderer/rollback. Не запускать `mtproxyl web enable` до этих gates. |
 | 4. Инспектор нативной HAProxy-схемы | **Implemented; mocked CI PASS; live acceptance pending** | Mocked acceptance проверяет endpoint-порты, `send-proxy` / `accept-proxy`, SNI precedence, Selfmask, listener owner и read-only behavior. CI — только тест кода; на этой VM HAProxy ещё не установлен. |
@@ -473,40 +473,51 @@ Do not proceed to the public 443 cutover, disable the current inbound, or enable
 
 This checkpoint changes documentation only. It does not create the Xray inbound, modify a Remnawave Config Profile, install MTProxyL, open TCP/80, change firewall rules, start HAProxy, or move public TCP/443. Re-run the runtime checks immediately before any live change; this snapshot is not a substitute for a fresh baseline.
 
-## Remnawave object model for the loopback inbound (reviewed 2026-12-09)
+## Remnawave object model for the loopback inbound (reviewed 2026-12-09; API manager added 2026-12-11)
 
 The second VLESS inbound is an internal Xray listener behind HAProxy, not a
-second public client endpoint. Prepare it using the existing active Config
-Profile `StealConfig`:
+second public client endpoint. The supported Config Profile API workflow is
+implemented in `lib/routing/haproxy_xray_inbound.py` and is exposed from the
+Manage server → Network Services → Remnawave → MTProxyL SNI ingress menu.
 
-1. Back up the full current Config Profile JSON and record the existing public
-   Host(s) and their Advanced Options in a secure location. Do not commit an
-   unredacted profile backup: REALITY private keys and other credentials are
-   secrets.
-2. In **Config Profiles → StealConfig**, add a second object to `inbounds[]`.
-   Use a unique tag (for example `Steal-Haproxy`), `listen: "127.0.0.1"`,
-   `port: 1443`, protocol `vless`, and preserve the existing inbound's
-   network, decryption, sniffing and REALITY structure/settings. Set
-   `streamSettings.sockopt.acceptProxyProtocol: true` only on the new inbound.
-   Do not change the existing `Steal` inbound or set PROXY acceptance on its
-   public listener.
-3. Do not copy user UUIDs into `settings.clients`. Remnawave manages VLESS
-   client provisioning; its server-side routing guide says it clears the
-   `clients` array from the Node configuration by design. Save the profile and
-   inspect the Panel's validation result.
-4. In **Nodes → Management → Node Card → Core Configuration**, keep the same
-   Config Profile selected and enable both the current `Steal` inbound and
-   the new `Steal-Haproxy` inbound. A Node uses one profile at a time but can
-   activate multiple inbounds within it.
-5. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
-   already enable `Steal`. This makes the same users eligible on the loopback
-   inbound. Do not create a public Host for it yet. Existing public Host(s)
-   must remain attached to `Steal` throughout bootstrap.
-6. Confirm the Node remains Online and `ss` shows both `*:443` and
+1. Ensure the shared Remnawave API token has exactly the Config Profile access
+   required by the existing API consumer: `config-profiles:list`,
+   `config-profiles:get` and `config-profiles:update`. The helper does not
+   create or broaden API tokens.
+2. Open **Remnawave Config Profile: loopback Xray inbound**, choose the intended
+   profile and review the dry-run candidate. The profile must be assigned only
+   to the disposable/test Node. If it is shared with another Node, cancel and
+   use a dedicated profile; the helper does not inspect or change Node
+   assignments.
+3. The helper clones the selected public `Steal` VLESS/TCP/REALITY inbound
+   into `Steal-Haproxy` on `127.0.0.1:1443`. It preserves the existing REALITY
+   privateKey, shortIds, serverNames, fallback, sniffing and other inbound
+   settings so existing public Host/client material does not need to change
+   for this additional listener. Only the clone receives
+   `streamSettings.sockopt.acceptProxyProtocol: true`; the public `Steal`
+   inbound remains unchanged.
+4. Before applying, the helper tests the complete candidate using Xray inside
+   the Node container, creates a root-only full-profile backup (directory
+   `0700`, file `0600`), checks that the profile has not changed since
+   preview, PATCHes the profile and verifies the read-back. It fails closed on
+   tag/port conflicts, stale profile state, invalid Xray config or an inbound
+   that exists but is not tracked by Server Deployment. Removal is available
+   only for the exact inbound fingerprint recorded by the helper.
+5. The API operation only saves the Config Profile. It does not deploy or enable
+   the inbound on the Node and does not edit Internal Squads, Hosts,
+   `services.env`, Xray runtime files or firewall rules.
+6. In **Nodes → Management → Node Card → Core Configuration**, keep the same
+   dedicated Config Profile selected and enable both the current `Steal`
+   inbound and the new `Steal-Haproxy` inbound. A Node uses one profile at a
+   time but can activate multiple inbounds within it.
+7. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
+   already enable `Steal`. Do not create a public Host for it during
+   bootstrap; existing public Host(s) remain attached to `Steal`.
+8. Confirm the Node remains Online and `ss` shows both `*:443` and
    `127.0.0.1:1443`. A plain TCP connect to 1443 is not a protocol-level test.
    Test a real client through the MTProxyL bootstrap listener after HAProxy has
    been configured to send PROXY protocol; do this before the public 443 cutover.
-7. At the final cutover only, after HAProxy owns public `:443`, edit every
+9. At the final cutover only, after HAProxy owns public `:443`, edit every
    applicable public Host that points to `Steal`: select `Steal-Haproxy`,
    keep the external Host port explicitly at `443` (not the inbound's local
    port 1443), and preserve its public address, visibility, SNI and other
