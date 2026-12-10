@@ -107,7 +107,7 @@ def main() -> None:
             "y\n",
         )
         assert code == 0, rendered
-        content = domains_file.read_text(encoding="utf-8")
+        content = read_root_file(domains_file)
         assert 'REMNAWAVE_SNI_DOMAINS="panel-lab.example.com,sub-lab.example.com,node-lab.example.com"' in content
         assert 'HTTP_REDIRECT_DOMAINS="all"' in content
         backups = list(directory.glob("domains.env.before-server-deployment.*"))
@@ -123,7 +123,7 @@ def main() -> None:
             "y\n",
         )
         assert code == 0, rendered
-        content = domains_file.read_text(encoding="utf-8")
+        content = read_root_file(domains_file)
         assert 'HTTP_REDIRECT_DOMAINS=""' in content
         backups = list(directory.glob("domains.env.before-server-deployment.*"))
         assert len(backups) == 2, backups
