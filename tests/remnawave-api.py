@@ -1134,6 +1134,69 @@ with tempfile.TemporaryDirectory() as temp:
         assert not any(call[0].endswith("/api/auth/login") for call in calls)
         assert not any(call[0].endswith("/api/tokens") and call[1] == "POST" for call in calls)
 
+# eGamesAPI can hand the one-time ADMIN JWT to the Server Deployment
+# helper over stdin. The helper creates the scoped token without a second login.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "api.json"
+    calls = []
+    shared_uuid = "550e8400-e29b-41d4-a716-446655440030"
+
+    def installer_http(url, method, headers, body=None):
+        calls.append((url, method, headers, body))
+        if url.endswith("/api/tokens/scopes"):
+            assert headers.get("Authorization") == "Bearer " + ADMIN_JWT
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens") and method == "POST":
+            assert body["name"] == "server-deployment"
+            return {"response": {"uuid": shared_uuid, "token": "installer-created-secret"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": []}}
+        if url.endswith("/api/hosts"):
+            return {"response": []}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"rules": []}}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        raise AssertionError((url, method, body))
+
+    old_paths = tuple(Path(temp) / f"old-{i}.json" for i in range(4))
+    with patch.object(api, "LEGACY_TOKEN_STATE_FILES", old_paths):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            saved = api.configure_shared_api(
+                url=API_URL,
+                state_file=state,
+                admin_access_token=ADMIN_JWT,
+                http_json_fn=installer_http,
+            )
+    assert saved["token"] == "installer-created-secret"
+    assert saved["tokenUuid"] == shared_uuid
+    assert not any(url.endswith("/api/auth/login") for url, *_ in calls)
+    assert any(url.endswith("/api/tokens/scopes") for url, *_ in calls)
+    assert "installer-created-secret" not in output.getvalue()
+
+# The stdin CLI accepts only an ADMIN JWT and passes it straight through;
+# it does not prompt for a second administrator login.
+with patch.object(api, "sys") as fake_sys:
+    fake_sys.stdin = io.StringIO(ADMIN_JWT + "\\n")
+    captured = {}
+    original_configure_shared = api.configure_shared_api
+    def capture_admin_session(**kwargs):
+        captured.update(kwargs)
+        return {"tokenSource": "server-deployment"}
+    api.configure_shared_api = capture_admin_session
+    try:
+        assert api.main([
+            "configure-from-admin-jwt", "--url", API_URL,
+            "--state-file", "/tmp/server-deployment-api-test.json",
+        ]) == 0
+    finally:
+        api.configure_shared_api = original_configure_shared
+    assert captured["admin_access_token"] == ADMIN_JWT
+    assert captured["url"] == API_URL
+
 # All consumer state constants now resolve to one canonical credential file.
 assert api.DEFAULT_CLIENT_WHITELIST_STATE_FILE == api.DEFAULT_STATE_FILE
 assert api.DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE == api.DEFAULT_STATE_FILE
