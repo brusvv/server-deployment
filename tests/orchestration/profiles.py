@@ -427,7 +427,9 @@ def run():
     assert "Could not enable the source auto-update timer" in failed_output
 
     english_output, _stages, _profiles, english_code = run_profile(
-        "1\n1\n1\n", optional_stages="api", language="en"
+        "1\n1\n1\n" + "\n" * 6 + "n\n\ny\n",
+        optional_stages="api",
+        language="en",
     )
     assert english_code == 0, english_output
     for phrase in ("Starting profile:", "System preparation", "Stage api: skipped (optional).", "completed its required stages"):
