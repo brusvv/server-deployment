@@ -22,6 +22,7 @@ def prepare(tmp):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
+    shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -75,9 +76,12 @@ INSTALLER
   for backend in caddy nginx; do
    cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
 install_panel_node() {
+    local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
     reading "Subscription domain" SUB_DOMAIN
     reading "Node domain" SELFSTEAL_DOMAIN
+    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
 }
 MODULE
   done
