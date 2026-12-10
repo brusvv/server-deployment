@@ -510,12 +510,16 @@ def _assert_token_consumers(
             "Stored managed API token is not authorized for " + ", ".join(selected)
         )
 
+    is_shared_token = set(stored_consumers) == set(SHARED_TOKEN_CONSUMERS)
+    scope_consumers = SHARED_TOKEN_CONSUMERS if is_shared_token else selected
     required_scopes: set[str] = set()
     allowed_scopes: set[str] = set()
     # Only permissions that belong to these consumers are acceptable. A token
     # for Route Inspector must not smuggle in Config Profile write permission
     # merely because another Server Deployment consumer legitimately needs it.
-    for consumer in selected:
+    # The one canonical shared token is the explicit exception: validate its
+    # complete reviewed union regardless of which consumer is asking to use it.
+    for consumer in scope_consumers:
         requirement = TOKEN_SCOPE_REQUIREMENTS[consumer]
         resource_map = requirement.get("resources") or {
             requirement["resource"]: requirement.get("endpoints", ())
@@ -546,7 +550,7 @@ def _assert_token_consumers(
         raise RemnawaveAPIError(
             "Stored managed API token scopes do not exactly match the requested consumers"
         )
-    if set(stored_consumers) == set(SHARED_TOKEN_CONSUMERS):
+    if is_shared_token:
         # The canonical shared token has one reviewed scope contract. Do not
         # silently accept optional or newly introduced permissions.
         shared_required_scopes = {
