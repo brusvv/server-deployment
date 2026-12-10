@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as temp:
     }
     assert calls[0][0].endswith("/api/auth/login") and calls[0][1] == "POST"
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
-    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment-api", "expiresInDays": 365, "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"]}
+    assert mint[1] == "POST" and mint[3] == {"name": "server-deployment", "expiresInDays": 365, "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"]}
     assert mint[2]["Authorization"] == "Bearer " + admin_jwt
     assert calls[-1][0].endswith("/api/config-profiles")
     stored = wm.paths(local_cfg)["shared_panel"]
