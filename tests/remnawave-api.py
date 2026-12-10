@@ -51,6 +51,12 @@ SCOPE_CATALOG = {
                 {"key": "hosts:list", "kind": "read", "method": "GET", "path": "/hosts", "description": "List hosts"},
             ],
         }, {
+            "resource": "nodes",
+            "resourceScopes": ["nodes:*", "nodes:read", "nodes:write"],
+            "endpoints": [
+                {"key": "nodes:list", "kind": "read", "method": "GET", "path": "/nodes", "description": "List nodes"},
+            ],
+        }, {
             "resource": "subscription-settings",
             "resourceScopes": ["subscription-settings:*", "subscription-settings:read", "subscription-settings:write"],
             "endpoints": [
@@ -166,6 +172,8 @@ def fake_responses(calls):
             return {"response": {"configProfiles": [{"uuid": "profile-1"}]}}
         if url.endswith("/api/subscription-templates"):
             return {"response": {"templates": [{"uuid": "template-1"}]}}
+        if url.endswith("/api/hosts"):
+            return {"response": []}
         if url.endswith("/api/subscription-settings"):
             return {"response": {"uuid": TOKEN_UUID, "responseRules": {"version": "1", "rules": []}, "hwidSettings": {"enabled": False, "fallbackDeviceLimit": 3}, "serveJsonAtBaseSubscription": False}}
         if url.endswith("/nodes"):
@@ -971,131 +979,153 @@ with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "missing-route-inspector.json"
     assert api.main(["status-route-inspector", "--state-file", str(state)]) == 10
 
-# Extended+ creates three long-lived tokens after one administrator sign-in,
-# while keeping each token confined to its own exact endpoint scopes.
+# Extended+ provisions exactly one shared Server Deployment token. It uses
+# ten exact per-endpoint scopes, excludes user-list/computed-config extras and
+# retires old project-managed per-feature tokens after the new token is stored.
 with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp) / 'remnawave'
-    config_state = root / 'api.json'
-    whitelist_state = root / 'client-whitelist-api.json'
-    host_state = root / 'client-host-inspector-api.json'
-    calls = []
-    minted = {
-        api.TOKEN_NAME: (TOKEN_UUID, 'config-profile-token'),
-        api.CLIENT_WHITELIST_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440001', 'template-token'),
-        api.CLIENT_HOST_INSPECTOR_TOKEN_NAME: ('550e8400-e29b-41d4-a716-446655440002', 'host-inspector-token'),
-    }
+    root = Path(temp) / "remnawave"
+    config_state = root / "api.json"
+    legacy_whitelist = root / "client-whitelist-api.json"
+    legacy_hosts = root / "client-host-inspector-api.json"
+    legacy_routes = root / "route-inspector-api.json"
+    legacy_settings = root / "subscription-settings-api.json"
+    root.mkdir(mode=0o700)
 
-    def bundle_http(url, method, headers, body=None):
-        nonlocal_unused = None
+    old_tokens = [
+        {
+            "url": API_URL, "token": "old-config-token", "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440010",
+            "consumers": ["config-profiles"], "scopes": EXPECTED_SCOPES,
+        },
+        {
+            "url": API_URL, "token": "old-template-token", "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440011",
+            "consumers": ["subscription-templates"], "scopes": TEMPLATE_SCOPES,
+        },
+        {
+            "url": API_URL, "token": "old-host-token", "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440012",
+            "consumers": ["client-host-inspector"], "scopes": HOST_INSPECTOR_SCOPES,
+        },
+        {
+            "url": API_URL, "token": "old-route-token", "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440013",
+            "consumers": ["route-inspector"],
+            "scopes": ["nodes:list", "config-profiles:list", "config-profiles:get"],
+        },
+        {
+            "url": API_URL, "token": "old-settings-token", "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440014",
+            "consumers": ["subscription-settings"], "scopes": SUBSCRIPTION_SETTINGS_SCOPES,
+        },
+    ]
+    api.save_config(old_tokens[0], config_state)
+    for path_item, token_data in zip(
+        (legacy_whitelist, legacy_hosts, legacy_routes, legacy_settings), old_tokens[1:]
+    ):
+        api.save_config(token_data, path_item)
+
+    shared_uuid = "550e8400-e29b-41d4-a716-446655440020"
+    shared_secret = "one-shared-secret"
+    calls = []
+
+    def shared_http(url, method, headers, body=None):
         calls.append((url, method, headers, body))
-        if url.endswith('/api/auth/login'):
-            return {'response': {'accessToken': ADMIN_JWT}}
-        if url.endswith('/api/tokens/scopes'):
+        if url.endswith("/api/auth/login"):
+            return {"response": {"accessToken": ADMIN_JWT}}
+        if url.endswith("/api/tokens/scopes"):
             return SCOPE_CATALOG
-        if url.endswith('/api/tokens') and method == 'POST':
-            token_uuid, token = minted[body['name']]
-            return {'response': {'uuid': token_uuid, 'token': token}}
-        if url.endswith('/api/config-profiles'):
-            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
-        if url.endswith('/api/subscription-templates'):
-            return {'response': {'templates': [{'uuid': 'template-1'}]}}
-        if url.endswith('/api/hosts'):
-            return {'response': []}
-        if '/api/tokens/' in url and method == 'DELETE':
-            return {'response': {'isDeleted': True}}
+        if url.endswith("/api/tokens") and method == "POST":
+            return {"response": {"uuid": shared_uuid, "token": shared_secret}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": [{"uuid": "profile-1", "name": "Production"}]}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": [{"uuid": "template-1"}]}}
+        if url.endswith("/api/hosts"):
+            return {"response": []}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"rules": []}, "hwidSettings": {}}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if "/api/tokens/" in url and method == "DELETE":
+            return {"response": {"isDeleted": True}}
         raise AssertionError((url, method, body))
 
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        saved = api.configure_extended_plus_tokens(
+    old_paths = (legacy_whitelist, legacy_hosts, legacy_routes, legacy_settings)
+    with patch.object(api, "LEGACY_TOKEN_STATE_FILES", old_paths):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            saved = api.configure_extended_plus_tokens(
+                config_state_file=config_state,
+                whitelist_state_file=legacy_whitelist,
+                host_inspector_state_file=legacy_hosts,
+                url=API_URL,
+                http_json_fn=shared_http,
+                input_fn=lambda _prompt: "admin",
+                password_fn=lambda _prompt: "admin-password",
+            )
+
+        expected_shared = [
+            "config-profiles:list", "config-profiles:get", "config-profiles:update",
+            "subscription-template:list", "subscription-template:get", "subscription-template:update",
+            "hosts:list",
+            "subscription-settings:get", "subscription-settings:update",
+            "nodes:list",
+        ]
+        posts = [call for call in calls if call[0].endswith("/api/tokens") and call[1] == "POST"]
+        logins = [call for call in calls if call[0].endswith("/api/auth/login")]
+        catalogs = [call for call in calls if call[0].endswith("/api/tokens/scopes")]
+        assert len(posts) == len(logins) == len(catalogs) == 1
+        payload = posts[0][3]
+        assert payload == {
+            "name": "server-deployment",
+            "expiresInDays": 365,
+            "scopes": expected_shared,
+        }
+        assert saved["config-profiles"] == saved["subscription-templates"]
+        assert saved["client-host-inspector"] == saved["route-inspector"]
+        assert saved["subscription-settings"] == saved["config-profiles"]
+        assert saved["config-profiles"]["token"] == shared_secret
+        assert saved["config-profiles"]["consumers"] == list(api.SHARED_TOKEN_CONSUMERS)
+        assert "users:list" not in payload["scopes"]
+        assert "config-profiles:get-computed" not in payload["scopes"]
+        assert "*" not in payload["scopes"]
+        assert "nodes:update" not in payload["scopes"]
+        assert "hosts:update" not in payload["scopes"]
+        assert api.read_config(config_state)["token"] == shared_secret
+        assert not legacy_whitelist.exists()
+        assert not legacy_hosts.exists()
+        assert not legacy_routes.exists()
+        assert not legacy_settings.exists()
+        assert len([call for call in calls if call[1] == "DELETE"]) == 5
+        assert shared_secret not in output.getvalue()
+        assert "admin-password" not in config_state.read_text(encoding="utf-8")
+        assert os.stat(config_state).st_mode & 0o777 == 0o600
+        assert os.stat(root).st_mode & 0o777 == 0o700
+
+        # Every feature validates against the same file and same token.
+        for consumer in api.SHARED_TOKEN_CONSUMERS:
+            api._assert_token_consumers(api.read_config(config_state), (consumer,))
+
+        # Re-running Extended+ reuses the same token and does not log in/mint.
+        calls.clear()
+        reused = api.configure_extended_plus_tokens(
             config_state_file=config_state,
-            whitelist_state_file=whitelist_state,
-            host_inspector_state_file=host_state,
+            whitelist_state_file=legacy_whitelist,
+            host_inspector_state_file=legacy_hosts,
             url=API_URL,
-            http_json_fn=bundle_http,
-            input_fn=lambda _prompt: 'admin',
-            password_fn=lambda _prompt: 'admin-password',
+            http_json_fn=shared_http,
+            input_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError("unexpected admin prompt")),
+            password_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError("unexpected password prompt")),
         )
-    assert set(saved) == {'config-profiles', 'subscription-templates', 'client-host-inspector'}
-    assert len([call for call in calls if call[0].endswith('/api/auth/login')]) == 1
-    assert len([call for call in calls if call[0].endswith('/api/tokens/scopes')]) == 1
-    token_posts = [call for call in calls if call[0].endswith('/api/tokens') and call[1] == 'POST']
-    assert len(token_posts) == 3
-    posted_scopes = {call[3]['name']: call[3]['scopes'] for call in token_posts}
-    assert posted_scopes[api.TOKEN_NAME] == EXPECTED_SCOPES
-    assert posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME] == TEMPLATE_SCOPES
-    assert posted_scopes[api.CLIENT_HOST_INSPECTOR_TOKEN_NAME] == HOST_INSPECTOR_SCOPES
-    assert 'subscription-template:update' not in posted_scopes[api.TOKEN_NAME]
-    assert 'config-profiles:update' not in posted_scopes[api.CLIENT_WHITELIST_TOKEN_NAME]
-    assert api.read_config(config_state)['token'] == 'config-profile-token'
-    assert api.read_config(whitelist_state)['token'] == 'template-token'
-    assert 'admin-password' not in config_state.read_text(encoding='utf-8')
-    assert 'admin-password' not in whitelist_state.read_text(encoding='utf-8')
-    assert os.stat(config_state).st_mode & 0o777 == 0o600
-    assert os.stat(whitelist_state).st_mode & 0o777 == 0o600
-    assert os.stat(host_state).st_mode & 0o777 == 0o600
-    assert os.stat(root).st_mode & 0o777 == 0o700
-    assert 'config-profile-token' not in output.getvalue()
-    assert 'template-token' not in output.getvalue()
-    assert 'host-inspector-token' not in output.getvalue()
-    assert api.read_config(host_state)['scopes'] == HOST_INSPECTOR_SCOPES
-    profiles = api.list_config_profiles(config_state, http_json_fn=bundle_http)
-    assert profiles == [{'name': 'Production', 'uuid': 'profile-1'}]
+        assert reused["config-profiles"] == saved["config-profiles"]
+        assert not any(call[0].endswith("/api/auth/login") for call in calls)
+        assert not any(call[0].endswith("/api/tokens") and call[1] == "POST" for call in calls)
 
-    # Re-running setup reuses both validated tokens and does not prompt for admin credentials.
-    calls.clear()
-    reused = api.configure_extended_plus_tokens(
-        config_state_file=config_state,
-        whitelist_state_file=whitelist_state,
-        host_inspector_state_file=host_state,
-        url=API_URL,
-        http_json_fn=bundle_http,
-        input_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected admin prompt')),
-        password_fn=lambda _prompt: (_ for _ in ()).throw(AssertionError('unexpected password prompt')),
-    )
-    assert reused == saved
-    assert not any(call[0].endswith('/api/auth/login') for call in calls)
-    assert not any(call[0].endswith('/api/tokens') and call[1] == 'POST' for call in calls)
-
-# If the second Extended+ token cannot be minted, the first is revoked and
-# no partial credential bundle is left on disk.
-with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp) / 'remnawave'
-    config_state = root / 'api.json'
-    whitelist_state = root / 'client-whitelist-api.json'
-    host_state = root / 'client-host-inspector-api.json'
-    calls = []
-    mint_count = 0
-
-    def failing_bundle_http(url, method, headers, body=None):
-        nonlocal_dummy = None
-        calls.append((url, method, body))
-        if url.endswith('/api/auth/login'):
-            return {'response': {'accessToken': ADMIN_JWT}}
-        if url.endswith('/api/tokens/scopes'):
-            return SCOPE_CATALOG
-        if url.endswith('/api/tokens') and method == 'POST':
-            if body['name'] == api.CLIENT_WHITELIST_TOKEN_NAME:
-                raise api.RemnawaveAPIError('simulated second token failure')
-            return {'response': {'uuid': TOKEN_UUID, 'token': 'temporary-config-token'}}
-        if url.endswith('/api/config-profiles'):
-            return {'response': {'configProfiles': [{'uuid': 'profile-1', 'name': 'Production'}]}}
-        if url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE':
-            return {'response': {'isDeleted': True}}
-        raise AssertionError((url, method, body))
-
-    try:
-        api.configure_extended_plus_tokens(
-            config_state_file=config_state, whitelist_state_file=whitelist_state,
-            host_inspector_state_file=host_state,
-            url=API_URL, http_json_fn=failing_bundle_http,
-            input_fn=lambda _prompt: 'admin', password_fn=lambda _prompt: 'admin-password',
-        )
-    except api.RemnawaveAPIError as exc:
-        assert 'simulated second token failure' in str(exc)
-    else:
-        raise AssertionError('partial Extended+ token setup was accepted')
-    assert not config_state.exists() and not whitelist_state.exists() and not host_state.exists()
-    assert any(url.endswith('/api/tokens/' + TOKEN_UUID) and method == 'DELETE' for url, method, _ in calls)
+# All consumer state constants now resolve to one canonical credential file.
+assert api.DEFAULT_CLIENT_WHITELIST_STATE_FILE == api.DEFAULT_STATE_FILE
+assert api.DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE == api.DEFAULT_STATE_FILE
+assert api.DEFAULT_ROUTE_INSPECTOR_STATE_FILE == api.DEFAULT_STATE_FILE
+assert api.DEFAULT_SUBSCRIPTION_SETTINGS_STATE_FILE == api.DEFAULT_STATE_FILE
 
 print("Shared Remnawave API tests passed.")
