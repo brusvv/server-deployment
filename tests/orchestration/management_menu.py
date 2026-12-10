@@ -144,10 +144,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"3\n4"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
-                 "Configure read-only Route Inspector API token"]
+                 "Configure shared Server Deployment API token"]
                 if language == "en"
                 else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
-                      "Настроить read-only API-токен валидатора"]
+                      "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in diagnostics_labels), plain
         if inputs.startswith(b"3\n5"):
