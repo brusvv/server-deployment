@@ -65,16 +65,16 @@ def main() -> None:
         directory = pathlib.Path(tmp)
         rendered, code = run_wizard(
             directory,
-            "bad-domain\\n"
-            "PANEL-LAB.example.com\\n"
-            "sub-lab.example.com\\n"
-            "node-lab.example.com\\n"
-            "mask-lab.example.com\\n"
-            "web-lab.example.com\\n"
-            "extra1.example.com, extra2.example.com\\n"
-            "n\\n"
-            "panel-lab.example.com,sub-lab.example.com\\n"
-            "\\n",
+            "bad-domain\n"
+            "PANEL-LAB.example.com\n"
+            "sub-lab.example.com\n"
+            "node-lab.example.com\n"
+            "mask-lab.example.com\n"
+            "web-lab.example.com\n"
+            "extra1.example.com, extra2.example.com\n"
+            "n\n"
+            "panel-lab.example.com,sub-lab.example.com\n"
+            "\n",
         )
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
@@ -89,10 +89,10 @@ def main() -> None:
         # while answering yes to the redirect question stores the all-host token.
         rendered, code = run_wizard(
             directory,
-            "\\n\\n\\n\\n\\n"
-            "none\\n"
-            "y\\n"
-            "y\\n",
+            "\n\n\n\n\n"
+            "none\n"
+            "y\n"
+            "y\n",
         )
         assert code == 0, rendered
         content = domains_file.read_text(encoding="utf-8")
@@ -104,11 +104,11 @@ def main() -> None:
         # Declining "all" and submitting an empty allowlist disables redirects.
         rendered, code = run_wizard(
             directory,
-            "\\n\\n\\n\\n\\n"
-            "\\n"
-            "n\\n"
-            "\\n"
-            "y\\n",
+            "\n\n\n\n\n"
+            "\n"
+            "n\n"
+            "\n"
+            "y\n",
         )
         assert code == 0, rendered
         content = domains_file.read_text(encoding="utf-8")
