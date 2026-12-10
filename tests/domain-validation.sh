@@ -16,10 +16,11 @@ run_validation() {
 }
 
 run_validation "edge.example.com" "web.example.net" "edge.example.com web.example.net redirect.example.org"
+run_validation "edge.example.com,api.example.com" "web.example.net" "redirect.example.org,other.example.net"
 run_validation "" "web.example.net" "ALL" 1
 run_validation "" "web.example.net" ""
 
-if run_validation "edge.example.com EDGE.EXAMPLE.COM" "web.example.net" ""; then
+if run_validation "edge.example.com,EDGE.EXAMPLE.COM" "web.example.net" ""; then
   echo "Case-insensitive duplicate in SNI list unexpectedly passed" >&2
   exit 1
 fi
@@ -56,8 +57,26 @@ printf '%s\n' "$*" >> "$GETENT_CALLS"
 exit 0
 SH
 chmod +x "$tmp/bin/getent"
-GETENT_CALLS="$tmp/getent.calls" SD_ROOT="$ROOT" REMNAWAVE_SNI_DOMAINS="edge.example.com" WEB_DOMAIN="web.example.net" HTTP_REDIRECT_DOMAINS="ALL" PATH="$tmp/bin:$PATH" bash "$ROOT/checks/domains.sh" >/dev/null
-if grep -qi '^ahosts all$' "$tmp/getent.calls"; then
+GETENT_CALLS="$tmp/getent.calls" SD_ROOT="$ROOT" REMNAWAVE_SNI_DOMAINS="edge.example.com,api.example.com" WEB_DOMAIN="web.example.net" HTTP_REDIRECT_DOMAINS="ALL" PATH="$tmp/bin:$PATH" bash "$ROOT/checks/domains.sh" >/dev/null
+if grep -qi '^ahosts all
+  echo "DNS checker attempted to resolve the all sentinel" >&2
+  exit 1
+fi
+if grep -q '^ahostsv4\? edge.example.com,api.example.com
+echo "Optional SNI, domain syntax, redirect sentinel and DNS validation tests passed."
+ "$tmp/getent.calls"; then
+  echo "DNS checker attempted to resolve the all sentinel" >&2
+  exit 1
+fi
+
+echo "Optional SNI, domain syntax, redirect sentinel and DNS validation tests passed."
+ "$tmp/getent.calls"; then
+  echo "DNS checker passed a comma-joined hostname instead of parsing the list" >&2
+  exit 1
+fi
+
+echo "Optional SNI, domain syntax, redirect sentinel and DNS validation tests passed."
+ "$tmp/getent.calls"; then
   echo "DNS checker attempted to resolve the all sentinel" >&2
   exit 1
 fi
