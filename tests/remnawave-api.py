@@ -397,7 +397,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved["tokenUuid"] == TOKEN_UUID
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[3] == {
-        "name": "sd-subscription-settings",
+        "name": "legacy-subscription-settings",
         "expiresInDays": 365,
         "scopes": SUBSCRIPTION_SETTINGS_SCOPES,
     }
