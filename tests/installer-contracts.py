@@ -74,6 +74,8 @@ def main() -> None:
     require("installer/manage.sh", "manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
     require("installer/manage.sh", 'configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
     require("installer/manage.sh", "manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
+    require("installer/manage.sh", 'lib/routing/haproxy_xray_inbound.py" menu', "SNI management must expose the managed Config Profile loopback inbound workflow")
+    require("lib/routing/haproxy_xray_inbound.py", "sockopt[\"acceptProxyProtocol\"] = True", "The managed inbound must explicitly require HAProxy PROXY protocol")
     require("lib/domain_route_inspector.py", "def read_config(path: Path, container: str | None)", "Inspector must retain guarded local/container config reading")
     require("lib/domain_route_inspector.py", "testRoute", "Inspector must call the live Xray RoutingService TestRoute")
     require("lib/domain_route_inspector.py", "PublishResult: false", "Inspector must not publish synthetic routing statistics")
