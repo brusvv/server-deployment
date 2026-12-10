@@ -1180,7 +1180,7 @@ with tempfile.TemporaryDirectory() as temp:
 # The stdin CLI accepts only an ADMIN JWT and passes it straight through;
 # it does not prompt for a second administrator login.
 with patch.object(api, "sys") as fake_sys:
-    fake_sys.stdin = io.StringIO(ADMIN_JWT + "\\n")
+    fake_sys.stdin = io.StringIO(ADMIN_JWT + "\n")
     captured = {}
     original_configure_shared = api.configure_shared_api
     def capture_admin_session(**kwargs):
