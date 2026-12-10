@@ -56,6 +56,7 @@ API_TOKEN_NEW = '''    # Create API token for subscription page
         echo "WARNING: Server Deployment API helper is unavailable; configure its token later from Manage server → API." >&2
     fi
     [[ "$sd_was_xtrace" -eq 1 ]] && set -x
+    return 0
 '''
 
 
