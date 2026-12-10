@@ -18,14 +18,26 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         fixture = pathlib.Path(tmp)
         (fixture / "installer").mkdir()
         (fixture / "installer" / "lang").mkdir()
+        (fixture / "config").mkdir()
         (fixture / "profiles" / "remnawave-standard").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-extended").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-extended-plus").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-cascade").mkdir(parents=True)
         shutil.copy(ROOT / "installer" / "main.sh", fixture / "installer" / "main.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
+        shutil.copy(ROOT / "installer" / "domain-wizard.sh", fixture / "installer" / "domain-wizard.sh")
         for lang in ("ru.sh", "en.sh"):
             shutil.copy(ROOT / "installer" / "lang" / lang, fixture / "installer" / "lang" / lang)
+        (fixture / "config" / "domains.env").write_text(
+            'PANEL_DOMAIN="panel.example.com"\\n'
+            'SUBSCRIPTION_DOMAIN="sub.example.com"\\n'
+            'SELFSTEAL_DOMAIN="node.example.com"\\n'
+            'SELFMASK_DOMAIN="mask.example.com"\\n'
+            'WEB_DOMAIN="web.example.com"\\n'
+            'REMNAWAVE_SNI_DOMAINS="panel.example.com,sub.example.com,node.example.com"\\n'
+            'HTTP_REDIRECT_DOMAINS=""\\n',
+            encoding="utf-8",
+        )
         for rel in (
             "profiles/remnawave-standard/profile.sh",
             "profiles/remnawave-extended/profile.sh",
@@ -122,6 +134,9 @@ exit 0
         return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
 def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
+    if profile and profile != "remnawave-cascade-entry":
+        # Keep the pre-populated domains, disable redirects, and accept the wizard summary.
+        inputs += "\\n" * 6 + "n\\n\\n\\n"
     output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
     if expected:
