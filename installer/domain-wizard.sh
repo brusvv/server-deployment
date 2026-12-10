@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# Interactive domain configuration collected after profile confirmation.
+set -Eeuo pipefail
+
+_domain_wizard_is_ru() { [[ "${SD_LANGUAGE:-en}" == "ru" ]]; }
+
+_domain_wizard_warn() {
+  if _domain_wizard_is_ru; then printf '  ОШИБКА: %s\n' "$*" >&2
+  else printf '  ERROR: %s\n' "$*" >&2; fi
+}
+
+_domain_wizard_info() { printf '  %s\n' "$*"; }
+
+_domain_wizard_read() {
+  local prompt="$1"
+  [[ -r /dev/tty && -w /dev/tty ]] || return 1
+  read -e -r -p "$prompt" REPLY </dev/tty
+}
+
+_domain_wizard_read_value() {
+  local file="$1" key="$2" raw
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  raw="$(grep -m1 "^$key=" "$file" 2>/dev/null || true)"
+  raw="${raw#*=}"
+  case "$raw" in
+    \"*\") raw="${raw:1:${#raw}-2}" ;;
+    \'*\') raw="${raw:1:${#raw}-2}" ;;
+  esac
+  printf '%s' "$raw"
+}
+
+_domain_wizard_valid_domain() {
+  local value="$1"
+  (( ${#value} <= 253 )) &&
+    [[ "$value" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]
+}
+
+_domain_wizard_contains() {
+  local wanted="${1,,}" raw="${2//,/ }" item
+  local -a values=()
+  read -r -a values <<< "$raw"
+  for item in "${values[@]}"; do
+    [[ "${item,,}" == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+_domain_wizard_normalize_list() {
+  local raw="${1//,/ }" label="$2" allow_empty="${3:-0}"
+  local item normalized
+  local -a values=() result=()
+  local -A seen=()
+  read -r -a values <<< "$raw"
+  if (( ${#values[@]} == 0 )); then
+    [[ "$allow_empty" == "1" ]] && { printf ''; return 0; }
+    _domain_wizard_warn "$label: list must not be empty."
+    return 1
+  fi
+  for item in "${values[@]}"; do
+    normalized="${item,,}"
+    if ! _domain_wizard_valid_domain "$normalized"; then
+      _domain_wizard_warn "$label: invalid hostname '$item'. Use a full name such as panel.example.com."
+      return 1
+    fi
+    if [[ -n "${seen[$normalized]:-}" ]]; then
+      _domain_wizard_warn "$label: duplicate hostname '$item'."
+      return 1
+    fi
+    seen["$normalized"]=1
+    result+=("$normalized")
+  done
+  printf '%s' "${result[*]}"
+}
+
+_domain_wizard_prompt_domain() {
+  local label="$1" default="$2" used="$3" answer prompt
+  while true; do
+    prompt="  $label"
+    [[ -z "$default" ]] || prompt+=" [$default]"
+    prompt+=": "
+    _domain_wizard_read "$prompt" || return 1
+    answer="${REPLY:-$default}"
+    answer="${answer,,}"
+    if ! _domain_wizard_valid_domain "$answer"; then
+      _domain_wizard_warn "Enter a valid hostname, for example panel.example.com."
+      continue
+    fi
+    if _domain_wizard_contains "$answer" "$used"; then
+      _domain_wizard_warn "This hostname is already used by another role. Use a distinct name."
+      continue
+    fi
+    printf '%s' "$answer"
+    return 0
+  done
+}
+
+_domain_wizard_prompt_list() {
+  local label="$1" default="$2" used="$3" answer normalized item prompt
+  while true; do
+    prompt="  $label"
+    [[ -z "$default" ]] || prompt+=" [$default]"
+    prompt+=": "
+    _domain_wizard_read "$prompt" || return 1
+    answer="${REPLY:-$default}"
+    if [[ -z "$answer" ]]; then printf ''; return 0; fi
+    if ! normalized="$(_domain_wizard_normalize_list "$answer" "$label" 1)"; then
+      continue
+    fi
+    for item in $normalized; do
+      if _domain_wizard_contains "$item" "$used"; then
+        _domain_wizard_warn "Hostname '$item' is already assigned to another role."
+        normalized=""
+        break
+      fi
+    done
+    if [[ -n "$normalized" ]]; then printf '%s' "$normalized"; return 0; fi
+    [[ -z "${answer//[[:space:],]/}" ]] && { printf ''; return 0; }
+  done
+}
+
+_domain_wizard_existing_extras() {
+  local raw="${1//,/ }" panel="$2" subscription="$3" node="$4" item
+  local -a values=() extras=()
+  read -r -a values <<< "$raw"
+  for item in "${values[@]}"; do
+    item="${item,,}"
+    case "$item" in
+      "$panel"|"$subscription"|"$node"|"") continue ;;
+      *) extras+=("$item") ;;
+    esac
+  done
+  printf '%s' "${extras[*]}"
+}
+
+_domain_wizard_prompt_redirects() {
+  local current="$1" answer normalized shown
+  shown="${current:-disabled}"
+  while true; do
+    if _domain_wizard_is_ru; then
+      _domain_wizard_info "Текущая политика HTTP → HTTPS: $shown"
+      _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [y/N]: " || return 1
+    else
+      _domain_wizard_info "Current HTTP → HTTPS policy: $shown"
+      _domain_wizard_read "  Redirect all HTTP hosts to HTTPS? [y/N]: " || return 1
+    fi
+    answer="${REPLY,,}"
+    case "$answer" in
+      y|yes|д|да) printf 'all'; return 0 ;;
+      n|no|н|нет|'') break ;;
+      *) _domain_wizard_warn "Answer yes or no." ;;
+    esac
+  done
+
+  while true; do
+    if _domain_wizard_is_ru; then
+      _domain_wizard_read "  Домены для редиректа через запятую (Enter — отключить): " || return 1
+    else
+      _domain_wizard_read "  Domains to redirect, comma-separated (Enter to disable): " || return 1
+    fi
+    answer="$REPLY"
+    [[ -n "$answer" ]] || { printf ''; return 0; }
+    if [[ "${answer,,}" == "none" || "${answer,,}" == "нет" ]]; then
+      printf ''
+      return 0
+    fi
+    if normalized="$(_domain_wizard_normalize_list "$answer" "HTTP redirect allowlist" 0)"; then
+      printf '%s' "${normalized// /,}"
+      return 0
+    fi
+  done
+}
+
+installer_domain_wizard() {
+  local file="$1" directory current_panel current_subscription current_node
+  local current_selfmask current_web current_sni current_redirects extras used
+  local panel subscription node selfmask web extra_sni remnawave redirects
+  local answer tmp backup timestamp confirm_prompt
+  local panel_label subscription_label node_label selfmask_label web_label extra_label
+
+  [[ -t 0 && -t 1 ]] || { _domain_wizard_warn "Domain setup requires an interactive terminal."; return 1; }
+  [[ "${EUID:-$(id -u)}" -eq 0 ]] || { _domain_wizard_warn "Run the installer as root: sudo ./install.sh."; return 1; }
+
+  directory="$(dirname -- "$file")"
+  if [[ -e "$file" || -L "$file" ]]; then
+    [[ -f "$file" && ! -L "$file" ]] || {
+      _domain_wizard_warn "The domains path is not a regular file: $file"
+      return 1
+    }
+  fi
+
+  current_panel="$(_domain_wizard_read_value "$file" PANEL_DOMAIN)"
+  current_subscription="$(_domain_wizard_read_value "$file" SUBSCRIPTION_DOMAIN)"
+  current_node="$(_domain_wizard_read_value "$file" SELFSTEAL_DOMAIN)"
+  current_selfmask="$(_domain_wizard_read_value "$file" SELFMASK_DOMAIN)"
+  current_web="$(_domain_wizard_read_value "$file" WEB_DOMAIN)"
+  current_sni="$(_domain_wizard_read_value "$file" REMNAWAVE_SNI_DOMAINS)"
+  current_redirects="$(_domain_wizard_read_value "$file" HTTP_REDIRECT_DOMAINS)"
+
+  if _domain_wizard_is_ru; then
+    printf '\n  НАСТРОЙКА ДОМЕНОВ\n'
+    printf '  Укажи пять разных DNS-имён. Enter оставляет сохранённое значение.\n\n'
+    panel_label="Домен панели Remnawave"
+    subscription_label="Домен страницы подписок"
+    node_label="Домен Node / Selfsteal"
+    selfmask_label="Домен MTProxyL Selfmask / FakeTLS"
+    web_label="Домен MTProxyL WEB"
+    extra_label="Дополнительные SNI для Xray через запятую (можно пусто)"
+  else
+    printf '\n  DOMAIN CONFIGURATION\n'
+    printf '  Enter five distinct DNS hostnames. Press Enter to keep a saved value.\n\n'
+    panel_label="Remnawave Panel domain"
+    subscription_label="Subscription page domain"
+    node_label="Node / Selfsteal domain"
+    selfmask_label="MTProxyL Selfmask / FakeTLS domain"
+    web_label="MTProxyL WEB domain"
+    extra_label="Additional Xray SNI domains, comma-separated (optional)"
+  fi
+
+  panel="$(_domain_wizard_prompt_domain "$panel_label" "$current_panel" "")" || return 1
+  subscription="$(_domain_wizard_prompt_domain "$subscription_label" "$current_subscription" "$panel")" || return 1
+  node="$(_domain_wizard_prompt_domain "$node_label" "$current_node" "$panel $subscription")" || return 1
+  used="$panel $subscription $node"
+  selfmask="$(_domain_wizard_prompt_domain "$selfmask_label" "$current_selfmask" "$used")" || return 1
+  used+=" $selfmask"
+  web="$(_domain_wizard_prompt_domain "$web_label" "$current_web" "$used")" || return 1
+
+  extras="$(_domain_wizard_existing_extras "$current_sni" "$panel" "$subscription" "$node")"
+  used+=" $web"
+  extra_sni="$(_domain_wizard_prompt_list "$extra_label" "$extras" "$used")" || return 1
+
+  remnawave="$panel,$subscription,$node"
+  [[ -z "$extra_sni" ]] || remnawave+=",$(printf '%s' "$extra_sni" | tr ' ' ',')"
+  redirects="$(_domain_wizard_prompt_redirects "$current_redirects")" || return 1
+
+  printf '\n'
+  if _domain_wizard_is_ru; then
+    _domain_wizard_info "Будет сохранено в config/domains.env:"
+    _domain_wizard_info "Panel:         $panel"
+    _domain_wizard_info "Subscriptions: $subscription"
+    _domain_wizard_info "Node:           $node"
+    _domain_wizard_info "Selfmask:       $selfmask"
+    _domain_wizard_info "WEB:            $web"
+    _domain_wizard_info "Xray SNI:       $remnawave"
+    _domain_wizard_info "HTTP redirect:  ${redirects:-отключён}"
+    confirm_prompt="  Сохранить настройки доменов и продолжить установку? [Y/n]: "
+  else
+    _domain_wizard_info "Will be saved to config/domains.env:"
+    _domain_wizard_info "Panel:         $panel"
+    _domain_wizard_info "Subscriptions: $subscription"
+    _domain_wizard_info "Node:           $node"
+    _domain_wizard_info "Selfmask:       $selfmask"
+    _domain_wizard_info "WEB:            $web"
+    _domain_wizard_info "Xray SNI:       $remnawave"
+    _domain_wizard_info "HTTP redirect:  ${redirects:-disabled}"
+    confirm_prompt="  Save domains and continue installation? [Y/n]: "
+  fi
+
+  _domain_wizard_read "$confirm_prompt" || return 1
+  answer="${REPLY,,}"
+  case "$answer" in
+    n|no|н|нет)
+      _domain_wizard_info "Installation cancelled. The domains file was not changed."
+      return 10
+      ;;
+    ''|y|yes|д|да) ;;
+    *)
+      _domain_wizard_warn "Answer yes or no, then run the installer again."
+      return 10
+      ;;
+  esac
+
+  mkdir -p -- "$directory"
+  tmp="$(mktemp "$directory/.domains.env.XXXXXX")" || return 1
+  {
+    printf '# Generated by the Server Deployment interactive installer.\n'
+    printf 'PANEL_DOMAIN="%s"\n' "$panel"
+    printf 'SUBSCRIPTION_DOMAIN="%s"\n' "$subscription"
+    printf 'SELFSTEAL_DOMAIN="%s"\n' "$node"
+    printf 'SELFMASK_DOMAIN="%s"\n' "$selfmask"
+    printf 'WEB_DOMAIN="%s"\n' "$web"
+    printf 'REMNAWAVE_SNI_DOMAINS="%s"\n' "$remnawave"
+    printf 'HTTP_REDIRECT_DOMAINS="%s"\n' "$redirects"
+  } > "$tmp"
+  chmod 0600 "$tmp"
+
+  if [[ -f "$file" ]] && cmp -s "$tmp" "$file"; then
+    rm -f -- "$tmp"
+    _domain_wizard_info "Domain settings are unchanged."
+    return 0
+  fi
+
+  if [[ -f "$file" ]]; then
+    timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    backup="${file}.before-server-deployment.${timestamp}.$$"
+    cp -a -- "$file" "$backup"
+    chmod go-rwx "$backup"
+    _domain_wizard_info "Backup: $backup"
+  fi
+
+  mv -f -- "$tmp" "$file"
+  chmod 0600 "$file"
+  chown root:root "$file"
+  _domain_wizard_info "Saved domain settings: $file (root-only, 0600)."
+}
