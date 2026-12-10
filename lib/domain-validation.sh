@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate whitespace-separated DNS hostnames and reject case-insensitive duplicates.
+# Validate comma- or whitespace-separated DNS hostnames and reject case-insensitive duplicates.
 validate_domain_list() {
   local label="$1" raw="$2" allow_all="${3:-0}" domain normalized
   local -a domains=()
