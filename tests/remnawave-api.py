@@ -1107,6 +1107,18 @@ with tempfile.TemporaryDirectory() as temp:
         for consumer in api.SHARED_TOKEN_CONSUMERS:
             api._assert_token_consumers(api.read_config(config_state), (consumer,))
 
+        # A supposedly shared token with optional or additional permissions is
+        # rejected even when a single consumer asks to reuse it.
+        try:
+            api._assert_token_consumers(
+                {**api.read_config(config_state), "scopes": expected_shared + ["users:list"]},
+                ("config-profiles",),
+            )
+        except api.RemnawaveAPIError as exc:
+            assert "exact reviewed least-privilege" in str(exc)
+        else:
+            raise AssertionError("shared token with an extra users:list scope was accepted")
+
         # Re-running Extended+ reuses the same token and does not log in/mint.
         calls.clear()
         reused = api.configure_extended_plus_tokens(
