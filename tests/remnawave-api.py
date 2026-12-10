@@ -106,7 +106,7 @@ with patch.object(
     try:
         api.http_json(
             API_URL + "/api/tokens", "POST", api.api_headers(API_URL),
-            {"name": "LEGACY_ROUTE_INSPECTOR_TOKEN_NAME"},
+            {"name": "legacy-route-inspector"},
         )
     except api.RemnawaveAPIError as exc:
         error = str(exc)
@@ -316,7 +316,7 @@ with tempfile.TemporaryDirectory() as temp:
             API_URL,
             state,
             consumers=("subscription-templates",),
-            token_name="LEGACY_CLIENT_WHITELIST_TOKEN_NAME",
+            token_name="legacy-client-whitelist",
             http_json_fn=fake_responses(calls),
             input_fn=lambda prompt: "admin",
             password_fn=lambda prompt: "admin-password",
@@ -326,7 +326,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved["tokenUuid"] == TOKEN_UUID
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[3] == {
-        "name": "LEGACY_CLIENT_WHITELIST_TOKEN_NAME",
+        "name": "legacy-client-whitelist",
         "expiresInDays": 365,
         "scopes": TEMPLATE_SCOPES,
     }
@@ -387,7 +387,7 @@ with tempfile.TemporaryDirectory() as temp:
             API_URL,
             state,
             consumers=("subscription-settings",),
-            token_name="LEGACY_SUBSCRIPTION_SETTINGS_TOKEN_NAME",
+            token_name="legacy-subscription-settings",
             http_json_fn=fake_responses(calls),
             input_fn=lambda prompt: "admin",
             password_fn=lambda prompt: "admin-password",
@@ -732,14 +732,14 @@ with tempfile.TemporaryDirectory() as temp:
     with contextlib.redirect_stdout(output):
         saved = api.configure_api(
             API_URL, state, consumers=("route-inspector",),
-            token_name="LEGACY_ROUTE_INSPECTOR_TOKEN_NAME",
+            token_name="legacy-route-inspector",
             http_json_fn=route_responses,
             input_fn=lambda prompt: "admin",
             password_fn=lambda prompt: "admin-password",
         )
     assert any(url.endswith("/api/nodes") and method == "GET" for url, method, _ in calls)
     token_request = next(item for item in calls if item[0].endswith("/api/tokens"))
-    assert token_request[2]["name"] == "LEGACY_ROUTE_INSPECTOR_TOKEN_NAME"
+    assert token_request[2]["name"] == "legacy-route-inspector"
     assert len(token_request[2]["name"]) <= 32
     assert token_request[2]["scopes"] == ROUTE_INSPECTOR_SCOPES
     assert saved["consumers"] == ["route-inspector"]
@@ -827,7 +827,7 @@ with tempfile.TemporaryDirectory() as temp:
 
     declined = api.configure_api(
         API_URL, state, consumers=("route-inspector",),
-        token_name="LEGACY_ROUTE_INSPECTOR_TOKEN_NAME",
+        token_name="legacy-route-inspector",
         http_json_fn=existing_token_reads,
         input_fn=lambda prompt: "n",
         password_fn=lambda prompt: "unused",
@@ -890,7 +890,7 @@ with tempfile.TemporaryDirectory() as temp:
     with contextlib.redirect_stdout(io.StringIO()):
         upgraded = api.configure_api(
             API_URL, state, consumers=("route-inspector",),
-            token_name="LEGACY_ROUTE_INSPECTOR_TOKEN_NAME",
+            token_name="legacy-route-inspector",
             http_json_fn=upgraded_responses,
             input_fn=upgrade_inputs,
             password_fn=lambda prompt: "admin-password",
