@@ -46,6 +46,20 @@
       "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
     },
     {
+      "id": "installer-domain-wizard",
+      "path": "tests/installer-domain-wizard.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Runs the actual domain wizard in a PTY. Covers required hostname collection, invalid input retry, full Remnawave SNI allowlist generation, comma-separated redirect selection, all-host redirect, disabled redirects, preserved defaults, secure mode 0600 and timestamped backup."
+    },
+    {
       "id": "proxy-stack-orchestration",
       "path": "tests/proxy-stack-orchestration.sh",
       "area": "haproxy",
