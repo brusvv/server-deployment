@@ -282,7 +282,7 @@ with tempfile.TemporaryDirectory() as temp:
     mint = next(call for call in calls if call[0].endswith("/api/tokens"))
     assert mint[1] == "POST"
     assert mint[3] == {
-        "name": "server-deployment-api",
+        "name": "server-deployment",
         "expiresInDays": 365,
         "scopes": EXPECTED_SCOPES,
     }
