@@ -95,6 +95,12 @@ All gates below are mandatory before any operation releases the existing Xray :4
 - Require out-of-band VPS access / provider console availability to be operator-attested.
 
 ### B. Remnawave / Xray
+- The managed Config Profile workflow is implemented in `lib/routing/haproxy_xray_inbound.py`. It selects the profile explicitly and adds/removes the second inbound through the supported Config Profile API (GET / PATCH); it does not edit generated Node Xray files.
+- The helper clones the selected source VLESS/TCP/REALITY inbound, preserving its REALITY privateKey, shortIds, serverNames, fallback, sniffing and client provisioning settings. It changes only the clone's tag, bind address, port and `streamSettings.sockopt.acceptProxyProtocol=true`.
+- The new inbound is fixed to `127.0.0.1:1443`. The source public inbound on `:443` remains unchanged and must not accept PROXY protocol.
+- Before PATCH the helper runs a full candidate `xray run -test -config=stdin:` inside `remnanode`, writes a root-only full-profile backup, re-reads the profile to enforce optimistic concurrency, then PATCHes and verifies the read-back. Ambiguous API responses are reconciled by reading the profile again; the tool never blindly retries.
+- The helper refuses to adopt or remove an untracked inbound and removes only the exact inbound fingerprint it previously created. Profile assignment must be dedicated to the intended disposable/test Node; if the profile is shared, stop and create/use a dedicated profile first.
+- Config Profile preparation does **not** activate the inbound on a Node or in an Internal Squad, edit a Host, edit `services.env`, restart Xray, or alter HAProxy/firewall state. These are separate, explicitly verified steps.
 - Dedicated inbound exists on exactly `127.0.0.1:1443`, enabled on the intended local Node.
 - Its effective Config Profile has `sockopt.acceptProxyProtocol=true`.
 - The Node has restarted/redeployed with that profile and remains Online.
@@ -157,7 +163,7 @@ All gates below are mandatory before any operation releases the existing Xray :4
 12. Update the Remnawave Host to public port 443 (never 1443), verify the saved Host and client subscription, then perform actual external VLESS/REALITY, WEB HTTPS and Telegram MTProto tests over IPv4 and IPv6.
 13. Only mark `ACTIVE` after real clients pass, Selfmask/ACME works and original client-IP expectations are measured.
 
-No automatic Host update or Config Profile update may be claimed until a supported, tested Remnawave API workflow exists.
+Config Profile inbound add/remove is now implemented through the managed API workflow described above. The automation deliberately stops at saving and verifying the profile: Node/Core Configuration activation, Internal Squad membership and the final public Host update remain separate operator-controlled steps. Host API mutation is not implemented; the public Host must continue to expose port 443, never the internal port 1443.
 
 ## 7. Rollback contract
 
