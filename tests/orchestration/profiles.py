@@ -136,7 +136,7 @@ exit 0
 def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
     if profile and profile != "remnawave-cascade-entry":
         # Keep pre-populated domains, decline all-host redirects, and accept the summary.
-        inputs += "\n" * 6 + "n\n\n"
+        inputs += "\n" * 6 + "n\n\ny\n"
     output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
     if expected:
