@@ -111,6 +111,20 @@ All gates below are mandatory before any operation releases the existing Xray :4
 - No Host may expose port 1443 publicly. Remnawave Host must use public port 443 after cutover.
 - Host API mutation is not implemented/authorized by this design. The manager must present the exact manual Panel steps and require a separate read-back attestation.
 
+
+### B.1 Agreed migration shape: parallel inbounds first, single inbound after acceptance
+
+The rehearsal deliberately uses two Config Profile inbounds:
+
+- Existing `Steal`: public `:443`, normal VLESS/REALITY, no inbound PROXY acceptance. Keep it unchanged while validating the new route.
+- Managed `Steal-Haproxy`: `127.0.0.1:1443`, VLESS/REALITY clone with `acceptProxyProtocol=true`. Enable it separately on the disposable Node and in the same Internal Squad(s); the manager's Config Profile PATCH does not perform these actions.
+
+During bootstrap, keep the public Host on `Steal` and test the HAProxy → `Steal-Haproxy` path through the temporary SNI ingress. After client-level acceptance, cut public `:443` over to the MTProxyL-managed HAProxy and move the Host to `Steal-Haproxy`, retaining external Host port `443`. The loopback backend port must never be exposed.
+
+After a stable accepted cutover, a separate consolidation operation may remove the legacy public `Steal` definition. The intended single-inbound state is the existing `Steal-Haproxy` backend on `127.0.0.1:1443` with PROXY acceptance. Keep its tag during the first consolidation to avoid an unnecessary Remnawave reference migration; renaming it to `Steal` is optional and requires a separate inventory/update of every Host, Squad and other tag-based reference.
+
+The current helper's `remove` action removes the managed `Steal-Haproxy` inbound. It is **not** the consolidation operation and must not be used after cutover. Consolidation needs its own preview/apply/rollback workflow: complete profile backup, reference inventory, candidate Xray test, optimistic-concurrency check, supported API PATCH, read-back and real client verification. It must remove only the legacy `Steal` inbound and preserve the active loopback backend. Until that workflow is implemented and tested, keep both definitions in the Profile even after the public cutover; do not improvise consolidation through the helper.
+
 ### C. MTProxyL / WEB
 - Installed MTProxyL version and commit match the reviewed pinned version.
 - `FRONT_SERVER=haproxy`, `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`.
