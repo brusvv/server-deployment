@@ -82,10 +82,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "External management panels", "Uninstall"]
+             "Configure shared Server Deployment API token", "External management panels", "Uninstall"]
             if language == "en"
             else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
-                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Внешние панели управления", "Удаление"]
+                  "Перенос и миграция данных", "Настроить общий API-токен Server Deployment", "Внешние панели управления", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
