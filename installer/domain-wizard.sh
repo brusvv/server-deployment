@@ -48,7 +48,7 @@ _domain_wizard_contains() {
 _domain_wizard_normalize_list() {
   local raw="${1//,/ }" label="$2" allow_empty="${3:-0}"
   local item normalized
-  local -a values=() result=()
+  local -a values=() normalized_values=()
   local -A seen=()
   read -r -a values <<< "$raw"
   if (( ${#values[@]} == 0 )); then
@@ -67,9 +67,9 @@ _domain_wizard_normalize_list() {
       return 1
     fi
     seen["$normalized"]=1
-    result+=("$normalized")
+    normalized_values+=("$normalized")
   done
-  printf '%s' "${result[*]}"
+  printf '%s' "${normalized_values[*]}"
 }
 
 _domain_wizard_prompt_domain() {
