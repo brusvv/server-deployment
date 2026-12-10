@@ -498,7 +498,7 @@ def _assert_token_consumers(
     panel: dict,
     consumers: Iterable[str],
 ) -> None:
-    """Validate that the single managed token covers requested consumers only with known scopes."""
+    """Validate a managed token against the exact endpoint contract of its consumers."""
     selected = tuple(dict.fromkeys(consumers))
     stored_consumers = panel.get("consumers") or ["config-profiles"]
     if (
@@ -511,21 +511,21 @@ def _assert_token_consumers(
         )
 
     required_scopes: set[str] = set()
-    shared_required_scopes: set[str] = set()
     allowed_scopes: set[str] = set()
-    for consumer, requirement in TOKEN_SCOPE_REQUIREMENTS.items():
-        resource_map = requirement.get("resources")
-        endpoint_groups = resource_map.values() if isinstance(resource_map, dict) else (
-            requirement.get("endpoints", ()),
-        )
-        for endpoints in endpoint_groups:
+    # Only permissions that belong to these consumers are acceptable. A token
+    # for Route Inspector must not smuggle in Config Profile write permission
+    # merely because another Server Deployment consumer legitimately needs it.
+    for consumer in selected:
+        requirement = TOKEN_SCOPE_REQUIREMENTS[consumer]
+        resource_map = requirement.get("resources") or {
+            requirement["resource"]: requirement.get("endpoints", ())
+        }
+        for endpoints in resource_map.values():
             for endpoint in endpoints:
                 if isinstance(endpoint, (tuple, list)) and len(endpoint) == 3:
                     scope = endpoint[2]
+                    required_scopes.add(scope)
                     allowed_scopes.add(scope)
-                    shared_required_scopes.add(scope)
-                    if consumer in selected:
-                        required_scopes.add(scope)
         optional_map = requirement.get("optional_resources", {})
         if isinstance(optional_map, dict):
             for endpoints in optional_map.values():
@@ -549,6 +549,16 @@ def _assert_token_consumers(
     if set(stored_consumers) == set(SHARED_TOKEN_CONSUMERS):
         # The canonical shared token has one reviewed scope contract. Do not
         # silently accept optional or newly introduced permissions.
+        shared_required_scopes = {
+            endpoint[2]
+            for consumer_name, consumer_requirement in TOKEN_SCOPE_REQUIREMENTS.items()
+            for endpoints in (
+                consumer_requirement.get("resources") or {
+                    consumer_requirement.get("resource"): consumer_requirement.get("endpoints", ())
+                }
+            ).values()
+            for endpoint in endpoints
+        }
         if stored_scopes != shared_required_scopes:
             raise RemnawaveAPIError(
                 "The shared Server Deployment token has extra or missing scopes; "
