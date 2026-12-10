@@ -106,7 +106,10 @@ fi
 # eGamesAPI's combined installer expects SUB_DOMAIN; keep the project-facing
 # name SUBSCRIPTION_DOMAIN in domains.env and bridge it here.
 SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
-export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE
+SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"
+[[ -s "$SERVER_DEPLOYMENT_API_HELPER" ]] ||
+  die "Server Deployment Remnawave API helper is missing."
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER
 
 have git || die "git is required to retrieve the pinned eGamesAPI source."
 
