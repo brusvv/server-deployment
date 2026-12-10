@@ -56,6 +56,7 @@ python3 -m py_compile \
   tests/haproxy-optional-sni.py \
   tests/haproxy-bootstrap-sni.py \
   tests/installer-confirmation-ux.py \
+  tests/installer-domain-wizard.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
   tests/orchestration/language_selector.py \
