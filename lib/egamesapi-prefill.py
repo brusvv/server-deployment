@@ -36,6 +36,30 @@ READING_NEW = '''reading() {
 }'''
 
 
+API_TOKEN_OLD = '''    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
+'''
+API_TOKEN_NEW = '''    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
+
+    # Create the single least-privilege Server Deployment token while the
+    # one-time ADMIN JWT is still in memory. Do not reuse eGamesAPI's own
+    # wildcard remnawave-reverse-proxy token for this integration.
+    local sd_was_xtrace=0
+    [[ "$-" == *x* ]] && sd_was_xtrace=1
+    set +x
+    if [[ -n "${SERVER_DEPLOYMENT_API_HELPER:-}" && -s "$SERVER_DEPLOYMENT_API_HELPER" ]]; then
+        if ! printf '%s\\n' "$token" | python3 "$SERVER_DEPLOYMENT_API_HELPER" configure-from-admin-jwt --url "http://$domain_url"; then
+            echo "WARNING: Server Deployment API token was not provisioned; configure it later from Manage server → API." >&2
+        fi
+    else
+        echo "WARNING: Server Deployment API helper is unavailable; configure its token later from Manage server → API." >&2
+    fi
+    [[ "$sd_was_xtrace" -eq 1 ]] && set -x
+'''
+
+
+
 def replace_once(path: pathlib.Path, old: str, new: str) -> None:
     content = path.read_text(encoding="utf-8")
     count = content.count(old)
@@ -79,6 +103,8 @@ def main() -> int:
     try:
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, READING_OLD, READING_NEW)
+        for relative in ("src/caddy/install_panel_node.sh", "src/nginx/install_panel_node.sh"):
+            replace_once(root / relative, API_TOKEN_OLD, API_TOKEN_NEW)
     except (OSError, RuntimeError) as exc:
         print(f"Could not safely patch pinned eGamesAPI installer: {exc}", file=sys.stderr)
         return 1
