@@ -122,6 +122,15 @@ def main() -> None:
     _, same_candidate, changed_again = manager.build_candidate(candidate)
     assert changed_again is False and same_candidate == candidate
     panel = {"url": "https://panel.invalid", "token": "mock-token"}
+    already_present_panel = FakePanel(candidate)
+    existing_validation = []
+    existing_plan = manager.prepare(
+        panel, profile_uuid=PROFILE_UUID, profile_name=PROFILE_NAME,
+        api_call_fn=already_present_panel,
+        xray_validator=lambda config: existing_validation.append(copy.deepcopy(config)),
+    )
+    assert existing_plan["changed"] is False
+    assert existing_validation == [candidate], "existing inbound must still receive a full Xray config test"
     fake = FakePanel(original)
     plan = manager.prepare(
         panel, profile_uuid=PROFILE_UUID, profile_name=PROFILE_NAME,
