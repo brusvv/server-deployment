@@ -131,7 +131,7 @@ python3 "$SD_ROOT/lib/haproxy_bootstrap_config.py" "$config" "$tmp" \
  --xray-send-proxy "$XRAY_SEND_PROXY" ||
  die "$(sd_msg "Could not prepare the bootstrap SNI HAProxy candidate." "Не удалось подготовить временную SNI-конфигурацию HAProxy.")"
 
-"$binary" -c -q -f "$tmp" || die "HAProxy rejected the bootstrap candidate; active config was not changed."
+"$binary" -c -q -f "$tmp" || die "$(sd_msg "HAProxy rejected the bootstrap candidate; active config was not changed." "HAProxy отклонил временную конфигурацию bootstrap. Активная конфигурация не изменена.")"
 info "$(sd_msg "Bootstrap SNI candidate passed HAProxy syntax validation." "Временная SNI-конфигурация прошла проверку синтаксиса HAProxy.")"
 info "$(sd_msg "Target: *:$bootstrap_port; Remnawave SNI -> $xray_host:$xray_port; default -> $telemt_host:$telemt_port." "Маршрутизация: *:$bootstrap_port; SNI Remnawave → $xray_host:$xray_port; остальные подключения → $telemt_host:$telemt_port.")"
 info "$(sd_msg "Existing public Xray :443, Xray loopback :$xray_port, Telemt :$telemt_port, HTTP :80 and Selfmask loopback listener remain separate." "Существующие listener остаются раздельными: публичный Xray :443, Xray loopback :$xray_port, Telemt :$telemt_port, HTTP :80 и Selfmask loopback.")"
