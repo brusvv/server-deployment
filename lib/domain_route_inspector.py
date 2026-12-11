@@ -51,6 +51,11 @@ class InspectorError(ValueError):
     """Invalid query or unsafe local configuration state."""
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Localize CLI text while preserving product, protocol and API identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+
+
 def normalize_target(raw: str) -> tuple[str, str]:
     value = raw.strip()
     if not value:
@@ -1061,10 +1066,10 @@ def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
         try:
             raw = input(prompt).strip()
         except (EOFError, UnicodeDecodeError):
-            raise InspectorError("Interactive selection was interrupted") from None
+            raise InspectorError(_operator_text("Interactive selection was interrupted", "Ввод выбора прерван.")) from None
         if raw.isdigit() and minimum <= int(raw) <= count:
             return int(raw)
-        print(f"Enter a number from {minimum} to {count}.")
+        print(_operator_text(f"Enter a number from {minimum} to {count}.", f"Введи число от {minimum} до {count}."))
 
 
 def select_panel_context(
@@ -1078,58 +1083,64 @@ def select_panel_context(
         catalog = load_panel_catalog()
     except InspectorCatalogError as exc:
         raise InspectorError(
-            f"{exc}\nConfigure it from Manage server → Configuration and preflight → "
-            "Configure read-only Route Inspector API token."
+            _operator_text(
+                f"{exc}\nConfigure it from Manage server → Configuration and preflight → Configure read-only Route Inspector API token.",
+                f"{exc}\nНастрой токен Route Inspector только для чтения через меню: Управление сервером → Настройка и предварительная проверка."
+            )
         ) from None
 
     nodes = catalog["nodes"]
     if not nodes:
-        raise InspectorError("No Remnawave Nodes were returned by the Panel API.")
+        raise InspectorError(_operator_text("No Remnawave Nodes were returned by the Panel API.", "Panel API не вернул ни одной Node Remnawave."))
 
     # TestRoute runs on this host. A remote Panel Node is not a remote test target.
     if not _docker_container():
         raise InspectorError(
-            "The local remnanode container is not running. Selecting a remote Panel Node "
-            "cannot redirect TestRoute to another server."
+            _operator_text(
+                "The local remnanode container is not running. Selecting a remote Panel Node cannot redirect TestRoute to another server.",
+                "Локальный контейнер remnanode не запущен. Выбор удалённой Node в Panel не перенаправляет TestRoute на другой сервер."
+            )
         )
 
     if quick:
-        print("\nNODE + ACTIVE CONFIG — select the Node and its currently active Config Profile.")
-        print("The live TestRoute can test only the profile active on the selected local Node.")
+        print("\n" + _operator_text("NODE + ACTIVE CONFIG — select the Node and its currently active Config Profile.", "NODE + АКТИВНЫЙ CONFIG PROFILE — выбери Node и её текущий активный профиль."))
+        print(_operator_text("The live TestRoute can test only the profile active on the selected local Node.", "Текущий TestRoute проверяет только профиль, активный на выбранной локальной Node."))
     else:
-        print("\nPANEL CATALOG — select the Node installed on THIS server.")
-        print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
+        print("\n" + _operator_text("PANEL CATALOG — select the Node installed on THIS server.", "СПИСОК NODE В PANEL — выбери Node, установленную на ЭТОМ сервере."))
+        print(_operator_text("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.", "TestRoute выполняется внутри локального контейнера remnanode; выбор удалённой Node не запускает проверку на удалённом сервере."))
     for index, node in enumerate(nodes, start=1):
-        profile_name = node["profile"]["name"] if node.get("profile") else "no active Config Profile"
-        status = "connected" if node["isConnected"] else "disconnected"
+        profile_name = node["profile"]["name"] if node.get("profile") else _operator_text("no active Config Profile", "нет активного Config Profile")
+        status = _operator_text("connected", "подключена") if node["isConnected"] else _operator_text("disconnected", "не подключена")
         country = f" / {node['countryCode']}" if node["countryCode"] else ""
         address = f" — {node['address']}" if node.get("address") else ""
         print(f"  {index}. {node['name']}{country}{address} — {status} — {profile_name}")
     node_prompt = (
-        "Node + active Config Profile [number]: " if quick
-        else "Local Node [number]: "
+        _operator_text("Node + active Config Profile [number]: ", "Node + активный Config Profile [номер]: ") if quick
+        else _operator_text("Local Node [number]: ", "Локальная Node [номер]: ")
     )
     node_index = _choose_number(node_prompt, len(nodes))
     node = nodes[node_index - 1]
     print(
-        "\nConfirm that this is the RemnaNode installed on THIS server. "
-        "TestRoute will still execute only inside the local container."
+        _operator_text(
+            "\nConfirm that this is the RemnaNode installed on THIS server. TestRoute will still execute only inside the local container.",
+            "\nПодтверди, что это RemnaNode, установленная на ЭТОМ сервере. TestRoute всё равно будет выполняться только в локальном контейнере."
+        )
     )
-    if _choose_number("Is this the local Node? [1 = yes / 0 = cancel]: ", 1, allow_zero=True) == 0:
-        raise InspectorError("Node selection cancelled; no route test was executed.")
+    if _choose_number(_operator_text("Is this the local Node? [1 = yes / 0 = cancel]: ", "Это локальная Node? [1 = да / 0 = отмена]: "), 1, allow_zero=True) == 0:
+        raise InspectorError(_operator_text("Node selection cancelled; no route test was executed.", "Выбор Node отменён; проверка маршрута не запускалась."))
     if not node.get("profileUuid") or not node.get("profile"):
         raise InspectorError(f"Node {node['name']!r} has no active Config Profile in Remnawave.")
     if node.get("isDisabled"):
-        print("WARNING: selected Panel Node is disabled.")
+        print(_operator_text("WARNING: selected Panel Node is disabled.", "ВНИМАНИЕ: выбранная Node отключена в Panel."))
     if not node.get("isConnected"):
-        print("WARNING: selected Panel Node is disconnected; Panel state may be stale.")
+        print(_operator_text("WARNING: selected Panel Node is disconnected; Panel state may be stale.", "ВНИМАНИЕ: выбранная Node не подключена; состояние Panel может быть устаревшим."))
 
     profile = node["profile"]
     if quick:
-        print(f"\nSelected config: {profile['name']} — ACTIVE on {node['name']}")
-        print("Inactive profiles are not offered for a live test: TestRoute uses the running Core.")
+        print(_operator_text(f"\nSelected config: {profile['name']} — ACTIVE on {node['name']}", f"\nВыбранный профиль: {profile['name']} — АКТИВЕН на {node['name']}"))
+        print(_operator_text("Inactive profiles are not offered for a live test: TestRoute uses the running Core.", "Неактивные профили не предлагаются для проверки: TestRoute использует уже запущенное ядро."))
     else:
-        print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
+        print(_operator_text(f"\nConfig Profile: {profile['name']} (active on selected Node)", f"\nConfig Profile: {profile['name']} (активен на выбранной Node)"))
     profile_detail = load_profile_config_snapshot(node["profileUuid"])
     profile_snapshot = None
     if profile_detail.get("available"):
@@ -1153,8 +1164,8 @@ def select_panel_context(
         print("Profile details: unavailable from Panel; Node/Inbound selection can continue.")
     inbounds = node.get("activeInbounds") or []
     if not inbounds:
-        raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
-    print("Active Inbounds:")
+        raise InspectorError(_operator_text(f"Node {node['name']!r} has no active Inbounds in its selected profile.", f"У Node {node['name']!r} нет активных Inbound в выбранном профиле."))
+    print(_operator_text("Active Inbounds:", "Активные Inbound:"))
     if quick and all_inbounds:
         selected_inbounds = inbounds
         inbound_index = 0
@@ -1183,17 +1194,17 @@ def select_panel_context(
     selected_user = ""
     if catalog.get("users_available") and users:
         shown_users = users[:50]
-        print("\nOptional user context (0 = no user):")
+        print(_operator_text("\nOptional user context (0 = no user):", "\nДополнительный контекст пользователя (0 = не выбирать):"))
         for index, user in enumerate(shown_users, start=1):
             suffix = f" <{user['email']}>" if user.get("email") else ""
             print(f"  {index}. {user['username']}{suffix}")
         if len(users) > 50 or catalog.get("user_count_returned", 0) >= 25:
             print("  The Panel may have returned only the first page of users.")
-        user_index = _choose_number("User [0 = no user]: ", len(shown_users), allow_zero=True)
+        user_index = _choose_number(_operator_text("User [0 = no user]: ", "Пользователь [0 = не выбирать]: "), len(shown_users), allow_zero=True)
         if user_index:
             selected_user = shown_users[user_index - 1]["username"]
     else:
-        print("\nUser directory unavailable or empty; User context will be omitted.")
+        print(_operator_text("\nUser directory unavailable or empty; User context will be omitted.", "\nСписок пользователей недоступен или пуст; контекст пользователя не будет добавлен."))
 
     return {
         "node_name": node["name"],
