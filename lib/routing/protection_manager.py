@@ -121,7 +121,7 @@ def _load_generation_manifest(
         try:
             context = prepare_generation_source()
         except GenerationSourceError as exc:
-            raise ProtectionManagerError(str(exc)) from exc
+            raise ProtectionManagerError(_operator_text(f"Could not prepare the generation source: {exc}", f"Не удалось подготовить источник генерации: {exc}")) from exc
         selected_manifest = Path(context["manifest_path"])
         repository_root = Path(context["repository_root"])
     else:
@@ -141,7 +141,7 @@ def _load_generation_manifest(
 def _reject_symlink_components(path: Path, label: str) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
-            raise ProtectionManagerError(f"symlink in {label} path is not allowed: {component}")
+            raise ProtectionManagerError(_operator_text(f"Symlink in {label} path is not allowed: {component}", f"Symlink в пути {label} запрещён: {component}"))
 
 
 def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
@@ -154,7 +154,7 @@ def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
             timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ProtectionManagerError(f"Git operation failed: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Git operation failed: {exc}", f"Ошибка выполнения Git: {exc}")) from exc
     return result.stdout.strip()
 
 
@@ -261,7 +261,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
             })
             base_manifest = load_source_manifest(overrides_path=None)
     except (SourceProviderError, DLCExpansionError) as exc:
-        raise ProtectionManagerError(str(exc)) from exc
+        raise ProtectionManagerError(_operator_text(f"Could not load the selected domain source provider: {exc}", f"Не удалось загрузить выбранный источник доменов: {exc}")) from exc
 
     domains = previous_domains if previous_domains is not None else list(base_manifest["client_whitelist"]["extra_domains"])
     cidrs = previous_cidrs if previous_cidrs is not None else list(base_manifest["client_whitelist"]["extra_cidrs"])
@@ -307,7 +307,7 @@ def ensure_pinned_dlc_checkout(
     _reject_symlink_components(target, "DLC checkout")
 
     if shutil.which("git") is None:
-        raise ProtectionManagerError("Git is required to fetch the pinned Client Whitelist source")
+        raise ProtectionManagerError(_operator_text("Git is required to fetch the pinned Client Whitelist source.", "Для получения закреплённого источника Client Whitelist требуется Git."))
 
     def git(*args: str, timeout: int = 30, check: bool = True):
         try:
@@ -319,11 +319,11 @@ def ensure_pinned_dlc_checkout(
                 timeout=timeout,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise ProtectionManagerError(f"could not inspect or update DLC checkout: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not inspect or update the DLC checkout: {exc}", f"Не удалось проверить или обновить DLC checkout: {exc}")) from exc
 
     if target.exists():
         if not target.is_dir():
-            raise ProtectionManagerError(f"DLC checkout path is not a directory: {target}")
+            raise ProtectionManagerError(_operator_text(f"DLC checkout path is not a directory: {target}", f"Путь DLC checkout не является каталогом: {target}"))
         try:
             return verify_dlc_checkout(target, manifest)
         except DLCExpansionError as verify_error:
@@ -332,7 +332,7 @@ def ensure_pinned_dlc_checkout(
         status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
         if status:
             raise ProtectionManagerError(
-                "DLC checkout has local modifications or untracked files; refusing to update it"
+                _operator_text("DLC checkout has local modifications or untracked files; refusing to update it.", "В DLC checkout есть локальные изменения или неотслеживаемые файлы; обновление запрещено.")
             )
         remote = git("remote", "get-url", "origin").stdout.strip().removesuffix(".git").rstrip("/")
         expected_remote = source["repository"].removesuffix(".git").rstrip("/")
@@ -344,7 +344,7 @@ def ensure_pinned_dlc_checkout(
             })
         if remote not in allowed_remotes:
             raise ProtectionManagerError(
-                "existing DLC checkout origin does not match the active source provider; refusing to modify it"
+                _operator_text("Existing DLC checkout origin does not match the active source provider; refusing to modify it.", "Origin существующего DLC checkout не совпадает с активным источником; изменение каталога запрещено.")
             )
         current_commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
         if current_commit == source["commit"]:
@@ -356,14 +356,14 @@ def ensure_pinned_dlc_checkout(
         )
         if ancestor.returncode != 0:
             raise ProtectionManagerError(
-                "new pinned DLC commit is not a fast-forward from the existing checkout; "
+                _operator_text("The pinned DLC commit is not a fast-forward from the existing checkout; ", "Закреплённый commit DLC не является fast-forward относительно текущего checkout; ")
                 "manual reconciliation is required"
             )
         try:
             git("fetch", "--quiet", "origin", source["commit"], timeout=300)
             fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
             if fetched != source["commit"]:
-                raise ProtectionManagerError("fetched DLC object does not match the manifest pin")
+                raise ProtectionManagerError(_operator_text("Fetched DLC object does not match the manifest pin.", "Полученный объект DLC не совпадает с commit, закреплённым в манифесте."))
             git("checkout", "--quiet", "--detach", source["commit"], timeout=120)
             return verify_dlc_checkout(target, manifest)
         except Exception as exc:
@@ -373,11 +373,11 @@ def ensure_pinned_dlc_checkout(
                 git("checkout", "--quiet", "--detach", current_commit, timeout=120)
             except Exception as rollback_exc:
                 raise ProtectionManagerError(
-                    f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})"
+                    _operator_text(f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})", f"Не удалось обновить закреплённый DLC commit ({exc}) и восстановить предыдущий checkout ({rollback_exc})")
                 ) from exc
             if isinstance(exc, ProtectionManagerError):
                 raise
-            raise ProtectionManagerError(f"could not advance the clean DLC checkout: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not advance the clean DLC checkout: {exc}", f"Не удалось обновить чистый DLC checkout: {exc}")) from exc
 
     parent = target.parent
     _reject_symlink_components(parent, "DLC checkout parent")
@@ -414,7 +414,7 @@ def ensure_pinned_dlc_checkout(
         if isinstance(exc, ProtectionManagerError):
             raise
         raise ProtectionManagerError(
-            f"could not fetch/verify the pinned DLC commit {source['commit']}: {exc}"
+            _operator_text(f"Could not fetch/verify the pinned DLC commit {source['commit']}: {exc}", f"Не удалось получить или проверить закреплённый DLC commit {source['commit']}: {exc}")
         ) from exc
 
 
@@ -461,10 +461,10 @@ def _backup_domain_source_file(
 ) -> Path:
     _reject_symlink_components(source, "domain source override")
     if not source.is_file():
-        raise ProtectionManagerError(f"domain source override is not a regular file: {source}")
+        raise ProtectionManagerError(_operator_text(f"Domain source override is not a regular file: {source}", f"Файл переопределения источников доменов не является обычным файлом: {source}"))
     info = source.stat()
     if info.st_size > 256 * 1024:
-        raise ProtectionManagerError("domain source override exceeds 256 KiB")
+        raise ProtectionManagerError(_operator_text("Domain source override exceeds 256 KiB.", "Файл переопределения источников доменов превышает 256 КиБ."))
     raw = source.read_bytes()
     target_dir = Path(backup_dir).expanduser().absolute()
     _reject_symlink_components(target_dir, "domain source backup")
@@ -504,11 +504,11 @@ def save_domain_source_overrides(
 ) -> dict[str, Any]:
     """Validate a complete source edit, verify pinned DLC tags and save privately."""
     if confirmed is not True:
-        raise ProtectionManagerError("saving domain source changes requires explicit confirmation")
+        raise ProtectionManagerError(_operator_text("Saving domain source changes requires explicit confirmation.", "Для сохранения изменений источников доменов требуется явное подтверждение."))
     try:
         validated = validate_domain_source_document(document)
     except DomainSourceError as exc:
-        raise ProtectionManagerError(str(exc)) from exc
+        raise ProtectionManagerError(_operator_text(f"Invalid domain source document: {exc}", f"Некорректный документ источников доменов: {exc}")) from exc
 
     base_manifest, generation_context = _load_generation_manifest(overrides_path=None)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(base_manifest)
@@ -519,9 +519,9 @@ def save_domain_source_overrides(
             reject_unsupported=base_manifest.get("_source_provider_id", "v2fly") != "v2fly",
         )
     except DLCExpansionError as exc:
-        raise ProtectionManagerError(f"DLC tag validation failed: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"DLC tag validation failed: {exc}", f"Проверка DLC-тегов не пройдена: {exc}")) from exc
     if not suffix and not exact:
-        raise ProtectionManagerError("selected DLC tags produced no domains")
+        raise ProtectionManagerError(_operator_text("Selected DLC tags produced no domains.", "Выбранные DLC-теги не содержат доменов."))
 
     target = Path(override_file).expanduser().absolute()
     _reject_symlink_components(target, "domain source override")
@@ -550,7 +550,7 @@ def save_domain_source_overrides(
     try:
         digest = write_source_override(validated, path=target)
     except DomainSourceError as exc:
-        raise ProtectionManagerError(f"could not save domain source overrides: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
 
     effective, _ = _load_generation_manifest(overrides_path=target)
     return {
@@ -855,7 +855,7 @@ def status_report(
     if repo_path.exists():
         try:
             if active_manifest is None:
-                raise ProtectionManagerError("active source provider manifest is unavailable")
+                raise ProtectionManagerError(_operator_text("Active source provider manifest is unavailable.", "Манифест активного источника доменов недоступен."))
             verify_dlc_checkout(repo_path, active_manifest)
             report["client_whitelist"]["dlc_checkout"] = "PASS"
         except Exception as exc:
@@ -1006,7 +1006,7 @@ def main(argv: list[str] | None = None) -> int:
             result = generation_source_summary()
         elif args.action == "generation-source-set":
             if not args.generation_source:
-                raise ProtectionManagerError("generation-source-set requires github or local")
+                raise ProtectionManagerError(_operator_text("generation-source-set requires github or local.", "Для generation-source-set допустимы только github или local."))
             write_source_selection(args.generation_source)
             result = generation_source_summary()
         elif args.action == "prepare-dlc":
@@ -1108,7 +1108,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "server-guard-preview":
             if not args.profile_name:
-                raise ProtectionManagerError("--profile-name is required for Server Guard preview")
+                raise ProtectionManagerError(_operator_text("--profile-name is required for Server Guard preview.", "Для предпросмотра Server Guard требуется указать --profile-name."))
             result = preview_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
