@@ -21,7 +21,7 @@ _log() {
   line="[$timestamp] [$level] $message"
   rendered="$line"
 
-  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
     case "$level" in
       INFO)  prefix=$'\033[36m' ;;
       WARN)  prefix=$'\033[33m' ;;
