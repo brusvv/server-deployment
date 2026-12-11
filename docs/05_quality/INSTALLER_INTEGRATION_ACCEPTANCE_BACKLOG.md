@@ -347,7 +347,7 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [x] Add Readline-safe cyan highlighting to Routing Protection profile/schedule prompts and destructive component/self-removal phrase prompts; preserve exact confirmation words YES, REMOVE and DELETE.
 - [x] Remove a redundant second component-removal confirmation check discovered during the localization review.
 - [ ] Add isolated PTY tests for destructive component removal and self-removal confirmation/refusal paths.
-- [ ] Run and pass the full fast/static and integration CI jobs on the exact current branch HEAD.
+- [x] Run and pass the full fast/static and integration CI jobs on the exact current branch HEAD (`dc0ca6050c5baaab7760cda918743ef4e5ea6523`; [CI run](https://github.com/brusvv/server-deployment/actions/runs/48781068668)).
 - [ ] Complete clean disposable-VM install tests in Russian and English.
 
 ### SNI loopback inbound test profile
@@ -366,9 +366,15 @@ The operator-applied Config Profile change is not a Node-runtime or traffic PASS
 
 The shared menu renderer already provides cyan section headings and option numbers, white primary titles, muted subtitles, green/warning/bad status values, and yellow warning labels. Stage logs color only the timestamp/level prefix; persisted log lines remain plain text. The common confirmation prompt and HAProxy stage confirmation now use the same cyan prompt treatment with Readline markers. The domain wizard keeps its own TTY-aware prompt handling.
 
-The 2026-12-11 pass additionally removed remaining raw English operator messages from `modules/03-network-adapter.sh` and translated raw HAProxy validation/confirmation messages in `modules/05-haproxy.sh`. Technical identifiers such as `XRAY_SEND_PROXY`, `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED`, `HAPROXY_CONFIG`, `acceptProxyProtocol`, `PROXY protocol`, `systemd`, `HAProxy` and `Xray` remain literal where they identify actual settings or components.
+The 2026-12-11 pass additionally localized operator-facing output in `modules/03-network-adapter.sh`, `modules/04-mtproxyl.sh`, `modules/05-haproxy.sh`, the Remnawave user-migration menu, uninstall flows and Routing Protection prompts. Russian menu copy was also polished to translate incidental English phrases such as read-only, host-wide, and production while retaining exact product, protocol and API identifiers. Technical identifiers such as `XRAY_SEND_PROXY`, `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED`, `HAPROXY_CONFIG`, `acceptProxyProtocol`, `PROXY protocol`, `systemd`, `HAProxy` and `Xray` remain literal where they identify actual settings or components.
 
 Automated PTY coverage now asserts localized prompt suffixes and the presence/absence of ANSI escapes for color-capable, `NO_COLOR=1` and `TERM=dumb` terminals. The domain-wizard PTY test also checks its cyan prompt/header output. These tests are in the existing fast/static and integration workflows; this does not replace a full source-string audit.
 
 ### CI evidence status
-Current branch CI must be checked on the exact latest branch SHA after the localization and test-contract updates. A cancelled/superseded workflow run is not PASS; a pending workflow run is not PASS. Record both fast/static and integration jobs and the exact SHA once complete.
+<badge>Not part of this document</badge>
+The exact code head `dc0ca6050c5baaab7760cda918743ef4e5ea6523` passed both GitHub Actions jobs:
+- Fast and static regressions — PASS.
+- Integration and filesystem regressions — PASS.
+Evidence: [workflow run 48781068668](https://github.com/brusvv/server-deployment/actions/runs/48781068668).
+
+This verifies automated repository checks only. The full string audit, isolated destructive-flow PTY coverage, and clean disposable-VM install tests in Russian and English remain open.
