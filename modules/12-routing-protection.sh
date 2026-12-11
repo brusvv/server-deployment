@@ -172,9 +172,9 @@ else
 fi
 while true; do
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-    read -r -p "Номер Config Profile [1-$profile_count]: " profile_choice </dev/tty
+    read -e -r -p "$(_ui_prompt_text "Номер Config Profile [1-$profile_count]: ")" profile_choice </dev/tty
   else
-    read -r -p "Config Profile number [1-$profile_count]: " profile_choice </dev/tty
+    read -e -r -p "$(_ui_prompt_text "Config Profile number [1-$profile_count]: ")" profile_choice </dev/tty
   fi
   [[ "$profile_choice" =~ ^[0-9]+$ ]] || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
   (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
@@ -182,9 +182,9 @@ while true; do
   [[ -n "$PROFILE_NAME" ]] || { warn "$(_sd_msg "The selected profile could not be resolved." "Не удалось определить выбранный профиль.")"; continue; }
   profile_confirm=""
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-    read -r -p "Подтверди, что '$PROFILE_NAME' активен на локальной RemnaNode. Введи YES: " profile_confirm </dev/tty
+    read -e -r -p "$(_ui_prompt_text "Подтверди, что '$PROFILE_NAME' активен на локальной RemnaNode. Введи точное слово YES: ")" profile_confirm </dev/tty
   else
-    read -r -p "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type YES: " profile_confirm </dev/tty
+    read -e -r -p "$(_ui_prompt_text "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type the exact word YES: ")" profile_confirm </dev/tty
   fi
   [[ "$profile_confirm" == "YES" ]] && break
   warn "$(_sd_msg "Profile selection was not confirmed; choose again." "Выбор профиля не подтверждён. Выбери его ещё раз.")"
@@ -237,18 +237,18 @@ info "$(_sd_msg "Applied components successfully." "Компоненты усп�
 
 printf '\n'
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-  read -r -p "Включить автоматическое обновление источников маршрутизации? По умолчанию — раз в неделю. Panel и firewall этим обновлением не изменяются. [д/н]: " auto_update_answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Включить автоматическое обновление источников маршрутизации? По умолчанию — раз в неделю. Panel и firewall этим обновлением не изменяются. [д/н]: ")" auto_update_answer </dev/tty
 else
-  read -r -p "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: " auto_update_answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: ")" auto_update_answer </dev/tty
 fi
 case "$auto_update_answer" in
   y|Y|yes|YES|д|Д|да|ДА)
     if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
       printf '%s\\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
-      read -r -p "Периодичность [1/2]: " auto_update_schedule </dev/tty
+      read -e -r -p "$(_ui_prompt_text "Периодичность [1/2]: ")" auto_update_schedule </dev/tty
     else
       printf '%s\\n' '  1. Weekly - recommended' '  2. Daily'
-      read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
+      read -e -r -p "$(_ui_prompt_text "Schedule [1/2]: ")" auto_update_schedule </dev/tty
     fi
     case "$auto_update_schedule" in
       2) auto_update_schedule=daily ;;
