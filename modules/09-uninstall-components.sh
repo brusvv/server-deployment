@@ -8,15 +8,20 @@ load_config
 : "${MTProxyL_DIR:=/opt/mtproxyl}"
 require_root
 
-[[ -r /dev/tty && -w /dev/tty ]] || die "Component removal requires an interactive terminal."
-command -v systemctl >/dev/null 2>&1 || die "systemd is required for managed component removal."
+_sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
+
+[[ -r /dev/tty && -w /dev/tty ]] || die "$(_sd_msg "Component removal requires an interactive terminal." "Удаление компонентов требует интерактивного терминала.")"
+command -v systemctl >/dev/null 2>&1 || die "$(_sd_msg "systemd is required for managed component removal." "Для управляемого удаления компонентов требуется systemd.")"
 
 declare -a compose_files=() services=() paths=()
 declare -A service_seen=()
 add_path() {
   local path="$1"
   [[ -n "$path" && "$path" == /* && "$path" != "/" ]] || return 0
-  case "/$path/" in */../*) die "Unsafe configured removal path: $path";; esac
+  case "/$path/" in */../*) die "$(_sd_msg "Unsafe configured removal path: $path" "Небезопасный путь удаления в конфигурации: $path")";; esac
   if [[ -e "$path" || -L "$path" ]]; then
     paths+=("$path")
   fi
@@ -45,13 +50,30 @@ add_path "/opt/mtproxyl-haproxy"
 add_path "/var/lib/server-deployment/warp-masque"
 add_path "$STATE_DIR"
 
-printf '\nSERVER DEPLOYMENT — COMPONENT REMOVAL\n'
-printf '\nDetected Compose files:\n'
-if (("${#compose_files[@]}" == 0)); then printf '  none\n'; else printf '  %s\n' "${compose_files[@]}"; fi
-printf '\nDetected managed services:\n'
+printf '\n%s\n' "$(_sd_msg "SERVER DEPLOYMENT — COMPONENT REMOVAL" "SERVER DEPLOYMENT — УДАЛЕНИЕ КОМПОНЕНТОВ")"
+printf '\n%s\n' "$(_sd_msg "Detected Compose files:" "Обнаруженные Compose-файлы:")"
+if (("${#compose_files[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${compose_files[@]}"; fi
+printf '\n%s\n' "$(_sd_msg "Detected managed services:" "Обнаруженные управляемые службы:")"
 if (("${#services[@]}" == 0)); then printf '  none\n'; else printf '  %s\n' "${services[@]}"; fi
-printf '\nDetected paths queued for removal:\n'
+printf '\n%s\n' "$(_sd_msg "Detected paths queued for removal:" "Пути, подготовленные к удалению:")"
 if (("${#paths[@]}" == 0)); then printf '  none\n'; else printf '  %s\n' "${paths[@]}"; fi
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+cat <<'NOTICE'
+
+ВНИМАНИЕ: это необратимое действие. Будут удалены контейнеры Remnawave,
+Compose-сети и именованные тома. Данные базы, хранящиеся в этих томах, будут
+уничтожены. Также будут удалены каталоги MTProxyL/HAProxy и состояние
+Server Deployment (включая ключи регистрации WARP и общий API-токен Remnawave).
+Резервная копия файлов проекта НЕ содержит Docker volumes и базу данных.
+
+Эта процедура не очищает firewall хоста, не удаляет сертификаты, общие с
+другими сайтами, не удаляет Docker и не удаляет произвольные системные пакеты.
+Маршруты WARP в Config Profile Remnawave нужно отключить отдельно до удаления Panel.
+NOTICE
+  printf "Каскадные маршруты VPS A и записи WARP в Config Profile удалённого сервера не изменяются. Отключи их отдельно до удаления локальной Panel.\n"
+  confirm "Проверь список ресурсов. Продолжить удаление?" || { info "Удаление отменено."; exit 0; }
+  read -r -p "Введи REMOVE, чтобы безвозвратно удалить перечисленные данные: " answer </dev/tty
+else
 cat <<'NOTICE'
 
 WARNING: This is destructive. Remnawave containers, Compose networks and named
@@ -64,9 +86,11 @@ This routine does not flush the host firewall, remove certificates shared with
 other sites, uninstall Docker, or delete arbitrary system packages. WARP routes
 in a Remnawave Config Profile must be disabled separately before Panel removal.
 NOTICE
-printf "Remote VPS A cascade routes and WARP Config Profile entries are not modified by this local removal. Disable them separately before deleting the local Panel.\n"
-confirm "Review the detected resources and continue?" || { info "Removal cancelled."; exit 0; }
-read -r -p "Type REMOVE to permanently destroy the listed application data: " answer </dev/tty
+  printf "Remote VPS A cascade routes and WARP Config Profile entries are not modified by this local removal. Disable them separately before deleting the local Panel.\n"
+  confirm "Review the detected resources and continue?" || { info "Removal cancelled."; exit 0; }
+  read -r -p "Type REMOVE to permanently destroy the listed application data: " answer </dev/tty
+fi
+[[ "$answer" == REMOVE ]] || { info "$(_sd_msg "Removal cancelled; confirmation phrase did not match." "Удаление отменено: подтверждающая фраза не совпала.")"; exit 0; }
 [[ "$answer" == REMOVE ]] || { info "Removal cancelled; confirmation phrase did not match."; exit 0; }
 
 for compose in "${compose_files[@]}"; do
@@ -76,12 +100,12 @@ for compose in "${compose_files[@]}"; do
   elif docker-compose version >/dev/null 2>&1; then
     (cd "$dir" && docker-compose down --volumes --remove-orphans)
   else
-    die "Compose file found but Docker Compose is unavailable; refusing to remove files while containers may still run."
+    die "$(_sd_msg "Compose file found but Docker Compose is unavailable; refusing to remove files while containers may still run." "Найден Compose-файл, но Docker Compose недоступен. Отказ от удаления файлов, пока контейнеры могут работать.")"
   fi
 done
 
 for unit in "${services[@]}"; do
-  systemctl disable --now "$unit" || warn "Could not stop/disable $unit"
+  systemctl disable --now "$unit" || warn "$(_sd_msg "Could not stop/disable $unit" "Не удалось остановить или отключить службу $unit")"
   unit_path="$(systemctl show -p FragmentPath --value "$unit" 2>/dev/null || true)"
   if [[ -n "$unit_path" && "$unit_path" == /etc/systemd/system/* && -e "$unit_path" ]]; then
     rm -f -- "$unit_path"
@@ -96,12 +120,12 @@ for p in "${paths[@]}"; do
   case "$p" in
     "$REMNAWAVE_DIR"|"$MTProxyL_DIR"|/opt/mtproxyl-haproxy|/var/lib/server-deployment/warp-masque|"$STATE_DIR")
       rm -rf --one-file-system -- "$p"
-      info "Removed $p"
+      info "$(_sd_msg "Removed $p" "Удалено: $p")"
       ;;
     *)
-      warn "Skipped path outside the explicit removal allowlist: $p"
+      warn "$(_sd_msg "Skipped path outside the explicit removal allowlist: $p" "Пропущен путь вне разрешённого списка удаления: $p")"
       ;;
   esac
 done
 
-info "Known component removal finished. Review firewall rules and certificates manually; shared host resources were intentionally left untouched."
+info "$(_sd_msg "Known component removal finished. Review firewall rules and certificates manually; shared host resources were intentionally left untouched." "Удаление известных компонентов завершено. Проверь firewall и сертификаты вручную; общие ресурсы хоста намеренно не затрагивались.")"
