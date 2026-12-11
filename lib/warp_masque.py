@@ -190,7 +190,13 @@ _RU = {
     "Invalid selection": "Некорректный выбор.",
     "Unexpected Config Profile response": "Config Profile вернул неожиданный ответ.",
     "UDP endpoint probe failed: {error}": "Проверка UDP endpoint не удалась: {error}",
-    "Usage: warp_masque.py [menu|initial|status]": "Использование: warp_masque.py [menu|initial|status]"
+    "Usage: warp_masque.py [menu|initial|status]": "Использование: warp_masque.py [menu|initial|status]",
+    "Invalid routing policy": "Некорректная политика маршрутизации.",
+    "no attached nodes": "нет подключённых Node",
+    "unnamed": "без имени",
+    "unknown UUID": "UUID неизвестен",
+    "untagged": "без тега",
+    "unknown": "неизвестно"
 }
 
 
@@ -342,7 +348,7 @@ def select_profile(panel):
     if not rows: raise WarpError(tr("No Config Profiles found"))
     section(tr("Remnawave Config Profiles"))
     for i,row in enumerate(rows,1):
-        nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or "no attached nodes"
+        nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or tr("no attached nodes")
         print(f"  {i}. {row.get('name')} | {row.get('uuid')} | {nodes}")
     value = input(tr("Select [{first}-{last}]: ", first=1, last=len(rows))).strip()
     if not value.isdigit() or not 1 <= int(value) <= len(rows): raise WarpError(tr("Invalid profile selection"))
@@ -440,7 +446,7 @@ def build_rule(mode,tag,domains=None):
     if mode=="none": return None
     if mode=="all": return {"type":"field","outboundTag":tag}
     if mode=="domains" and domains: return {"type":"field","domain":["domain:"+d for d in domains],"outboundTag":tag}
-    raise WarpError("Invalid routing policy")
+    raise WarpError(tr("Invalid routing policy"))
 
 def is_catch_all(rule):
     keys=("inboundTag","domain","ip","port","source","user","protocol","attrs","network","sourcePort")
@@ -478,19 +484,19 @@ def inspect_profile(panel, uuid):
         raise WarpError(tr("Config Profile contains an unexpected inbound/outbound/routing structure"))
     nodes = profile.get("nodes") or []
     heading(tr("Config Profile — read-only inspection"))
-    print(tr("Name: {value}", value=profile.get("name", "unnamed")))
+    print(tr("Name: {value}", value=profile.get("name", tr("unnamed"))))
     print(tr("UUID: {value}", value=profile["uuid"]))
     print(tr("Attached Nodes: {count}", count=len(nodes)))
     for node in nodes:
-        print(f"  - {node.get('name', 'unnamed')} ({node.get('uuid', 'unknown UUID')})")
+        print(f"  - {node.get('name', tr('unnamed'))} ({node.get('uuid', tr('unknown UUID'))})")
     print(tr("Inbounds: {count}", count=len(inbounds)))
     for item in inbounds:
         if isinstance(item, dict):
-            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')} | port {item.get('port', 'unknown')}")
+            print(f"  - {item.get('tag', tr('untagged'))} | {item.get('protocol', tr('unknown'))} | port {item.get('port', 'unknown')}")
     print(tr("Outbounds: {count}", count=len(outbounds)))
     for item in outbounds:
         if isinstance(item, dict):
-            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')}")
+            print(f"  - {item.get('tag', tr('untagged'))} | {item.get('protocol', tr('unknown'))}")
     print(tr("Routing rules: {count}", count=len(rules)))
     safe_rule_fields = ("type", "inboundTag", "domain", "ip", "port", "network", "protocol", "outboundTag")
     for index, rule in enumerate(rules, 1):
