@@ -353,12 +353,14 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 ### SNI loopback inbound test profile
 - [x] Operator selected dedicated test Config Profile `StealConfig`.
 - [x] Operator ran managed `apply`; command returned `Applied: ACTIVE` and recorded protected backup `/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`.
-- [ ] Enable `Steal-Haproxy` in the intended test Node → Core Configuration.
+- [x] Operator confirms `Steal-Haproxy` is now present/enabled on the intended test Node in Core Configuration; runtime listener read-back is still pending.
 - [ ] Enable it in the same Internal Squad(s) as `Steal`.
 - [ ] Verify Node Online; confirm `127.0.0.1:1443` listens and the old public `:443` listener remains active.
 - [ ] Confirm 1443 is not public and is not exposed by a Host/subscription.
 - [ ] Test client traffic through temporary HAProxy/MTProxyL bootstrap with PROXY protocol.
 - [ ] Only after separate acceptance, plan final public TCP/443 cutover. No public Host reassignment or cutover has been performed or approved here.
+
+Operator update — 2026-12-11: `Steal-Haproxy` has now been added/enabled on the intended Node. This closes the manual Core Configuration activation item only; it does not prove that `127.0.0.1:1443` is listening or that the inbound is enabled in the same Internal Squad(s) as `Steal`.
 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
 
