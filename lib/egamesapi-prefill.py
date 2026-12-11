@@ -6,8 +6,13 @@ repository or the user's installed copy; it only adjusts the fetched worktree.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
+
+
+def _message(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
 
 
 LANGUAGE_OLD = '''load_language() {
@@ -74,18 +79,18 @@ def replace_once(path: pathlib.Path, old: str, new: str) -> None:
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print("Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>", file=sys.stderr)
+        print(_message("Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"), file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
     installer = root / "install_remnawave.sh"
     if not installer.is_file() or not (root / "src").is_dir():
-        print("Invalid eGamesAPI checkout: installer or src directory missing", file=sys.stderr)
+        print(_message("Invalid eGamesAPI checkout: installer or src directory missing", "Некорректный checkout eGamesAPI: отсутствует установщик или каталог src."), file=sys.stderr)
         return 2
 
     source = installer.read_text(encoding="utf-8")
     if 'SCRIPT_VERSION="3.8.4"' not in source:
-        print("Refusing to patch an unexpected eGamesAPI version", file=sys.stderr)
+        print(_message("Refusing to patch an unexpected eGamesAPI version.", "Отказ: версия eGamesAPI не совпадает с ожидаемой; патч не применён."), file=sys.stderr)
         return 2
 
     # Verify the selected combined-install mode still asks for these exact
@@ -93,12 +98,12 @@ def main() -> int:
     for relative in ("src/caddy/install_panel_node.sh", "src/nginx/install_panel_node.sh"):
         path = root / relative
         if not path.is_file():
-            print(f"Required upstream module missing: {relative}", file=sys.stderr)
+            print(_message(f"Required upstream module missing: {relative}", f"В upstream отсутствует обязательный модуль: {relative}"), file=sys.stderr)
             return 2
         module = path.read_text(encoding="utf-8")
         for variable in ("PANEL_DOMAIN", "SUB_DOMAIN", "SELFSTEAL_DOMAIN"):
             if f' {variable}' not in module:
-                print(f"Expected {variable} prompt not found in {relative}", file=sys.stderr)
+                print(_message(f"Expected {variable} prompt not found in {relative}", f"В {relative} не найден ожидаемый запрос переменной {variable}"), file=sys.stderr)
                 return 2
 
     try:
@@ -107,10 +112,10 @@ def main() -> int:
         for relative in ("src/caddy/install_panel_node.sh", "src/nginx/install_panel_node.sh"):
             replace_once(root / relative, API_TOKEN_OLD, API_TOKEN_NEW)
     except (OSError, RuntimeError) as exc:
-        print(f"Could not safely patch pinned eGamesAPI installer: {exc}", file=sys.stderr)
+        print(_message(f"Could not safely patch pinned eGamesAPI installer: {exc}", f"Не удалось безопасно изменить закреплённый установщик eGamesAPI: {exc}"), file=sys.stderr)
         return 1
 
-    print("Applied verified eGamesAPI language/domain prefill compatibility patch.")
+    print(_message("Applied verified eGamesAPI language/domain prefill compatibility patch.", "Проверенный патч предзаполнения языка и доменов eGamesAPI применён."))
     return 0
 
 
