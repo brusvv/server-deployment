@@ -5,7 +5,7 @@ load_config(){
  case "$-" in *a*) allexport_was_enabled=1;; esac
  set -a
  for file in "$SD_ROOT/config/ports.env" "$SD_ROOT/config/services.env" "$SD_ROOT/config/domains.env"; do
-  [[ -f "$file" ]] || { [[ "$file" == */domains.env ]] && continue; die "Missing config: $file"; }
+  [[ -f "$file" ]] || { [[ "$file" == */domains.env ]] && continue; die "$(sd_msg "Missing config: $file" "Не найден файл конфигурации: $file")"; }
   # shellcheck disable=SC1090
   source "$file"
  done
@@ -30,12 +30,12 @@ load_config(){
  SS_BRIDGE_METHOD="${SS_BRIDGE_METHOD:-chacha20-ietf-poly1305}"
  case "$SS_BRIDGE_ENABLED" in
   0|1) ;;
-  *) die "SS_BRIDGE_ENABLED must be 0 (disabled) or 1 (enabled)" ;;
+  *) die "$(sd_msg "SS_BRIDGE_ENABLED must be 0 (disabled) or 1 (enabled)" "SS_BRIDGE_ENABLED должен быть равен 0 (выключено) или 1 (включено)")" ;;
  esac
- [[ "$SS_BRIDGE_PORT" =~ ^[0-9]{1,5}$ ]] || die "SS_BRIDGE_PORT must be an integer from 1 to 65535"
+ [[ "$SS_BRIDGE_PORT" =~ ^[0-9]{1,5}$ ]] || die "$(sd_msg "SS_BRIDGE_PORT must be an integer from 1 to 65535" "SS_BRIDGE_PORT должен быть целым числом от 1 до 65535")"
  local bridge_port_number
  bridge_port_number=$((10#$SS_BRIDGE_PORT))
- (( bridge_port_number >= 1 && bridge_port_number <= 65535 && bridge_port_number != 2222 )) || die "SS_BRIDGE_PORT must be from 1 to 65535, except 2222 (node control port)"
+ (( bridge_port_number >= 1 && bridge_port_number <= 65535 && bridge_port_number != 2222 )) || die "$(sd_msg "SS_BRIDGE_PORT must be from 1 to 65535, except 2222 (node control port)" "SS_BRIDGE_PORT должен быть в диапазоне 1–65535, кроме 2222 (порт управления Node)")"
  SS_BRIDGE_PORT="$bridge_port_number"
  if (( allexport_was_enabled == 0 )); then set +a; fi
 }
