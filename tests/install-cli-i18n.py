@@ -94,7 +94,7 @@ def run(language: str) -> tuple[str, str]:
 def main() -> None:
     ru, _ = run("ru")
     en, _ = run("en")
-    for fragment in ("Настройка Shadowsocks Bridge", "Включить мост?", "Настройки моста не изменились"):
+    for fragment in ("Настройка Shadowsocks Bridge", "Включить мост?", "Настройки Shadowsocks Bridge не изменились"):
         if fragment not in ru:
             raise AssertionError(f"Russian CLI output is missing {fragment!r}")
     for fragment in ("Shadowsocks bridge setup", "Enable the bridge?", "settings are unchanged"):
