@@ -29,14 +29,14 @@ if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
   printf 'Журналы: /var/log/server-deployment\nСостояние: %s (включая WARP и общий API-токен Remnawave)\n' "$STATE_DIR"
   printf 'Резервные копии: /var/backups/server-deployment (БУДУТ СОХРАНЕНЫ)\n'
   printf '\nУстановленные службы и данные Docker НЕ будут затронуты.\n'
-  read -r -p "Введи DELETE, чтобы удалить только файлы Server Deployment: " answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Введи точное слово DELETE, чтобы удалить только файлы Server Deployment: ")" answer </dev/tty
 else
   printf '\nSERVER DEPLOYMENT — SELF REMOVAL\n'
   printf 'Project directory: %s\n' "$ROOT_DIR"
   printf 'Logs: /var/log/server-deployment\nState: %s (including WARP and shared Remnawave API credentials)\n' "$STATE_DIR"
   printf 'Backups: /var/backups/server-deployment (will be PRESERVED)\n'
   printf '\nInstalled services and Docker data will NOT be touched.\n'
-  read -r -p "Type DELETE to remove only Server Deployment files: " answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Type the exact word DELETE to remove only Server Deployment files: ")" answer </dev/tty
 fi
 [[ "$answer" == DELETE ]] || { printf '%s\n' "$(_sd_msg "Cancelled." "Отменено.")"; exit 0; }
 [[ "$ROOT_DIR" == /opt/server-deployment ]] || {
