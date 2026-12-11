@@ -347,7 +347,7 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [x] Add Readline-safe cyan highlighting to Routing Protection profile/schedule prompts and destructive component/self-removal phrase prompts; preserve exact confirmation words YES, REMOVE and DELETE.
 - [x] Remove a redundant second component-removal confirmation check discovered during the localization review.
 - [ ] Add isolated PTY tests for destructive component removal and self-removal confirmation/refusal paths.
-- [x] Run and pass the full fast/static and integration CI jobs on the exact current branch HEAD (`dc0ca6050c5baaab7760cda918743ef4e5ea6523`; [CI run](https://github.com/brusvv/server-deployment/actions/runs/48781068668)).
+- [x] Run and pass the full fast/static and integration CI jobs on exact code head `c3c568eddf56ffb8948e7e322a06d9a87d08144c` ([push CI run](https://github.com/brusvv/server-deployment/actions/runs/48781923755)); both jobs succeeded. PR workflow [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was still in progress at the last status check.
 - [ ] Complete clean disposable-VM install tests in Russian and English.
 
 ### SNI loopback inbound test profile
@@ -381,3 +381,14 @@ The exact code head `dc0ca6050c5baaab7760cda918743ef4e5ea6523` passed both GitHu
 Evidence: [workflow run 48781068668](https://github.com/brusvv/server-deployment/actions/runs/48781068668).
 
 This verifies automated repository checks only. The full string audit, isolated destructive-flow PTY coverage, and clean disposable-VM install tests in Russian and English remain open.
+
+
+### Unified y/n change and CI — 2026-12-11
+
+- All ordinary yes/no prompts now show `[y/N]` in both locales. Russian question text remains Russian; accepted answers are ASCII `y`/`yes` and `n`/`no`; Enter declines. Cyrillic `д`, `н`, `да`, `нет` are not accepted as yes/no answers.
+- Applied to shared `confirm()` and both confirmation points in `installer/domain-wizard.sh`.
+- Updated `tests/installer-confirmation-ux.py` and `tests/installer-domain-wizard.py`. PTY coverage asserts the new suffix and the absence of the old Cyrillic suffixes; affirmative and negative Russian-mode input uses ASCII `y` and `n`.
+- Exact code HEAD: `c3c568eddf56ffb8948e7e322a06d9a87d08144c`.
+- Push run [#48781923755](https://github.com/brusvv/server-deployment/actions/runs/48781923755): Fast/static — PASS; Integration/filesystem — PASS.
+- PR run [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was running at the last status check; no PR-run PASS is claimed until it finishes.
+- This confirms CI test results only. Full string audit, isolated destructive-action PTY acceptance and clean disposable-VM installation in both languages remain open.
