@@ -58,6 +58,17 @@ _ui_color() {
   fi
 }
 
+# Readline ignores ANSI sequences wrapped in these markers when calculating
+# prompt width. Keep prompts highlighted without breaking cursor positioning.
+_ui_prompt_text() {
+  local text="$1"
+  if [[ -r /dev/tty && -w /dev/tty && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+    printf '\\001\\033[1;36m\\002%s\\001\\033[0m\\002' "$text"
+  else
+    printf '%s' "$text"
+  fi
+}
+
 _ui_heading() {
   printf '\n'
   _ui_color "1;36" "◆ $*"
@@ -129,7 +140,9 @@ confirm() {
 
   local answer suffix
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then suffix="[да/нет]"; else suffix="[y/N]"; fi
-  read -e -r -p "$1 $suffix " answer </dev/tty || return 1
+  local prompt
+  prompt="$(_ui_prompt_text "$1 $suffix ")"
+  read -e -r -p "$prompt" answer </dev/tty || return 1
   case "${answer,,}" in
     y|yes|да|д) return 0 ;;
     n|no|нет|н|"") return 1 ;;
