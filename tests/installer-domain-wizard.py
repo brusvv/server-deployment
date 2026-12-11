@@ -92,7 +92,7 @@ def main() -> None:
         )
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
-        assert "\\x1b[1;36m" in rendered, "interactive domain prompts should use ANSI highlighting"
+        assert "\x1b[1;36m" in rendered, "interactive domain prompts should use ANSI highlighting"
         assert "Перенаправлять все HTTP-домены на HTTPS? [д/н]" in rendered, rendered
         assert "Панель:" in rendered and "Подписки:" in rendered, rendered
         assert "Panel:" not in rendered and "HTTP redirect:" not in rendered, rendered
