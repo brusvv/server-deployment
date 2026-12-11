@@ -219,4 +219,11 @@ Pending manual/runtime evidence:
 
 ## 9. Current CI status
 
-The latest code changes include Russian copy updates, localized confirmations, PTY expectation updates and source-contract changes. The workflow must pass both `fast-static` and `integration-regression` on the exact current branch head before the localization batch is considered CI-verified. Pending/running workflow status is not PASS. CI is not evidence of a live VPS/Panel/Node test.
+The localization batch passed both CI jobs on exact code head `dc0ca6050c5baaab7760cda918743ef4e5ea6523`:
+- Fast and static regressions — PASS.
+- Integration and filesystem regressions — PASS.
+- Evidence: [GitHub Actions run 48781068668](https://github.com/brusvv/server-deployment/actions/runs/48781068668).
+
+The pass includes shell/static checks, test-manifest validation, configuration/unit regressions, installer PTY/orchestration tests, filesystem and logging regressions, eGamesAPI TTY hand-off checks, and Remnawave migration fixtures.
+
+Remaining gates: complete the full user-visible string audit; add isolated destructive component/self-removal PTY tests; run clean disposable-VM installation in Russian and English. CI does not establish a live VPS/Panel/Node runtime or traffic PASS.
