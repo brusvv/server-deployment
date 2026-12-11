@@ -170,14 +170,14 @@ Implemented in the active branch:
 - Russian labels and explanations for Standard, Extended, Extended+, Cascade A and Cascade B profile selection and confirmation;
 - profile confirmation now displays human-readable localized stage names instead of internal stage IDs;
 - the domain wizard uses Russian role labels, HTTP → HTTPS questions, summaries, validation errors and save/backup messages;
-- shared confirmations display `[да/нет]` in Russian and `[y/N]` in English; empty input remains a safe decline;
+- all ordinary confirmations in both languages display `[y/N]`; questions remain localized, only ASCII `y`/`yes` and `n`/`no` are accepted, and Enter declines;
 - operator instructions for Xray loopback/PROXY protocol and stage messages for MTProxyL, HAProxy, SNI bootstrap, backup/restore and several preflight/API steps have Russian translations;
 - terminal highlighting uses cyan/white for headings and input prompts, green for success, yellow for optional/warning states and red for errors; `NO_COLOR` and `TERM=dumb` disable ANSI output.
 
 Remaining localization work:
 - complete a scan of all user-visible output in `modules/00–15`, `installer/manage.sh`, helpers and error/rollback branches;
 - identify any English that is an intentional upstream menu label, executable command, API endpoint, protocol field or configuration key; preserve the exact technical token and add a Russian explanation instead of translating it;
-- run both Russian and English PTY scenarios for every confirmation and selection flow;
+- run Russian and English PTY scenarios for every confirmation and selection flow, asserting `[y/N]`, ASCII answer acceptance, Cyrillic-answer rejection, and Enter-as-decline;
 - verify colors in a PTY and verify plain output with `NO_COLOR=1` and `TERM=dumb`;
 - ensure persistent logs strip ANSI escape sequences and remain readable.
 
