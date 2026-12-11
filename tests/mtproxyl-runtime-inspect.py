@@ -142,7 +142,7 @@ def main():
         russian = run(command, language="ru")
         assert russian.returncode == 0, russian.stdout + russian.stderr
         assert "Проверка состояния MTProxyL" in russian.stdout
-        assert "Конфигурация HAProxy" in russian.stdout
+        assert "Активная конфигурация HAProxy" in russian.stdout
         assert "Маршрут Remnawave по SNI" in russian.stdout
         assert "ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ" in russian.stdout
         assert "[PASS]" in russian.stdout and "[BLOCK]" not in russian.stdout
