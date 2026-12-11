@@ -175,18 +175,18 @@ _domain_wizard_prompt_redirects() {
         all) shown="все домены" ;;
       esac
       _domain_wizard_info "Текущая политика перенаправления HTTP → HTTPS: $shown" >&2
-      _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [д/н]: " || return 1
+      _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [y/N]: " || return 1
     else
       _domain_wizard_info "Current HTTP → HTTPS policy: $shown" >&2
       _domain_wizard_read "  Redirect all HTTP hosts to HTTPS? [y/N]: " || return 1
     fi
     answer="${REPLY,,}"
     case "$answer" in
-      y|yes|д|да) printf 'all'; return 0 ;;
-      n|no|н|нет|'') break ;;
+      y|yes) printf 'all'; return 0 ;;
+      n|no|'') break ;;
       *)
-        if _domain_wizard_is_ru; then _domain_wizard_warn "Ответь да или нет."
-        else _domain_wizard_warn "Answer yes or no."; fi
+        if _domain_wizard_is_ru; then _domain_wizard_warn "Введи y или n."
+        else _domain_wizard_warn "Enter y or n."; fi
         ;;
     esac
   done
@@ -284,7 +284,7 @@ installer_domain_wizard() {
     _domain_wizard_info "WEB:             $web"
     _domain_wizard_info "SNI для Xray:    $remnawave"
     _domain_wizard_info "Перенаправление HTTP: ${redirects:-отключено}"
-    confirm_prompt="  Сохранить настройки доменов и продолжить установку? [Д/н]: "
+    confirm_prompt="  Сохранить настройки доменов и продолжить установку? [Y/n]: "
   else
     _domain_wizard_info "Will be saved to config/domains.env:"
     _domain_wizard_info "Panel:         $panel"
@@ -300,15 +300,15 @@ installer_domain_wizard() {
   _domain_wizard_read "$confirm_prompt" || return 1
   answer="${REPLY,,}"
   case "$answer" in
-    n|no|н|нет)
+    n|no)
       if _domain_wizard_is_ru; then _domain_wizard_info "Установка отменена. Файл доменов не изменён."
       else _domain_wizard_info "Installation cancelled. The domains file was not changed."; fi
       return 10
       ;;
-    ''|y|yes|д|да) ;;
+    ''|y|yes) ;;
     *)
-      if _domain_wizard_is_ru; then _domain_wizard_warn "Ответь да или нет, затем запусти установщик повторно."
-      else _domain_wizard_warn "Answer yes or no, then run the installer again."; fi
+      if _domain_wizard_is_ru; then _domain_wizard_warn "Введи y или n, затем запусти установщик повторно."
+      else _domain_wizard_warn "Enter y or n, then run the installer again."; fi
       return 10
       ;;
   esac
