@@ -135,7 +135,7 @@ head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
   die "$(sd_msg "Downloaded eGamesAPI installer has an unexpected file header." "У загруженного установщика eGamesAPI неожиданный заголовок файла.")"
 python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
   die "$(sd_msg "Could not safely prepare eGamesAPI language/domain prefill." "Не удалось безопасно подготовить язык и предварительное заполнение доменов eGamesAPI.")"
-bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
+bash -n "$installer" || die "$(sd_msg "Patched eGamesAPI installer failed Bash syntax validation." "Установщик eGamesAPI после внесения изменений не прошёл проверку синтаксиса Bash.")"
 
 info "$(sd_msg "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)." "Запускается eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT).")"
 info "$ui_choice_hint"
