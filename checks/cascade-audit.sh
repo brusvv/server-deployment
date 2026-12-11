@@ -15,6 +15,7 @@ _audit_msg() {
   local en="$1" ru="$2"
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
+_audit_line() { _audit_msg "$1" "$2"; printf '\n'; }
 section() { printf '\n===== %s =====\n' "$(_audit_msg "$1" "$2")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -39,7 +40,7 @@ if have ip; then
   ip route 2>/dev/null || true
   ip -6 route 2>/dev/null || true
 else
-  echo "$(_audit_msg "ip command unavailable" "команда ip недоступна")"
+  _audit_line "ip command unavailable" "команда ip недоступна"
 fi
 
 section "Listening sockets" "Прослушиваемые сокеты"
@@ -47,39 +48,39 @@ if have ss; then
   # No process arguments are printed, only listener address/port and process name/PID.
   ss -lntup 2>/dev/null || ss -lnt 2>/dev/null || true
 else
-  echo "$(_audit_msg "ss command unavailable" "команда ss недоступна")"
+  _audit_line "ss command unavailable" "команда ss недоступна"
 fi
 
 section "Relevant systemd services" "Связанные службы systemd"
 if have systemctl; then
   systemctl list-units --type=service --all --no-legend 2>/dev/null \
     | grep -Ei 'haproxy|mtproxy|telemt|xray|remna|nginx|docker|containerd|certbot' \
-    || echo "$(_audit_msg "No matching systemd units listed" "Подходящие юниты systemd не найдены")"
+    || _audit_line "No matching systemd units listed" "Подходящие юниты systemd не найдены"
 else
-  echo "$(_audit_msg "systemctl unavailable" "systemctl недоступен")"
+  _audit_line "systemctl unavailable" "systemctl недоступен"
 fi
 
 section "Docker inventory (names/images/status/ports only)" "Список Docker (только имена, образы, состояние и порты)"
 if have docker; then
   docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null \
-    || echo "$(_audit_msg "Docker query unavailable" "Не удалось получить сведения Docker")"
-  echo "$(_audit_msg "-- compose projects --" "-- проекты Compose --")"
+    || _audit_line "Docker query unavailable" "Не удалось получить сведения Docker"
+  _audit_line "-- compose projects --" "-- проекты Compose --"
   docker compose ls 2>/dev/null || true
 else
-  echo "$(_audit_msg "Docker not installed" "Docker не установлен")"
+  _audit_line "Docker not installed" "Docker не установлен"
 fi
 
 section "Firewall status" "Состояние firewall"
 if have ufw; then
   ufw status verbose 2>/dev/null || true
 else
-  echo "$(_audit_msg "UFW not installed" "UFW не установлен")"
+  _audit_line "UFW not installed" "UFW не установлен"
 fi
 if have nft; then
-  echo "$(_audit_msg "-- nftables ruleset (read-only) --" "-- правила nftables (только чтение) --")"
-  nft list ruleset 2>/dev/null || echo "$(_audit_msg "nftables ruleset unavailable" "Набор правил nftables недоступен")"
+  _audit_line "-- nftables ruleset (read-only) --" "-- правила nftables (только чтение) --"
+  nft list ruleset 2>/dev/null || _audit_line "nftables ruleset unavailable" "Набор правил nftables недоступен"
 elif have iptables; then
-  echo "$(_audit_msg "-- iptables rules (read-only) --" "-- правила iptables (только чтение) --")"
+  _audit_line "-- iptables rules (read-only) --" "-- правила iptables (только чтение) --"
   iptables -S 2>/dev/null || true
 fi
 
@@ -126,17 +127,17 @@ INFO
     nginx_conf="/opt/remnawave/nginx.conf"
     if [[ -f "$nginx_conf" ]]; then
       if grep -Eq '^[[:space:]]*server_tokens[[:space:]]+off;' "$nginx_conf"; then
-        echo "$(_audit_msg "PASS: server_tokens off is present in /opt/remnawave/nginx.conf" "PASS: директива server_tokens off присутствует в /opt/remnawave/nginx.conf")"
+        _audit_line "PASS: server_tokens off is present in /opt/remnawave/nginx.conf" "PASS: директива server_tokens off присутствует в /opt/remnawave/nginx.conf"
       else
-        echo "$(_audit_msg "WARN: server_tokens off is missing from /opt/remnawave/nginx.conf" "WARN: в /opt/remnawave/nginx.conf отсутствует server_tokens off")"
+        _audit_line "WARN: server_tokens off is missing from /opt/remnawave/nginx.conf" "WARN: в /opt/remnawave/nginx.conf отсутствует server_tokens off"
       fi
     else
-      echo "$(_audit_msg "WARN: /opt/remnawave/nginx.conf not found; confirm actual eGamesAPI install path" "WARN: /opt/remnawave/nginx.conf не найден; проверь фактический каталог установки eGamesAPI")"
+      _audit_line "WARN: /opt/remnawave/nginx.conf not found; confirm actual eGamesAPI install path" "WARN: /opt/remnawave/nginx.conf не найден; проверь фактический каталог установки eGamesAPI"
     fi
     if have docker && docker container inspect remnawave-nginx >/dev/null 2>&1; then
-      docker exec remnawave-nginx nginx -t 2>&1 || echo "$(_audit_msg "FAIL: remnawave-nginx config test failed" "FAIL: проверка конфигурации remnawave-nginx не пройдена")"
+      docker exec remnawave-nginx nginx -t 2>&1 || _audit_line "FAIL: remnawave-nginx config test failed" "FAIL: проверка конфигурации remnawave-nginx не пройдена"
     else
-      echo "$(_audit_msg "WARN: remnawave-nginx container is not present" "WARN: контейнер remnawave-nginx отсутствует")"
+      _audit_line "WARN: remnawave-nginx container is not present" "WARN: контейнер remnawave-nginx отсутствует"
     fi
     if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
       cat <<'HEADERS'
