@@ -18,10 +18,10 @@ XRAY_LISTENER_REQUIRED="${XRAY_LISTENER_REQUIRED:-0}"
 XRAY_SEND_PROXY="${XRAY_SEND_PROXY:-0}"
 XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}"
 
-case "$XRAY_SEND_PROXY" in 0|1) ;; *) die "XRAY_SEND_PROXY must be 0 or 1." ;; esac
-case "$XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED" in 0|1) ;; *) die "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED must be 0 or 1." ;; esac
+case "$XRAY_SEND_PROXY" in 0|1) ;; *) die "$(sd_msg "XRAY_SEND_PROXY must be 0 or 1." "XRAY_SEND_PROXY должен иметь значение 0 или 1.")" ;; esac
+case "$XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED" in 0|1) ;; *) die "$(sd_msg "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED must be 0 or 1." "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED должен иметь значение 0 или 1.")" ;; esac
 if [[ "$XRAY_SEND_PROXY" == 1 ]]; then
- [[ "$XRAY_LISTENER_REQUIRED" == 1 ]] || die "XRAY_SEND_PROXY=1 requires XRAY_LISTENER_REQUIRED=1."
+ [[ "$XRAY_LISTENER_REQUIRED" == 1 ]] || die "$(sd_msg "XRAY_SEND_PROXY=1 requires XRAY_LISTENER_REQUIRED=1." "При XRAY_SEND_PROXY=1 параметр XRAY_LISTENER_REQUIRED должен быть равен 1.")"
  [[ "$XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED" == 1 ]] ||
   die "$(sd_msg "XRAY_SEND_PROXY=1 requires confirmation that the loopback Xray inbound has acceptProxyProtocol=true and has been restarted." "XRAY_SEND_PROXY=1 можно включить только после подтверждения, что на loopback inbound Xray задан acceptProxyProtocol=true и Node перезапущена.")"
 fi
@@ -52,7 +52,7 @@ python3 "$SD_ROOT/checks/mtproxyl-readiness.py" \
  --selfsteal-domain "${SELFSTEAL_DOMAIN:-}" ||
  die "$(sd_msg "MTProxyL WEB + Selfmask layout is not ready; refusing to patch or reload HAProxy." "Схема MTProxyL WEB + Selfmask ещё не готова. Изменение конфигурации и перезагрузка HAProxy запрещены.")"
 
-unit_definition="$(systemctl cat "$service" 2>/dev/null)" || die "Cannot read systemd unit $service."
+unit_definition="$(systemctl cat "$service" 2>/dev/null)" || die "$(sd_msg "Cannot read systemd unit $service." "Не удалось прочитать systemd unit $service.")"
 grep -Fq -- "$config" <<< "$unit_definition" ||
  die "$(sd_msg "Systemd unit $service does not reference $config; refusing to reload a different config." "Systemd unit $service не использует файл $config. Перезагрузка другой конфигурации запрещена.")"
 grep -Fq -- "$binary" <<< "$unit_definition" ||
@@ -65,8 +65,8 @@ if ! systemctl is-active --quiet "$service"; then
  fi
 fi
 
-have python3 || die "python3 is required for safe HAProxy config editing."
-have ss || die "ss (iproute2) is required for listener discovery."
+have python3 || die "$(sd_msg "python3 is required for safe HAProxy config editing." "Для безопасного изменения конфигурации HAProxy требуется python3.")"
+have ss || die "$(sd_msg "ss (iproute2) is required for listener discovery." "Для обнаружения сетевых listener требуется ss (пакет iproute2).")"
 
 declare -A DISCOVERED=()
 while IFS='=' read -r key value; do
@@ -74,13 +74,13 @@ while IFS='=' read -r key value; do
   PUBLIC_HTTP_PORT|PUBLIC_HTTPS_PORT|XRAY_BACKEND_PRESENT|XRAY_LOOPBACK_HOST|XRAY_LOOPBACK_PORT|MTPROTO_BACKEND_HOST|MTPROTO_BACKEND_PORT|WEB_TLS_HOST|WEB_TLS_PORT|WEB_HTTP_HOST|WEB_HTTP_PORT|SELFSTEAL_BACKEND_HOST|SELFSTEAL_BACKEND_PORT|STATIC_BACKEND_HOST|STATIC_BACKEND_PORT|SELFSTEAL_PORT|ACME_BACKEND_PRESENT|ACME_WEBROOT_HOST|ACME_WEBROOT_PORT)
    DISCOVERED["$key"]="$value"
    ;;
-  *) die "Unexpected value returned by HAProxy discovery: $key";;
+  *) die "$(sd_msg "Unexpected value returned by HAProxy discovery: $key" "Обнаружение HAProxy вернуло неожиданный параметр: $key")";;
  esac
 done < <(discover_haproxy_ports "$config")
 XRAY_BACKEND_PRESENT="${DISCOVERED[XRAY_BACKEND_PRESENT]}"
 
 for key in PUBLIC_HTTP_PORT PUBLIC_HTTPS_PORT XRAY_BACKEND_PRESENT XRAY_LOOPBACK_HOST XRAY_LOOPBACK_PORT MTPROTO_BACKEND_HOST MTPROTO_BACKEND_PORT WEB_TLS_HOST WEB_TLS_PORT WEB_HTTP_HOST WEB_HTTP_PORT SELFSTEAL_BACKEND_HOST SELFSTEAL_BACKEND_PORT STATIC_BACKEND_HOST STATIC_BACKEND_PORT SELFSTEAL_PORT ACME_BACKEND_PRESENT ACME_WEBROOT_HOST ACME_WEBROOT_PORT; do
- [[ -n "${DISCOVERED[$key]:-}" ]] || die "Discovery did not return $key."
+ [[ -n "${DISCOVERED[$key]:-}" ]] || die "$(sd_msg "Discovery did not return $key." "Не удалось получить параметр $key при обнаружении конфигурации.")"
 done
 
 if [[ "$SD_MODE" == check || "$SD_DRY_RUN" == 1 ]]; then
@@ -113,7 +113,9 @@ confirm_tty() {
  [[ "${SD_ASSUME_YES:-0}" == 1 ]] && return 0
  local suffix="[y/N]"
  [[ "${SD_LANGUAGE:-en}" == "ru" ]] && suffix="[да/нет]"
- read -r -p "$1 $suffix " answer </dev/tty
+ local prompt
+ prompt="$(_ui_prompt_text "$1 $suffix ")"
+ read -e -r -p "$prompt" answer </dev/tty
  case "${answer,,}" in y|yes|да|д) return 0 ;; *) return 1 ;; esac
 }
 haproxy_bind_ready() {
@@ -148,8 +150,8 @@ done
 if [[ -n "${HTTP_REDIRECT_DOMAINS//[[:space:]]/}" ]]; then
  validate_tcp_port ACME_WEBROOT_PORT "$ACME_WEBROOT_PORT"
 fi
-[[ "$PUBLIC_HTTP_PORT" != "$PUBLIC_HTTPS_PORT" ]] || die "Public HTTP and HTTPS ports must be different."
-[[ "$WEB_TLS_PORT" != "$SELFSTEAL_PORT" ]] || die "WEB TLS and Selfmask local bind ports must be different."
+[[ "$PUBLIC_HTTP_PORT" != "$PUBLIC_HTTPS_PORT" ]] || die "$(sd_msg "Public HTTP and HTTPS ports must be different." "Публичные HTTP- и HTTPS-порты должны различаться.")"
+[[ "$WEB_TLS_PORT" != "$SELFSTEAL_PORT" ]] || die "$(sd_msg "WEB TLS and Selfmask local bind ports must be different." "Локальные порты WEB TLS и Selfmask должны различаться.")"
 for internal_port in "$WEB_TLS_PORT" "$SELFSTEAL_PORT"; do
  [[ "$internal_port" != "$PUBLIC_HTTP_PORT" && "$internal_port" != "$PUBLIC_HTTPS_PORT" ]] ||
   die "$(sd_msg "An internal HAProxy bind cannot reuse a public entry port ($internal_port)." "Внутренний bind HAProxy не может использовать публичный входной порт $internal_port.")"
@@ -259,7 +261,7 @@ if cmp -s "$tmp" "$config"; then
  exit 0
 fi
 
-confirm_tty "Apply the selected port layout and Remnawave SNI routing to $config, then reload $service?" || {
+confirm_tty "$(sd_msg "Apply the selected port layout and Remnawave SNI routing to $config, then reload $service?" "Применить выбранную схему портов и маршрутизацию SNI Remnawave в $config, затем перезагрузить $service?")" || {
  info "$(sd_msg "HAProxy integration cancelled; active config was not changed." "Настройка HAProxy отменена. Активная конфигурация не изменена.")"
  exit 10
 }
