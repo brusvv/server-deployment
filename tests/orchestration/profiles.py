@@ -282,7 +282,7 @@ exit 2
 
         answer("Номер Config Profile [1-2]:", "2")
         answer("Введи точное слово YES:", "YES")
-        answer("не изменяются. [д/н]:", "д" if auto_answer.lower() in {"y", "yes"} else "н")
+        answer("не изменяются. [y/N]:", auto_answer)
         if auto_answer.lower() in {"y", "yes"}:
             answer("Периодичность [1/2]:", "1" if schedule == "1" else "2")
 
@@ -419,6 +419,11 @@ def run():
     disabled_output, disabled_commands = run_routing_protection_module("n")
     assert not any("source_auto_update.py configure --enable" in item for item in disabled_commands)
     assert "Автоматическое обновление источников оставлено выключенным" in disabled_output
+
+    cyrillic_output, cyrillic_commands = run_routing_protection_module("д")
+    assert not any("source_auto_update.py configure --enable" in item for item in cyrillic_commands)
+    assert "Ответ не распознан. Используй y или n." in cyrillic_output
+    assert "Автоматическое обновление источников оставлено выключенным" in cyrillic_output
 
     weekly_output, weekly_commands = run_routing_protection_module("y", "1")
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in weekly_commands)
