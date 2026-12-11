@@ -169,7 +169,7 @@ def main():
         env["FAKE_INSTALLER_EXIT"] = "37"
         failed_status, failed_output = run_pty(module, env)
         assert failed_status == 37, failed_output
-        assert "failed with exit code 37" in failed_output, failed_output
+        assert "завершился с кодом 37" in failed_output, failed_output
         assert not checks_log.exists(), "post-install audits ran after the external installer failed"
         result_file.unlink()
 
