@@ -228,7 +228,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="haproxy-xray-concurrency-") as temp:
         state_file = Path(temp) / "state.json"
         expect_error(
-            "no stale PATCH was attempted",
+            "Устаревший PATCH не отправлялся",
             manager.apply,
             panel,
             concurrent_plan,
