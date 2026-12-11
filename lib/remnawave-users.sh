@@ -330,7 +330,7 @@ remnawave_users_related_audit() (
     read -rp "$(_users_msg "  Target Panel URL (https://panel.example.com): " "  URL целевой панели (https://panel.example.com): ")" target_url < /dev/tty
     target_url="${target_url%/}"
     [[ "$target_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { err "$(_users_msg "Invalid URL." "Некорректный URL.")"; return 1; }
-    read -rsp "  API token (scopes users:by-username и nodes:list): " token < /dev/tty
+    read -rsp "$(_users_msg "  API token (scopes users:by-username and nodes:list): " "  API token (scopes users:by-username и nodes:list): ")" token < /dev/tty
     echo
     [ -n "$token" ] || { err "$(_users_msg "Empty API token." "Пустой API token.")"; return 1; }
     [[ "$token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { err "$(_users_msg "API token contains unsupported characters." "API token содержит недопустимые символы.")"; return 1; }
