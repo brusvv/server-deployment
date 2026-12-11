@@ -264,13 +264,13 @@ remnawave_users_migrate() (
         if [ -n "$matched" ]; then
             target_user_id=$(printf '%s' "$matched" | jq -r '.target_user_id')
             skipped=$((skipped+1)); result_status="RECONCILED"; http_code="200"
-            ok "Уже существует и проверен: $username (source ID $source_user_id -> target ID $target_user_id)"
+            ok "$(_users_msg "Already exists and verified: $username (source ID $source_user_id -> target ID $target_user_id)." "Уже существует и проверен: $username (source ID $source_user_id -> target ID $target_user_id).")"
             target_user_id_json="$target_user_id"
             if ! jq -cn --arg timestamp "$timestamp" --arg username "$username" \
                 --arg status "$result_status" --arg http_code "$http_code" \
                 --arg source_user_id "$source_user_id" --argjson target_user_id "$target_user_id_json" \
                 '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
-                journal_errors=$((journal_errors+1)); warn "Не удалось записать сверенное соответствие в журнал; дальнейшая обработка остановлена"; break
+                journal_errors=$((journal_errors+1)); warn "$(_users_msg "Could not write the reconciled mapping to the journal; processing stopped." "Не удалось записать сверенное соответствие в журнал; дальнейшая обработка остановлена.")"; break
             fi
             continue
         fi
@@ -281,13 +281,13 @@ remnawave_users_migrate() (
         if [[ "$http_code" = "200" || "$http_code" = "201" ]]; then
             target_user_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || target_user_id=""
             if [ -n "$target_user_id" ]; then
-                created=$((created+1)); result_status="CREATED"; ok "Создан: $username (source ID $source_user_id -> target ID $target_user_id)"
+                created=$((created+1)); result_status="CREATED"; ok "$(_users_msg "Created: $username (source ID $source_user_id -> target ID $target_user_id)." "Создан: $username (source ID $source_user_id -> target ID $target_user_id).")"
             else
                 errors=$((errors+1)); result_status="CREATED_UNMAPPED"
-                warn "API сообщил об успешном создании $username, но response.id отсутствует; остановка для ручной сверки"
+                warn "$(_users_msg "The API reported successful creation of $username, but response.id is missing; stopped for manual reconciliation." "API сообщил об успешном создании $username, но response.id отсутствует; остановка для ручной сверки.")"
             fi
         else
-            errors=$((errors+1)); result_status="FAILED"; warn "Ошибка создания $username (HTTP $http_code); подробности ответа скрыты"
+            errors=$((errors+1)); result_status="FAILED"; warn "$(_users_msg "Failed to create $username (HTTP $http_code); response details are hidden." "Ошибка создания $username (HTTP $http_code); подробности ответа скрыты.")"
         fi
         target_user_id_json="${target_user_id:-null}"
         if ! jq -cn --arg timestamp "$timestamp" --arg username "$username" \
@@ -296,21 +296,21 @@ remnawave_users_migrate() (
             --argjson target_user_id "$target_user_id_json" \
             '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
             journal_errors=$((journal_errors+1))
-            warn "Не удалось записать результат $username в журнал; дальнейшее создание остановлено"
+            warn "$(_users_msg "Could not write the result for $username to the journal; further creation stopped." "Не удалось записать результат $username в журнал; дальнейшее создание остановлено.")"
             break
         fi
         if [ "$result_status" = "CREATED_UNMAPPED" ]; then
-            warn "Дальнейшие запросы остановлены: требуется сверить созданную запись на целевой панели"
+            warn "$(_users_msg "Further requests stopped; the created target record must be reconciled manually." "Дальнейшие запросы остановлены: требуется сверить созданную запись на целевой панели.")"
             break
         fi
     done < "$payloads"
 
     echo ""
-    echo "  Результат: создано $created; уже существовало и сверено: $skipped; ошибок API: $errors; ошибок журнала: $journal_errors"
-    info "Журнал операций сохранён: $journal"
-    if [ "$errors" -gt 0 ] || [ "$journal_errors" -gt 0 ]; then warn "Частичный перенос. Успешно созданные записи оставлены на целевой панели."; return 1; fi
-    ok "Перенос учётных записей завершён"
-    info "Проверьте пользователей и подписки на целевой панели."
+    echo "$(_users_msg "  Result: created $created; existing and reconciled $skipped; API errors $errors; journal errors $journal_errors" "  Результат: создано $created; уже существовало и сверено: $skipped; ошибок API: $errors; ошибок журнала: $journal_errors")"
+    info "$(_users_msg "Operation journal saved: $journal" "Журнал операций сохранён: $journal")"
+    if [ "$errors" -gt 0 ] || [ "$journal_errors" -gt 0 ]; then warn "$(_users_msg "Partial migration. Successfully created records remain on the target Panel." "Частичный перенос. Успешно созданные записи оставлены на целевой панели.")"; return 1; fi
+    ok "$(_users_msg "User migration completed." "Перенос учётных записей завершён.")"
+    info "$(_users_msg "Review users and subscriptions on the target Panel." "Проверьте пользователей и подписки на целевой панели.")"
 )
 
 # Read-only preflight for the related Remnawave tables. No INSERT/UPDATE/DELETE
@@ -348,23 +348,23 @@ remnawave_users_related_audit() (
     pg_user="${pg_user:-postgres}"
     pg_db="${pg_db:-postgres}"
 
-    info "Проверяем наличие таблиц в исходной БД..."
+    info "$(_users_msg "Checking required tables in the source database..." "Проверяем наличие таблиц в исходной БД...")"
     sql="SELECT json_agg(t.table_name ORDER BY t.table_name)::text
          FROM information_schema.tables t
          WHERE t.table_schema='public'
            AND t.table_name IN ('users','nodes','user_traffic','hwid_user_devices','nodes_user_usage_history','user_subscription_request_history');"
     table_check="$(cd "$panel_dir" && docker compose exec -T remnawave-db psql -X -U "$pg_user" -d "$pg_db" -Atqc "$sql")" || {
-        err "Не удалось проверить схему исходной БД"; return 1;
+        err "$(_users_msg "Could not inspect the source database schema." "Не удалось проверить схему исходной БД.")"; return 1;
     }
     local required_tables
     required_tables='["users","nodes","user_traffic","hwid_user_devices","nodes_user_usage_history","user_subscription_request_history"]'
     if ! jq -e --argjson required "$required_tables" 'type=="array" and ($required - $) == []' <<< "$table_check" >/dev/null 2>&1; then
-        err "В исходной БД отсутствует одна или несколько необходимых таблиц."
-        info "Обнаружены таблицы: ${table_check:-[]}"
+        err "$(_users_msg "One or more required tables are missing from the source database." "В исходной БД отсутствует одна или несколько необходимых таблиц.")"
+        info "$(_users_msg "Tables detected: ${table_check:-[]}" "Обнаружены таблицы: ${table_check:-[]}")"
         return 1
     fi
 
-    info "Собираем агрегаты и технические ID из исходной БД (без IP и HWID значений)..."
+    info "$(_users_msg "Collecting aggregates and technical IDs from the source database (without IP or HWID values)..." "Собираем агрегаты и технические ID из исходной БД (без IP и HWID значений)...")"
     sql="SELECT json_build_object(
       'users', COALESCE((SELECT json_agg(json_build_object(
         'id',u.id::text,'username',u.username,'short_uuid',u.short_uuid,
@@ -400,17 +400,17 @@ remnawave_users_related_audit() (
       )
     )::text;"
     if ! (cd "$panel_dir" && docker compose exec -T remnawave-db psql -X -U "$pg_user" -d "$pg_db" -Atqc "$sql") > "$source_json"; then
-        err "Не удалось прочитать связанные таблицы"; return 1;
+        err "$(_users_msg "Could not read the related database tables." "Не удалось прочитать связанные таблицы.")"; return 1;
     fi
-    jq -e '.users|type=="array"' "$source_json" >/dev/null 2>&1 || { err "Некорректный ответ аудита БД"; return 1; }
+    jq -e '.users|type=="array"' "$source_json" >/dev/null 2>&1 || { err "$(_users_msg "Invalid database audit response." "Некорректный ответ аудита БД.")"; return 1; }
 
-    info "Получаем список нод целевой панели (GET /api/nodes)..."
+    info "$(_users_msg "Fetching the target Panel Node list (GET /api/nodes)..." "Получаем список нод целевой панели (GET /api/nodes)...")"
     http_code=$(curl -sS --connect-timeout 8 --max-time 25 -o "$nodes_json" -w '%{http_code}' \
         -K "$auth_config" -H 'Accept: application/json' "$target_url/api/nodes") || {
         err "$(_users_msg "Could not connect to the target Panel API." "Нет соединения с API целевой панели.")"; return 1;
     }
-    [ "$http_code" = "200" ] || { err "API нод вернул HTTP $http_code (нужен scope nodes:list)"; return 1; }
-    jq -e '.response|type=="array"' "$nodes_json" >/dev/null 2>&1 || { err "Неожиданный формат списка нод"; return 1; }
+    [ "$http_code" = "200" ] || { err "$(_users_msg "The Nodes API returned HTTP $http_code (nodes:list scope required)." "API нод вернул HTTP $http_code (нужен scope nodes:list).")"; return 1; }
+    jq -e '.response|type=="array"' "$nodes_json" >/dev/null 2>&1 || { err "$(_users_msg "Unexpected format in the Node list." "Неожиданный формат списка нод.")"; return 1; }
 
     local users_total users_mapped users_unmapped user_line username username_encoded node_total node_mapped node_unmapped node_line
     users_total=$(jq '.users|length' "$source_json")
@@ -445,7 +445,7 @@ remnawave_users_related_audit() (
         [$src[0].nodes[] as $node | select($uuids | index($node.uuid)) | $node]))
       | unique_by(.id)
     ')"; then
-        err "Не удалось вычислить список исходных нод для сопоставления"; return 1;
+        err "$(_users_msg "Could not determine source Nodes for matching." "Не удалось вычислить список исходных нод для сопоставления.")"; return 1;
     fi
     node_total=$(jq 'length' <<< "$referenced_nodes")
     node_mapped=0; node_unmapped=0
@@ -465,20 +465,20 @@ remnawave_users_related_audit() (
     done < <(jq -c '.[]' <<< "$referenced_nodes")
 
     echo ""
-    echo "  Исходные пользователи: $users_total; точное сопоставление с целевой API: $users_mapped; не сопоставлено: $users_unmapped"
-    echo "  Ноды, используемые связанными таблицами: $node_total; точное сопоставление name+address+port: $node_mapped; не сопоставлено: $node_unmapped"
+    echo "$(_users_msg "  Source users: $users_total; exact target API matches: $users_mapped; unmatched: $users_unmapped" "  Исходные пользователи: $users_total; точное сопоставление с целевой API: $users_mapped; не сопоставлено: $users_unmapped")"
+    echo "$(_users_msg "  Nodes referenced by related tables: $node_total; exact name+address+port matches: $node_mapped; unmatched: $node_unmapped" "  Ноды, используемые связанными таблицами: $node_total; точное сопоставление name+address+port: $node_mapped; не сопоставлено: $node_unmapped")"
     echo ""
-    echo "  Статистика исходной БД:"
+    echo "$(_users_msg "  Source database statistics:" "  Статистика исходной БД:")"
     jq -r '.stats | to_entries[] | "    \(.key): \(.value)"' "$source_json"
     echo ""
-    warn "IP-адреса и HWID не выводились; учитывались только количества строк с request_ip."
-    warn "Целевая БД не изменялась. API-сверка не проверяет конфликты существующих HWID/истории на целевой стороне."
-    warn "Текущий API-аудит не проверяет, совпадают ли накопленные счётчики на целевой панели."
+    warn "$(_users_msg "IP addresses and HWID values were not printed; only row counts containing request_ip were counted." "IP-адреса и HWID не выводились; учитывались только количества строк с request_ip.")"
+    warn "$(_users_msg "The target database was not changed. API reconciliation does not check existing HWID/history conflicts on the target side." "Целевая БД не изменялась. API-сверка не проверяет конфликты существующих HWID/истории на целевой стороне.")"
+    warn "$(_users_msg "The current API audit does not verify whether accumulated counters match on the target Panel." "Текущий API-аудит не проверяет, совпадают ли накопленные счётчики на целевой панели.")"
     if [ "$users_unmapped" -gt 0 ] || [ "$node_unmapped" -gt 0 ] || \
        [ "$(jq '[.stats.orphan_user_traffic,.stats.orphan_hwid_users,.stats.orphan_node_usage_users,.stats.orphan_node_usage_nodes,.stats.orphan_last_connected_nodes,.stats.orphan_subscription_users] | add' "$source_json")" -gt 0 ]; then
-        err "Аудит завершён с блокирующими несоответствиями. Перенос связанных данных пока невозможен."
+        err "$(_users_msg "The audit found blocking mismatches. Related-data migration is not yet possible." "Аудит завершён с блокирующими несоответствиями. Перенос связанных данных пока невозможен.")"
         return 1
     fi
-    ok "Базовое сопоставление пользователей и используемых нод прошло. Это ещё не разрешение на запись."
+    ok "$(_users_msg "Basic user and referenced Node matching passed. This is not authorization to write." "Базовое сопоставление пользователей и используемых нод прошло. Это ещё не разрешение на запись.")"
 )
 
