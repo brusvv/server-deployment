@@ -371,7 +371,6 @@ The 2026-12-11 pass additionally localized operator-facing output in `modules/03
 Automated PTY coverage now asserts localized prompt suffixes and the presence/absence of ANSI escapes for color-capable, `NO_COLOR=1` and `TERM=dumb` terminals. The domain-wizard PTY test also checks its cyan prompt/header output. These tests are in the existing fast/static and integration workflows; this does not replace a full source-string audit.
 
 ### CI evidence status
-<badge>Not part of this document</badge>
 The exact code head `dc0ca6050c5baaab7760cda918743ef4e5ea6523` passed both GitHub Actions jobs:
 - Fast and static regressions — PASS.
 - Integration and filesystem regressions — PASS.
