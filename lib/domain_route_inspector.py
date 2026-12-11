@@ -931,8 +931,8 @@ def render(report: dict[str, Any]) -> None:
         print(f"{_operator_text('Strategy', 'Стратегия')}: {routing['domainStrategy']}")
     dns = report.get("dns")
     if dns:
-        print(f"DNS A       : {', '.join(dns['A']) or '(none)'}")
-        print(f"DNS AAAA    : {', '.join(dns['AAAA']) or '(none)'}")
+        print(f"DNS A       : {', '.join(dns['A']) or _operator_text('(none)', '(нет)')}")
+        print(f"DNS AAAA    : {', '.join(dns['AAAA']) or _operator_text('(none)', '(нет)')}")
         print(f"{_operator_text('DNS note', 'Примечание DNS')}: {dns.get('note', '')}")
     decision = report["decision"]
     print(f"{_operator_text('Decision', 'Решение')}: {decision['status']} — {decision['reason']}")
@@ -943,16 +943,18 @@ def render(report: dict[str, Any]) -> None:
         if candidate:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
             print(
-                f"First tag   : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — "
-                f"{candidate.get('source') or 'config snapshot'}; not runtime-confirmed"
+                _operator_text(
+                    f"First tag   : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — {candidate.get('source') or 'config snapshot'}; not runtime-confirmed",
+                    f"Первый тег : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — {candidate.get('source') or 'снимок конфигурации'}; не подтверждён в работающем ядре"
+                )
             )
         else:
             print(_operator_text("Fallback tag: not exposed by TestRoute", "Fallback tag: не возвращается TestRoute"))
     elif decision.get("outboundTag"):
-        print(f"Outbound    : {_format_outbound_tag(decision['outboundTag'])}")
+        print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision['outboundTag'])}")
     if decision.get("outboundGroupTags"):
         print(
-            "Balancer    : "
+            _operator_text("Balancer", "Балансировщик") + " : "
             + ", ".join(_format_outbound_tag(tag) for tag in decision["outboundGroupTags"])
         )
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
@@ -961,15 +963,15 @@ def render(report: dict[str, Any]) -> None:
     if context.get("inboundTag"):
         print(f"Inbound tag : {context['inboundTag']}")
     if context.get("user"):
-        print(f"User        : {context['user']}")
+        print(f"{_operator_text('User', 'Пользователь')}: {context['user']}")
     if context.get("protocol"):
-        print(f"Protocol    : {context['protocol']}")
+        print(f"{_operator_text('Protocol', 'Протокол')}: {context['protocol']}")
     if context.get("sourceIP"):
         print(f"Source IP   : {context['sourceIP']}")
     else:
         print(_operator_text("Source IP   : not supplied", "Source IP   : не задан"))
     if context.get("attributes"):
-        print("Attributes  : " + ", ".join(
+        print(_operator_text("Attributes", "Атрибуты") + " : " + ", ".join(
             f"{key}={value}" for key, value in sorted(context["attributes"].items())
         ))
     if decision.get("limitations"):
@@ -1038,12 +1040,12 @@ def render_quick(report: dict[str, Any]) -> None:
         candidate = fallback.get("firstOutboundCandidate") or {}
         if candidate.get("tag"):
             protocol_name = candidate.get("protocol") or "unknown"
-            print(f"Candidate: {_format_outbound_tag(candidate['tag'])} ({protocol_name})")
+            print(_operator_text(f"Candidate: {_format_outbound_tag(candidate['tag'])} ({protocol_name})", f"Кандидат: {_format_outbound_tag(candidate['tag'])} ({protocol_name})"))
             evidence_source = candidate.get("source") or "configuration snapshot"
-            print(
-                f"Evidence : first outbound from {evidence_source}; "
-                "not runtime-confirmed"
-            )
+            print(_operator_text(
+                f"Evidence : first outbound from {evidence_source}; not runtime-confirmed",
+                f"Сведения : первый outbound из {evidence_source}; не подтверждён в работающем ядре"
+            ))
         else:
             print(_operator_text("Candidate: tag unavailable", "Кандидат: тег недоступен"))
         print(_operator_text("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.", "Значение : Xray использует первый настроенный outbound; TestRoute не возвращает его тег."))
@@ -1300,16 +1302,16 @@ def _interactive_port(args: argparse.Namespace) -> None:
         args.port = default
         return
     if not raw.isdigit() or not 0 <= int(raw) <= 65535:
-        raise InspectorError("Port must be an integer from 0 to 65535")
+        raise InspectorError(_operator_text("Port must be an integer from 0 to 65535", "Порт должен быть целым числом от 0 до 65535."))
     args.port = int(raw)
 
 
 def _interactive_show_details() -> bool:
     try:
-        answer = input("\nShow the full diagnostic report? [y/N]: ").strip().lower()
+        answer = input(_operator_text("\nShow the full diagnostic report? [y/N]: ", "\nПоказать полный диагностический отчёт? [y/N]: ")).strip().lower()
     except (EOFError, UnicodeDecodeError):
         return False
-    return answer in {"y", "yes", "д", "да"}
+    return answer in {"y", "yes"}
 
 
 def main(argv: list[str] | None = None) -> int:
