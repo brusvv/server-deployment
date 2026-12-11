@@ -14,19 +14,19 @@ if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
   ui_source="Источник: eGamesAPI $EGAMES_VERSION."
   ui_pinned="Коммит установщика закреплён: $EGAMES_COMMIT."
   ui_path_title="Путь выбора в меню eGamesAPI"
-  ui_main_menu="Главное меню: [1] Install Remnawave Components"
-  ui_submenu="Подменю: [1] Install panel and node on one server"
+  ui_main_menu="Главное меню: [1] Установка компонентов Remnawave (Install Remnawave Components)"
+  ui_submenu="Подменю: [1] Установить панель и узел на одном сервере (Install panel and node on one server)"
   ui_path_value="Ваш выбор: 1 → 1"
-  ui_combined_warning="Комбинированный режим Panel + Node upstream не рекомендует для production."
-  ui_combined_detail="Для production upstream рекомендует раздельные режимы Panel-only / Node-only."
-  ui_dependency_warning="Фиксация коммита не фиксирует всё окружение установки."
-  ui_image_limit="В Compose используются изменяемые теги Docker-образов (включая backend:3 и latest)."
-  ui_source_limit="При отсутствии bundled-модулей/языковых файлов возможна загрузка из SOURCE_BRANCH=main."
-  ui_docker_limit="Установщик может динамически загружать установщик Docker."
-  ui_pin_summary="Commit скрипта не гарантирует неизменность всех зависимостей."
-  ui_confirm="Понимаю ограничение комбинированной установки Panel + Node; продолжить?"
+  ui_combined_warning="Разработчики eGamesAPI не рекомендуют комбинированную установку Panel + Node для production."
+  ui_combined_detail="Для production рекомендуется раздельное размещение: только Panel или только Node."
+  ui_dependency_warning="Закреплённый коммит не гарантирует неизменность всего окружения установки."
+  ui_image_limit="В Compose используются изменяемые теги Docker-образов, включая backend:3 и latest."
+  ui_source_limit="Если bundled-модули или языковые файлы отсутствуют, установщик может загрузить их из SOURCE_BRANCH=main."
+  ui_docker_limit="Установщик может дополнительно загрузить установщик Docker во время выполнения."
+  ui_pin_summary="Закрепление коммита скрипта не фиксирует версии всех его зависимостей."
+  ui_confirm="Я понимаю ограничения комбинированной установки Panel + Node. Продолжить?"
   ui_declined="Установка eGamesAPI не подтверждена."
-  ui_choice_hint="Путь выбора eGamesAPI: 1 → 1 (Panel + Node на одном сервере)."
+  ui_choice_hint="Путь в меню eGamesAPI: 1 → 1 (Panel + Node на одном сервере)."
 else
   ui_title="Remnawave installation"
   ui_source="Source: eGamesAPI $EGAMES_VERSION."
@@ -69,14 +69,14 @@ printf "  %s\n" "$ui_pin_summary"
 confirm "$ui_confirm" || die "$ui_declined"
 
 [[ -r /dev/tty && -w /dev/tty ]] ||
-  die "eGamesAPI setup requires an interactive terminal."
+  die "$(sd_msg "eGamesAPI setup requires an interactive terminal." "Для установки eGamesAPI требуется интерактивный терминал.")"
 
 # Reuse configured values; ask only for domains that are still missing.
 read_domain() {
   local prompt="$1" value="${2:-}"
   if [[ -z "$value" ]]; then
     while true; do
-      read -r -p "$prompt " value </dev/tty || die "Could not read domain from the terminal."
+      read -r -p "$prompt " value </dev/tty || die "$(sd_msg "Could not read domain from the terminal." "Не удалось получить домен из терминала.")"
       [[ -n "$value" ]] && break
       if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
         printf 'Домен обязателен.\n' >&2
@@ -108,10 +108,10 @@ fi
 SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"
 [[ -s "$SERVER_DEPLOYMENT_API_HELPER" ]] ||
-  die "Server Deployment Remnawave API helper is missing."
+  die "$(sd_msg "Server Deployment Remnawave API helper is missing." "Не найден модуль Server Deployment для работы с API Remnawave.")"
 export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER
 
-have git || die "git is required to retrieve the pinned eGamesAPI source."
+have git || die "$(sd_msg "git is required to retrieve the pinned eGamesAPI source." "Для загрузки закреплённой версии eGamesAPI требуется git.")"
 
 work_dir="$(mktemp -d /tmp/egamesapi-installer.XXXXXX)"
 cleanup() { rm -rf -- "$work_dir"; }
@@ -120,36 +120,36 @@ trap cleanup EXIT
 git -C "$work_dir" init -q
 git -C "$work_dir" remote add origin "$EGAMES_REPO"
 git -C "$work_dir" fetch --quiet --depth 1 origin "$EGAMES_COMMIT" ||
-  die "Could not fetch pinned eGamesAPI commit $EGAMES_COMMIT."
+  die "$(sd_msg "Could not fetch pinned eGamesAPI commit $EGAMES_COMMIT." "Не удалось получить закреплённый коммит eGamesAPI $EGAMES_COMMIT.")"
 git -C "$work_dir" checkout --quiet --detach FETCH_HEAD
 actual_commit="$(git -C "$work_dir" rev-parse HEAD)"
 [[ "$actual_commit" == "$EGAMES_COMMIT" ]] ||
-  die "eGamesAPI source commit mismatch: expected $EGAMES_COMMIT, got $actual_commit."
+  die "$(sd_msg "eGamesAPI source commit mismatch: expected $EGAMES_COMMIT, got $actual_commit." "Коммит исходников eGamesAPI не совпадает с ожидаемым: ожидался $EGAMES_COMMIT, получен $actual_commit.")"
 
 installer="$work_dir/install_remnawave.sh"
 [[ -s "$installer" && -d "$work_dir/src" ]] ||
-  die "Pinned eGamesAPI checkout is missing the installer or bundled src directory."
+  die "$(sd_msg "Pinned eGamesAPI checkout is missing the installer or bundled src directory." "В закреплённой копии eGamesAPI отсутствует установщик или каталог bundled src.")"
 grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
-  die "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION."
+  die "$(sd_msg "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION." "Версия установщика eGamesAPI не совпадает с ожидаемой $EGAMES_VERSION.")"
 head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
-  die "Downloaded eGamesAPI installer has an unexpected file header."
+  die "$(sd_msg "Downloaded eGamesAPI installer has an unexpected file header." "У загруженного установщика eGamesAPI неожиданный заголовок файла.")"
 python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
-  die "Could not safely prepare eGamesAPI language/domain prefill."
+  die "$(sd_msg "Could not safely prepare eGamesAPI language/domain prefill." "Не удалось безопасно подготовить язык и предварительное заполнение доменов eGamesAPI.")"
 bash -n "$installer" || die "Patched eGamesAPI installer failed bash syntax validation."
 
-info "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)."
+info "$(sd_msg "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)." "Запускается eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT).")"
 info "$ui_choice_hint"
-if ! ( : > /dev/tty ) 2>/dev/null; then die "The eGamesAPI installer requires a controlling TTY; refusing to run where its generated admin credentials could be captured in logs."; fi
-info "eGamesAPI interactive output is sent directly to the terminal and is not written to the run log because its completion banner contains admin credentials."
+if ! ( : > /dev/tty ) 2>/dev/null; then die "$(sd_msg "The eGamesAPI installer requires a controlling TTY; refusing to run where its generated admin credentials could be captured in logs." "Установщику eGamesAPI требуется управляющий терминал. Запуск без TTY запрещён, чтобы сгенерированные учётные данные администратора не попали в журналы.")"; fi
+info "$(sd_msg "eGamesAPI interactive output is sent directly to the terminal and is not written to the run log because its completion banner contains admin credentials." "Интерактивный вывод eGamesAPI направляется прямо в терминал и не записывается в журнал: итоговый экран содержит учётные данные администратора.")"
 if bash "$installer" > /dev/tty 2>&1; then
-  info "eGamesAPI installer completed; sensitive interactive output was not persisted."
+  info "$(sd_msg "eGamesAPI installer completed; sensitive interactive output was not persisted." "Установщик eGamesAPI завершил работу. Чувствительный интерактивный вывод не сохранялся.")"
 else
   status=$?
-  err "eGamesAPI installer failed with exit code $status; review the terminal output (not stored in the run log)."
+  err "$(sd_msg "eGamesAPI installer failed with exit code $status; review the terminal output (not stored in the run log)." "Установщик eGamesAPI завершился с кодом $status. Проверь вывод в терминале: в журнал запуска он не сохранялся.")"
   exit "$status"
 fi
 
-have docker || die "eGamesAPI returned without making the Docker CLI available."
+have docker || die "$(sd_msg "eGamesAPI returned without making the Docker CLI available." "После завершения eGamesAPI команда Docker CLI недоступна.")"
 bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 
 # Harden the generated Nginx response before declaring the eGamesAPI stage complete.
