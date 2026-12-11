@@ -181,10 +181,15 @@ def show_domain_source_provider() -> dict[str, Any]:
     }
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Localize prompts while preserving provider names, paths and CLI identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+
+
 def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
     """Interactively select the pinned v2fly, RoscomVPN or a custom GitHub source."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ProtectionManagerError("domain source provider selection requires an interactive TTY")
+        raise ProtectionManagerError(_operator_text("Domain source provider selection requires an interactive TTY.", "Выбор источника доменов требует интерактивного терминала."))
 
     current_override, _ = load_source_override()
     previous_domains = (
@@ -196,43 +201,43 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
         if current_override else None
     )
 
-    print("\\nClient Whitelist domain source provider:")
-    print("  1. v2fly/domain-list-community (default, manifest-pinned)")
-    print("  2. RoscomVPN Geosite (proxy-oriented categories)")
-    print("  3. Custom GitHub repository (data/<tag> files)")
-    print("  0. Cancel")
-    choice = input_fn("Provider [1/2/3/0]: ").strip()
+    print(_operator_text("\\nClient Whitelist domain source provider:", "\\nИсточник доменов Client Whitelist:"))
+    print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
+    print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
+    print("  3. " + _operator_text("Custom GitHub repository (data/<tag> files)", "Собственный репозиторий GitHub (файлы data/<tag>)"))
+    print("  0. " + _operator_text("Cancel", "Отмена"))
+    choice = input_fn(_operator_text("Provider [1/2/3/0]: ", "Источник [1/2/3/0]: ")).strip()
     if choice == "0":
         return {"mode": "CANCELLED", "provider_changed": False}
     if choice not in {"1", "2", "3"}:
-        raise ProtectionManagerError("Invalid source provider selection")
+        raise ProtectionManagerError(_operator_text("Invalid source provider selection.", "Выбран некорректный источник доменов."))
 
     provider_id = "v2fly"
     tags: list[str] = []
     repository = ""
     ref = ""
     if choice == "2":
-        print("\\nRoscomVPN proxy-compatible domain categories:")
+        print(_operator_text("\\nRoscomVPN proxy-compatible domain categories:", "\\nКатегории RoscomVPN, совместимые с прокси:"))
         for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
             print(f"  {index}. {tag}")
-        print("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.")
-        raw = input_fn("Categories [1,2,3]: ").strip() or "1,2,3"
+        print(_operator_text("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.", "  Введи номера через запятую; Enter — выбрать YouTube, Google Play и Telegram."))
+        raw = input_fn(_operator_text("Categories [1,2,3]: ", "Категории [1,2,3]: ")).strip() or "1,2,3"
         try:
             indices = [int(item.strip()) for item in raw.split(",")]
         except ValueError:
-            raise ProtectionManagerError("Categories must be comma-separated numbers") from None
+            raise ProtectionManagerError(_operator_text("Categories must be comma-separated numbers.", "Номера категорий нужно разделять запятыми.")) from None
         if not indices or any(index < 1 or index > len(ROSCOMVPN_PROXY_TAGS) for index in indices):
-            raise ProtectionManagerError("A RoscomVPN category number is out of range")
+            raise ProtectionManagerError(_operator_text("A RoscomVPN category number is out of range.", "Номер категории RoscomVPN вне допустимого диапазона."))
         tags = list(dict.fromkeys(ROSCOMVPN_PROXY_TAGS[index - 1] for index in indices))
         repository = ROSCOMVPN_REPOSITORY
         ref = "master"
         provider_id = "roscomvpn-geosite"
     elif choice == "3":
         from routing.source_provider import normalize_github_repository, normalize_ref
-        repository = input_fn("GitHub repository URL [https://github.com/brusvv/routing-sources]: ").strip()
+        repository = input_fn(_operator_text("GitHub repository URL [https://github.com/brusvv/routing-sources]: ", "URL репозитория GitHub [https://github.com/brusvv/routing-sources]: ")).strip()
         repository = normalize_github_repository(repository or "https://github.com/brusvv/routing-sources")
-        ref = normalize_ref(input_fn("Branch or tag [main]: ").strip() or "main")
-        raw_tags = input_fn("List tags/categories separated by commas: ").strip()
+        ref = normalize_ref(input_fn(_operator_text("Branch or tag [main]: ", "Ветка или тег [main]: ")).strip() or "main")
+        raw_tags = input_fn(_operator_text("List tags/categories separated by commas: ", "Теги/категории через запятую: ")).strip()
         tags = validate_tags([item.strip() for item in raw_tags.split(",") if item.strip()])
         provider_id = "custom"
 
