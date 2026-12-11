@@ -66,8 +66,8 @@ def main() -> None:
     run_case("н\n".encode(), "DECLINED", language="ru")
     run_case(b"x\x7fy\n", "ACCEPTED", language="en")
     run_case(b"\n", "DECLINED", language="en")
-    run_case("да\\n".encode(), "ACCEPTED", language="ru", no_color=True)
-    run_case(b"\\n", "DECLINED", language="en", term="dumb")
+    run_case("да\n".encode(), "ACCEPTED", language="ru", no_color=True)
+    run_case(b"\n", "DECLINED", language="en", term="dumb")
     print("Installer confirmation UX regressions passed.")
 
 
