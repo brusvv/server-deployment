@@ -605,4 +605,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert reconciled_state["baseline_sidecar_existed"] is False
     assert reconciled_state["last_reconciliation"]["backup"] == result["backup"]
 
+_saved_language = module.os.environ.get("SD_LANGUAGE")
+try:
+    module.os.environ["SD_LANGUAGE"] = "ru"
+    assert module._operator_text("Status", "Состояние") == "Состояние"
+    module.os.environ["SD_LANGUAGE"] = "en"
+    assert module._operator_text("Status", "Состояние") == "Status"
+finally:
+    if _saved_language is None:
+        module.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        module.os.environ["SD_LANGUAGE"] = _saved_language
+
 print("Response Rules-aware Client Whitelist scope, concurrency and lifecycle state tests passed.")
