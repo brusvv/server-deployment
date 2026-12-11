@@ -444,6 +444,21 @@
       "notes": "Checks that the management menu exposes separate component and self-removal actions, component removal explicitly tears down Compose volumes behind a typed confirmation, and self-removal preserves backups and installed services."
     },
     {
+      "id": "uninstall-pty-safety",
+      "path": "tests/uninstall-pty.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "bash",
+        "pty",
+        "sudo"
+      ],
+      "notes": "Runs actual component and self-removal scripts in isolated PTYs. Component targets are temporary fixture directories with fake systemctl/Docker commands; self-removal uses a temporary canonical-path symlink and a recording rm shim, or verifies fail-closed behavior when /opt/server-deployment already exists. Covers y/N refusal, Enter, invalid answers/phrases, REMOVE/DELETE acceptance, Docker volume teardown ordering, explicit path allowlists and backup preservation."
+    },
+    {
       "id": "haproxy-optional-sni",
       "path": "tests/haproxy-optional-sni.py",
       "area": "haproxy",
