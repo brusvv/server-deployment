@@ -38,10 +38,10 @@ esac
 
 while true; do
   printf '\n=== Server Deployment — Remnawave ===\n'
-  printf '1. Перенос пользователей Remnawave\n'
-  printf '2. Аудит связанных данных Remnawave (только чтение)\n'
-  printf '0. Назад\n'
-  read -r -p "Выберите действие: " choice
+  printf '%s\n' "$(_sd_msg "1. Migrate Remnawave users" "1. Перенос пользователей Remnawave")"
+  printf '%s\n' "$(_sd_msg "2. Audit related Remnawave data (read-only)" "2. Аудит связанных данных Remnawave (только чтение)")"
+  printf '%s\n' "$(_sd_msg "0. Back" "0. Назад")"
+  read -e -r -p "$(_ui_prompt_text "$(_sd_msg "Select an action: " "Выбери действие: ")")" choice
   case "$choice" in
     1)
       if ! remnawave_users_migrate; then
