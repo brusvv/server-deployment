@@ -158,6 +158,7 @@ def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_
         common = fixture / "lib" / "common.sh"
         common.write_text(
             """#!/usr/bin/env bash
+_ui_prompt_text() { printf '%s' "$1"; }
 require_root() { return 0; }
 die() { printf 'DIE: %s\\n' "$*" >&2; exit 1; }
 confirm() { return 0; }
