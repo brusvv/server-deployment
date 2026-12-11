@@ -242,3 +242,33 @@ The localization batch passed both CI jobs on exact code head `dc0ca6050c5baaab7
 The pass includes shell/static checks, test-manifest validation, configuration/unit regressions, installer PTY/orchestration tests, filesystem and logging regressions, eGamesAPI TTY hand-off checks, and Remnawave migration fixtures.
 
 Remaining gates: complete the full user-visible string audit; add isolated destructive component/self-removal PTY tests; run clean disposable-VM installation in Russian and English. CI does not establish a live VPS/Panel/Node runtime or traffic PASS.
+
+
+## 10. Verification and work plan update — 2026-12-11 19:52 MSK
+
+### Source changes included in current code HEAD
+- Shared Remnawave API setup/status output has RU/EN operator messages. This covers administrator authorization, API URL, requested scopes, token validation, granted scopes, credential storage and token-revocation warnings.
+- Routing source auto-update Markdown reports now use the selected locale for headings, summaries, review-required explanations, template synchronization and safety boundaries. Commit IDs, SHA-256 values, source names, paths, counters and machine status values remain literal.
+- Tests cover RU/EN helper output and generated Markdown report output.
+- WARP legacy assertions run in deterministic EN locale; explicit RU assertions remain in place.
+- Ordinary confirmations use `[y/N]` in both locales, accept ASCII `y/yes` and `n/no`, and treat Enter as decline. Cyrillic aliases are not accepted.
+
+### Latest CI evidence
+- Code HEAD: `39ad54fd31f4d123f2c40f2eb26f7e8cd9fa5dfd`.
+- Integration and filesystem: PASS.
+- Fast and static: previous attempt was cancelled. A targeted rerun of the cancelled Fast/static job was requested; its conclusion must be recorded after GitHub Actions finishes.
+- Do not infer a full CI PASS from the Integration result alone.
+
+### Remaining work and acceptance gates
+1. Complete line-by-line user-visible string audit across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/`; prioritize direct CLI output, rollback paths and API failure handling.
+2. Keep technical identifiers, config keys, commands, protocol names, API scopes and typed safety phrases unchanged; localize their operator-facing explanation.
+3. Review the uninstall PTY job log and preserve evidence for component removal and self-removal in isolated fixtures.
+4. Run fast/static and integration/filesystem on the same exact HEAD; both must PASS before calling the source batch CI-verified.
+5. Run clean disposable-VM lifecycle acceptance in Russian and English, including install, manage, update, backup/restore and uninstall.
+6. Verify terminal colors in a PTY and plain output under `NO_COLOR=1` and `TERM=dumb`; verify persisted logs are ANSI-free.
+7. For SNI loopback inbound, independently verify Node heartbeat, absence of external reachability/public Host exposure for 1443, and real temporary HAProxy/MTProxyL traffic with PROXY protocol.
+8. Keep existing public Host and `:443` unchanged until the above runtime checks pass and a separate cutover is explicitly approved.
+
+### Runtime facts that are confirmed vs not confirmed
+Confirmed by operator evidence: managed Config Profile apply reported ACTIVE; the operator enabled the inbound on the intended Node and Internal Squad(s); the supplied `ss` output showed `127.0.0.1:1443` and existing `*:443` listeners under the same Xray process.
+Not independently confirmed: Panel Node heartbeat, Squad membership via API read-back, external inaccessibility of 1443, absence from Host/subscription, and end-to-end client traffic. No public cutover has occurred.
