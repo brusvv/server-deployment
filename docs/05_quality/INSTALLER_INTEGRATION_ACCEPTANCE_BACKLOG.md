@@ -343,6 +343,10 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [x] Localize remaining raw operator-facing output found in the Xray network-adapter and HAProxy stages; preserve literal environment keys and protocol fields.
 - [x] Highlight shared confirmation prompts in cyan using Readline non-printing markers; keep prompt width/cursor calculation correct.
 - [x] Extend PTY confirmation coverage for Russian/English affirmative and negative answers, input editing, ANSI color, NO_COLOR=1 and TERM=dumb.
+- [x] Localize the Remnawave user-migration menu and MTProxyL installer-path validation errors.
+- [x] Add Readline-safe cyan highlighting to Routing Protection profile/schedule prompts and destructive component/self-removal phrase prompts; preserve exact confirmation words YES, REMOVE and DELETE.
+- [x] Remove a redundant second component-removal confirmation check discovered during the localization review.
+- [ ] Add isolated PTY tests for destructive component removal and self-removal confirmation/refusal paths.
 - [ ] Run and pass the full fast/static and integration CI jobs on the exact current branch HEAD.
 - [ ] Complete clean disposable-VM install tests in Russian and English.
 
