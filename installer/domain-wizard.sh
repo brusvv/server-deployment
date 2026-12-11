@@ -220,7 +220,8 @@ installer_domain_wizard() {
   directory="$(dirname -- "$file")"
   if [[ -e "$file" || -L "$file" ]]; then
     [[ -f "$file" && ! -L "$file" ]] || {
-      _domain_wizard_warn "The domains path is not a regular file: $file"
+      if _domain_wizard_is_ru; then _domain_wizard_warn "Путь к файлу доменов не является обычным файлом: $file"
+      else _domain_wizard_warn "The domains path is not a regular file: $file"; fi
       return 1
     }
   fi
