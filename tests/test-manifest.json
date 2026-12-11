@@ -790,7 +790,7 @@
       "area": "installer",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "pseudo_terminal_and_mocked_api",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
       "requires": [
         "python3",
         "pty"
