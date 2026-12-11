@@ -6,6 +6,8 @@ source "$ROOT_DIR/lib/common.sh"
 source "$ROOT_DIR/lib/config.sh"
 load_config
 : "${MTProxyL_DIR:=/opt/mtproxyl}"
+: "${MTPROXYL_HAPROXY_DIR:=/opt/mtproxyl-haproxy}"
+: "${WARP_STATE_DIR:="${STATE_DIR:-/var/lib/server-deployment}/warp-masque"}"
 require_root
 
 _sd_msg() {
@@ -46,8 +48,8 @@ fi
 
 add_path "$REMNAWAVE_DIR"
 add_path "$MTProxyL_DIR"
-add_path "/opt/mtproxyl-haproxy"
-add_path "/var/lib/server-deployment/warp-masque"
+add_path "$MTPROXYL_HAPROXY_DIR"
+add_path "$WARP_STATE_DIR"
 add_path "$STATE_DIR"
 
 printf '\n%s\n' "$(_sd_msg "SERVER DEPLOYMENT — COMPONENT REMOVAL" "SERVER DEPLOYMENT — УДАЛЕНИЕ КОМПОНЕНТОВ")"
@@ -117,7 +119,7 @@ for p in "${paths[@]}"; do
   [[ -n "${seen_paths[$p]:-}" ]] && continue
   seen_paths["$p"]=1
   case "$p" in
-    "$REMNAWAVE_DIR"|"$MTProxyL_DIR"|/opt/mtproxyl-haproxy|/var/lib/server-deployment/warp-masque|"$STATE_DIR")
+    "$REMNAWAVE_DIR"|"${MTProxyL_DIR}"|"${MTPROXYL_HAPROXY_DIR}"|"${WARP_STATE_DIR}"|"$STATE_DIR")
       rm -rf --one-file-system -- "$p"
       info "$(_sd_msg "Removed $p" "Удалено: $p")"
       ;;
