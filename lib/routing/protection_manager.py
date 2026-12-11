@@ -649,18 +649,14 @@ def edit_domain_source_overrides(
             lineterm="",
         )
         print("\n".join(diff))
-        if os.environ.get("SD_LANGUAGE") == "ru":
-            print(
-                "\nРедактируются только источники Client Whitelist: DLC-теги, "
-                "дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
-            )
-            answer = input_fn("Введите SAVE для сохранения изменений: ").strip()
-        else:
-            print(
-                "\nThe editor changes only Client Whitelist domain sources (DLC tags, "
-                "extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged."
-            )
-            answer = input_fn("Type SAVE to persist these source changes: ").strip()
+        print(_operator_text(
+            "\nThe editor changes only Client Whitelist domain sources (DLC tags, extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged.",
+            "\nРедактируются только источники Client Whitelist: DLC-теги, дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
+        ))
+        answer = input_fn(_operator_text(
+            "Type SAVE to persist these source changes: ",
+            "Введите SAVE для сохранения изменений: "
+        )).strip()
         if answer != "SAVE":
             return {
                 "mode": "CANCELLED",
@@ -955,7 +951,10 @@ def print_json(result: dict[str, Any]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Client Whitelist, routing protections and local generation sources.",
+        "Управление Client Whitelist, защитой маршрутизации и локальными источниками генерации."
+    ))
     parser.add_argument(
         "action",
         choices=(
@@ -1065,24 +1064,14 @@ def main(argv: list[str] | None = None) -> int:
                     "client-reconcile-state requires an interactive TTY for explicit confirmation.",
                     "client-reconcile-state требует интерактивного терминала для явного подтверждения."
                 ))
-            if os.environ.get("SD_LANGUAGE") == "ru":
-                print(
-                    "\nОперация изменит только локальное состояние Lifecycle. "
-                    "Шаблоны Remnawave, sidecar Sing-box и nftables не изменяются. "
-                    "Исходная конфигурация до включения Whitelist сохраняется."
-                )
-                answer = input(
-                    "Введите RECONCILE, чтобы принять проверенные текущие правила Whitelist: "
-                ).strip()
-            else:
-                print(
-                    "\nThis operation updates only the local Lifecycle checkpoint. "
-                    "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
-                    "or change nftables. The original pre-enable template baseline is preserved."
-                )
-                answer = input(
-                    "Type RECONCILE to adopt the verified current Client Whitelist rules: "
-                ).strip()
+            print(_operator_text(
+                "\nThis operation updates only the local Lifecycle checkpoint. It does not PATCH Remnawave templates, modify the Sing-box sidecar, or change nftables. The original pre-enable template baseline is preserved.",
+                "\nОперация изменит только локальное состояние Lifecycle. Шаблоны Remnawave, sidecar Sing-box и nftables не изменяются. Исходная конфигурация до включения Whitelist сохраняется."
+            ))
+            answer = input(_operator_text(
+                "Type RECONCILE to adopt the verified current Client Whitelist rules: ",
+                "Введите RECONCILE, чтобы принять проверенные текущие правила Whitelist: "
+            )).strip()
             if answer != "RECONCILE":
                 print_json({
                     "mode": "CANCELLED",
