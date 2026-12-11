@@ -378,4 +378,32 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("interrupted Subscription Settings PATCH was not reported")
     assert api.settings == original
 
+# Status output remains bilingual in both CLI modes.
+_original_language = module.os.environ.get("SD_LANGUAGE")
+try:
+    for language, expected_title, expected_rules in (
+        ("ru", "СОСТОЯНИЕ ПОДПИСОК", "Response Rules:"),
+        ("en", "SUBSCRIPTION SETTINGS", "Response Rules:"),
+    ):
+        module.os.environ["SD_LANGUAGE"] = language
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            module._print_status(fake.settings)
+        rendered = output.getvalue()
+        assert expected_title in rendered
+        assert expected_rules in rendered
+        if language == "ru":
+            assert "Дополнительные пути: заблокированы" in rendered
+            assert "Доступные форматы шаблонов:" in rendered
+            assert "Extra paths:" not in rendered
+        else:
+            assert "Extra paths: blocked" in rendered
+            assert "Template formats reachable:" in rendered
+            assert "Дополнительные пути:" not in rendered
+finally:
+    if _original_language is None:
+        module.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        module.os.environ["SD_LANGUAGE"] = _original_language
+
 print("Subscription Settings preset, delivery-map, backup, rollback and interrupt tests passed.")
