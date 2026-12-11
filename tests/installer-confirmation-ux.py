@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PTY regressions for confirmation editing and Russian keyboard layout."""
+"""PTY regressions for localized confirmation prompts and input editing."""
 from __future__ import annotations
 
 import os
@@ -10,11 +10,11 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def run_case(payload: bytes, expected: str) -> None:
+def run_case(payload: bytes, expected: str, language: str = "en") -> None:
     pid, fd = pty.fork()
     if pid == 0:
         env = os.environ.copy()
-        env.update(SD_MODE="run", SD_DRY_RUN="0", SD_ASSUME_YES="0")
+        env.update(SD_MODE="run", SD_DRY_RUN="0", SD_ASSUME_YES="0", SD_LANGUAGE=language)
         os.execvpe(
             "bash",
             ["bash", "-c", f'source "{ROOT / "lib/common.sh"}"; if confirm "Proceed?"; then echo ACCEPTED; else echo DECLINED; fi'],
@@ -47,9 +47,10 @@ def run_case(payload: bytes, expected: str) -> None:
 
 
 def main() -> None:
-    run_case("н\n".encode(), "ACCEPTED")
-    run_case(b"x\x7fy\n", "ACCEPTED")
-    run_case("т\n".encode(), "DECLINED")
+    run_case("да\n".encode(), "ACCEPTED", language="ru")
+    run_case("н\n".encode(), "DECLINED", language="ru")
+    run_case(b"x\x7fy\n", "ACCEPTED", language="en")
+    run_case(b"\n", "DECLINED", language="en")
     print("Installer confirmation UX regressions passed.")
 
 
