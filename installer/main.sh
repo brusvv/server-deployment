@@ -220,13 +220,13 @@ done
 if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
-    if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "${skipped_stages[*]}"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "${failed_optional_stages[*]}"; fi
+    if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     printf "Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n"
   else
     printf "\nProfile %s completed its required stages.\n" "$PROFILE_ID"
-    if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "${skipped_stages[*]}"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "${failed_optional_stages[*]}"; fi
+    if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     printf "The profile is not fully deployed until these components are completed.\n"
   fi
 else
