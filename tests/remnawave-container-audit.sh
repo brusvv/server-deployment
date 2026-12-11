@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export SD_LANGUAGE=en
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -76,4 +77,21 @@ if PATH="$tmp/bin:$PATH" FAKE_DOCKER_UNHEALTHY=remnawave-redis \
 fi
 grep -q "Container remnawave-redis is not healthy" "$tmp/unhealthy.out"
 
+# The same mocked inventory emits localized operator-facing diagnostics.
+ru_output="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru bash "$ROOT/checks/remnawave-container-audit.sh")"
+[[ "$ru_output" == *"ИНФО: Все ожидаемые контейнеры eGamesAPI Panel + Node запущены"* ]]
+[[ "$ru_output" == *"Health status контейнера — healthy: remnawave"* ]]
+[[ "$ru_output" == *"Ссылки на образы и неизменяемые локальные ID/digest"* ]]
+
+if ru_missing="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru FAKE_DOCKER_MISSING=remnawave-nginx bash "$ROOT/checks/remnawave-container-audit.sh" 2>&1)"; then
+  echo "Missing Nginx container unexpectedly passed in Russian mode" >&2
+  exit 1
+fi
+[[ "$ru_missing" == *"ОШИБКА: Обязательный контейнер eGamesAPI не запущен: remnawave-nginx"* ]]
+
+if en_unhealthy="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=en FAKE_DOCKER_UNHEALTHY=remnawave-redis bash "$ROOT/checks/remnawave-container-audit.sh" 2>&1)"; then
+  echo "Unhealthy Redis container unexpectedly passed in English mode" >&2
+  exit 1
+fi
+[[ "$en_unhealthy" == *"ERROR: Container remnawave-redis is not healthy"* ]]
 echo "Remnawave container health and image audit tests passed."
