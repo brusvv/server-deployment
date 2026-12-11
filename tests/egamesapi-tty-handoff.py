@@ -193,7 +193,7 @@ def main():
             check=False, start_new_session=True
         )
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
-        assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr
+        assert "требуется управляющий терминал" in no_tty.stderr, no_tty.stderr
         assert not result_file.exists(), "eGamesAPI installer ran without a controlling TTY"
 
     print("eGamesAPI TTY hand-off behavioral tests passed.")
