@@ -91,7 +91,6 @@ NOTICE
   read -e -r -p "$(_ui_prompt_text "Type the exact word REMOVE to permanently destroy the listed application data: ")" answer </dev/tty
 fi
 [[ "$answer" == REMOVE ]] || { info "$(_sd_msg "Removal cancelled; confirmation phrase did not match." "Удаление отменено: подтверждающая фраза не совпала.")"; exit 0; }
-[[ "$answer" == REMOVE ]] || { info "Removal cancelled; confirmation phrase did not match."; exit 0; }
 
 for compose in "${compose_files[@]}"; do
   dir="$(dirname -- "$compose")"
