@@ -4,6 +4,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
 echo "== Installer orchestration =="
+python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
 python3 tests/installer-domain-wizard.py
 python3 tests/installer-system-guard.py
