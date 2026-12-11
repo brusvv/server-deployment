@@ -209,6 +209,13 @@ python3 tests/installer-orchestration.py
 
 These tests verify source/fixture/PTY behavior only. Disposable-VM installation in both languages remains a separate acceptance gate.
 
+## 7A. Additional bilingual CLI and destructive-flow checks (2026-12-11)
+
+The current fast suite includes RU/EN helper checks for SNI bootstrap manager, Route Inspector, Client Whitelist, nftables Guard, Server Xray Guard, Routing Protection provider selection, domain wizard and the Remnawave migration helper.
+
+The integration suite includes `tests/uninstall-pty.py`, which drives component removal and Server Deployment self-removal through pseudo-terminals using disposable filesystem fixtures and fake service/Docker commands. The self-removal `rm` command is intercepted by a recorder; component removal delegates only to paths proven to be within the temporary fixture root.
+
+These checks establish mocked/unit/PTY behavior only. They do not prove the full installer on a clean disposable VM, nor every third-party/API failure message. The full user-visible string audit remains open for rare helper and rollback paths.
 ## 8. Current SNI loopback inbound acceptance state (2026-12-11)
 
 The operator applied the managed Config Profile change to the dedicated test profile `StealConfig` using `lib/routing/haproxy_xray_inbound.py apply`. The command reported `Applied: ACTIVE` and created a protected backup at:
