@@ -337,7 +337,7 @@ def run():
     assert_case(
         "Extended+ includes mandatory Routing & Protection",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "Маршрутизация и защита", "warp-masque"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
         output_contains=("Extended+ — защита и whitelist", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
@@ -397,10 +397,10 @@ def run():
     assert_case(
         "Extended+ Routing & Protection is mandatory",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "Маршрутизация и защита"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
-        fail="Маршрутизация и защита",
+        fail="routing-protection",
         expected_code=42,
         output_contains=("установка остановлена",),
     )
