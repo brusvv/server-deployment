@@ -736,7 +736,7 @@ def create_api_token(
     password_fn: Callable = getpass.getpass,
 ) -> tuple[str, str, str, list[str]]:
     if admin_access_token is None:
-        print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
+        print(_operator_text("\nRemnawave administrator authorization is required to create a Server Deployment API token.", "\nДля создания API-токена Server Deployment требуется авторизация администратора Remnawave."))
         username = input_fn(_operator_text("Panel administrator login: ", "Логин администратора Panel: ")).strip()
         password = password_fn(_operator_text("Panel administrator password (hidden): ", "Пароль администратора Panel (ввод скрыт): "))
         if not username or not password:
@@ -760,7 +760,7 @@ def create_api_token(
 
     if not isinstance(access_token, str) or not access_token or jwt_role(access_token) != "ADMIN":
         raise RemnawaveAPIError(
-            "Remnawave authorization did not provide an administrator access token"
+            _operator_text("Remnawave authorization did not provide an administrator access token", "Авторизация Remnawave не вернула access token администратора.")
         )
 
     # Read the Panel's own permission catalog so this remains compatible
@@ -775,11 +775,11 @@ def create_api_token(
     scopes = resolve_token_scopes(
         scope_catalog, consumers=consumers, include_optional=include_optional_scopes
     )
-    print(
-        "Requesting API scopes for " + ", ".join(consumers) + ": "
-        + ", ".join(scopes)
-        + f"; token expires in {TOKEN_EXPIRES_DAYS} days."
-    )
+    print(_operator_text(
+        "Requesting API scopes for {consumers}: {scopes}; token expires in {days} days.",
+        "Запрашиваются разрешения API для {consumers}: {scopes}; срок действия токена — {days} дней.",
+        consumers=", ".join(consumers), scopes=", ".join(scopes), days=TOKEN_EXPIRES_DAYS,
+    ))
     minted = unwrap_response(
         http_json_fn(
             url + "/api/tokens",
@@ -795,22 +795,25 @@ def create_api_token(
     token_uuid = minted.get("uuid") if isinstance(minted, dict) else None
     token = minted.get("token") if isinstance(minted, dict) else None
     if not isinstance(token_uuid, str) or not token_uuid:
-        raise RemnawaveAPIError(
-            "Panel response did not include the new API token UUID; automatic cleanup cannot be guaranteed"
-        )
+        raise RemnawaveAPIError(_operator_text(
+            "Panel response did not include the new API token UUID; automatic cleanup cannot be guaranteed",
+            "Ответ Panel не содержит UUID нового API-токена; автоматический отзыв токена не может быть гарантирован.",
+        ))
     if not isinstance(token, str) or not token:
         # The token row may already exist even if the one-time secret is absent.
         # Revoke it immediately while the admin JWT is still in memory.
         try:
             revoke_api_token(url, token_uuid, access_token, http_json_fn=http_json_fn)
         except Exception as cleanup_error:
-            print(
-                f"WARNING: Could not revoke incomplete API token {token_uuid}: {cleanup_error}",
-                file=sys.stderr,
-            )
-        raise RemnawaveAPIError(
-            "Could not create Server Deployment API token; the Panel returned no token"
-        )
+            print(_operator_text(
+                "WARNING: Could not revoke incomplete API token {uuid}: {error}",
+                "ВНИМАНИЕ: не удалось отозвать неполный API-токен {uuid}: {error}",
+                uuid=token_uuid, error=cleanup_error,
+            ), file=sys.stderr)
+        raise RemnawaveAPIError(_operator_text(
+            "Could not create Server Deployment API token; the Panel returned no token",
+            "Не удалось создать API-токен Server Deployment: Panel не вернула значение токена.",
+        ))
     return token, token_uuid, access_token, scopes
 
 
@@ -859,7 +862,7 @@ def configure_api(
         DEFAULT_API_URL,
     )
     if url is None:
-        entered = input_fn(f"Remnawave API URL [{default_url}]: ").strip()
+        entered = input_fn(_operator_text("Remnawave API URL [{url}]: ", "URL API Remnawave [{url}]: ", url=default_url)).strip()
         url = entered or default_url
     normalized_url, local = normalize_api_url(url)
     refresh_candidate: tuple[Path, dict] | None = None
@@ -889,10 +892,10 @@ def configure_api(
             })
         )
         if consumers == ("route-inspector",) and not can_enrich_profile:
-            answer = input_fn(
-                "The saved Route Inspector token is valid but has list-only Config Profile access. "
-                "Recreate it to add optional read-only profile details advertised by the Panel? [y/N]: "
-            ).strip().lower()
+            answer = input_fn(_operator_text(
+                "The saved Route Inspector token is valid but has list-only Config Profile access. Recreate it to add optional read-only profile details advertised by the Panel? [y/N]: ",
+                "Сохранённый токен Route Inspector действителен, но имеет доступ только к списку Config Profile. Пересоздать его и добавить необязательное чтение подробностей профиля, поддерживаемых Panel? [y/N]: ",
+            )).strip().lower()
             if answer in ("y", "yes"):
                 refresh_candidate = (candidate_path, candidate)
                 print(_operator_text("Creating a replacement Route Inspector token; the saved token will remain active until validation succeeds.", "Создаётся новый токен Route Inspector; старый останется активен, пока новый не пройдёт проверку."))
