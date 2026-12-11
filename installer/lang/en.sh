@@ -189,6 +189,7 @@ declare -gA MENU_TEXT=(
   [manage_select]="Choose an action"
   [manage_no_backups]="No backups found."
   [manage_backup_select]="Select an archive to restore"
+  [manage_backup_path_prompt]="Backup path or filename [latest]: "
   [manage_role]="Select server role for audit"
   [manage_audit_warning]="The audit is read-only, but its output may contain IP addresses and network details."
   [manage_done]="Operation completed."
