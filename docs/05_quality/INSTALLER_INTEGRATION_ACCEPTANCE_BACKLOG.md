@@ -340,7 +340,10 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [x] Show localized stage names in profile summary rather than internal stage IDs.
 - [x] Add ANSI highlighting for menu headings, progress, prompts and status messages; respect `NO_COLOR` and `TERM=dumb`.
 - [ ] Complete the full user-visible string audit across every module and management helper; retain protocol names, CLI options, API paths and config keys verbatim with Russian explanations.
-- [ ] Run and pass both-language PTY tests, including no-color terminal cases and exact confirmation behavior.
+- [x] Localize remaining raw operator-facing output found in the Xray network-adapter and HAProxy stages; preserve literal environment keys and protocol fields.
+- [x] Highlight shared confirmation prompts in cyan using Readline non-printing markers; keep prompt width/cursor calculation correct.
+- [x] Extend PTY confirmation coverage for Russian/English affirmative and negative answers, input editing, ANSI color, NO_COLOR=1 and TERM=dumb.
+- [ ] Run and pass the full fast/static and integration CI jobs on the exact current branch HEAD.
 - [ ] Complete clean disposable-VM install tests in Russian and English.
 
 ### SNI loopback inbound test profile
@@ -354,6 +357,14 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [ ] Only after separate acceptance, plan final public TCP/443 cutover. No public Host reassignment or cutover has been performed or approved here.
 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
+
+### Localization source review — additional findings and boundaries
+
+The shared menu renderer already provides cyan section headings and option numbers, white primary titles, muted subtitles, green/warning/bad status values, and yellow warning labels. Stage logs color only the timestamp/level prefix; persisted log lines remain plain text. The common confirmation prompt and HAProxy stage confirmation now use the same cyan prompt treatment with Readline markers. The domain wizard keeps its own TTY-aware prompt handling.
+
+The 2026-12-11 pass additionally removed remaining raw English operator messages from `modules/03-network-adapter.sh` and translated raw HAProxy validation/confirmation messages in `modules/05-haproxy.sh`. Technical identifiers such as `XRAY_SEND_PROXY`, `XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED`, `HAPROXY_CONFIG`, `acceptProxyProtocol`, `PROXY protocol`, `systemd`, `HAProxy` and `Xray` remain literal where they identify actual settings or components.
+
+Automated PTY coverage now asserts localized prompt suffixes and the presence/absence of ANSI escapes for color-capable, `NO_COLOR=1` and `TERM=dumb` terminals. The domain-wizard PTY test also checks its cyan prompt/header output. These tests are in the existing fast/static and integration workflows; this does not replace a full source-string audit.
 
 ### CI evidence status
 Current branch CI must be checked on the exact latest branch SHA after the localization and test-contract updates. A cancelled/superseded workflow run is not PASS; a pending workflow run is not PASS. Record both fast/static and integration jobs and the exact SHA once complete.
