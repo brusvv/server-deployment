@@ -47,6 +47,10 @@ from routing.whitelist.renderers import (  # noqa: E402
     render_xray_template,
 )
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
 FORMATS = ("xray", "singbox", "mihomo", "stash", "clash")
 TEMPLATE_TYPES = {
     "xray": "XRAY_JSON",
@@ -1344,7 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "preview":
             if not args.expanded_list:
-                raise WhitelistAPIError("--expanded-list is required for preview")
+                raise WhitelistAPIError(_operator_text("--expanded-list is required for preview", "Для preview необходимо указать --expanded-list."))
             result = preview_client_whitelist(
                 args.expanded_list,
                 state_file=args.state_file,
@@ -1354,12 +1358,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             if not args.expanded_list:
-                raise WhitelistAPIError("--expanded-list is required for apply")
+                raise WhitelistAPIError(_operator_text("--expanded-list is required for apply", "Для apply необходимо указать --expanded-list."))
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise WhitelistApplyCancelled("apply requires an interactive TTY")
-            print("This will PATCH the five discovered Remnawave Subscription Templates.")
-            print("A private backup and read-back verification will be performed.")
-            answer = input("Type APPLY to continue: ").strip()
+                raise WhitelistApplyCancelled(_operator_text("apply requires an interactive TTY", "Для применения требуется интерактивный терминал."))
+            print(_operator_text("This will PATCH the five discovered Remnawave Subscription Templates.", "Будут изменены через PATCH пять обнаруженных Subscription Templates Remnawave."))
+            print(_operator_text("A private backup and read-back verification will be performed.", "Перед изменением будет создана закрытая резервная копия и выполнена проверка чтением обратно."))
+            answer = input(_operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ")).strip()
             result = apply_client_whitelist(
                 args.expanded_list,
                 confirmed=(answer == "APPLY"),
@@ -1378,10 +1382,10 @@ def main(argv: list[str] | None = None) -> int:
         DLCExpansionError,
         remnawave_api.RemnawaveAPIError,
     ) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        print(_operator_text("INFO: operation cancelled; no further changes requested.", "ИНФО: операция отменена; дальнейшие изменения не запрашивались."), file=sys.stderr)
         return 130
 
 
