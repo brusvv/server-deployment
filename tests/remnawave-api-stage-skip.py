@@ -27,7 +27,7 @@ def run_case(profile: str, expected: int) -> str:
             encoding="utf-8",
         )
         fake_python = fakebin / "python3"
-        fake_python.write_text("#!/usr/bin/env bash\\nexit 10\\n", encoding="utf-8")
+        fake_python.write_text("#!/usr/bin/env bash\nexit 10\n", encoding="utf-8")
         fake_python.chmod(0o755)
         env = os.environ.copy()
         env.update({
