@@ -30,6 +30,8 @@ def run_wizard(directory: pathlib.Path, inputs: str, language: str = "ru") -> tu
     domains = directory / "domains.env"
     env = os.environ.copy()
     env["SD_LANGUAGE"] = language
+    env["TERM"] = "xterm-256color"
+    env.pop("NO_COLOR", None)
     command = (
         f'source "{WIZARD}"; '
         f'installer_domain_wizard "{domains}"'
@@ -90,6 +92,10 @@ def main() -> None:
         )
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
+        assert "\\x1b[1;36m" in rendered, "interactive domain prompts should use ANSI highlighting"
+        assert "Перенаправлять все HTTP-домены на HTTPS? [д/н]" in rendered, rendered
+        assert "Панель:" in rendered and "Подписки:" in rendered, rendered
+        assert "Panel:" not in rendered and "HTTP redirect:" not in rendered, rendered
         domains_file = directory / "domains.env"
         content = read_root_file(domains_file)
         assert 'PANEL_DOMAIN="panel-lab.example.com"' in content
