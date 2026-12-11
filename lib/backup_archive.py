@@ -9,6 +9,11 @@ import tarfile
 from pathlib import Path
 
 
+def _operator_text(english: str, russian: str, **values: object) -> str:
+    template = russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+    return template.format(**values)
+
+
 class ArchiveValidationError(ValueError):
     pass
 
@@ -20,22 +25,22 @@ def _inside(path: str, root: str) -> bool:
 def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
     archive_path = Path(archive)
     if archive_path.is_symlink() or not archive_path.is_file():
-        raise ArchiveValidationError("Backup archive must be a regular, non-symlink file")
+        raise ArchiveValidationError(_operator_text("Backup archive must be a regular, non-symlink file.", "Архив резервной копии должен быть обычным файлом, не являющимся symlink."))
 
     roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
     roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
     if not roots:
-        raise ArchiveValidationError("No allowed restore paths were configured")
+        raise ArchiveValidationError(_operator_text("No allowed restore paths were configured.", "Не настроены разрешённые пути восстановления."))
 
     try:
         tf = tarfile.open(archive, "r:gz")
     except (OSError, tarfile.TarError) as exc:
-        raise ArchiveValidationError(f"Cannot read backup archive: {exc}") from exc
+        raise ArchiveValidationError(_operator_text("Cannot read backup archive: {error}", "Не удалось прочитать архив резервной копии: {error}", error=exc)) from exc
 
     with tf:
         members = tf.getmembers()
         if not members:
-            raise ArchiveValidationError("Backup archive is empty")
+            raise ArchiveValidationError(_operator_text("Backup archive is empty.", "Архив резервной копии пуст."))
 
         names: set[str] = set()
         symlinks: set[str] = set()
@@ -44,36 +49,36 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
         for member in members:
             name = member.name
             if not name or name.startswith("/") or "\x00" in name:
-                raise ArchiveValidationError(f"Unsafe absolute or empty archive path: {name!r}")
+                raise ArchiveValidationError(_operator_text("Unsafe absolute or empty archive path: {name}", "Недопустимый абсолютный или пустой путь в архиве: {name}", name=repr(name)))
 
             parts = name.split("/")
             if any(part in ("", ".", "..") for part in parts):
                 if not (member.isdir() and parts[-1] == "" and all(p not in ("", ".", "..") for p in parts[:-1])):
-                    raise ArchiveValidationError(f"Unsafe archive path: {name!r}")
+                    raise ArchiveValidationError(_operator_text("Unsafe archive path: {name}", "Недопустимый путь в архиве: {name}", name=repr(name)))
                 name = name.rstrip("/")
 
             if not name or name in names:
-                raise ArchiveValidationError(f"Duplicate or invalid archive path: {name!r}")
+                raise ArchiveValidationError(_operator_text("Duplicate or invalid archive path: {name}", "Повторяющийся или некорректный путь в архиве: {name}", name=repr(name)))
             names.add(name)
 
             if not any(_inside(name, root) for root in roots):
-                raise ArchiveValidationError(f"Path is outside configured backup roots: {name}")
+                raise ArchiveValidationError(_operator_text("Path is outside configured backup roots: {name}", "Путь находится вне настроенных каталогов резервной копии: {name}", name=name))
 
             if member.islnk():
-                raise ArchiveValidationError(f"Hard links are not allowed in backups: {name}")
+                raise ArchiveValidationError(_operator_text("Hard links are not allowed in backups: {name}", "Жёсткие ссылки запрещены в архивах резервных копий: {name}", name=name))
             if not (member.isfile() or member.isdir() or member.issym()):
-                raise ArchiveValidationError(f"Unsupported archive entry type: {name}")
+                raise ArchiveValidationError(_operator_text("Unsupported archive entry type: {name}", "Неподдерживаемый тип записи архива: {name}", name=name))
 
             if member.mode & 0o7000:
-                raise ArchiveValidationError(f"Special permission bits are not allowed in backups: {name}")
+                raise ArchiveValidationError(_operator_text("Special permission bits are not allowed in backups: {name}", "Специальные биты прав доступа запрещены в резервных копиях: {name}", name=name))
 
             if member.issym():
                 link = member.linkname
                 if not link or link.startswith("/") or "\x00" in link:
-                    raise ArchiveValidationError(f"Unsafe symlink target in {name}: {link!r}")
+                    raise ArchiveValidationError(_operator_text("Unsafe symlink target in {name}: {link}", "Недопустимая цель symlink в {name}: {link}", name=name, link=repr(link)))
                 target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
                 if target == ".." or target.startswith("../") or not any(_inside(target, root) for root in roots):
-                    raise ArchiveValidationError(f"Symlink escapes configured backup roots: {name} -> {link}")
+                    raise ArchiveValidationError(_operator_text("Symlink escapes configured backup roots: {name} -> {link}", "Symlink выходит за пределы настроенных каталогов резервной копии: {name} -> {link}", name=name, link=link))
                 symlinks.add(name)
 
             normalized.append((member, name))
@@ -83,29 +88,29 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
             for index in range(1, len(parts)):
                 parent = "/".join(parts[:index])
                 if parent in symlinks:
-                    raise ArchiveValidationError(f"Archive writes through symlink {parent}: {name}")
+                    raise ArchiveValidationError(_operator_text("Archive writes through symlink {parent}: {name}", "Архив записывает данные через symlink {parent}: {name}", parent=parent, name=name))
 
             parent_path = Path(filesystem_root)
             for part in parts[:-1]:
                 parent_path = parent_path / part
                 if parent_path.is_symlink():
-                    raise ArchiveValidationError(f"Destination parent is a symlink: {parent_path}")
+                    raise ArchiveValidationError(_operator_text("Destination parent is a symlink: {parent}", "Родительский каталог назначения является symlink: {parent}", parent=parent_path))
 
             destination = Path(filesystem_root).joinpath(*parts)
             if not member.issym() and destination.is_symlink():
-                raise ArchiveValidationError(f"Destination is an existing symlink: {destination}")
+                raise ArchiveValidationError(_operator_text("Destination is an existing symlink: {destination}", "Файл назначения уже является symlink: {destination}", destination=destination))
 
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3:
-        print("Usage: backup_archive.py ARCHIVE ALLOWED_ROOT [ALLOWED_ROOT ...]", file=sys.stderr)
+        print(_operator_text("Usage: backup_archive.py ARCHIVE ALLOWED_ROOT [ALLOWED_ROOT ...]", "Использование: backup_archive.py АРХИВ РАЗРЕШЁННЫЙ_КАТАЛОГ [ДОПОЛНИТЕЛЬНЫЕ_КАТАЛОГИ]"), file=sys.stderr)
         return 2
     try:
         validate_archive(argv[1], argv[2:])
     except (ArchiveValidationError, OSError, tarfile.TarError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
-    print("Archive validation passed.")
+    print(_operator_text("Archive validation passed.", "Проверка архива прошла успешно."))
     return 0
 
 
