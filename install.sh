@@ -107,6 +107,21 @@ fi
 ROOT_DIR="$SCRIPT_DIR"
 export SD_ROOT="$ROOT_DIR"
 source "$SD_ROOT/lib/common.sh"
+resolve_saved_language() {
+  case "${SD_LANGUAGE:-}" in ru|en) return 0 ;; esac
+  local user_home="${HOME:-/root}" config_home selected=""
+  if [[ -n "${SUDO_USER:-}" ]]; then
+    user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
+    config_home="${user_home:-/root}/.config"
+  else
+    config_home="${XDG_CONFIG_HOME:-$user_home/.config}"
+  fi
+  if [[ -r "$config_home/server-deployment/selected_language" ]]; then
+    IFS= read -r selected < "$config_home/server-deployment/selected_language" || true
+  fi
+  case "$selected" in ru|en) export SD_LANGUAGE="$selected" ;; esac
+}
+resolve_saved_language
 source "$SD_ROOT/lib/config.sh"
 if [[ "${1:-}" == "backup" ]]; then
   shift
@@ -114,10 +129,13 @@ if [[ "${1:-}" == "backup" ]]; then
   exec bash "$ROOT_DIR/modules/07-backup.sh" "$@"
 fi
 MODE=check STAGE=all DRY_RUN=0 CONFIGURE_BRIDGE=0
-usage(){ echo "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|backup|warp-masque|routing-protection]"; echo "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]"; }
+usage(){
+ printf '%s\n' "$(sd_msg "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|backup|warp-masque|routing-protection]" "Использование: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|backup|warp-masque|routing-protection]")"
+ printf '%s\n' "$(sd_msg "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]" "       sudo ./install.sh backup [create|list|restore /путь/к/архиву.tar.gz]")"
+}
 persist_bridge_settings(){
  local file="$SD_ROOT/config/ports.env" tmp backup
- [[ -f "$file" && ! -L "$file" ]] || die "Expected a regular config file: $file"
+ [[ -f "$file" && ! -L "$file" ]] || die "$(sd_msg "Expected a regular config file: $file" "Ожидался обычный файл конфигурации: $file")"
  tmp="$(mktemp "${file}.tmp.XXXXXX")"
  awk -v enabled="$1" -v port="$2" '
   BEGIN { seen_enabled = 0; seen_port = 0 }
@@ -132,33 +150,33 @@ persist_bridge_settings(){
  chmod --reference="$file" "$tmp"
  if cmp -s "$file" "$tmp"; then
   rm -f "$tmp"
-  info "Shadowsocks bridge settings are unchanged."
+  info "$(sd_msg "Shadowsocks bridge settings are unchanged." "Настройки Shadowsocks Bridge не изменились.")"
   return 0
  fi
  backup="${file}.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}"
  cp -a "$file" "$backup"
  mv -f -- "$tmp" "$file"
- info "Bridge settings saved; local config backup: $backup"
+ info "$(sd_msg "Bridge settings saved; local config backup: $backup" "Настройки моста сохранены. Резервная копия конфигурации: $backup")"
 }
 configure_bridge(){
- [[ -t 0 ]] || die "Bridge configuration requires an interactive terminal."
+ [[ -t 0 ]] || die "$(sd_msg "Bridge configuration requires an interactive terminal." "Для настройки моста требуется интерактивный терминал.")"
  local current_enabled="${SS_BRIDGE_ENABLED:-0}"
  local current_port="${SS_BRIDGE_PORT:-9999}"
  local enabled answer port_value candidate port_number prompt="[y/N]"
  [[ "$current_enabled" == "1" ]] && prompt="[Y/n]"
- printf '\nShadowsocks bridge setup (VPS A → VPS B)\n'
- printf 'This saves the desired configuration only; it does not create or remove live bridge components.\n'
- read -r -p "Enable the bridge? $prompt " answer
+ printf '\n%s\n' "$(sd_msg "Shadowsocks bridge setup (VPS A → VPS B)" "Настройка Shadowsocks Bridge (VPS A → VPS B)")"
+ printf '%s\n' "$(sd_msg "This saves the desired configuration only; it does not create or remove live bridge components." "Здесь сохраняются только параметры конфигурации: работающие компоненты моста не создаются и не удаляются.")"
+ read -r -p "$(sd_msg "Enable the bridge? $prompt " "Включить мост? $prompt ")" answer
  case "$answer" in
   "") enabled="$current_enabled" ;;
   y|Y|yes|YES) enabled=1 ;;
   n|N|no|NO) enabled=0 ;;
-  *) die "Please answer yes or no." ;;
+  *) die "$(sd_msg "Please answer y or n." "Ответь y или n.")" ;;
  esac
  port_value="$current_port"
  if [[ "$enabled" == "1" ]]; then
   while true; do
-   read -r -p "Bridge port for TCP + UDP [$current_port]: " candidate
+   read -r -p "$(sd_msg "Bridge port for TCP + UDP [$current_port]: " "Порт моста для TCP + UDP [$current_port]: ")" candidate
    candidate="${candidate:-$current_port}"
    if [[ "$candidate" =~ ^[0-9]{1,5}$ ]]; then
     port_number=$((10#$candidate))
@@ -167,11 +185,11 @@ configure_bridge(){
      break
     fi
    fi
-   warn "Enter a numeric port from 1 to 65535, except 2222 (node control port)."
+   warn "$(sd_msg "Enter a numeric port from 1 to 65535, except 2222 (node control port)." "Укажи числовой порт от 1 до 65535, кроме 2222 (порт управления Node).")"
   done
  fi
  if [[ "$DRY_RUN" == "1" ]]; then
-  info "Dry-run: bridge settings were not written."
+  info "$(sd_msg "Dry-run: bridge settings were not written." "Dry-run: настройки моста не записывались.")"
  else
   persist_bridge_settings "$enabled" "$port_value"
  fi
