@@ -48,8 +48,8 @@ _menu_title() {
   _menu_style '1;36'; printf '  %s' "$(_menu_t brand)"; _menu_reset
   _menu_style '2'; printf '  %s' "$(_menu_t subtitle)"; _menu_reset
   printf '\n  ──────────────────────────────────────────────────────\n'
-  printf '  %s\n' "$title"
-  [[ -z "$subtitle" ]] || printf '  %s\n' "$subtitle"
+  _menu_style '1;37'; printf '  %s\n' "$title"; _menu_reset
+  [[ -z "$subtitle" ]] || { _menu_style '2'; printf '  %s\n' "$subtitle"; _menu_reset; }
 }
 _menu_status_value() {
   local label="$1" value="$2" tone="${3:-}" label_width padding
@@ -171,10 +171,12 @@ installer_menu_confirm_profile() {
   if [[ -n "$desc_key" ]]; then printf '  %s\n' "$(_menu_t "$desc_key")"; else printf '  %s\n' "$PROFILE_DESCRIPTION"; fi
   _menu_section "$(_menu_t stages)"
   printf '  %s\n' "$(_menu_t required_stages)"
-  printf '  - %s\n' "${PROFILE_STAGES[@]}"
+  printf '  '
+  _menu_style '36'; printf '%s\n' "$(_installer_stage_list "${PROFILE_STAGES[@]}")"; _menu_reset
   if declare -p PROFILE_OPTIONAL_STAGES >/dev/null 2>&1 && (("${#PROFILE_OPTIONAL_STAGES[@]}" > 0)); then
     printf '\n  %s\n' "$(_menu_t optional_stages)"
-    printf '  - %s\n' "${PROFILE_OPTIONAL_STAGES[@]}"
+    printf '  '
+    _menu_style '33'; printf '%s\n' "$(_installer_stage_list "${PROFILE_OPTIONAL_STAGES[@]}")"; _menu_reset
   fi
   printf '\n  %s\n' "$(_menu_t no_changes)"
   printf '  ──────────────────────────────────────────────────────\n'
