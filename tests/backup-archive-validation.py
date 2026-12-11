@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import pathlib
 import subprocess
 import sys
@@ -38,17 +39,25 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
                 archive.addfile(info, io.BytesIO(payload))
 
 
-def check_cli(path: pathlib.Path, expected: bool) -> None:
+def check_cli(path: pathlib.Path, expected: bool, language: str | None = None) -> None:
+    env = os.environ.copy()
+    if language is not None:
+        env["SD_LANGUAGE"] = language
     result = subprocess.run(
         [sys.executable, str(VALIDATOR), str(path), *ALLOWED],
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     assert (result.returncode == 0) is expected, (
         f"{path.name}: expected valid={expected}, got {result.returncode}\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
+    if expected and language == "ru":
+        assert "Проверка архива прошла успешно" in result.stdout
+    if expected and language == "en":
+        assert "Archive validation passed" in result.stdout
 
 
 def expect_rejected(archive: pathlib.Path, roots: list[str], filesystem_root: pathlib.Path | None = None) -> None:
@@ -74,6 +83,8 @@ def main() -> None:
         ])
         # Tar directory entries may follow their descendants; order is not a safety boundary.
         check_cli(valid, True)
+        check_cli(valid, True, language="en")
+        check_cli(valid, True, language="ru")
 
         malicious = [
             ("../etc/cron.d/pwned", b"x", "file"),
@@ -86,6 +97,23 @@ def main() -> None:
             archive = folder / f"bad-{index}.tar.gz"
             make_archive(archive, [entry])
             check_cli(archive, False)
+        bad_path = folder / "bad-0.tar.gz"
+        denied_ru = subprocess.run(
+            [sys.executable, str(VALIDATOR), str(bad_path), *ALLOWED],
+            capture_output=True, text=True, check=False,
+            env=dict(os.environ, SD_LANGUAGE="ru"),
+        )
+        assert denied_ru.returncode == 1
+        assert denied_ru.stderr.startswith("ОШИБКА: ")
+        assert "Недопустимый абсолютный или пустой путь" in denied_ru.stderr
+
+        usage_ru = subprocess.run(
+            [sys.executable, str(VALIDATOR)],
+            capture_output=True, text=True, check=False,
+            env=dict(os.environ, SD_LANGUAGE="ru"),
+        )
+        assert usage_ru.returncode == 2
+        assert usage_ru.stderr.startswith("Использование: ")
 
         duplicate = folder / "duplicate.tar.gz"
         make_archive(duplicate, [
