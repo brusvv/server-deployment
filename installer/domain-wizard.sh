@@ -170,7 +170,10 @@ _domain_wizard_prompt_redirects() {
   shown="${current:-disabled}"
   while true; do
     if _domain_wizard_is_ru; then
-      [[ "$shown" == "disabled" ]] && shown="отключено"
+      case "$shown" in
+        disabled) shown="отключено" ;;
+        all) shown="все домены" ;;
+      esac
       _domain_wizard_info "Текущая политика перенаправления HTTP → HTTPS: $shown" >&2
       _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [д/н]: " || return 1
     else
