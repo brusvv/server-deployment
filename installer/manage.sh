@@ -5,7 +5,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 
 if [[ ! -t 0 || ! -t 1 ]]; then
-  printf "ERROR: server management requires an interactive terminal.\\n" >&2
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf 'ОШИБКА: Для управления сервером нужен интерактивный терминал.\\n' >&2
+  else printf 'ERROR: Server management requires an interactive terminal.\\n' >&2; fi
   exit 2
 fi
 
@@ -107,7 +108,7 @@ manage_backup_restore() {
 
   _menu_title "$(_menu_t manage_backup_select)"
   printf '  %s: %s\n\n' "$(_menu_t manage_backup_source)" "$BACKUP_SOURCE_DIR"
-  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "No." "Name" "Size" "Date (UTC)" "Format" "$(_menu_t manage_backup_check_short)"
+  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "$(_menu_t backup_column_number)" "$(_menu_t backup_column_name)" "$(_menu_t backup_column_size)" "$(_menu_t backup_column_date)" "$(_menu_t backup_column_format)" "$(_menu_t manage_backup_check_short)"
   for i in "${!archives[@]}"; do
     archive="${archives[$i]}"
     size="$(du -h -- "$archive" | awk '{print $1}')"
