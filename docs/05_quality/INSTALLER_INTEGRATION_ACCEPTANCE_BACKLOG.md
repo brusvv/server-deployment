@@ -375,6 +375,27 @@ Operator update — 2026-12-11: `Steal-Haproxy` is enabled on the intended Node 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
 
 #### Full user-visible string audit — first repository pass (2026-12-11)
+#### Follow-up audit pass — Python CLI helpers and Remnawave migration (2026-12-11)
+
+Additional user-facing CLI work completed:
+- `lib/domain_route_inspector.py`: localized Node/active Config Profile and Inbound/User selection, target/IP/protocol/port prompts, quick result and detailed report labels, read-only/coverage explanations, and direct domain/IP/config-validation errors. Ordinary detail-report confirmation uses `[y/N]` and accepts only `y`/`yes`; Enter and Cyrillic `д/да` decline.
+- `lib/haproxy_bootstrap_manager.py`: localized status output, key enable/disable confirmation explanations, failure/rollback/success messages and argparse help; technical flags and typed `READY` confirmation remain literal.
+- `lib/routing/haproxy_xray_inbound.py`: localized status, profile picker, menu, candidate/preview summary and action explanations; exact typed safety phrases `SINGLE-NODE`, `PATCH` and `REMOVE` remain unchanged. Fixed ANSI formatting to emit actual escape sequences.
+- `lib/routing/protection_manager.py`: localized domain provider and RoscomVPN category selection prompts; provider names, paths, tags and API identifiers remain unchanged.
+- `lib/warp_masque.py`: unified optional WARP setup confirmation to ASCII `y/n` and added rejection of Cyrillic keyboard-layout aliases.
+- `lib/remnawave-users.sh`: added RU/EN message selection across migration preflight, apply results and read-only related-data audit; the typed `yes` safety phrase remains exact.
+- `installer/manage.sh`: translated the backup path/name prompts through both language dictionaries.
+
+Regression coverage added/extended:
+- `tests/uninstall-pty.py` is registered in `tests/ci-integration.sh` and `tests/test-manifest.json`; it drives component removal and self-removal through PTYs, covering `y/N` decline, Enter, malformed/wrong safety phrases and successful typed confirmation in isolated temporary fixtures.
+- `tests/haproxy-bootstrap-manager-ux.py` checks RU/EN manager status and `--help` output in fast CI.
+- `tests/remnawave-users-i18n.sh` checks RU/EN message selection and bilingual migration prompts in fast CI.
+- Extended `tests/domain-route-inspector.py`, `tests/haproxy-xray-inbound.py`, `tests/routing-protection-manager.py` and `tests/orchestration/management_menu.py` with language/ANSI/prompt regressions.
+
+Audit boundary still open:
+- This is a staged source audit, not a proof that every user-visible string in every helper is translated. Continue the line-by-line pass over less frequently used `lib/routing` commands, rollback-only branches, API failure paths, and helper scripts under `checks/`/`scripts/`.
+- Raw exceptions from system libraries, Docker, Git, filesystem and third-party APIs can still surface in English after a localized prefix. Review each direct CLI call site and wrap the message where it is actionable; do not translate identifiers, command output, config keys, API scopes or protocol tokens.
+- Clean disposable-VM install and full management tests in both RU and EN remain a separate acceptance gate.
 
 Reviewed the current branch's installer entrypoints, localized language dictionaries, management renderer, modules/00–15, core shell/Python helpers, routing CLI helpers, check scripts and profile entrypoints. This is a source review, not a claim that every exposed helper string is now translated.
 
