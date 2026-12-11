@@ -130,7 +130,11 @@ manage_backup_restore() {
   size="$(du -h -- "$selected" | awk '{print $1}')"
   modified="$(date -u -r "$selected" '+%Y-%m-%d %H:%M:%S')"
   _menu_title "$(_menu_t manage_backup_details)"
-  printf '  Name: %s\n  Size: %s\n  Date (UTC): %s\n  Format: tar.gz\n' "$(basename -- "$selected")" "$size" "$modified"
+  printf '  %s: %s\n  %s: %s\n  %s: %s\n  %s: tar.gz\n' \
+    "$(_menu_t backup_detail_name)" "$(basename -- "$selected")" \
+    "$(_menu_t backup_detail_size)" "$size" \
+    "$(_menu_t backup_detail_date)" "$modified" \
+    "$(_menu_t backup_detail_format)"
   if python3 "$ROOT_DIR/lib/backup_archive.py" "$selected" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config"; then
     validation="$(_menu_t manage_backup_valid)"
   else
@@ -173,8 +177,8 @@ manage_backups_menu() {
 manage_audit() {
   local role
   _menu_title "$(_menu_t manage_role)"
-  printf '  1. VPS A — Entry\n'
-  printf '  2. VPS B — Panel + Exit\n'
+  printf '  1. %s\n' "$(_menu_t role_entry)"
+  printf '  2. %s\n' "$(_menu_t role_exit)"
   printf '  0. %s\n\n' "$(_menu_t back)"
   role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
   case "$role" in
