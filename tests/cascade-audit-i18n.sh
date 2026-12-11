@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SCRIPT="$ROOT/checks/cascade-audit.sh"
 
 tmp="$(mktemp -d "/tmp/cascade-audit-i18n.XXXXXX")"
@@ -27,6 +27,7 @@ write_stub free '#!/bin/sh
 printf "%s\n" "Mem: 1Gi 0Gi 1Gi"'
 write_stub df '#!/bin/sh
 printf "%s\n" "Filesystem Size Used Avail Use% Mounted on"'
+# shellcheck disable=SC2016
 write_stub ip '#!/bin/sh
 printf "%s\n" "lo UNKNOWN 127.0.0.1/8"
 if [ "$1" = route ]; then printf "%s\n" "default via 192.0.2.1 dev eth0"; fi'
@@ -34,6 +35,7 @@ write_stub ss '#!/bin/sh
 printf "%s\n" "State Recv-Q Send-Q Local Address:Port Peer Address:Port"'
 write_stub systemctl '#!/bin/sh
 exit 0'
+# shellcheck disable=SC2016
 write_stub docker '#!/bin/sh
 case "$1" in
   ps) printf "%s\n" "NAMES IMAGE STATUS PORTS" ;;
