@@ -1124,11 +1124,11 @@ def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     if config.get("tokenSource") != "server-deployment" or not config.get("token"):
         print(_operator_text("Remnawave API: not configured.", "API Remnawave: не настроен."))
         return 10
-    print(f"Remnawave API: configured ({config.get('url', 'URL unavailable')}).")
+    print(_operator_text("Remnawave API: configured ({url}).", "API Remnawave: настроен ({url}).", url=config.get("url", "URL unavailable")))
     print(_operator_text("Token name: server-deployment", "Имя токена: server-deployment"))
     scopes = config.get("scopes")
     if isinstance(scopes, list) and all(isinstance(scope, str) for scope in scopes):
-        print(f"Stored endpoint scopes ({len(scopes)}): " + ", ".join(scopes))
+        print(_operator_text("Stored endpoint scopes ({count}): {scopes}", "Сохранённые разрешения endpoint ({count}): {scopes}", count=len(scopes), scopes=", ".join(scopes)))
     else:
         print(_operator_text("Stored scope metadata is missing; reconfigure the shared token to audit its exact permissions.", "Метаданные разрешений отсутствуют; перенастрой общий токен, чтобы проверить точный набор прав."))
     print(_operator_text("Token value is intentionally not displayed.", "Значение токена намеренно не отображается."))
@@ -1150,12 +1150,12 @@ def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
         print(_operator_text("Remnawave API setup skipped: an interactive terminal is required.", "Настройка API Remnawave пропущена: требуется интерактивный терминал."))
         return 10
     try:
-        answer = input("Configure the shared Remnawave API token now? [y/N]: ").strip().lower()
+        answer = input(_operator_text("Configure the shared Remnawave API token now? [y/N]: ", "Настроить общий API-токен Remnawave сейчас? [y/N]: ")).strip().lower()
     except (UnicodeDecodeError, EOFError):
-        print(
-            "Remnawave API setup skipped: terminal input could not be decoded. "
-            "Retry later from Manage server using an English keyboard and y/n."
-        )
+        print(_operator_text(
+            "Remnawave API setup skipped: terminal input could not be decoded. Retry later from Manage server using an English keyboard and y/n.",
+            "Настройка API Remnawave пропущена: не удалось декодировать ввод терминала. Повтори позже через Manage server, используя английскую раскладку и y/n.",
+        ))
         return 10
     if answer not in ("y", "yes", "д", "да"):
         print(_operator_text("Remnawave API setup skipped; it can be configured later from Manage server.", "Настройка API Remnawave пропущена; её можно выполнить позже через Manage server."))
@@ -1175,7 +1175,7 @@ def main(argv: list[str] | None = None) -> int:
             "configure-subscription-settings", "status-subscription-settings",
             "configure-extended-plus", "configure-from-admin-jwt", "list-config-profiles",
         ),
-        help="configure/status the single shared Server Deployment API token",
+        help=_operator_text("configure/status the single shared Server Deployment API token", "настройка/проверка единого общего API-токена Server Deployment"),
     )
     parser.add_argument("--state-file", default=None)
     parser.add_argument("--whitelist-state-file", default=None)
