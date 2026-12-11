@@ -4,6 +4,10 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 source "$SD_ROOT/lib/common.sh"
+_sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 if [[ -f "$SD_ROOT/config/services.env" ]]; then
   # shellcheck disable=SC1091
   source "$SD_ROOT/config/services.env"
@@ -15,21 +19,21 @@ header() {
   printf '\n========================================\n%s\n========================================\n' "$1"
 }
 ok() {
-  info "OK: $*"
+  info "$(_sd_msg "OK: $*" "УСПЕШНО: $*")"
 }
 
 require_root
 for command_name in docker jq curl date; do
-  have "$command_name" || die "Required command not found: $command_name"
+  have "$command_name" || die "$(_sd_msg "Required command not found: $command_name" "Не найдена обязательная команда: $command_name")"
 done
-docker compose version >/dev/null 2>&1 || die "Docker Compose plugin is required"
+docker compose version >/dev/null 2>&1 || die "$(_sd_msg "Docker Compose plugin is required" "Требуется плагин Docker Compose.")"
 
 action="${1:-menu}"
 case "$action" in
   migrate) remnawave_users_migrate; exit $? ;;
   audit) remnawave_users_related_audit; exit $? ;;
   menu) ;;
-  *) die "Usage: $0 [menu|migrate|audit]" ;;
+  *) die "$(_sd_msg "Usage: $0 [menu|migrate|audit]" "Использование: $0 [menu|migrate|audit]")" ;;
 esac
 
 while true; do
@@ -41,15 +45,15 @@ while true; do
   case "$choice" in
     1)
       if ! remnawave_users_migrate; then
-        warn "Перенос завершился с ошибкой или был остановлен. Проверьте журнал и целевую панель."
+        warn "$(_sd_msg "Migration failed or was stopped. Review the log and target Panel." "Перенос завершился с ошибкой или был остановлен. Проверь журнал и целевую панель.")"
       fi
       ;;
     2)
       if ! remnawave_users_related_audit; then
-        warn "Аудит завершился с ошибкой или обнаружил блокирующие несоответствия."
+        warn "$(_sd_msg "Audit failed or found blocking inconsistencies." "Аудит завершился с ошибкой или обнаружил блокирующие несоответствия.")"
       fi
       ;;
     0) exit 0 ;;
-    *) warn "Неизвестный пункт меню." ;;
+    *) warn "$(_sd_msg "Unknown menu option." "Неизвестный пункт меню.")" ;;
   esac
 done
