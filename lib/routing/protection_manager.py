@@ -276,7 +276,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
         })
         effective = load_source_manifest()
     except Exception as exc:
-        raise ProtectionManagerError(f"Could not save selected domain source provider: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Could not save selected domain source provider: {exc}", f"Не удалось сохранить выбранный источник доменов: {exc}")) from exc
 
     return {
         "mode": "DOMAIN_SOURCE_PROVIDER_SELECTED",
@@ -355,10 +355,10 @@ def ensure_pinned_dlc_checkout(
             check=False,
         )
         if ancestor.returncode != 0:
-            raise ProtectionManagerError(
-                _operator_text("The pinned DLC commit is not a fast-forward from the existing checkout; ", "Закреплённый commit DLC не является fast-forward относительно текущего checkout; ")
-                "manual reconciliation is required"
-            )
+            raise ProtectionManagerError(_operator_text(
+                "The pinned DLC commit is not a fast-forward from the existing checkout; manual reconciliation is required.",
+                "Закреплённый commit DLC не является fast-forward относительно текущего checkout; требуется ручная сверка."
+            ))
         try:
             git("fetch", "--quiet", "origin", source["commit"], timeout=300)
             fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
@@ -619,7 +619,7 @@ def edit_domain_source_overrides(
         else:
             raise ProtectionManagerError(_operator_text("No text editor found; set EDITOR or install nano.", "Текстовый редактор не найден; задай EDITOR или установи nano."))
         if not command or shutil.which(command[0]) is None:
-            raise ProtectionManagerError(f"editor executable not found: {command[0] if command else ''}")
+            raise ProtectionManagerError(_operator_text(f"Editor executable not found: {command[0] if command else ''}.", f"Исполняемый файл редактора не найден: {command[0] if command else ''}."))
         try:
             result = subprocess.run([*command, str(temp_path)], check=False)
         except OSError as exc:
@@ -1061,9 +1061,10 @@ def main(argv: list[str] | None = None) -> int:
             if preview.get("status") != "READY":
                 return 1
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ProtectionManagerError(
-                    "client-reconcile-state requires an interactive TTY for explicit confirmation"
-                )
+                raise ProtectionManagerError(_operator_text(
+                    "client-reconcile-state requires an interactive TTY for explicit confirmation.",
+                    "client-reconcile-state требует интерактивного терминала для явного подтверждения."
+                ))
             if os.environ.get("SD_LANGUAGE") == "ru":
                 print(
                     "\nОперация изменит только локальное состояние Lifecycle. "
