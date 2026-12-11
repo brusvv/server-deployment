@@ -44,7 +44,7 @@ done
 # ANSI colors must stop after the timestamp/level prefix, before message text.
 colored_output="$(
   # shellcheck disable=SC2016 # Keep the child-shell test program literal.
-  env -u NO_COLOR SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
+  env -u NO_COLOR TERM=xterm-256color SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
     source "$SD_ROOT/lib/common.sh"
     info "plain info message"
     warn "plain warning message"
@@ -78,4 +78,31 @@ for index in 0 1 2; do
   }
 done
 
-echo "Common logging mode, collision and prefix-color tests passed."
+# A non-color terminal must never receive ANSI escapes, even when the caller
+# explicitly requests forced colors for piped output.
+plain_output="$(
+  env -u NO_COLOR TERM=dumb SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
+    source "$SD_ROOT/lib/common.sh"
+    info "plain terminal"
+  ' 2>&1
+)"
+[[ "$plain_output" == *"[INFO] plain terminal" ]] || {
+  echo "Dumb-terminal log output is missing" >&2
+  exit 1
+}
+[[ "$plain_output" != *"$escape"* ]] || {
+  echo "ANSI escapes leaked into TERM=dumb output" >&2
+  exit 1
+}
+no_color_output="$(
+  env NO_COLOR=1 TERM=xterm-256color SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
+    source "$SD_ROOT/lib/common.sh"
+    info "NO_COLOR terminal"
+  ' 2>&1
+)"
+[[ "$no_color_output" != *"$escape"* ]] || {
+  echo "ANSI escapes leaked despite NO_COLOR" >&2
+  exit 1
+}
+
+echo "Common logging mode, collision, prefix-color and no-color tests passed."
