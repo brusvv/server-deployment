@@ -8,15 +8,15 @@ require_root
 
 if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  load_port_plan
- info "Using the pending HAProxy port plan as the Xray target."
+ info "$(sd_msg "Using the pending HAProxy port plan as the Xray target." "Для Xray используется ожидающий применения план портов HAProxy.")"
 fi
 
 printf 'Target Xray inbound: %s:%s\n' "$XRAY_LOOPBACK_HOST" "$XRAY_LOOPBACK_PORT"
 printf 'Expected fallback socket: %s\n' "$NGINX_SOCKET"
 if [[ -S "$NGINX_SOCKET" ]]; then
- info "Fallback socket exists"
+ info "$(sd_msg "Fallback socket exists" "Fallback socket существует.")"
 else
- warn "Fallback socket not found; eGamesAPI may not be installed yet."
+ warn "$(sd_msg "Fallback socket not found; eGamesAPI may not be installed yet." "Fallback socket не найден. Возможно, eGamesAPI ещё не установлен.")"
 fi
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
 cat <<'EOF'
