@@ -59,10 +59,10 @@ def _operator_text(english: str, russian: str) -> str:
 def normalize_target(raw: str) -> tuple[str, str]:
     value = raw.strip()
     if not value:
-        raise InspectorError("Destination is empty")
+        raise InspectorError(_operator_text("Destination is empty.", "Не указано целевое имя или IP-адрес."))
     if any(ch in value for ch in "/\\?#@") or "://" in value:
         raise InspectorError(
-            "Enter a hostname or IP only, without scheme, path, query or credentials"
+            _operator_text("Enter a hostname or IP only, without scheme, path, query or credentials.", "Укажи только домен или IP без схемы, пути, query-параметров и учётных данных.")
         )
     try:
         addr = ipaddress.ip_address(value.strip("[]"))
@@ -70,28 +70,28 @@ def normalize_target(raw: str) -> tuple[str, str]:
     except ValueError:
         pass
     if ":" in value:
-        raise InspectorError("Colon is valid only inside an IPv6 address")
+        raise InspectorError(_operator_text("Colon is valid only inside an IPv6 address.", "Двоеточие допустимо только внутри IPv6-адреса."))
     value = value.rstrip(".").lower()
     try:
         value = value.encode("idna").decode("ascii").lower()
     except UnicodeError as exc:
-        raise InspectorError("Invalid IDNA hostname") from exc
+        raise InspectorError(_operator_text("Invalid IDNA hostname.", "Некорректное доменное имя IDNA.")) from exc
     if not DOMAIN_RE.fullmatch(value):
-        raise InspectorError("Invalid hostname syntax")
+        raise InspectorError(_operator_text("Invalid hostname syntax.", "Некорректный формат доменного имени."))
     return value, "domain"
 
 
 def _safe_json(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
-        raise InspectorError(f"Refusing non-regular or symlinked config: {path}")
+        raise InspectorError(_operator_text(f"Refusing non-regular or symlinked config: {path}", f"Отказ: конфигурация не является обычным файлом или представляет собой symlink: {path}"))
     if path.stat().st_mode & 0o077:
-        raise InspectorError(f"Unsafe permissions on {path}; expected 0600 or stricter")
+        raise InspectorError(_operator_text(f"Unsafe permissions on {path}; expected 0600 or stricter.", f"Небезопасные права доступа к {path}; требуется 0600 или строже."))
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise InspectorError(f"Cannot parse Xray config {path}: {exc}") from None
+        raise InspectorError(_operator_text(f"Cannot parse Xray config {path}: {exc}", f"Не удалось разобрать конфигурацию Xray {path}: {exc}")) from None
     if not isinstance(data, dict):
-        raise InspectorError(f"Xray config root must be an object: {path}")
+        raise InspectorError(_operator_text(f"Xray config root must be an object: {path}", f"Корневой объект конфигурации Xray должен быть объектом JSON: {path}"))
     return data
 
 
@@ -100,7 +100,7 @@ def _docker_container() -> str | None:
     if not configured:
         return None
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", configured):
-        raise InspectorError("Unsafe SD_XRAY_CONTAINER name")
+        raise InspectorError(_operator_text("Unsafe SD_XRAY_CONTAINER name.", "Недопустимое значение SD_XRAY_CONTAINER."))
     docker = shutil.which("docker")
     if not docker:
         return None
@@ -117,14 +117,14 @@ def _docker_container() -> str | None:
 def _docker_exec(container: str, *argv: str, timeout: int = 5) -> subprocess.CompletedProcess:
     docker = shutil.which("docker")
     if not docker:
-        raise InspectorError("Docker CLI is required to inspect the remnanode container")
+        raise InspectorError(_operator_text("Docker CLI is required to inspect the remnanode container.", "Для проверки контейнера remnanode требуется Docker CLI."))
     try:
         return subprocess.run(
             [docker, "exec", container, *argv],
             capture_output=True, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise InspectorError(f"Could not inspect remnanode container: {exc}") from None
+        raise InspectorError(_operator_text(f"Could not inspect remnanode container: {exc}", f"Не удалось проверить контейнер remnanode: {exc}")) from None
 
 
 def discover_config(explicit: str | None) -> tuple[Path | None, str | None]:
@@ -174,13 +174,13 @@ def read_config(path: Path, container: str | None) -> dict[str, Any]:
     if container:
         proc = _docker_exec(container, "cat", str(path), timeout=5)
         if proc.returncode != 0:
-            raise InspectorError(f"Cannot read Xray config from {container}:{path}")
+            raise InspectorError(_operator_text(f"Cannot read Xray config from {container}:{path}", f"Не удалось прочитать конфигурацию Xray из {container}:{path}"))
         try:
             data = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
-            raise InspectorError(f"Cannot parse Xray config in {container}:{path}: {exc}") from None
+            raise InspectorError(_operator_text(f"Cannot parse Xray config in {container}:{path}: {exc}", f"Не удалось разобрать конфигурацию Xray в {container}:{path}: {exc}")) from None
         if not isinstance(data, dict):
-            raise InspectorError("Xray config root must be an object")
+            raise InspectorError(_operator_text("Xray config root must be an object.", "Корневой объект конфигурации Xray должен быть JSON-объектом."))
         return data
     return _safe_json(path)
 
@@ -463,15 +463,15 @@ def build_routing_context(
 ) -> dict[str, Any]:
     network = getattr(args, "network", "tcp")
     if network not in {"tcp", "udp"}:
-        raise InspectorError("Network must be tcp or udp")
+        raise InspectorError(_operator_text("Network must be tcp or udp.", "Network должен быть tcp или udp."))
 
     port = getattr(args, "port", 443)
     if not isinstance(port, int) or not 1 <= port <= 65535:
-        raise InspectorError("Port must be from 1 to 65535")
+        raise InspectorError(_operator_text("Port must be from 1 to 65535.", "Порт должен быть в диапазоне от 1 до 65535."))
 
     source_port = getattr(args, "source_port", 0) or 0
     if not isinstance(source_port, int) or not 0 <= source_port <= 65535:
-        raise InspectorError("Source port must be from 0 to 65535")
+        raise InspectorError(_operator_text("Source port must be from 0 to 65535.", "Source port должен быть в диапазоне от 0 до 65535."))
 
     target_values = list(
         target_ips_override
@@ -494,7 +494,7 @@ def build_routing_context(
         key, value = raw.split("=", 1)
         key, value = key.strip(), value.strip()
         if not key:
-            raise InspectorError("Routing attribute key cannot be empty")
+            raise InspectorError(_operator_text("Routing attribute key cannot be empty.", "Ключ атрибута маршрутизации не может быть пустым."))
         attributes[key] = value
 
     return {
@@ -516,10 +516,10 @@ def _docker_exec_input(
 ) -> subprocess.CompletedProcess:
     docker = shutil.which("docker")
     if not docker:
-        raise InspectorError("Docker CLI is required for the RemnaNode Core Route Test")
+        raise InspectorError(_operator_text("Docker CLI is required for the RemnaNode Core Route Test.", "Для проверки маршрута через Core RemnaNode требуется Docker CLI."))
     workdir = os.environ.get("SD_XRAY_NODE_WORKDIR", "/opt/app").strip() or "/opt/app"
     if not workdir.startswith("/"):
-        raise InspectorError("SD_XRAY_NODE_WORKDIR must be an absolute path")
+        raise InspectorError(_operator_text("SD_XRAY_NODE_WORKDIR must be an absolute path.", "SD_XRAY_NODE_WORKDIR должен содержать абсолютный путь."))
     try:
         return subprocess.run(
             [
