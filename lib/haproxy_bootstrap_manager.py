@@ -29,6 +29,11 @@ MANAGED_END = "# END SERVER-DEPLOYMENT SNI BOOTSTRAP"
 FLAG_KEYS = ("XRAY_SEND_PROXY", "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED")
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Resolve operator-facing strings without translating config keys or protocol names."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+
+
 def parse_env(text: str) -> dict[str, str]:
     """Read simple KEY=value lines without executing the file as shell code."""
     result: dict[str, str] = {}
@@ -199,15 +204,23 @@ def restore_backup(path: pathlib.Path, backup: pathlib.Path) -> None:
 
 
 def ask_profile_confirmation() -> bool:
-    message = (
-        "\nПеред включением проверьте в Remnawave Config Profile:\n"
-        "  • у выделенного inbound 127.0.0.1:1443 (Steal-Haproxy) сохранено "
+    message = _operator_text(
+        "\nBefore enabling, verify in the Remnawave Config Profile:\n"
+        "  • the dedicated inbound 127.0.0.1:1443 (Steal-Haproxy) has "
+        "sockopt.acceptProxyProtocol=true;\n"
+        "  • the profile is assigned to the intended local Node;\n"
+        "  • the Node has been restarted with this profile.\n\n"
+        "This attestation is not checked through the Panel API. Public Xray :443 "
+        "must remain without acceptProxyProtocol.\n"
+        "Type READY to continue: ",
+        "\nПеред включением проверь в Remnawave Config Profile:\n"
+        "  • у выделенного inbound 127.0.0.1:1443 (Steal-Haproxy) установлено "
         "sockopt.acceptProxyProtocol=true;\n"
         "  • профиль назначен нужной локальной Node;\n"
         "  • Node перезапущена с этим профилем.\n\n"
         "Это подтверждение не проверяется через Panel API. Публичный Xray :443 "
         "должен остаться без acceptProxyProtocol.\n"
-        "Введите READY, чтобы продолжить: "
+        "Введи READY, чтобы продолжить: "
     )
     try:
         with open("/dev/tty", "r+", encoding="utf-8", errors="replace") as tty:
@@ -215,7 +228,7 @@ def ask_profile_confirmation() -> bool:
             tty.flush()
             return tty.readline().strip() == "READY"
     except OSError:
-        print("ERROR: enable requires an interactive terminal.", file=sys.stderr)
+        print(_operator_text("ERROR: enable requires an interactive terminal.", "ОШИБКА: для включения требуется интерактивный терминал."), file=sys.stderr)
         return False
 
 
@@ -237,16 +250,20 @@ def run_stage(mode: str, stage: str) -> int:
 
 
 def print_status(status: dict[str, object]) -> None:
-    print(f"SNI bootstrap: {status['state']}")
-    print(f"HAProxy listener: {'present' if status['listener_present'] else 'absent'} (TCP/{status['bootstrap_port']})")
-    print(f"Managed config block: {'present' if status['managed_block'] else 'absent/invalid'}")
-    print(f"HAProxy service: {'active' if status['service_active'] else 'inactive'}")
+    present = _operator_text("present", "есть")
+    absent = _operator_text("absent", "нет")
+    active = _operator_text("active", "активна")
+    inactive = _operator_text("inactive", "неактивна")
+    print(f"{_operator_text('SNI bootstrap', 'SNI bootstrap')}: {status['state']}")
+    print(f"{_operator_text('HAProxy listener', 'Listener HAProxy')}: {present if status['listener_present'] else absent} (TCP/{status['bootstrap_port']})")
+    print(f"{_operator_text('Managed config block', 'Управляемый блок конфигурации')}: {present if status['managed_block'] else _operator_text('absent/invalid', 'отсутствует/некорректен')}")
+    print(f"{_operator_text('HAProxy service', 'Служба HAProxy')}: {active if status['service_active'] else inactive}")
     print(f"XRAY_SEND_PROXY: {status['xray_send_proxy']}")
     print(f"XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED: {status['xray_accept_proxy_protocol_confirmed']}")
     if status["listener"]:
-        print(f"Listener owner: {status['listener']}")
+        print(f"{_operator_text('Listener owner', 'Владелец listener')}: {status['listener']}")
     for detail in status["details"]:  # type: ignore[union-attr]
-        print(f"NOTE: {detail}")
+        print(f"{_operator_text('NOTE', 'ПРИМЕЧАНИЕ')}: {detail}")
 
 
 def enable(args: argparse.Namespace) -> int:
