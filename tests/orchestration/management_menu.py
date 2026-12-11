@@ -179,7 +179,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "Inspect Xray JSON Template and outbound tags (read-only)"]
                 if language == "en"
                 else ["Управление Response Rules, HWID и параметрами выдачи подписки",
-                      "Проверить Xray JSON Template и outbound-теги (read-only)"]
+                      "Проверить шаблон Xray JSON и outbound-теги (только чтение)"]
             )
             assert all(label in plain for label in subscription_labels), plain
         if inputs.startswith(b"3\n2"):
