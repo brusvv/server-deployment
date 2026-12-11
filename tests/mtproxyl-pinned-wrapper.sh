@@ -70,7 +70,7 @@ EOF
 run_check() {
   local dir="$1"
   shift
-  env PATH="$dir/bin:$PATH" SD_ROOT="$dir" "$@" \
+  env PATH="$dir/bin:$PATH" SD_ROOT="$dir" SD_LANGUAGE=en "$@" \
     bash "$dir/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" --check
 }
 
