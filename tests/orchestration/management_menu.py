@@ -80,6 +80,13 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+        ru_dictionary = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
+        en_dictionary = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
+        assert "manage_backup_path_prompt" in manage_source
+        assert "Backup path or filename [latest]" not in manage_source
+        assert "Путь или имя резервной копии [latest]" in ru_dictionary
+        assert "Backup path or filename [latest]" in en_dictionary
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
              "Configure shared Server Deployment API token", "External management panels", "Uninstall"]
