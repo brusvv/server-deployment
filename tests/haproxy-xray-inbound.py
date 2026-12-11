@@ -240,6 +240,33 @@ def main() -> None:
         assert not any(call[0] == "PATCH" for call in fake.calls)
         assert manager.read_state(state_file) is None
 
+    # The command-line helper uses the shared operator language and real ANSI escapes.
+    original_language = manager.os.environ.get("SD_LANGUAGE")
+    original_no_color = manager.os.environ.get("NO_COLOR")
+    original_term = manager.os.environ.get("TERM")
+    original_force_color = manager.os.environ.get("SD_FORCE_COLOR")
+    try:
+        manager.os.environ["SD_LANGUAGE"] = "ru"
+        assert manager._operator_text("Status", "Состояние") == "Состояние"
+        manager.os.environ["SD_LANGUAGE"] = "en"
+        assert manager._operator_text("Status", "Состояние") == "Status"
+        manager.os.environ.pop("NO_COLOR", None)
+        manager.os.environ["TERM"] = "xterm-256color"
+        manager.os.environ.pop("SD_FORCE_COLOR", None)
+        class Tty:
+            def isatty(self):
+                return True
+        assert manager._paint("heading", "heading", stream=Tty()) == "\x1b[1;36mheading\x1b[0m"
+        manager.os.environ["NO_COLOR"] = "1"
+        assert manager._paint("heading", "heading", stream=Tty()) == "heading"
+    finally:
+        for key, value in (("SD_LANGUAGE", original_language), ("NO_COLOR", original_no_color),
+                           ("TERM", original_term), ("SD_FORCE_COLOR", original_force_color)):
+            if value is None:
+                manager.os.environ.pop(key, None)
+            else:
+                manager.os.environ[key] = value
+
     # The Xray validator must pass the whole profile via stdin and use -test.
     captured = {}
 
