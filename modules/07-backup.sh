@@ -76,8 +76,8 @@ create_backup() {
 list_backups() {
   local archive size modified validation index=0 format
   [[ -d "$BACKUP_SOURCE_DIR" ]] || { info "$(sd_msg "Backup source directory does not exist: $BACKUP_SOURCE_DIR" "Каталог с резервными копиями не найден: $BACKUP_SOURCE_DIR")"; return 0; }
-  printf 'Archive source: %s\n' "$BACKUP_SOURCE_DIR"
-  printf '%-4s %-48s %-10s %-19s %-10s %s\n' "No." "Name" "Size" "Date (UTC)" "Format" "Validation"
+  printf '%s\n' "$(sd_msg "Archive source: $BACKUP_SOURCE_DIR" "Каталог резервных копий: $BACKUP_SOURCE_DIR")"
+  printf '%-4s %-48s %-10s %-19s %-10s %s\n' "$(sd_msg "No." "№")" "$(sd_msg "Name" "Имя")" "$(sd_msg "Size" "Размер")" "$(sd_msg "Date (UTC)" "Дата (UTC)")" "$(sd_msg "Format" "Формат")" "$(sd_msg "Validation" "Проверка")"
   while IFS= read -r -d '' archive; do
     ((index += 1))
     size="$(du -h -- "$archive" | awk '{print $1}')"
