@@ -255,7 +255,9 @@ else
  case "$STAGE" in
   preflight) run_stage "$STAGE" 00-preflight.sh;; system) run_stage "$STAGE" 01-system.sh;;
   remnawave) run_stage "$STAGE" 02-remnawave.sh;; api) run_stage "$STAGE" 11-remnawave-api.sh;; adapter) run_stage "$STAGE" 03-network-adapter.sh;;
-  proxy-stack) run_optional_stage "$STAGE" 15-proxy-stack.sh;;
+  # In profile orchestration, preserve exit 10 so the caller can report
+  # an intentional optional skip instead of a false successful installation.
+  proxy-stack) run_stage "$STAGE" 15-proxy-stack.sh;;
   mtproxyl) run_stage "$STAGE" 04-mtproxyl.sh;; haproxy) run_stage "$STAGE" 05-haproxy.sh;; haproxy-bootstrap) run_stage "$STAGE" 13-haproxy-bootstrap.sh;;
   validate) run_stage "$STAGE" 06-validation.sh;; haproxy-bootstrap-disable) run_stage "$STAGE" 14-haproxy-bootstrap-disable.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
   routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
