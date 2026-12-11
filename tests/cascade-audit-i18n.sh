@@ -64,4 +64,12 @@ en="$(PATH="$bin:$PATH" SD_LANGUAGE=en bash "$SCRIPT" A)"
 [[ "$en" == *"VPS A is expected to be the client Entry Node"* ]]
 [[ "$en" == *"This audit is read-only"* ]]
 
+ru_b="$(PATH="$bin:$PATH" SD_LANGUAGE=ru bash "$SCRIPT" B)"
+en_b="$(PATH="$bin:$PATH" SD_LANGUAGE=en bash "$SCRIPT" B)"
+[[ "$ru_b" == *"VPS B должна размещать Panel и выходную Node"* ]]
+[[ "$ru_b" == *"Проверка конфигурации Nginx Remnawave"* ]]
+[[ "$ru_b" == *"Проверка заголовков ответа подписки"* ]]
+[[ "$en_b" == *"VPS B is expected to host Panel + Exit Node"* ]]
+[[ "$en_b" == *"Subscription response-header review (manual, Panel B)"* ]]
+
 printf '%s\n' "Cascade audit bilingual output tests passed."
