@@ -237,12 +237,12 @@ info "$(_sd_msg "Applied components successfully." "Компоненты усп�
 
 printf '\n'
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-  read -e -r -p "$(_ui_prompt_text "Включить автоматическое обновление источников маршрутизации? По умолчанию — раз в неделю. Panel и firewall этим обновлением не изменяются. [д/н]: ")" auto_update_answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Включить автоматическое обновление источников маршрутизации? По умолчанию — раз в неделю. Panel и firewall этим обновлением не изменяются. [y/N]: ")" auto_update_answer </dev/tty
 else
   read -e -r -p "$(_ui_prompt_text "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: ")" auto_update_answer </dev/tty
 fi
 case "$auto_update_answer" in
-  y|Y|yes|YES|д|Д|да|ДА)
+  y|Y|yes|YES)
     if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
       printf '%s\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
       read -e -r -p "$(_ui_prompt_text "Периодичность [1/2]: ")" auto_update_schedule </dev/tty
@@ -261,6 +261,9 @@ case "$auto_update_answer" in
     fi
     ;;
   *)
+    if [[ -n "$auto_update_answer" && "$auto_update_answer" != "n" && "$auto_update_answer" != "N" && "$auto_update_answer" != "no" && "$auto_update_answer" != "NO" ]]; then
+      warn "$(_sd_msg "Unrecognized response; use y or n. Auto-update remains disabled." "Ответ не распознан. Используй y или n. Автообновление останется выключенным.")"
+    fi
     info "$(_sd_msg "Routing source auto-update remains disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников оставлено выключенным. Его можно включить позже через меню управления → Маршрутизация.")"
     ;;
 esac
