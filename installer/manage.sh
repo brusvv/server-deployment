@@ -5,8 +5,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 
 if [[ ! -t 0 || ! -t 1 ]]; then
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf 'ОШИБКА: Для управления сервером нужен интерактивный терминал.\\n' >&2
-  else printf 'ERROR: Server management requires an interactive terminal.\\n' >&2; fi
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf 'ОШИБКА: Для управления сервером нужен интерактивный терминал.\n' >&2
+  else printf 'ERROR: Server management requires an interactive terminal.\n' >&2; fi
   exit 2
 fi
 
