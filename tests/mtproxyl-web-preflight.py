@@ -210,6 +210,13 @@ def main() -> None:
         }
         good = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert good.returncode == 0, good.stdout + good.stderr
+
+        russian = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "SD_LANGUAGE": "ru"})
+        assert russian.returncode == 0, russian.stdout + russian.stderr
+        assert "Предварительная проверка MTProxyL WEB: ГОТОВО" in russian.stdout
+        assert "Состояние активации WEB" in russian.stdout
+        assert "Проверка конфликтов SNI" in russian.stdout
+        assert "[PASS]" in russian.stdout
         for label in (
             "MTProxyL version", "MTProxyL commit marker",
             "MTProxyL source integrity lib/front.sh", "PROXY_PORT change side effects",
