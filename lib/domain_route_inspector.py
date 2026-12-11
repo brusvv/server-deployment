@@ -450,7 +450,7 @@ def _ip_to_base64(value: str, field: str) -> str:
     try:
         packed = ipaddress.ip_address(value.strip()).packed
     except ValueError as exc:
-        raise InspectorError(f"Invalid {field} address: {value!r}") from exc
+        raise InspectorError(_operator_text(f"Invalid {field} address: {value!r}", f"Некорректный адрес {field}: {value!r}")) from exc
     return base64.b64encode(packed).decode("ascii")
 
 
@@ -490,7 +490,7 @@ def build_routing_context(
     attributes: dict[str, str] = {}
     for raw in getattr(args, "attribute", None) or []:
         if "=" not in raw:
-            raise InspectorError(f"Invalid attribute {raw!r}; expected key=value")
+            raise InspectorError(_operator_text(f"Invalid attribute {raw!r}; expected key=value.", f"Некорректный атрибут {raw!r}; ожидается формат key=value."))
         key, value = raw.split("=", 1)
         key, value = key.strip(), value.strip()
         if not key:
@@ -533,7 +533,7 @@ def _docker_exec_input(
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise InspectorError(f"Could not call the local Xray RoutingService: {exc}") from None
+        raise InspectorError(_operator_text(f"Could not call the local Xray RoutingService: {exc}", f"Не удалось вызвать локальный Xray RoutingService: {exc}")) from None
 
 
 def core_route_test(container: str, context: dict[str, Any]) -> dict[str, Any]:
