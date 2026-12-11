@@ -5,6 +5,11 @@ _users_msg() {
     local en="$1" ru="$2"
     if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
+
+_users_line() {
+    _users_msg "$1" "$2"
+    printf '\n'
+}
 remnawave_users_migrate() (
     header "$(_users_msg "Remnawave user migration" "Перенос пользователей Remnawave")"
     local panel_dir="${REMNAWAVE_DIR:-/opt/remnawave}"
@@ -219,16 +224,16 @@ remnawave_users_migrate() (
     journal="$journal_dir/remnawave-users-${target_host}.jsonl"
 
     echo ""
-    echo "$(_users_msg "  Users to create: $user_count" "  Будет создано пользователей: $user_count")"
-    echo "$(_users_msg "  Internal squads on target Panel: $squad_count" "  Internal squad на целевой панели: $squad_count")"
-    echo "$(_users_msg "  Migrated fields: username, status, expiry, protocol UUIDs/passwords, limits, description, tags, email/Telegram, HWID limit and squad membership." "  Переносятся: username, статусы, сроки, UUID/пароли протоколов, лимиты, описание, теги, email/Telegram, HWID limit и squad membership.")"
+    _users_line "  Users to create: $user_count" "  Будет создано пользователей: $user_count"
+    _users_line "  Internal squads on target Panel: $squad_count" "  Internal squad на целевой панели: $squad_count"
+    _users_line "  Migrated fields: username, status, expiry, protocol UUIDs/passwords, limits, description, tags, email/Telegram, HWID limit and squad membership." "  Переносятся: username, статусы, сроки, UUID/пароли протоколов, лимиты, описание, теги, email/Telegram, HWID limit и squad membership."
     echo ""
     warn "$(_users_msg "Not migrated: accumulated traffic, HWID fingerprints, node/subscription history, external squads and node IDs." "Не переносятся: накопленный трафик, HWID fingerprints, node/subscription history, внешние squad и node IDs.")"
     info "$(_users_msg "Operation journal: $journal" "Журнал операций: $journal")"
     echo ""
-    echo "$(_users_msg "  Operation mode:" "  Режим работы:")"
-    echo "$(_users_msg "    1) Dry-run — checks and report only; no users created" "    1) Dry-run — только проверки и отчёт, без создания пользователей")"
-    echo "$(_users_msg "    2) Apply   — create users on the target Panel" "    2) Apply   — создать пользователей на целевой панели")"
+    _users_line "  Operation mode:" "  Режим работы:"
+    _users_line "    1) Dry-run — checks and report only; no users created" "    1) Dry-run — только проверки и отчёт, без создания пользователей"
+    _users_line "    2) Apply   — create users on the target Panel" "    2) Apply   — создать пользователей на целевой панели"
     local mode
     read -rp "$(_users_msg "  Select mode [1/2]: " "  Выберите режим [1/2]: ")" mode < /dev/tty
     case "$mode" in
@@ -306,7 +311,7 @@ remnawave_users_migrate() (
     done < "$payloads"
 
     echo ""
-    echo "$(_users_msg "  Result: created $created; existing and reconciled $skipped; API errors $errors; journal errors $journal_errors" "  Результат: создано $created; уже существовало и сверено: $skipped; ошибок API: $errors; ошибок журнала: $journal_errors")"
+    _users_line "  Result: created $created; existing and reconciled $skipped; API errors $errors; journal errors $journal_errors" "  Результат: создано $created; уже существовало и сверено: $skipped; ошибок API: $errors; ошибок журнала: $journal_errors"
     info "$(_users_msg "Operation journal saved: $journal" "Журнал операций сохранён: $journal")"
     if [ "$errors" -gt 0 ] || [ "$journal_errors" -gt 0 ]; then warn "$(_users_msg "Partial migration. Successfully created records remain on the target Panel." "Частичный перенос. Успешно созданные записи оставлены на целевой панели.")"; return 1; fi
     ok "$(_users_msg "User migration completed." "Перенос учётных записей завершён.")"
@@ -465,10 +470,10 @@ remnawave_users_related_audit() (
     done < <(jq -c '.[]' <<< "$referenced_nodes")
 
     echo ""
-    echo "$(_users_msg "  Source users: $users_total; exact target API matches: $users_mapped; unmatched: $users_unmapped" "  Исходные пользователи: $users_total; точное сопоставление с целевой API: $users_mapped; не сопоставлено: $users_unmapped")"
-    echo "$(_users_msg "  Nodes referenced by related tables: $node_total; exact name+address+port matches: $node_mapped; unmatched: $node_unmapped" "  Ноды, используемые связанными таблицами: $node_total; точное сопоставление name+address+port: $node_mapped; не сопоставлено: $node_unmapped")"
+    _users_line "  Source users: $users_total; exact target API matches: $users_mapped; unmatched: $users_unmapped" "  Исходные пользователи: $users_total; точное сопоставление с целевой API: $users_mapped; не сопоставлено: $users_unmapped"
+    _users_line "  Nodes referenced by related tables: $node_total; exact name+address+port matches: $node_mapped; unmatched: $node_unmapped" "  Ноды, используемые связанными таблицами: $node_total; точное сопоставление name+address+port: $node_mapped; не сопоставлено: $node_unmapped"
     echo ""
-    echo "$(_users_msg "  Source database statistics:" "  Статистика исходной БД:")"
+    _users_line "  Source database statistics:" "  Статистика исходной БД:"
     jq -r '.stats | to_entries[] | "    \(.key): \(.value)"' "$source_json"
     echo ""
     warn "$(_users_msg "IP addresses and HWID values were not printed; only row counts containing request_ip were counted." "IP-адреса и HWID не выводились; учитывались только количества строк с request_ip.")"
