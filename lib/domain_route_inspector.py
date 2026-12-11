@@ -1145,7 +1145,7 @@ def select_panel_context(
     if _choose_number(_operator_text("Is this the local Node? [1 = yes / 0 = cancel]: ", "Это локальная Node? [1 = да / 0 = отмена]: "), 1, allow_zero=True) == 0:
         raise InspectorError(_operator_text("Node selection cancelled; no route test was executed.", "Выбор Node отменён; проверка маршрута не запускалась."))
     if not node.get("profileUuid") or not node.get("profile"):
-        raise InspectorError(f"Node {node['name']!r} has no active Config Profile in Remnawave.")
+        raise InspectorError(_operator_text(f"Node {node['name']!r} has no active Config Profile in Remnawave.", f"У Node {node['name']!r} нет активного Config Profile в Remnawave."))
     if node.get("isDisabled"):
         print(_operator_text("WARNING: selected Panel Node is disabled.", "ВНИМАНИЕ: выбранная Node отключена в Panel."))
     if not node.get("isConnected"):
@@ -1167,17 +1167,17 @@ def select_panel_context(
             "runtimeVerified": False,
             "routing": inventory(profile_detail["config"]),
         }
-        print(
-            f"Profile details: loaded from Remnawave {profile_snapshot['source']} "
-            "(informational snapshot; not runtime-confirmed)"
-        )
+        print(_operator_text(
+            f"Profile details: loaded from Remnawave {profile_snapshot['source']} (informational snapshot; not runtime-confirmed)",
+            f"Сведения о профиле: загружены из Remnawave {profile_snapshot['source']} (информационный снимок; не подтверждён в работающем ядре)"
+        ))
     elif profile_detail.get("status") == "MISSING_SCOPE":
-        print(
-            "Profile details: unavailable — current token has list-only access. "
-            "Optional scopes: config-profiles:get / config-profiles:get-computed."
-        )
+        print(_operator_text(
+            "Profile details: unavailable — current token has list-only access. Optional scopes: config-profiles:get / config-profiles:get-computed.",
+            "Сведения о профиле недоступны: текущий токен имеет право только на чтение списка. Дополнительные права: config-profiles:get / config-profiles:get-computed."
+        ))
     else:
-        print("Profile details: unavailable from Panel; Node/Inbound selection can continue.")
+        print(_operator_text("Profile details: unavailable from Panel; Node/Inbound selection can continue.", "Сведения о профиле недоступны в Panel; выбор Node и Inbound можно продолжить."))
     inbounds = node.get("activeInbounds") or []
     if not inbounds:
         raise InspectorError(_operator_text(f"Node {node['name']!r} has no active Inbounds in its selected profile.", f"У Node {node['name']!r} нет активных Inbound в выбранном профиле."))
@@ -1185,20 +1185,20 @@ def select_panel_context(
     if quick and all_inbounds:
         selected_inbounds = inbounds
         inbound_index = 0
-        print("  All active Inbounds will be tested separately.")
+        print(_operator_text("  All active Inbounds will be tested separately.", "  Все активные Inbound будут проверены отдельно."))
     else:
         if quick:
-            print("  0. No inbound filter")
+            print(_operator_text("  0. No inbound filter", "  0. Без фильтра по Inbound"))
         else:
-            print("  0. Test all active Inbounds separately")
+            print(_operator_text("  0. Test all active Inbounds separately", "  0. Проверить все активные Inbound отдельно"))
         for index, inbound in enumerate(inbounds, start=1):
             details = " / ".join(
                 value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
             )
             print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
         inbound_prompt = (
-            "Inbound [0 = any / number]: " if quick
-            else "Inbound [0 = all / number]: "
+            _operator_text("Inbound [0 = any / number]: ", "Inbound [0 = любой / номер]: ") if quick
+            else _operator_text("Inbound [0 = all / number]: ", "Inbound [0 = все / номер]: ")
         )
         inbound_index = _choose_number(inbound_prompt, len(inbounds), allow_zero=True)
         if quick:
@@ -1215,7 +1215,7 @@ def select_panel_context(
             suffix = f" <{user['email']}>" if user.get("email") else ""
             print(f"  {index}. {user['username']}{suffix}")
         if len(users) > 50 or catalog.get("user_count_returned", 0) >= 25:
-            print("  The Panel may have returned only the first page of users.")
+            print(_operator_text("  The Panel may have returned only the first page of users.", "  Panel могла вернуть только первую страницу списка пользователей."))
         user_index = _choose_number(_operator_text("User [0 = no user]: ", "Пользователь [0 = не выбирать]: "), len(shown_users), allow_zero=True)
         if user_index:
             selected_user = shown_users[user_index - 1]["username"]
@@ -1263,7 +1263,7 @@ def _interactive_source_ip(args: argparse.Namespace) -> None:
     try:
         args.source_ip = str(ipaddress.ip_address(raw))
     except ValueError:
-        raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+        raise InspectorError(_operator_text("Source IP must be a valid IPv4 or IPv6 address", "Source IP должен быть корректным IPv4- или IPv6-адресом.")) from None
 
 
 def _interactive_protocol(args: argparse.Namespace) -> None:
@@ -1340,7 +1340,7 @@ def main(argv: list[str] | None = None) -> int:
             raise InspectorError("Destination is required in non-interactive mode")
         def collect_interactive_context():
             if interactive:
-                args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
+                args.destination = input(_operator_text("Domain or IP [e.g. 2ip.ru]: ", "Домен или IP [например, 2ip.ru]: ")).strip()
                 args.destination, _ = normalize_target(args.destination)
                 if args.quick:
                     _interactive_port(args)
