@@ -339,3 +339,20 @@ assert "Добавить WARP в Config Profile" in localized
 assert "Отключить WARP в Config Profile" not in localized
 assert "Назад" in localized and "Back" not in localized
 assert f"{chr(27)}[1;36m╰" in localized
+
+# User-facing validation and confirmation strings use the shared language.
+_original_language = os.environ.get("SD_LANGUAGE")
+try:
+    os.environ["SD_LANGUAGE"] = "ru"
+    assert wm.tr("Transport must be h2 or h3") == "Транспорт должен быть h2 или h3."
+    assert wm.tr("Confirm this is the local VPS Node. Type LOCAL: ").endswith("Введите LOCAL: ")
+    assert wm.tr("Cannot verify Xray-core version locally or in a Remnawave Node container; refusing to apply MASQUE.").startswith("Не удалось проверить")
+    assert wm.tr("ERROR") == "ОШИБКА"
+    os.environ["SD_LANGUAGE"] = "en"
+    assert wm.tr("Transport must be h2 or h3") == "Transport must be h2 or h3"
+    assert wm.tr("Confirm this is the local VPS Node. Type LOCAL: ").endswith("Type LOCAL: ")
+finally:
+    if _original_language is None:
+        os.environ.pop("SD_LANGUAGE", None)
+    else:
+        os.environ["SD_LANGUAGE"] = _original_language
