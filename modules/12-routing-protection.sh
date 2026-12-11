@@ -51,7 +51,7 @@ prepare_ru_zone() {
   trap 'rm -f -- "$temp_file"' RETURN
   curl -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
     https://www.ipdeny.com/ipblocks/data/countries/ru.zone \
-    -o "$temp_file" || die "Could not download the IPdeny RU-zone snapshot."
+    -o "$temp_file" || die "$(_sd_msg "Could not download the IPdeny RU-zone snapshot." "Не удалось загрузить снимок RU-zone с IPdeny.")"
 
   PYTHONPATH="$SD_ROOT/lib" python3 - "$temp_file" <<'PY'
 import sys
@@ -172,7 +172,7 @@ while true; do
     read -r -p "Config Profile number [1-$profile_count]: " profile_choice </dev/tty
   fi
   [[ "$profile_choice" =~ ^[0-9]+$ ]] || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
-  (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "Enter a number from 1 to $profile_count."; continue; }
+  (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
   PROFILE_NAME=$(printf '%s\n' "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")
   [[ -n "$PROFILE_NAME" ]] || { warn "$(_sd_msg "The selected profile could not be resolved." "Не удалось определить выбранный профиль.")"; continue; }
   profile_confirm=""
