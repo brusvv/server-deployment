@@ -193,7 +193,7 @@
       "area": "haproxy",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "unit_and_cli_output",
+      "evidence_level": "unit",
       "requires": [
         "python3"
       ],
