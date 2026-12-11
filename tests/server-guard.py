@@ -1094,4 +1094,16 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
 
+_saved_language = server_guard_cli.os.environ.get("SD_LANGUAGE")
+try:
+    server_guard_cli.os.environ["SD_LANGUAGE"] = "ru"
+    assert server_guard_cli._operator_text("Apply", "Применить") == "Применить"
+    server_guard_cli.os.environ["SD_LANGUAGE"] = "en"
+    assert server_guard_cli._operator_text("Apply", "Применить") == "Apply"
+finally:
+    if _saved_language is None:
+        server_guard_cli.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        server_guard_cli.os.environ["SD_LANGUAGE"] = _saved_language
+
 print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")
