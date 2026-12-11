@@ -944,10 +944,11 @@ def configure_api(
                 http_json_fn=http_json_fn,
             )
         except Exception as cleanup_error:
-            print(
-                f"WARNING: API token {token_uuid} may still be active; automatic revocation failed: {cleanup_error}",
-                file=sys.stderr,
-            )
+            print(_operator_text(
+                "WARNING: API token {uuid} may still be active; automatic revocation failed: {error}",
+                "ВНИМАНИЕ: API-токен {uuid} может оставаться активным; автоматический отзыв не удался: {error}",
+                uuid=token_uuid, error=cleanup_error,
+            ), file=sys.stderr)
         else:
             # save_config is atomic, but a post-replace filesystem error can
             # still leave the newly written token file behind.
@@ -979,11 +980,11 @@ def configure_api(
                 normalized_url, old_uuid, admin_access_token, http_json_fn=http_json_fn
             )
         except Exception as cleanup_error:
-            print(
-                f"WARNING: obsolete Server Deployment token {old_uuid} may still be active; "
-                f"revoke it in Remnawave Settings → API Tokens: {cleanup_error}",
-                file=sys.stderr,
-            )
+            print(_operator_text(
+                "WARNING: obsolete Server Deployment token {uuid} may still be active; revoke it in Remnawave Settings → API Tokens: {error}",
+                "ВНИМАНИЕ: устаревший токен Server Deployment {uuid} может оставаться активным; отзови его в Remnawave Settings → API Tokens: {error}",
+                uuid=old_uuid, error=cleanup_error,
+            ), file=sys.stderr)
         else:
             if old_path != target:
                 _delete_legacy_file(old_path)
@@ -1002,11 +1003,11 @@ def configure_api(
                     http_json_fn=http_json_fn,
                 )
             except Exception as cleanup_error:
-                print(
-                    "WARNING: the new Route Inspector token is active, but the previous token "
-                    f"could not be revoked: {cleanup_error}",
-                    file=sys.stderr,
-                )
+                print(_operator_text(
+                    "WARNING: the new Route Inspector token is active, but the previous token could not be revoked: {error}",
+                    "ВНИМАНИЕ: новый токен Route Inspector активен, но предыдущий токен не удалось отозвать: {error}",
+                    error=cleanup_error,
+                ), file=sys.stderr)
     if local:
         print(_operator_text("Using local Remnawave Backend; trusted reverse-proxy headers enabled.", "Используется локальный Remnawave Backend; доверенные заголовки reverse proxy включены."))
     else:
@@ -1014,23 +1015,24 @@ def configure_api(
     if len(consumers) == 1:
         consumer = consumers[0]
         if consumer == "route-inspector":
-            print(
-                "Remnawave API connected; "
-                f"{len(result['nodes'])} Nodes and "
-                f"{len(result['configProfiles'])} Config Profiles found."
-            )
+            print(_operator_text(
+                "Remnawave API connected; {nodes} Nodes and {profiles} Config Profiles found.",
+                "API Remnawave подключён; найдено Node: {nodes}, Config Profile: {profiles}.",
+                nodes=len(result["nodes"]), profiles=len(result["configProfiles"]),
+            ))
         elif consumer == "subscription-settings":
             print(_operator_text("Remnawave API connected; Subscription Settings read/update permissions validated.", "API Remnawave подключён; права чтения и обновления Subscription Settings проверены."))
         else:
             result_key = "configProfiles" if consumer == "config-profiles" else "templates"
-            print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
+            print(_operator_text("Remnawave API connected; {count} {key} found.", "API Remnawave подключён; найдено элементов {key}: {count}.", count=len(result[result_key]), key=result_key))
     else:
-        print(
-            f"Remnawave API connected; one '{token_name}' token validated "
-            f"for {len(consumers)} consumers with {len(scopes)} exact endpoint scopes."
-        )
-        print("Granted scopes: " + ", ".join(scopes))
-    print(f"Credentials stored in {target} with directory/file permissions 0700/0600.")
+        print(_operator_text(
+            "Remnawave API connected; one '{token}' token validated for {consumer_count} consumers with {scope_count} exact endpoint scopes.",
+            "API Remnawave подключён; один токен '{token}' проверен для потребителей: {consumer_count}, точных разрешений endpoint: {scope_count}.",
+            token=token_name, consumer_count=len(consumers), scope_count=len(scopes),
+        ))
+        print(_operator_text("Granted scopes: {scopes}", "Выданные разрешения: {scopes}", scopes=", ".join(scopes)))
+    print(_operator_text("Credentials stored in {target} with directory/file permissions 0700/0600.", "Учётные данные сохранены в {target}; права каталога/файла — 0700/0600.", target=target))
     return panel
 
 
