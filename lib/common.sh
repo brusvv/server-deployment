@@ -51,7 +51,7 @@ die()  { err "$*"; exit 1; }
 # Shared terminal UI primitives for installer stages.
 _ui_color() {
   local style="$1" text="$2"
-  if [[ ( -t 1 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 1 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
     printf '\033[%sm%s\033[0m' "$style" "$text"
   else
     printf '%s' "$text"
