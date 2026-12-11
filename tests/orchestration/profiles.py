@@ -281,7 +281,7 @@ exit 2
             os.write(fd, (value + "\n").encode())
 
         answer("Номер Config Profile [1-2]:", "2")
-        answer("Подтверди, что 'StealConfig' активен", "YES")
+        answer("Введи точное слово YES:", "YES")
         answer("Включить автоматическое обновление источников маршрутизации?", "д" if auto_answer.lower() in {"y", "yes"} else "н")
         if auto_answer.lower() in {"y", "yes"}:
             answer("Периодичность [1/2]:", "1" if schedule == "1" else "2")
