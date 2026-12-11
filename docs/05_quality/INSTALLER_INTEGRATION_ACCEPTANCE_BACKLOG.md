@@ -336,7 +336,7 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 ### Localization and terminal UX
 - [x] Correct stale CI assumptions for profile names, current Extended+ confirmation and current cascade menu wording.
 - [x] Translate the domain wizard, Xray loopback/PROXY Protocol operator runbook, MTProxyL hand-off, HAProxy setup/rollback, SNI bootstrap enable/disable, backup/restore, and selected preflight/API messages.
-- [x] Add language-aware shared confirmation suffixes: Russian `[да/нет]`, English `[y/N]`; empty input remains a safe decline.
+- [x] Use the same ASCII `y/n` confirmation contract in every language: `[y/N]` (default No); Russian prompt text stays localized; empty input remains a safe decline. Cyrillic `д/н/да/нет` are not accepted as confirmation input.
 - [x] Show localized stage names in profile summary rather than internal stage IDs.
 - [x] Add ANSI highlighting for menu headings, progress, prompts and status messages; respect `NO_COLOR` and `TERM=dumb`.
 - [ ] Complete the full user-visible string audit across every module and management helper; retain protocol names, CLI options, API paths and config keys verbatim with Russian explanations.
@@ -363,6 +363,10 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
 
 ### Localization source review — additional findings and boundaries
+
+#### Confirmation input contract — 2026-12-11
+
+All ordinary yes/no prompts use the ASCII input contract in both languages: `[y/N]`. `y`/`yes` accepts; `n`/`no` declines; Enter declines. The surrounding question and explanatory text are localized, but Cyrillic `д`, `н`, `да`, and `нет` are not accepted as confirmation tokens. The domain wizard follows the same contract for both the HTTP → HTTPS question and the final save confirmation. This rule does not replace typed safety phrases (`YES`, `REMOVE`, `DELETE`, `PATCH`, `SINGLE-NODE`), which remain exact and unchanged.
 
 The shared menu renderer already provides cyan section headings and option numbers, white primary titles, muted subtitles, green/warning/bad status values, and yellow warning labels. Stage logs color only the timestamp/level prefix; persisted log lines remain plain text. The common confirmation prompt and HAProxy stage confirmation now use the same cyan prompt treatment with Readline markers. The domain wizard keeps its own TTY-aware prompt handling.
 
