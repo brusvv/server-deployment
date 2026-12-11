@@ -4,17 +4,41 @@ set -Eeuo pipefail
 
 _domain_wizard_is_ru() { [[ "${SD_LANGUAGE:-en}" == "ru" ]]; }
 
-_domain_wizard_warn() {
-  if _domain_wizard_is_ru; then printf '  ОШИБКА: %s\n' "$*" >&2
-  else printf '  ERROR: %s\n' "$*" >&2; fi
+_domain_wizard_use_color() {
+  [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]
 }
 
-_domain_wizard_info() { printf '  %s\n' "$*"; }
+_domain_wizard_prompt_color() {
+  local value="$1"
+  if _domain_wizard_use_color; then
+    # Readline markers keep ANSI sequences out of the prompt's visible width.
+    printf '\\001\\033[1;36m\\002%s\\001\\033[0m\\002' "$value"
+  else
+    printf '%s' "$value"
+  fi
+}
+
+_domain_wizard_warn() {
+  if _domain_wizard_use_color; then
+    if _domain_wizard_is_ru; then printf '\033[1;31m  ОШИБКА: %s\033[0m\n' "$*" >&2
+    else printf '\033[1;31m  ERROR: %s\033[0m\n' "$*" >&2; fi
+  else
+    if _domain_wizard_is_ru; then printf '  ОШИБКА: %s\n' "$*" >&2
+    else printf '  ERROR: %s\n' "$*" >&2; fi
+  fi
+}
+
+_domain_wizard_info() {
+  if _domain_wizard_use_color; then printf '\033[1;36m  %s\033[0m\n' "$*"
+  else printf '  %s\n' "$*"; fi
+}
 
 _domain_wizard_read() {
   local prompt="$1"
   [[ -r /dev/tty && -w /dev/tty ]] || return 1
-  read -e -r -p "$prompt" REPLY </dev/tty
+  local rendered_prompt
+  rendered_prompt="$(_domain_wizard_prompt_color "$prompt")"
+  read -e -r -p "$rendered_prompt" REPLY </dev/tty
 }
 
 _domain_wizard_read_value() {
@@ -53,17 +77,20 @@ _domain_wizard_normalize_list() {
   read -r -a values <<< "$raw"
   if (( ${#values[@]} == 0 )); then
     [[ "$allow_empty" == "1" ]] && { printf ''; return 0; }
-    _domain_wizard_warn "$label: list must not be empty."
+    if _domain_wizard_is_ru; then _domain_wizard_warn "$label: список не должен быть пустым."
+    else _domain_wizard_warn "$label: list must not be empty."; fi
     return 1
   fi
   for item in "${values[@]}"; do
     normalized="${item,,}"
     if ! _domain_wizard_valid_domain "$normalized"; then
-      _domain_wizard_warn "$label: invalid hostname '$item'. Use a full name such as panel.example.com."
+      if _domain_wizard_is_ru; then _domain_wizard_warn "$label: некорректное доменное имя '$item'. Укажи полное имя, например panel.example.com."
+      else _domain_wizard_warn "$label: invalid hostname '$item'. Use a full name such as panel.example.com."; fi
       return 1
     fi
     if [[ -n "${seen[$normalized]:-}" ]]; then
-      _domain_wizard_warn "$label: duplicate hostname '$item'."
+      if _domain_wizard_is_ru; then _domain_wizard_warn "$label: домен '$item' указан повторно."
+      else _domain_wizard_warn "$label: duplicate hostname '$item'."; fi
       return 1
     fi
     seen["$normalized"]=1
@@ -113,7 +140,8 @@ _domain_wizard_prompt_list() {
     read -r -a normalized_items <<< "$normalized"
     for item in "${normalized_items[@]}"; do
       if _domain_wizard_contains "$item" "$used"; then
-        _domain_wizard_warn "Hostname '$item' is already assigned to another role."
+        if _domain_wizard_is_ru; then _domain_wizard_warn "Домен '$item' уже назначен другой роли."
+        else _domain_wizard_warn "Hostname '$item' is already assigned to another role."; fi
         normalized=""
         break
       fi
@@ -142,8 +170,9 @@ _domain_wizard_prompt_redirects() {
   shown="${current:-disabled}"
   while true; do
     if _domain_wizard_is_ru; then
-      _domain_wizard_info "Текущая политика HTTP → HTTPS: $shown" >&2
-      _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [y/N]: " || return 1
+      [[ "$shown" == "disabled" ]] && shown="отключено"
+      _domain_wizard_info "Текущая политика перенаправления HTTP → HTTPS: $shown" >&2
+      _domain_wizard_read "  Перенаправлять все HTTP-домены на HTTPS? [д/н]: " || return 1
     else
       _domain_wizard_info "Current HTTP → HTTPS policy: $shown" >&2
       _domain_wizard_read "  Redirect all HTTP hosts to HTTPS? [y/N]: " || return 1
@@ -161,7 +190,7 @@ _domain_wizard_prompt_redirects() {
 
   while true; do
     if _domain_wizard_is_ru; then
-      _domain_wizard_read "  Домены для редиректа через запятую (Enter — отключить): " || return 1
+      _domain_wizard_read "  Домены для перенаправления через запятую (Enter — отключить): " || return 1
     else
       _domain_wizard_read "  Domains to redirect, comma-separated (Enter to disable): " || return 1
     fi
@@ -171,7 +200,7 @@ _domain_wizard_prompt_redirects() {
       printf ''
       return 0
     fi
-    if normalized="$(_domain_wizard_normalize_list "$answer" "HTTP redirect allowlist" 0)"; then
+    if normalized="$(_domain_wizard_normalize_list "$answer" "$(if _domain_wizard_is_ru; then printf 'Список доменов для перенаправления HTTP'; else printf 'HTTP redirect allowlist'; fi)" 0)"; then
       printf '%s' "${normalized// /,}"
       return 0
     fi
@@ -185,8 +214,8 @@ installer_domain_wizard() {
   local answer tmp backup timestamp confirm_prompt
   local panel_label subscription_label node_label selfmask_label web_label extra_label
 
-  [[ -t 0 && -t 1 ]] || { _domain_wizard_warn "Domain setup requires an interactive terminal."; return 1; }
-  [[ "${EUID:-$(id -u)}" -eq 0 ]] || { _domain_wizard_warn "Run the installer as root: sudo ./install.sh."; return 1; }
+  [[ -t 0 && -t 1 ]] || { if _domain_wizard_is_ru; then _domain_wizard_warn "Настройка доменов требует интерактивного терминала."; else _domain_wizard_warn "Domain setup requires an interactive terminal."; fi; return 1; }
+  [[ "${EUID:-$(id -u)}" -eq 0 ]] || { if _domain_wizard_is_ru; then _domain_wizard_warn "Запусти установщик от root: sudo ./install.sh."; else _domain_wizard_warn "Run the installer as root: sudo ./install.sh."; fi; return 1; }
 
   directory="$(dirname -- "$file")"
   if [[ -e "$file" || -L "$file" ]]; then
@@ -205,14 +234,15 @@ installer_domain_wizard() {
   current_redirects="$(_domain_wizard_read_value "$file" HTTP_REDIRECT_DOMAINS)"
 
   if _domain_wizard_is_ru; then
-    printf '\n  НАСТРОЙКА ДОМЕНОВ\n'
-    printf '  Укажи пять разных DNS-имён. Enter оставляет сохранённое значение.\n\n'
+    if _domain_wizard_use_color; then printf '\n\\033[1;36m  НАСТРОЙКА ДОМЕНОВ\\033[0m\n'
+    else printf '\n  НАСТРОЙКА ДОМЕНОВ\n'; fi
+    printf '  Укажи пять разных доменных имён. Нажми Enter, чтобы оставить сохранённое значение.\n\n'
     panel_label="Домен панели Remnawave"
     subscription_label="Домен страницы подписок"
-    node_label="Домен Node / Selfsteal"
-    selfmask_label="Домен MTProxyL Selfmask / FakeTLS"
-    web_label="Домен MTProxyL WEB"
-    extra_label="Дополнительные SNI для Xray через запятую (можно пусто)"
+    node_label="Домен узла Node / Selfsteal"
+    selfmask_label="Домен MTProxyL Selfmask / FakeTLS (маскировка)"
+    web_label="Домен MTProxyL WEB (веб-транспорт)"
+    extra_label="Дополнительные имена SNI для Xray через запятую (необязательно)"
   else
     printf '\n  DOMAIN CONFIGURATION\n'
     printf '  Enter five distinct DNS hostnames. Press Enter to keep a saved value.\n\n'
@@ -243,14 +273,14 @@ installer_domain_wizard() {
   printf '\n'
   if _domain_wizard_is_ru; then
     _domain_wizard_info "Будет сохранено в config/domains.env:"
-    _domain_wizard_info "Panel:         $panel"
-    _domain_wizard_info "Subscriptions: $subscription"
-    _domain_wizard_info "Node:           $node"
-    _domain_wizard_info "Selfmask:       $selfmask"
-    _domain_wizard_info "WEB:            $web"
-    _domain_wizard_info "Xray SNI:       $remnawave"
-    _domain_wizard_info "HTTP redirect:  ${redirects:-отключён}"
-    confirm_prompt="  Сохранить настройки доменов и продолжить установку? [Y/n]: "
+    _domain_wizard_info "Панель:          $panel"
+    _domain_wizard_info "Подписки:        $subscription"
+    _domain_wizard_info "Узел:            $node"
+    _domain_wizard_info "Selfmask:        $selfmask"
+    _domain_wizard_info "WEB:             $web"
+    _domain_wizard_info "SNI для Xray:    $remnawave"
+    _domain_wizard_info "Перенаправление HTTP: ${redirects:-отключено}"
+    confirm_prompt="  Сохранить настройки доменов и продолжить установку? [Д/н]: "
   else
     _domain_wizard_info "Will be saved to config/domains.env:"
     _domain_wizard_info "Panel:         $panel"
@@ -295,7 +325,8 @@ installer_domain_wizard() {
 
   if [[ -f "$file" ]] && cmp -s "$tmp" "$file"; then
     rm -f -- "$tmp"
-    _domain_wizard_info "Domain settings are unchanged."
+    if _domain_wizard_is_ru; then _domain_wizard_info "Настройки доменов не изменились."
+    else _domain_wizard_info "Domain settings are unchanged."; fi
     return 0
   fi
 
@@ -304,11 +335,13 @@ installer_domain_wizard() {
     backup="${file}.before-server-deployment.${timestamp}.$$"
     cp -a -- "$file" "$backup"
     chmod go-rwx "$backup"
-    _domain_wizard_info "Backup: $backup"
+    if _domain_wizard_is_ru; then _domain_wizard_info "Резервная копия: $backup"
+    else _domain_wizard_info "Backup: $backup"; fi
   fi
 
   mv -f -- "$tmp" "$file"
   chmod 0600 "$file"
   chown root:root "$file"
-  _domain_wizard_info "Saved domain settings: $file (root-only, 0600)."
+  if _domain_wizard_is_ru; then _domain_wizard_info "Настройки доменов сохранены: $file (доступ только root, права 0600)."
+  else _domain_wizard_info "Saved domain settings: $file (root-only, 0600)."; fi
 }
