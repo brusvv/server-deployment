@@ -363,16 +363,35 @@ These are automated repository checks, not live VPS acceptance. Operator-provide
 - [x] Operator selected dedicated test Config Profile `StealConfig`.
 - [x] Operator ran managed `apply`; command returned `Applied: ACTIVE` and recorded protected backup `/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`.
 - [x] Operator confirms `Steal-Haproxy` is now present/enabled on the intended test Node in Core Configuration; runtime listener read-back is still pending.
-- [ ] Enable it in the same Internal Squad(s) as `Steal`.
+- [x] Operator confirms `Steal-Haproxy` is enabled in the same Internal Squad(s) as `Steal` (operator-confirmed; not independently read back through the Panel API).
 - [x] Operator verified with `sudo ss -lntp 'sport = :1443'` and `sudo ss -lntp 'sport = :443'`: `127.0.0.1:1443` and `*:443` both report LISTEN and are owned by the same `rw-core` process (PID 104279 in the supplied snapshot).
 - [ ] Confirm 1443 is not public and is not exposed by a Host/subscription.
 - [ ] Test client traffic through temporary HAProxy/MTProxyL bootstrap with PROXY protocol.
 - [ ] Only after separate acceptance, plan final public TCP/443 cutover. No public Host reassignment or cutover has been performed or approved here.
 
-Operator update — 2026-12-11: `Steal-Haproxy` has now been added/enabled on the intended Node. Listener read-back is now confirmed: Xray (`rw-core`) listens on both `127.0.0.1:1443` and the existing public `*:443`; both sockets were present in the same `ss` snapshot. This verifies the two listeners are loaded concurrently. It does not by itself prove Panel Node heartbeat, Internal Squad membership, external unreachability of 1443, or end-to-end PROXY/client traffic.
+Operator update — 2026-12-11: `Steal-Haproxy` is enabled on the intended Node and in the same Internal Squad(s) as `Steal` (operator-confirmed). The supplied `ss` output independently confirms both Xray listeners: `127.0.0.1:1443` and public `*:443` are LISTEN under the same `rw-core` PID. The Squad membership itself has not been independently queried through the Panel API. This does not prove Panel Node heartbeat, public unreachability of 1443 or end-to-end PROXY/client traffic.
 - [ ] Verify Node Online independently in Remnawave Node status/heartbeat; socket ownership alone does not establish Panel heartbeat health.
 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
+
+#### Full user-visible string audit — first repository pass (2026-12-11)
+
+Reviewed the current branch's installer entrypoints, localized language dictionaries, management renderer, modules/00–15, core shell/Python helpers, routing CLI helpers, check scripts and profile entrypoints. This is a source review, not a claim that every exposed helper string is now translated.
+
+Findings fixed in this pass:
+- `installer/main.sh`: corrected reversed Russian/English translations for MTProxyL and HAProxy manual-stage labels.
+- `modules/10-uninstall-self.sh`: now sources `lib/common.sh`, so its Readline-safe highlighted confirmation prompt is defined and available when the module is invoked as a separate process.
+- `modules/09-uninstall-components.sh`: made the HAProxy binary directory and WARP state path resolve from explicit configured/default values so destructive PTY fixtures can use isolated temporary roots without touching host paths.
+- `lib/warp_masque.py`: removed Cyrillic-layout yes/no aliases; WARP's optional setup now uses the shared ASCII `y/n` answer contract, with unit coverage for y/yes, n/no, Enter, and rejection of д/да/т/нет.
+
+Still open from this audit:
+- The interactive Domain Route Inspector, HAProxy bootstrap manager, loopback-inbound helper and parts of Routing & Protection Python CLIs still have English operator-facing menus/status/error output. Keep technical keys, API routes, protocol names and CLI flags literal; localize the surrounding labels and explanations.
+- Low-level validation exceptions in library modules are generally English; decide per call site whether they reach operators directly or are wrapped by a localized stage/CLI error before translating them.
+- Continue reviewing all supporting scripts and rare rollback/error paths, and add bilingual PTY/contract coverage for every interactive helper.
+
+Destructive-flow PTY acceptance:
+- Added `tests/uninstall-pty.py`; it drives both removal scripts in PTYs, uses fake Docker/systemctl commands and a recording `rm` shim, and keeps component targets in temporary directories.
+- Registered the new suite in `tests/ci-integration.sh` and `tests/test-manifest.json`. CI execution for the current HEAD is pending; source registration is not yet a test PASS.
 
 ### Localization source review — additional findings and boundaries
 
