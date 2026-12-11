@@ -64,7 +64,7 @@ shift || true
 [[ -f "$PORTS_FILE" && ! -L "$PORTS_FILE" ]] || die "$(ui_msg "Missing regular config file: $PORTS_FILE" "Не найден обычный файл конфигурации: $PORTS_FILE")" "Не найден обычный файл конфигурации: $PORTS_FILE"
 [[ -f "$SERVICES_FILE" && ! -L "$SERVICES_FILE" ]] || die "$(ui_msg "Missing regular config file: $SERVICES_FILE" "Не найден обычный файл конфигурации: $SERVICES_FILE")" "Не найден обычный файл конфигурации: $SERVICES_FILE"
 [[ -f "$DOMAINS_FILE" && ! -L "$DOMAINS_FILE" ]] || die "$(ui_msg "Missing regular config file: $DOMAINS_FILE" "Не найден обычный файл конфигурации: $DOMAINS_FILE")" "Не найден обычный файл конфигурации: $DOMAINS_FILE"
-[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "Pinned MTProxyL installer is missing or is a symlink: $UPSTREAM_INSTALLER"
+[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "$(ui_msg "Pinned MTProxyL installer is missing or is a symlink: $UPSTREAM_INSTALLER" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER")" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER"
 
 command -v ss >/dev/null 2>&1 || die "$(ui_msg "ss (iproute2) is required." "Требуется ss (iproute2).")" "Требуется ss (iproute2)."
 command -v git >/dev/null 2>&1 || die "$(ui_msg "git is required to verify the vendored upstream file." "Для проверки встроенного файла upstream требуется git.")" "Для проверки встроенного файла upstream требуется git."
