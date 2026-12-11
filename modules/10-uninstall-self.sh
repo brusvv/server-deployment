@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT_DIR="${SD_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
-require_root() { [[ "${EUID:-$(id -u)}" == 0 ]] || { echo "Run as root (sudo)." >&2; exit 1; }; }
+require_root() { [[ "${EUID:-$(id -u)}" == 0 ]] || { echo "$(_sd_msg "Run as root (sudo)." "Запусти команду от root (через sudo).")" >&2; exit 1; }; }
 require_root
+_sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 if [[ -f "$ROOT_DIR/config/services.env" && ! -L "$ROOT_DIR/config/services.env" ]]; then
   # The project config is operator-owned and is the source of the runtime state path.
   set -a
@@ -11,25 +15,35 @@ if [[ -f "$ROOT_DIR/config/services.env" && ! -L "$ROOT_DIR/config/services.env"
   set +a
 fi
 STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
-[[ "$STATE_DIR" == /* && "$STATE_DIR" != "/" ]] || { echo "ERROR: refusing unsafe STATE_DIR: $STATE_DIR" >&2; exit 1; }
-case "/$STATE_DIR/" in */../*) echo "ERROR: STATE_DIR must not contain parent traversal." >&2; exit 1;; esac
+[[ "$STATE_DIR" == /* && "$STATE_DIR" != "/" ]] || { echo "$(_sd_msg "ERROR: refusing unsafe STATE_DIR: $STATE_DIR" "ОШИБКА: небезопасный STATE_DIR: $STATE_DIR")" >&2; exit 1; }
+case "/$STATE_DIR/" in */../*) echo "$(_sd_msg "ERROR: STATE_DIR must not contain parent traversal." "ОШИБКА: STATE_DIR не должен содержать переходы к родительским каталогам.")" >&2; exit 1;; esac
 [[ "$STATE_DIR" != "/var/lib" && "$STATE_DIR" != "/var" && "$STATE_DIR" != "/usr" && "$STATE_DIR" != "/etc" ]] || {
-  echo "ERROR: refusing to remove a shared system directory: $STATE_DIR" >&2
+  echo "$(_sd_msg "ERROR: refusing to remove a shared system directory: $STATE_DIR" "ОШИБКА: отказ удалять общий системный каталог: $STATE_DIR")" >&2
   exit 1
 }
-[[ -r /dev/tty && -w /dev/tty ]] || { echo "ERROR: interactive terminal required." >&2; exit 1; }
-[[ -d "$ROOT_DIR/.git" && -f "$ROOT_DIR/install.sh" ]] || { echo "ERROR: refusing to remove an unrecognized project directory: $ROOT_DIR" >&2; exit 1; }
-printf '\nSERVER DEPLOYMENT — SELF REMOVAL\n'
-printf 'Project directory: %s\n' "$ROOT_DIR"
-printf 'Logs: /var/log/server-deployment\nState: %s (including WARP and shared Remnawave API credentials)\n' "$STATE_DIR"
-printf 'Backups: /var/backups/server-deployment (will be PRESERVED)\n'
-printf '\nInstalled services and Docker data will NOT be touched.\n'
-read -r -p "Type DELETE to remove only Server Deployment files: " answer </dev/tty
-[[ "$answer" == DELETE ]] || { echo "Cancelled."; exit 0; }
+[[ -r /dev/tty && -w /dev/tty ]] || { echo "$(_sd_msg "ERROR: interactive terminal required." "ОШИБКА: требуется интерактивный терминал.")" >&2; exit 1; }
+[[ -d "$ROOT_DIR/.git" && -f "$ROOT_DIR/install.sh" ]] || { echo "$(_sd_msg "ERROR: refusing to remove an unrecognized project directory: $ROOT_DIR" "ОШИБКА: отказ удалять каталог, не распознанный как каталог проекта: $ROOT_DIR")" >&2; exit 1; }
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  printf '\nSERVER DEPLOYMENT — УДАЛЕНИЕ ФАЙЛОВ ПРОЕКТА\n'
+  printf 'Каталог проекта: %s\n' "$ROOT_DIR"
+  printf 'Журналы: /var/log/server-deployment\nСостояние: %s (включая WARP и общий API-токен Remnawave)\n' "$STATE_DIR"
+  printf 'Резервные копии: /var/backups/server-deployment (БУДУТ СОХРАНЕНЫ)\n'
+  printf '\nУстановленные службы и данные Docker НЕ будут затронуты.\n'
+  read -r -p "Введи DELETE, чтобы удалить только файлы Server Deployment: " answer </dev/tty
+else
+  printf '\nSERVER DEPLOYMENT — SELF REMOVAL\n'
+  printf 'Project directory: %s\n' "$ROOT_DIR"
+  printf 'Logs: /var/log/server-deployment\nState: %s (including WARP and shared Remnawave API credentials)\n' "$STATE_DIR"
+  printf 'Backups: /var/backups/server-deployment (will be PRESERVED)\n'
+  printf '\nInstalled services and Docker data will NOT be touched.\n'
+  read -r -p "Type DELETE to remove only Server Deployment files: " answer </dev/tty
+fi
+[[ "$answer" == DELETE ]] || { echo "$(_sd_msg "Cancelled." "Отменено.")"; exit 0; }
 [[ "$ROOT_DIR" == /opt/server-deployment ]] || {
-  printf 'Refusing to remove non-default project path automatically. Remove manually: %s\n' "$ROOT_DIR" >&2
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf 'Отказ автоматически удалять нестандартный каталог проекта. Удали его вручную: %s\n' "$ROOT_DIR" >&2
+  else printf 'Refusing to remove non-default project path automatically. Remove manually: %s\n' "$ROOT_DIR" >&2; fi
   exit 1
 }
 rm -rf --one-file-system -- "$ROOT_DIR"
 rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"
-echo "Server Deployment files removed. Backups in /var/backups/server-deployment were preserved."
+echo "$(_sd_msg "Server Deployment files removed. Backups in /var/backups/server-deployment were preserved." "Файлы Server Deployment удалены. Резервные копии в /var/backups/server-deployment сохранены.")"
