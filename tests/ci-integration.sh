@@ -8,6 +8,7 @@ python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
 python3 tests/installer-domain-wizard.py
 python3 tests/installer-system-guard.py
+python3 tests/remnawave-api-stage-skip.py
 bash tests/proxy-stack-orchestration.sh
 
 echo "== HAProxy backend readiness =="
