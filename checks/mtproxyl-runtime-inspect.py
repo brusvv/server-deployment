@@ -35,19 +35,74 @@ class Listener:
     owners: tuple[str, ...]
 
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+_LABELS_RU = {
+    "MTProxyL settings": "Настройки MTProxyL",
+    "HAProxy config": "Конфигурация HAProxy",
+    "HAProxy binary": "Исполняемый файл HAProxy",
+    "Active HAProxy config": "Активная конфигурация HAProxy",
+    "systemd unit": "Юнит systemd",
+    "systemd ExecStart": "Команда ExecStart systemd",
+    "HAProxy config read": "Чтение конфигурации HAProxy",
+    "Public SNI frontend mode": "Режим публичного SNI frontend",
+    "TLS ClientHello inspection": "Проверка TLS ClientHello",
+    "MTProto fallback": "Резервная маршрутизация MTProto",
+    "WEB SNI route": "Маршрут WEB по SNI",
+    "Remnawave SNI route": "Маршрут Remnawave по SNI",
+    "SNI route precedence": "Приоритет маршрутов SNI",
+    "backend remnawave_xray": "backend remnawave_xray",
+    "Xray PROXY sender": "Отправка PROXY в Xray",
+    "WEB TLS PROXY receiver": "Приём PROXY для WEB TLS",
+    "WEB TLS backend target": "Целевой backend WEB TLS",
+    "MTProto backend target": "Целевой backend MTProto",
+    "WEB HTTP backend target": "Целевой backend WEB HTTP",
+    "Selfmask frontend": "Frontend Selfmask",
+    "Selfmask site route": "Маршрут сайта Selfmask",
+    "Selfmask static backend": "Статический backend Selfmask",
+    "HTTP/ACME route": "Маршрут HTTP/ACME",
+    "HAProxy syntax": "Синтаксис HAProxy",
+    "Socket inventory": "Список TCP-сокетов",
+    "PROXY_PORT agreement": "Согласование PROXY_PORT",
+    "HTTPS cutover gate": "Проверка готовности переключения HTTPS",
+    "Xray loopback target": "Loopback-адрес Xray",
+}
+_DETAILS_RU = {
+    "not a readable regular file": "файл недоступен для чтения или не является обычным файлом",
+    "not executable": "файл не имеет права на выполнение",
+    "systemctl show failed": "команда systemctl show завершилась ошибкой",
+    "HAProxy owns the listener": "listener принадлежит HAProxy",
+    "listener exists; ss did not expose process ownership": "listener существует; ss не показал владельца процесса",
+    "no matching TCP listener": "подходящий TCP listener не найден",
+    "not probed: non-loopback destination": "проверка не выполнялась: адрес не loopback",
+    "TCP connect succeeded": "TCP-соединение установлено",
+}
+
+
+def _localize_detail(detail: str) -> str:
+    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return _DETAILS_RU.get(detail, detail)
+    return detail
+
+
 class Report:
     def __init__(self):
         self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
 
     def add(self, level: str, label: str, detail: str):
         self.counts[level] += 1
-        print(f"[{level}] {label}: {detail}")
+        rendered_label = _LABELS_RU.get(label, label) if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else label
+        print(f"[{level}] {rendered_label}: {_localize_detail(detail)}")
 
     def finish(self) -> int:
         blocked = self.counts["BLOCK"]
         warned = self.counts["WARN"]
         state = "BLOCKED" if blocked else ("READY WITH WARNINGS" if warned else "READY")
-        print("MTProxyL runtime inspection: "
+        if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+            state = {"BLOCKED": "НЕ ГОТОВО", "READY WITH WARNINGS": "ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ", "READY": "ГОТОВО"}[state]
+        print(_operator_text("MTProxyL runtime inspection", "Проверка состояния MTProxyL") + ": "
               f"{state} ({self.counts['PASS']} PASS, {warned} WARN, {blocked} BLOCK)")
         return 1 if blocked else 0
 
