@@ -131,6 +131,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert os.stat(stored.parent).st_mode & 0o777 == 0o700
 assert wm.jwt_role(admin_jwt) == "ADMIN"
 assert wm.jwt_role("not-a-jwt") is None
+assert wm.parse_yes_no("y") is True
+assert wm.parse_yes_no("yes") is True
+assert wm.parse_yes_no("Y") is True
+assert wm.parse_yes_no("n") is False
+assert wm.parse_yes_no("no") is False
+assert wm.parse_yes_no("") is False
+for localized_alias in ("д", "да", "т", "нет"):
+    assert wm.parse_yes_no(localized_alias) is None
 # Authentication failures and malformed token responses must fail closed.
 non_admin_jwt = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiVVNFUiJ9.sig"
 with patch("builtins.input", return_value="admin"), \
