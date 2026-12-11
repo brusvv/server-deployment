@@ -691,53 +691,83 @@ def interactive_menu(state_file: str | Path = DEFAULT_STATE_FILE,
     panel = _load_panel(api_state_file)
     while True:
         status = inspect_status(panel, state_file)
-        print("\nREMNAWAVE / XRAY LOOPBACK BACKEND")
+        print("\n" + _operator_text("REMWNAWAVE / XRAY LOOPBACK BACKEND", "REMWNAWAVE / ЛОКАЛЬНЫЙ INBOUND XRAY"))
         print_status(status)
         if status["state"] in ("NOT_CONFIGURED", "OFF"):
-            print("  1. Preview / add loopback inbound")
-            print("  0. Back")
-            choice = input("Select: ").strip()
+            print("  1. " + _operator_text("Preview / add loopback inbound", "Проверить и добавить loopback inbound"))
+            print("  0. " + _operator_text("Back", "Назад"))
+            choice = input(_operator_text("Select: ", "Выбор: ")).strip()
             if choice == "0":
                 return 0
             if choice != "1":
-                print("Invalid selection")
+                print(_operator_text("Invalid selection", "Некорректный выбор"))
                 continue
             profile_uuid, profile_name = select_profile(panel)
             plan = prepare(panel, profile_uuid=profile_uuid, profile_name=profile_name)
-            print(f"\nCandidate: {DEFAULT_TARGET_TAG} -> {DEFAULT_LOOPBACK_HOST}:{DEFAULT_LOOPBACK_PORT}")
-            print("REALITY privateKey, shortIds, serverNames and fallback are cloned unchanged.")
-            print("The public :443 inbound is preserved byte-for-byte in the candidate.")
-            print("Full candidate passed Xray config test; no Panel mutation has occurred.")
+            print(f"\n{_operator_text('Candidate', 'Кандидат')}: {DEFAULT_TARGET_TAG} -> {DEFAULT_LOOPBACK_HOST}:{DEFAULT_LOOPBACK_PORT}")
+            print(_operator_text(
+                "REALITY privateKey, shortIds, serverNames and fallback are cloned unchanged.",
+                "Параметры REALITY privateKey, shortIds, serverNames и fallback копируются без изменений."
+            ))
+            print(_operator_text(
+                "The public :443 inbound is preserved byte-for-byte in the candidate.",
+                "Публичный inbound :443 сохраняется в исходном виде."
+            ))
+            print(_operator_text(
+                "Full candidate passed Xray config test; no Panel mutation has occurred.",
+                "Вся конфигурация прошла проверку Xray; изменения в Panel ещё не вносились."
+            ))
             if not plan["changed"]:
-                print("Matching inbound already exists but is not tracked by Server Deployment; no adoption/removal is offered.")
+                print(_operator_text(
+                    "Matching inbound already exists but is not tracked by Server Deployment; no adoption/removal is offered.",
+                    "Совпадающий inbound уже существует, но не отслеживается Server Deployment. Автоматическое принятие или удаление не предлагается."
+                ))
                 continue
             _require_confirmation(
                 "SINGLE-NODE",
-                "Confirm this Config Profile is assigned only to the intended disposable/test Node. If shared with another Node, cancel and use a dedicated profile.",
+                _operator_text(
+                    "Confirm this Config Profile is assigned only to the intended disposable/test Node. If shared with another Node, cancel and use a dedicated profile.",
+                    "Подтверди, что этот Config Profile назначен только тестовой Node. Если он общий с другой Node, отмени операцию и создай отдельный профиль."
+                ),
             )
-            _require_confirmation("PATCH", "A protected backup will be created before the Panel PATCH.")
+            _require_confirmation(
+                "PATCH",
+                _operator_text(
+                    "A protected backup will be created before the Panel PATCH.",
+                    "Перед PATCH в Panel будет создана защищённая резервная копия."
+                )
+            )
             result = apply(panel, plan, state_file=state_file)
-            print(f"Applied: {result['status']}; backup: {result['backup']}")
-            print("Next: in Node → Core Configuration, enable Steal-Haproxy on the intended Node; then enable it in the same Internal Squad(s) as Steal.")
+            print(f"{_operator_text('Applied', 'Применено')}: {result['status']}; {_operator_text('backup', 'резервная копия')}: {result['backup']}")
+            print(_operator_text(
+                "Next: in Node → Core Configuration, enable Steal-Haproxy on the intended Node; then enable it in the same Internal Squad(s) as Steal.",
+                "Далее: в Node → Core Configuration включи Steal-Haproxy на нужной Node, затем добавь его в те же Internal Squad(s), где включён Steal."
+            ))
         elif status["state"] == "ACTIVE":
-            print("  1. Status / verify")
-            print("  2. Remove managed inbound")
-            print("  0. Back")
-            choice = input("Select: ").strip()
+            print("  1. " + _operator_text("Status / verify", "Состояние и проверка"))
+            print("  2. " + _operator_text("Remove managed inbound", "Удалить управляемый inbound"))
+            print("  0. " + _operator_text("Back", "Назад"))
+            choice = input(_operator_text("Select: ", "Выбор: ")).strip()
             if choice == "0":
                 return 0
             if choice == "1":
                 continue
             if choice == "2":
-                _require_confirmation("REMOVE", "The managed loopback inbound will be removed from this Config Profile.")
+                _require_confirmation(
+                    "REMOVE",
+                    _operator_text(
+                        "The managed loopback inbound will be removed from this Config Profile.",
+                        "Управляемый loopback inbound будет удалён из этого Config Profile."
+                    )
+                )
                 result = remove(panel, state_file=state_file)
-                print(f"Removed; backup: {result['backup']}")
+                print(f"{_operator_text('Removed', 'Удалено')}; {_operator_text('backup', 'резервная копия')}: {result['backup']}")
             else:
-                print("Invalid selection")
+                print(_operator_text("Invalid selection", "Некорректный выбор"))
         else:
-            print("  1. Status / verify")
-            print("  0. Back")
-            choice = input("Select: ").strip()
+            print("  1. " + _operator_text("Status / verify", "Состояние и проверка"))
+            print("  0. " + _operator_text("Back", "Назад"))
+            choice = input(_operator_text("Select: ", "Выбор: ")).strip()
             if choice == "0":
                 return 0
 
