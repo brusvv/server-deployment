@@ -189,6 +189,7 @@ declare -gA MENU_TEXT=(
   [manage_select]="Выберите действие"
   [manage_no_backups]="Резервные копии не найдены."
   [manage_backup_select]="Выберите архив для восстановления"
+  [manage_backup_path_prompt]="Путь или имя резервной копии [latest]: "
   [manage_role]="Выберите роль сервера для аудита"
   [manage_audit_warning]="Аудит read-only, но его вывод может содержать IP-адреса и сведения о сети."
   [manage_done]="Операция завершена."
