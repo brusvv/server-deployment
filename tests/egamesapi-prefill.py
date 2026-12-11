@@ -2,6 +2,7 @@
 """Regression tests for the temporary eGamesAPI language/domain prefill patch."""
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -92,6 +93,22 @@ def main() -> None:
         )
         assert result.returncode != 0
         assert "expected exactly one patch anchor" in result.stderr
+
+    # Diagnostics respect the same SD_LANGUAGE selected by the installer.
+    for language, expected in (
+        ("ru", "Использование: egamesapi-prefill.py"),
+        ("en", "Usage: egamesapi-prefill.py"),
+    ):
+        env = dict(os.environ, SD_LANGUAGE=language)
+        result = subprocess.run(
+            [sys.executable, str(PATCHER)],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        assert result.returncode == 2
+        assert expected in result.stderr
 
     print("eGamesAPI prefill patch regression passed.")
 
