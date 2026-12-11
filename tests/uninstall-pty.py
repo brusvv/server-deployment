@@ -144,6 +144,22 @@ exit 64
         directory / "rm",
         """#!/bin/sh
 printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+if [ "$TEST_RM_DELETE" = "1" ]; then
+  after_separator=0
+  for path in "$@"; do
+    if [ "$path" = "--" ]; then
+      after_separator=1
+      continue
+    fi
+    if [ "$after_separator" = "1" ]; then
+      case "$path" in
+        "$TEST_SAFE_ROOT"/*) ;;
+        *) printf 'refusing non-fixture rm target: %s\\n' "$path" >&2; exit 64 ;;
+      esac
+    fi
+  done
+  exec /bin/rm "$@"
+fi
 exit 0
 """,
     )
@@ -200,6 +216,8 @@ def make_component_fixture(base: pathlib.Path) -> tuple[dict[str, str], list[pat
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_COMMAND_LOG": str(log),
         "TEST_RM_LOG": str(base / "rm.log"),
+        "TEST_SAFE_ROOT": str(base),
+        "TEST_RM_DELETE": "1",
     }
     return env, [remnawave, mtproxyl, haproxy, warp_state, state], outside
 
