@@ -640,6 +640,19 @@
       "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting and fail-closed provider identity."
     },
     {
+      "id": "source-auto-update-i18n",
+      "path": "tests/source-auto-update-i18n.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Checks RU/EN rendering for the source promotion and rollback CLI confirmation strings; does not execute a source promotion, rollback or Panel mutation."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",
