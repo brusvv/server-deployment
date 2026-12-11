@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Exercise the real install.sh bridge CLI in a PTY with saved RU/EN language."""
+from __future__ import annotations
+
+import os
+import pathlib
+import pty
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def run(language: str) -> tuple[str, str]:
+    with tempfile.TemporaryDirectory(prefix="install-cli-i18n-") as raw:
+        temp = pathlib.Path(raw)
+        project = temp / "project"
+        home = temp / "home"
+        (project / "lib").mkdir(parents=True)
+        (project / "config").mkdir()
+        (home / ".config" / "server-deployment").mkdir(parents=True)
+
+        shutil.copy2(ROOT / "install.sh", project / "install.sh")
+        shutil.copy2(ROOT / "lib" / "common.sh", project / "lib" / "common.sh")
+        shutil.copy2(ROOT / "lib" / "config.sh", project / "lib" / "config.sh")
+
+        original = 'SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n'
+        (project / "config" / "ports.env").write_text(original, encoding="utf-8")
+        (project / "config" / "services.env").write_text("", encoding="utf-8")
+        (home / ".config" / "server-deployment" / "selected_language").write_text(
+            language + "\n", encoding="utf-8"
+        )
+
+        env = os.environ.copy()
+        env.pop("SD_LANGUAGE", None)
+        env.pop("SUDO_USER", None)
+        env["HOME"] = str(home)
+        env.pop("XDG_CONFIG_HOME", None)
+        env["TERM"] = "xterm"
+
+        master, slave = pty.openpty()
+        process = subprocess.Popen(
+            ["bash", str(project / "install.sh"), "--configure-bridge"],
+            cwd=project,
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+        output = bytearray()
+        try:
+            deadline = time.monotonic() + 10
+            sent = False
+            while time.monotonic() < deadline:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if chunk:
+                    output.extend(chunk)
+                    if not sent and (
+                        b"Enable the bridge?" in output
+                        or "Включить мост?".encode("utf-8") in output
+                    ):
+                        os.write(master, b"\r")
+                        sent = True
+                if process.poll() is not None:
+                    # Drain any final bytes before leaving.
+                    continue
+            if process.poll() is None:
+                process.kill()
+                raise AssertionError(f"{language}: install.sh timed out")
+            status = process.wait()
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+        rendered = output.decode("utf-8", errors="replace")
+        if not sent:
+            raise AssertionError(f"{language}: bridge confirmation prompt was not reached: {rendered}")
+        if status != 0:
+            raise AssertionError(f"{language}: install.sh exited {status}: {rendered}")
+        if (project / "config" / "ports.env").read_text(encoding="utf-8") != original:
+            raise AssertionError(f"{language}: empty confirmation changed bridge settings")
+        return rendered, original
+
+
+def main() -> None:
+    ru, _ = run("ru")
+    en, _ = run("en")
+    for fragment in ("Настройка Shadowsocks Bridge", "Включить мост?", "Настройки моста не изменились"):
+        if fragment not in ru:
+            raise AssertionError(f"Russian CLI output is missing {fragment!r}")
+    for fragment in ("Shadowsocks bridge setup", "Enable the bridge?", "settings are unchanged"):
+        if fragment not in en:
+            raise AssertionError(f"English CLI output is missing {fragment!r}")
+    if "Enable the bridge?" in ru or "Включить мост?" in en:
+        raise AssertionError("CLI did not use the saved interface language consistently")
+    print("install.sh RU/EN saved-language PTY checks passed.")
+
+
+if __name__ == "__main__":
+    main()
