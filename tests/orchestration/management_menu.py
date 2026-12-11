@@ -198,7 +198,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "List saved Xray Server Guard backups",
                  "Manual ALLOW status: rule priority and DNS"]
                 if language == "en"
-                else ["Проверить Config Profile (read-only)", "Предпросмотр Xray Server Guard",
+                else ["Проверить Config Profile (только чтение)", "Предпросмотр Xray Server Guard",
                       "Список резервных копий Xray Server Guard",
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
