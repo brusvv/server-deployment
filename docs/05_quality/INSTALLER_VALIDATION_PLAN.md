@@ -91,6 +91,14 @@ Stop on unexpected listener ownership, failed health checks, unknown config/sour
 
 This document is a test plan, not a test result. Record PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN against the exact SHA using [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md). A workflow run must be completed for the exact target commit before CI is marked PASS. No live VPS, disposable-VM or two-VPS acceptance is implied by this documentation update.
 
+### Latest localization verification — 2026-12-11
+
+- Exact code HEAD `c3c568eddf56ffb8948e7e322a06d9a87d08144c`.
+- Push run [#48781923755](https://github.com/brusvv/server-deployment/actions/runs/48781923755): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
+- PR run [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was still in progress at the last status check; re-check before treating PR-triggered validation as complete.
+- Changes in this head unify ordinary confirmation input to `[y/N]` across locales and remove Cyrillic confirmation aliases from the shared confirmer and domain wizard. PTY tests assert the new suffix and old suffix absence.
+- Full string audit, dedicated destructive-flow PTY tests and fresh disposable-VM install runs in Russian and English remain NOT_RUN.
+
 
 ## Latest CI result — 06.12.2026
 
