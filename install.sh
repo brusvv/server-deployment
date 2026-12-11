@@ -12,6 +12,28 @@ REPO_URL="${SD_REPO_URL:-https://github.com/brusvv/server-deployment.git}"
 REPO_REF="${SD_GIT_REF:-main}"
 INSTALL_DIR="${SD_INSTALL_DIR:-/opt/server-deployment}"
 
+resolve_bootstrap_language() {
+  case "${SD_LANGUAGE:-}" in ru|en) return 0 ;; esac
+  local user_home="${HOME:-/root}" config_home selected=""
+  if [[ -n "${SUDO_USER:-}" ]]; then
+    if command -v getent >/dev/null 2>&1; then
+      user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
+    fi
+    config_home="${user_home:-/root}/.config"
+  else
+    config_home="${XDG_CONFIG_HOME:-$user_home/.config}"
+  fi
+  if [[ -r "$config_home/server-deployment/selected_language" ]]; then
+    IFS= read -r selected < "$config_home/server-deployment/selected_language" || true
+  fi
+  case "$selected" in ru|en) export SD_LANGUAGE="$selected" ;; esac
+}
+bootstrap_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then echo "$ru"; else echo "$en"; fi
+}
+resolve_bootstrap_language
+
 configure_server_checkout() {
   local checkout="$1"
   [[ "${SD_KEEP_MARKDOWN:-0}" == "1" ]] && return 0
@@ -31,7 +53,7 @@ configure_server_checkout() {
 
 if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
   command -v git >/dev/null 2>&1 || {
-    echo "ERROR: git is required for remote bootstrap." >&2
+    printf '%s\n' "$(bootstrap_msg "ERROR: git is required for remote bootstrap." "ОШИБКА: для удалённого bootstrap требуется git.")" >&2
     exit 1
   }
 
@@ -39,13 +61,13 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
     if [[ -f "$INSTALL_DIR/lib/common.sh" && -d "$INSTALL_DIR/.git" ]]; then
       existing_ref="$(git -C "$INSTALL_DIR" branch --show-current)"
       if [[ "$existing_ref" != "$REPO_REF" ]]; then
-        echo "ERROR: existing checkout is on '$existing_ref', but SD_GIT_REF requests '$REPO_REF'." >&2
-        echo "Switch the checkout explicitly or use another SD_INSTALL_DIR." >&2
+        printf '%s\n' "$(bootstrap_msg "ERROR: existing checkout is on '$existing_ref', but SD_GIT_REF requests '$REPO_REF'." "ОШИБКА: существующая копия находится на ветке '$existing_ref', но SD_GIT_REF запрашивает '$REPO_REF'.")" >&2
+        printf '%s\n' "$(bootstrap_msg "Switch the checkout explicitly or use another SD_INSTALL_DIR." "Переключи ветку существующей копии вручную или укажи другой SD_INSTALL_DIR.")" >&2
         exit 1
       fi
       if [[ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=normal)" ]]; then
-        echo "ERROR: existing checkout has local modifications or untracked files: $INSTALL_DIR" >&2
-        echo "Commit/stash them or use another SD_INSTALL_DIR; bootstrap will not overwrite local work." >&2
+        printf '%s\n' "$(bootstrap_msg "ERROR: existing checkout has local modifications or untracked files: $INSTALL_DIR" "ОШИБКА: в существующей копии есть локальные изменения или неотслеживаемые файлы: $INSTALL_DIR")" >&2
+        printf '%s\n' "$(bootstrap_msg "Commit/stash them or use another SD_INSTALL_DIR; bootstrap will not overwrite local work." "Зафиксируй изменения, убери их в stash или укажи другой SD_INSTALL_DIR. Bootstrap не перезаписывает локальную работу.")" >&2
         exit 1
       fi
 
@@ -59,37 +81,37 @@ if [[ ! -f "$SCRIPT_DIR/lib/common.sh" ]]; then
       fi
       if [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == "true" ]]; then
         git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet --unshallow "$fetch_remote" "refs/heads/$REPO_REF" || {
-          echo "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." >&2
+          printf '%s\n' "$(bootstrap_msg "ERROR: could not refresh shallow checkout from $REPO_URL ($REPO_REF)." "ОШИБКА: не удалось обновить shallow-копию из $REPO_URL ($REPO_REF).")" >&2
           exit 1
         }
       else
         git -C "$INSTALL_DIR" fetch "${fetch_filter_args[@]}" --quiet "$fetch_remote" "refs/heads/$REPO_REF" || {
-          echo "ERROR: could not fetch $REPO_REF from $REPO_URL." >&2
+          printf '%s\n' "$(bootstrap_msg "ERROR: could not fetch $REPO_REF from $REPO_URL." "ОШИБКА: не удалось получить ветку $REPO_REF из $REPO_URL.")" >&2
           exit 1
         }
       fi
 
       if git -C "$INSTALL_DIR" merge-base --is-ancestor HEAD FETCH_HEAD; then
         git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD >/dev/null || {
-          echo "ERROR: fast-forward update failed; checkout was not changed." >&2
+          printf '%s\n' "$(bootstrap_msg "ERROR: fast-forward update failed; checkout was not changed." "ОШИБКА: обновление fast-forward не удалось. Существующая копия не изменена.")" >&2
           exit 1
         }
-        echo "Updated existing checkout: $INSTALL_DIR ($REPO_REF)"
+        printf '%s\n' "$(bootstrap_msg "Updated existing checkout: $INSTALL_DIR ($REPO_REF)" "Существующая копия обновлена: $INSTALL_DIR ($REPO_REF)")"
       elif git -C "$INSTALL_DIR" merge-base --is-ancestor FETCH_HEAD HEAD; then
-        echo "Existing checkout is already ahead of remote $REPO_REF; keeping local commit."
+        printf '%s\n' "$(bootstrap_msg "Existing checkout is already ahead of remote $REPO_REF; keeping local commit." "Существующая копия уже содержит более новые коммиты, чем удалённая ветка $REPO_REF. Локальный коммит сохранён.")"
       else
-        echo "ERROR: local checkout and remote $REPO_REF have diverged." >&2
-        echo "Resolve the branch explicitly or use another SD_INSTALL_DIR." >&2
+        printf '%s\n' "$(bootstrap_msg "ERROR: local checkout and remote $REPO_REF have diverged." "ОШИБКА: локальная копия и удалённая ветка $REPO_REF разошлись по истории коммитов.")" >&2
+        printf '%s\n' "$(bootstrap_msg "Resolve the branch explicitly or use another SD_INSTALL_DIR." "Разреши расхождение веток вручную или укажи другой SD_INSTALL_DIR.")" >&2
         exit 1
       fi
     else
-      echo "ERROR: $INSTALL_DIR exists but is not a server-deployment checkout." >&2
-      echo "Set SD_INSTALL_DIR to another path or move the existing directory." >&2
+      printf '%s\n' "$(bootstrap_msg "ERROR: $INSTALL_DIR exists but is not a server-deployment checkout." "ОШИБКА: $INSTALL_DIR существует, но не является копией server-deployment.")" >&2
+      printf '%s\n' "$(bootstrap_msg "Set SD_INSTALL_DIR to another path or move the existing directory." "Укажи другой путь через SD_INSTALL_DIR или перемести существующий каталог.")" >&2
       exit 1
     fi
   else
     mkdir -p "$(dirname -- "$INSTALL_DIR")"
-    echo "Cloning server-deployment into $INSTALL_DIR ..."
+    printf '%s\n' "$(bootstrap_msg "Cloning server-deployment into $INSTALL_DIR ..." "Загрузка server-deployment в $INSTALL_DIR ...")"
     git clone --filter=blob:none --no-checkout --depth 1 --branch "$REPO_REF" "$REPO_URL" "$INSTALL_DIR"
     configure_server_checkout "$INSTALL_DIR"
     git -C "$INSTALL_DIR" checkout --quiet
