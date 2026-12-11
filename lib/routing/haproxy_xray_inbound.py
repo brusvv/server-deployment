@@ -54,6 +54,11 @@ class InboundError(RuntimeError):
     """Unsafe Panel, Xray, backup or lifecycle state."""
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Localize operator-facing CLI text while preserving technical identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+
+
 # ANSI colors are used only for interactive terminal output. JSON output and
 # redirected logs stay plain; NO_COLOR always takes precedence.
 _COLOR_CODES = {
@@ -195,10 +200,10 @@ def select_profile(panel: dict[str, Any], profile_uuid: str | None = None,
         raise InboundError("Панель не вернула ни одного профиля конфигурации.")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise InboundError("Выберите профиль в интерактивном терминале или передайте его UUID через --profile-uuid.")
-    print("CONFIG PROFILES")
+    print(_operator_text("CONFIG PROFILES", "ПРОФИЛИ КОНФИГУРАЦИИ"))
     for index, item in enumerate(profiles, 1):
         print(f"  {index}. {item['name']}")
-    raw = input_fn("Select profile number: ").strip()
+    raw = input_fn(_operator_text("Select profile number: ", "Номер Config Profile: ")).strip()
     if not raw.isdigit() or not 1 <= int(raw) <= len(profiles):
         raise InboundError("Некорректный номер профиля конфигурации.")
     item = profiles[int(raw) - 1]
@@ -475,7 +480,7 @@ def _require_confirmation(expected: str, prompt: str) -> None:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise InboundError("Для изменения профиля конфигурации требуется интерактивный терминал.")
     print(prompt)
-    answer = input(f"Type {expected} to continue: ").strip()
+    answer = input(_operator_text(f"Type {expected} to continue: ", f"Введите {expected}, чтобы продолжить: ")).strip()
     if answer != expected:
         raise InboundError("Операция отменена; профиль конфигурации не изменён.")
 
@@ -668,11 +673,11 @@ def print_status(status: dict[str, Any], *, as_json: bool = False) -> None:
     if as_json:
         print(json.dumps(status, ensure_ascii=False, sort_keys=True))
         return
-    print(f"Xray HAProxy inbound: {status.get('state', 'UNKNOWN')}")
+    print(f"{_operator_text('Xray HAProxy inbound', 'Inbound Xray для HAProxy')}: {status.get('state', 'UNKNOWN')}")
     if status.get("profile_name"):
-        print(f"Config Profile: {status['profile_name']}")
+        print(f"{_operator_text('Config Profile', 'Профиль Config Profile')}: {status['profile_name']}")
     if status.get("listen") and status.get("port"):
-        print(f"Listener: {status['listen']}:{status['port']} ({status.get('target_tag', DEFAULT_TARGET_TAG)})")
+        print(f"{_operator_text('Listener', 'Слушатель')}: {status['listen']}:{status['port']} ({status.get('target_tag', DEFAULT_TARGET_TAG)})")
     if status.get("message"):
         print(status["message"])
 
