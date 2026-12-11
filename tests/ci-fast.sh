@@ -55,6 +55,7 @@ python3 -m py_compile \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
   tests/haproxy-bootstrap-sni.py \
+  tests/haproxy-bootstrap-manager-ux.py \
   tests/installer-confirmation-ux.py \
   tests/installer-domain-wizard.py \
   tests/installer-orchestration.py \
@@ -93,6 +94,7 @@ python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
+python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
