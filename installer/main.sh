@@ -10,7 +10,7 @@ source "$ROOT_DIR/installer/lang/en.sh"
 
 installer_menu_select_language() {
   while ! _menu_load_language; do
-    _menu_warn "Choose 1 or 2."
+    _menu_warn "$(_menu_t language_invalid)"
   done
 }
 
@@ -88,7 +88,8 @@ _installer_stage_header() {
   _menu_reset
 }
 _installer_stage_result() {
-  local kind="$1" stage="$2" result="${3:-}" symbol style message
+  local kind="$1" stage="$2" result="${3:-}" symbol style message stage_label
+  stage_label="$(_installer_stage_title "$stage")"
   case "$kind" in
     success) symbol='✓'; style='1;32' ;;
     skipped|warning) symbol='!'; style='1;33' ;;
@@ -97,17 +98,17 @@ _installer_stage_result() {
   esac
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
     case "$kind" in
-      success) message="Результат этапа $stage: успешно." ;;
-      skipped) message="Результат этапа $stage: пропущен (необязательный этап)." ;;
-      warning) message="необязательный этап $stage не выполнен; продолжаем профиль." ;;
-      error) message="Этап $stage завершился с кодом $result; профиль остановлен." ;;
+      success) message="Этап «$stage_label»: успешно." ;;
+      skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
+      warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
+      error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
   else
     case "$kind" in
-      success) message="Stage $stage: completed." ;;
-      skipped) message="Stage $stage: skipped (optional)." ;;
-      warning) message="Optional stage $stage failed; continuing the profile." ;;
-      error) message="Stage $stage exited with code $result; profile stopped." ;;
+      success) message="Stage $stage_label: completed." ;;
+      skipped) message="Stage $stage_label: skipped (optional)." ;;
+      warning) message="Optional stage $stage_label failed; continuing the installation." ;;
+      error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
   fi
   printf '  '
@@ -116,6 +117,17 @@ _installer_stage_result() {
   _menu_reset
   printf "  %s\n" "$message"
 }
+
+_installer_stage_list() {
+  local stage
+  local -a labels=()
+  for stage in "$@"; do
+    labels+=("$(_installer_stage_title "$stage")")
+  done
+  local IFS=', '
+  printf '%s' "${labels[*]}"
+}
+
 while true; do
   if installer_menu_main; then
     while true; do
