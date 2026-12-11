@@ -787,21 +787,32 @@ def menu(cfg):
             print(f"ERROR: {exc}", file=sys.stderr)
 
 
+def parse_yes_no(answer: str) -> bool | None:
+    """Return True for yes, False for no/Enter, or None for invalid input."""
+    normalized = answer.strip().casefold()
+    if normalized in ("", "n", "no"):
+        return False
+    if normalized in ("y", "yes"):
+        return True
+    return None
+
+
 def initial(cfg):
     if not sys.stdin.isatty():
         print(tr("Non-interactive run: WARP MASQUE remains disabled by default.")); return 10
     while True:
         try:
-            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ")).strip().casefold()
+            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] "))
         except (UnicodeDecodeError, EOFError):
             print(tr("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh."))
             return 10
-        if answer in ("", "n", "no", "т", "нет"):
+        decision = parse_yes_no(answer)
+        if decision is False:
             print(tr("Skipped; configure later with ./manage.sh.")); return 10
-        if answer in ("y", "yes", "д", "да"):
+        if decision is True:
             enable_flow(cfg)
             return 0
-        print(tr("Please answer y/yes or n/no (also accepts Russian layout: д/т)."))
+        print(tr("Please answer y/yes or n/no."))
 
 def main():
     cfg=load_settings(); command=sys.argv[1] if len(sys.argv)>1 else "menu"
