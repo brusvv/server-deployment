@@ -783,6 +783,19 @@
         "git"
       ],
       "notes": "Mocks systemd, ss, DNS, OpenSSL and git blob hashing while exercising the read-only pre-enable WEB gate. Verifies pinned MTProxyL source blobs, required explicit settings, loopback-only WEB bind, DNS/certificate prerequisites, PROXY_PORT transition side effects, Xray/Telemt/bootstrap ownership, free private listeners, HAProxy syntax/unit identity and no file changes. Does not prove live DNS provider behavior, inbound port-80 reachability, real certificate issuance or WEB client traffic."
+    },
+    {
+      "id": "remnawave-api-stage-skip",
+      "path": "tests/remnawave-api-stage-skip.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal_and_mocked_api",
+      "requires": [
+        "python3",
+        "pty"
+      ],
+      "notes": "Runs the real Remnawave API stage in a PTY with a fake API helper returning the intentional decline status. Confirms Standard propagates optional skip 10 while Extended+ remains blocking 11; no real API or credentials are used."
     }
   ],
   "required_coverage": [
