@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 import pathlib
 import re
 import subprocess
@@ -34,20 +35,76 @@ DOMAIN_RE = re.compile(
 IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+_LABELS_RU = {
+    "Configuration files": "Файлы конфигурации",
+    "MTProxyL source files": "Исходные файлы MTProxyL",
+    "MTProxyL version": "Версия MTProxyL",
+    "MTProxyL commit marker": "Маркер commit MTProxyL",
+    "WEB activation state": "Состояние активации WEB",
+    "PROXY_MODE": "Режим PROXY_MODE",
+    "Telemt WEB bind scope": "Адрес привязки WEB в Telemt",
+    "WEB public port prerequisite": "Проверка публичного порта WEB",
+    "Current Telemt state": "Текущее состояние Telemt",
+    "MTProxyL protection state": "Состояние защиты MTProxyL",
+    "PROXY_PORT change side effects": "Последствия изменения PROXY_PORT",
+    "SNI collision check": "Проверка конфликтов SNI",
+    "WEB public A record": "Публичная A-запись WEB",
+    "WEB DNS origin agreement": "Соответствие DNS origin WEB",
+    "WEB TLS certificate": "TLS-сертификат WEB",
+    "Socket inventory": "Список TCP-сокетов",
+    "Public Xray :443 preserved": "Публичный Xray :443 сохранён",
+    "No premature HAProxy :443 bind": "HAProxy не занял :443 преждевременно",
+    "Telemt listener handover state": "Состояние переключения listener Telemt",
+    "Temporary SNI listener": "Временный SNI listener",
+    "Active HAProxy config": "Активная конфигурация HAProxy",
+    "Bootstrap SNI config bind": "Привязка bootstrap SNI в конфигурации",
+    "Active config public bind": "Публичная привязка текущей конфигурации",
+    "HAProxy syntax": "Синтаксис HAProxy",
+    "systemd unit": "Юнит systemd",
+    "systemd ExecStart": "Команда ExecStart systemd",
+    "Selfmask backend port": "Порт backend Selfmask",
+}
+
+
+def _localized_detail(detail: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return detail
+    exact = {
+        "certificate expires within 30 days or cannot be parsed": "срок действия сертификата истекает менее чем через 30 дней или сертификат не читается",
+        "OpenSSL could not read certificate SANs": "OpenSSL не смог прочитать SAN сертификата",
+        "certificate and private key do not match": "сертификат и приватный ключ не совпадают",
+        "WEB_DOMAIN and SELFMASK_DOMAIN must be distinct": "WEB_DOMAIN и SELFMASK_DOMAIN должны различаться",
+        "unknown/non-WEB SNI falls through to mtproxyl_mtproto": "неизвестный или не-WEB SNI направляется в mtproxyl_mtproto",
+    }
+    return exact.get(detail, detail)
+
+
 class Report:
     def __init__(self) -> None:
         self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
 
     def add(self, level: str, label: str, detail: str) -> None:
         self.counts[level] += 1
+        if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+            label = _LABELS_RU.get(label, label)
+            detail = _localized_detail(detail)
         print(f"[{level}] {label}: {detail}")
 
     def finish(self) -> int:
         p, w, b = (self.counts[k] for k in ("PASS", "WARN", "BLOCK"))
         state = "BLOCKED" if b else ("READY WITH WARNINGS" if w else "READY")
-        print(f"MTProxyL WEB preflight: {state} ({p} PASS, {w} WARN, {b} BLOCK)")
-        # This is a gate, not an informational status command: warnings also
-        # require operator resolution before the mutation stage.
+        summary = f"MTProxyL WEB preflight: {state} ({p} PASS, {w} WARN, {b} BLOCK)"
+        russian_state = (
+            f"БЛОКИРОВКА ({p} PASS, {w} WARN, {b} BLOCK)" if b else
+            f"ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ ({p} PASS, {w} WARN, {b} BLOCK)" if w else
+            f"ГОТОВО ({p} PASS, {w} WARN, {b} BLOCK)"
+        )
+        print(_operator_text(summary, f"Предварительная проверка MTProxyL WEB: {russian_state}"))
+        # Warnings still require operator resolution before the mutation stage.
         return 1 if b or w else 0
 
 
