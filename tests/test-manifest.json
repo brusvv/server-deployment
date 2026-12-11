@@ -188,6 +188,18 @@
       "notes": "Runs the real WEB-disabled bootstrap stage in read-only mode using fake systemctl, ss and HAProxy. Verifies Xray/Telemt listeners, SNI candidate syntax invocation, no active config/settings mutation, temp-file cleanup and fail-closed handling when acceptProxyProtocol confirmation is absent or the bootstrap port is occupied."
     },
     {
+      "id": "haproxy-bootstrap-manager-ux",
+      "path": "tests/haproxy-bootstrap-manager-ux.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit_and_cli_output",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Checks English/Russian SNI bootstrap manager status rendering and argparse help without invoking service lifecycle actions or modifying files."
+    },
+    {
       "id": "haproxy-xray-inbound",
       "path": "tests/haproxy-xray-inbound.py",
       "area": "haproxy",
