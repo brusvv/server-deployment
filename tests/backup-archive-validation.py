@@ -105,7 +105,7 @@ def main() -> None:
         )
         assert denied_ru.returncode == 1
         assert denied_ru.stderr.startswith("ОШИБКА: ")
-        assert "Недопустимый абсолютный или пустой путь" in denied_ru.stderr
+        assert "Недопустимый путь в архиве" in denied_ru.stderr
 
         usage_ru = subprocess.run(
             [sys.executable, str(VALIDATOR)],
