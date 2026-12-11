@@ -47,6 +47,11 @@ class NftGuardError(RuntimeError):
     """nftables source, inspection, staging or apply error."""
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Select operator-facing CLI text while preserving nftables identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+
+
 @dataclass(frozen=True, slots=True)
 class NftState:
     table_exists: bool
@@ -747,16 +752,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise NftGuardError("apply requires an interactive TTY")
+                raise NftGuardError(_operator_text("apply requires an interactive TTY.", "apply требует интерактивного терминала."))
             if hasattr(os, "geteuid") and os.geteuid() != 0:
-                raise NftGuardError("nftables Guard apply must run as root")
-            print("This will replace only the owned inet rw-guard table.")
-            print("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.")
+                raise NftGuardError(_operator_text("nftables Guard apply must run as root.", "Для apply nftables Guard требуются права root."))
+            print(_operator_text("This will replace only the owned inet rw-guard table.", "Будет заменена только принадлежащая Server Deployment таблица inet rw-guard."))
+            print(_operator_text("The complete nft batch is syntax-checked before applying; backups and rollback are enabled.", "Перед применением весь пакет команд nft проходит проверку синтаксиса; резервное копирование и откат включены."))
             try:
-                answer = input("Type APPLY to continue: ").strip()
+                answer = input(_operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ")).strip()
             except KeyboardInterrupt:
                 print(file=sys.stderr)
-                print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."), file=sys.stderr)
                 return 130
             result = apply_nft_guard(
                 args.ru_zone,
@@ -770,7 +775,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (NftGuardError, ServerGuardError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
