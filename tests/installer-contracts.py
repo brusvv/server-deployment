@@ -116,7 +116,8 @@ def main() -> None:
         ["if (( READY == 0 )); then", "exit 10"],
         "unready HAProxy backend must be handled as optional skip",
     )
-    require("modules/05-haproxy.sh", 'confirm_tty "Apply the selected port layout', "HAProxy port layout must require operator confirmation")
+    require("modules/05-haproxy.sh", 'confirm_tty "$(_ui_prompt_text', "HAProxy port layout must use the shared safe confirmation prompt")
+    require("modules/05-haproxy.sh", "Apply the selected port layout", "HAProxy port layout confirmation must retain its operator intent")
     require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 
