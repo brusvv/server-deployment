@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT_DIR="${SD_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
+export SD_ROOT="$ROOT_DIR"
+source "$ROOT_DIR/lib/common.sh"
 _sd_msg() {
   local en="$1" ru="$2"
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
