@@ -696,7 +696,7 @@ def get_managed_config(
             continue
         save_config(candidate, canonical)
         _delete_legacy_file(legacy)
-        print(f"Migrated managed Remnawave API credentials from {legacy} to shared storage.")
+        print(_operator_text("Migrated managed Remnawave API credentials from {legacy} to shared storage.", "Перенесены управляемые учётные данные API Remnawave из {legacy} в общее хранилище.", legacy=legacy))
         return candidate
     return None
 
@@ -737,10 +737,10 @@ def create_api_token(
 ) -> tuple[str, str, str, list[str]]:
     if admin_access_token is None:
         print("\nRemnawave administrator authorization is required to create a Server Deployment API token.")
-        username = input_fn("Panel administrator login: ").strip()
-        password = password_fn("Panel administrator password (hidden): ")
+        username = input_fn(_operator_text("Panel administrator login: ", "Логин администратора Panel: ")).strip()
+        password = password_fn(_operator_text("Panel administrator password (hidden): ", "Пароль администратора Panel (ввод скрыт): "))
         if not username or not password:
-            raise RemnawaveAPIError("Administrator login and password are required to create an API token")
+            raise RemnawaveAPIError(_operator_text("Administrator login and password are required to create an API token", "Для создания API-токена необходимо указать логин и пароль администратора."))
 
         auth = unwrap_response(
             http_json_fn(
@@ -756,7 +756,7 @@ def create_api_token(
         # in memory while it provisions Panel + Node. Accept it only over
         # stdin, verify its ADMIN role claim, and never persist or print it.
         access_token = admin_access_token
-        print("Using the in-memory administrator session supplied by the Remnawave installer.")
+        print(_operator_text("Using the in-memory administrator session supplied by the Remnawave installer.", "Используется сессия администратора из памяти, переданная установщиком Remnawave."))
 
     if not isinstance(access_token, str) or not access_token or jwt_role(access_token) != "ADMIN":
         raise RemnawaveAPIError(
@@ -879,7 +879,7 @@ def configure_api(
                 http_json_fn=http_json_fn,
             )
         except RemnawaveAuthError:
-            print("Saved Server Deployment API token was rejected; requesting a replacement.")
+            print(_operator_text("Saved Server Deployment API token was rejected; requesting a replacement.", "Сохранённый API-токен Server Deployment отклонён; запрашивается замена."))
             continue
         candidate_scopes = set(candidate.get("scopes") or [])
         can_enrich_profile = bool(
@@ -895,12 +895,12 @@ def configure_api(
             ).strip().lower()
             if answer in ("y", "yes"):
                 refresh_candidate = (candidate_path, candidate)
-                print("Creating a replacement Route Inspector token; the saved token will remain active until validation succeeds.")
+                print(_operator_text("Creating a replacement Route Inspector token; the saved token will remain active until validation succeeds.", "Создаётся новый токен Route Inspector; старый останется активен, пока новый не пройдёт проверку."))
                 break
         if candidate_path != target:
             save_config(candidate, target)
             _delete_legacy_file(candidate_path)
-            print("Migrated managed Remnawave API credentials to shared storage.")
+            print(_operator_text("Migrated managed Remnawave API credentials to shared storage.", "Управляемые учётные данные API Remnawave перенесены в общее хранилище."))
         return candidate
 
     token, token_uuid, admin_access_token, scopes = create_api_token(
@@ -1005,9 +1005,9 @@ def configure_api(
                     file=sys.stderr,
                 )
     if local:
-        print("Using local Remnawave Backend; trusted reverse-proxy headers enabled.")
+        print(_operator_text("Using local Remnawave Backend; trusted reverse-proxy headers enabled.", "Используется локальный Remnawave Backend; доверенные заголовки reverse proxy включены."))
     else:
-        print("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.")
+        print(_operator_text("Using HTTPS reverse-proxy URL; forwarded headers are provided by the proxy.", "Используется HTTPS reverse proxy; forwarded-заголовки предоставляет прокси."))
     if len(consumers) == 1:
         consumer = consumers[0]
         if consumer == "route-inspector":
@@ -1017,7 +1017,7 @@ def configure_api(
                 f"{len(result['configProfiles'])} Config Profiles found."
             )
         elif consumer == "subscription-settings":
-            print("Remnawave API connected; Subscription Settings read/update permissions validated.")
+            print(_operator_text("Remnawave API connected; Subscription Settings read/update permissions validated.", "API Remnawave подключён; права чтения и обновления Subscription Settings проверены."))
         else:
             result_key = "configProfiles" if consumer == "config-profiles" else "templates"
             print(f"Remnawave API connected; {len(result[result_key])} {result_key} found.")
@@ -1107,9 +1107,9 @@ def list_config_profiles(
 def print_config_profiles(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     profiles = list_config_profiles(state_file)
     if not profiles:
-        print("No Config Profiles were returned by Remnawave.")
+        print(_operator_text("No Config Profiles were returned by Remnawave.", "Remnawave не вернул ни одного Config Profile."))
         return 10
-    print("CONFIG PROFILES")
+    print(_operator_text("CONFIG PROFILES", "ПРОФИЛИ CONFIG"))
     for index, profile in enumerate(profiles, start=1):
         print(f"  {index}. {profile['name']}")
     return 0
@@ -1117,16 +1117,16 @@ def print_config_profiles(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
 def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     config = read_config(state_file)
     if config.get("tokenSource") != "server-deployment" or not config.get("token"):
-        print("Remnawave API: not configured.")
+        print(_operator_text("Remnawave API: not configured.", "API Remnawave: не настроен."))
         return 10
     print(f"Remnawave API: configured ({config.get('url', 'URL unavailable')}).")
-    print("Token name: server-deployment")
+    print(_operator_text("Token name: server-deployment", "Имя токена: server-deployment"))
     scopes = config.get("scopes")
     if isinstance(scopes, list) and all(isinstance(scope, str) for scope in scopes):
         print(f"Stored endpoint scopes ({len(scopes)}): " + ", ".join(scopes))
     else:
-        print("Stored scope metadata is missing; reconfigure the shared token to audit its exact permissions.")
-    print("Token value is intentionally not displayed.")
+        print(_operator_text("Stored scope metadata is missing; reconfigure the shared token to audit its exact permissions.", "Метаданные разрешений отсутствуют; перенастрой общий токен, чтобы проверить точный набор прав."))
+    print(_operator_text("Token value is intentionally not displayed.", "Значение токена намеренно не отображается."))
     return 0
 
 
@@ -1139,10 +1139,10 @@ def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     except RemnawaveAPIError:
         configured = {}
     if configured.get("tokenSource") == "server-deployment" and configured.get("token"):
-        print("Shared Server Deployment API token is already configured; reusing it.")
+        print(_operator_text("Shared Server Deployment API token is already configured; reusing it.", "Общий API-токен Server Deployment уже настроен; используется существующий."))
         return 0
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("Remnawave API setup skipped: an interactive terminal is required.")
+        print(_operator_text("Remnawave API setup skipped: an interactive terminal is required.", "Настройка API Remnawave пропущена: требуется интерактивный терминал."))
         return 10
     try:
         answer = input("Configure the shared Remnawave API token now? [y/N]: ").strip().lower()
@@ -1153,7 +1153,7 @@ def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
         )
         return 10
     if answer not in ("y", "yes", "д", "да"):
-        print("Remnawave API setup skipped; it can be configured later from Manage server.")
+        print(_operator_text("Remnawave API setup skipped; it can be configured later from Manage server.", "Настройка API Remnawave пропущена; её можно выполнить позже через Manage server."))
         return 10
     configure_shared_api(state_file=state_file)
     return 0
@@ -1210,7 +1210,7 @@ def main(argv: list[str] | None = None) -> int:
         configure_shared_api(state_file=state_file)
         return 0
     except RemnawaveAPIError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
