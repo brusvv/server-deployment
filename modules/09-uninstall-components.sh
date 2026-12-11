@@ -54,9 +54,9 @@ printf '\n%s\n' "$(_sd_msg "SERVER DEPLOYMENT — COMPONENT REMOVAL" "SERVER DEP
 printf '\n%s\n' "$(_sd_msg "Detected Compose files:" "Обнаруженные Compose-файлы:")"
 if (("${#compose_files[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${compose_files[@]}"; fi
 printf '\n%s\n' "$(_sd_msg "Detected managed services:" "Обнаруженные управляемые службы:")"
-if (("${#services[@]}" == 0)); then printf '  none\n'; else printf '  %s\n' "${services[@]}"; fi
+if (("${#services[@]}" == 0)); then printf '  %s\\n' "$(_sd_msg "none" "нет")"; else printf '  %s\\n' "${services[@]}"; fi
 printf '\n%s\n' "$(_sd_msg "Detected paths queued for removal:" "Пути, подготовленные к удалению:")"
-if (("${#paths[@]}" == 0)); then printf '  none\n'; else printf '  %s\n' "${paths[@]}"; fi
+if (("${#paths[@]}" == 0)); then printf '  %s\\n' "$(_sd_msg "none" "нет")"; else printf '  %s\\n' "${paths[@]}"; fi
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
 cat <<'NOTICE'
 
