@@ -139,13 +139,13 @@ confirm() {
   [[ -r /dev/tty && -w /dev/tty ]] || die "$(sd_msg "Interactive confirmation requires a terminal." "Для подтверждения требуется интерактивный терминал.")"
 
   local answer suffix
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then suffix="[да/нет]"; else suffix="[y/N]"; fi
+  suffix="[y/N]"
   local prompt
   prompt="$(_ui_prompt_text "$1 $suffix ")"
   read -e -r -p "$prompt" answer </dev/tty || return 1
   case "${answer,,}" in
-    y|yes|да|д) return 0 ;;
-    n|no|нет|н|"") return 1 ;;
+    y|yes) return 0 ;;
+    n|no|"") return 1 ;;
     *) return 1 ;;
   esac
 }
