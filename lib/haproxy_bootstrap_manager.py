@@ -96,7 +96,7 @@ def get_status(
             inspection_ok = False
         listener_output = (ss.stdout or "").strip()
     except (OSError, UnicodeError, ValueError) as exc:
-        details.append(str(exc))
+        details.append(_operator_text(f"Could not inspect SNI bootstrap state: {exc}", f"Не удалось определить состояние SNI bootstrap: {exc}"))
         inspection_ok = False
 
     send_proxy = values.get("XRAY_SEND_PROXY", "0")
@@ -344,15 +344,15 @@ def disable(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text("Manage the temporary SNI bootstrap lifecycle.", "Управление жизненным циклом временного SNI bootstrap."))
     parser.add_argument("--services-env", type=pathlib.Path, default=SERVICES_ENV)
     parser.add_argument("--config", type=pathlib.Path, default=pathlib.Path(CONFIG))
     parser.add_argument("--service", default=SERVICE)
     sub = parser.add_subparsers(dest="command", required=True)
-    status_parser = sub.add_parser("status", help="show lifecycle status")
+    status_parser = sub.add_parser("status", help=_operator_text("show lifecycle status", "показать состояние"))
     status_parser.add_argument("--json", action="store_true")
-    sub.add_parser("enable", help="confirm the Xray profile and enable the SNI ingress")
-    sub.add_parser("disable", help="remove the managed SNI ingress and reset guard flags")
+    sub.add_parser("enable", help=_operator_text("confirm the Xray profile and enable the SNI ingress", "подтвердить профиль Xray и включить SNI-вход"))
+    sub.add_parser("disable", help=_operator_text("remove the managed SNI ingress and reset guard flags", "удалить управляемый SNI-вход и сбросить защитные флаги"))
     args = parser.parse_args()
 
     if args.command == "status":
