@@ -1028,7 +1028,7 @@ def render_quick(report: dict[str, Any]) -> None:
 
     status = decision.get("status")
     if status == "CORE_CONFIRMED":
-        print(_operator_text("\nРезультат: MATCHED", "\nРезультат: СОВПАЛО"))
+        print(_operator_text("\nResult   : MATCHED", "\nРезультат: СОВПАЛО"))
         print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision.get('outboundTag')) or _operator_text('not returned', 'не возвращён')}")
         groups = decision.get("outboundGroupTags") or []
         if groups:
@@ -1055,20 +1055,20 @@ def render_quick(report: dict[str, Any]) -> None:
 
     dns = report.get("dns") or {}
     if target.get("kind") == "domain":
-        print(
-            f"DNS      : {len(dns.get('A') or [])} A / "
-            f"{len(dns.get('AAAA') or [])} AAAA answers supplied to TestRoute"
-        )
+        print(_operator_text(
+            f"DNS      : {len(dns.get('A') or [])} A / {len(dns.get('AAAA') or [])} AAAA answers supplied to TestRoute",
+            f"DNS      : {len(dns.get('A') or [])} ответов A / {len(dns.get('AAAA') or [])} ответов AAAA передано в TestRoute"
+        ))
 
     coverage = []
     if not context.get("sourceIP"):
-        coverage.append("source IP omitted")
+        coverage.append(_operator_text("source IP omitted", "Source IP не задан"))
     if not context.get("attributes"):
-        coverage.append("attributes omitted")
+        coverage.append(_operator_text("attributes omitted", "атрибуты не заданы"))
     if not context.get("inboundTag"):
-        coverage.append("inbound filter omitted")
+        coverage.append(_operator_text("inbound filter omitted", "фильтр по Inbound не задан"))
     if not context.get("user"):
-        coverage.append("user filter omitted")
+        coverage.append(_operator_text("user filter omitted", "фильтр по пользователю не задан"))
     if coverage:
         print(_operator_text("Coverage", "Покрытие") + " : " + "; ".join(coverage))
     print(_operator_text("Mode     : read-only; no connection was opened to the destination.", "Режим    : только чтение; соединение с целевым адресом не открывалось."))
