@@ -91,6 +91,40 @@ def run(language: str) -> tuple[str, str]:
         return rendered, original
 
 
+def run_bootstrap_error(language: str) -> str:
+    with tempfile.TemporaryDirectory(prefix="install-bootstrap-i18n-") as raw:
+        temp = pathlib.Path(raw)
+        project = temp / "bootstrap"
+        home = temp / "home"
+        install_dir = temp / "existing-not-a-checkout"
+        project.mkdir()
+        install_dir.mkdir()
+        (home / ".config" / "server-deployment").mkdir(parents=True)
+        shutil.copy2(ROOT / "install.sh", project / "install.sh")
+        (home / ".config" / "server-deployment" / "selected_language").write_text(
+            language + "\\n", encoding="utf-8"
+        )
+        env = os.environ.copy()
+        env.pop("SD_LANGUAGE", None)
+        env.pop("SUDO_USER", None)
+        env["HOME"] = str(home)
+        env.pop("XDG_CONFIG_HOME", None)
+        env["SD_INSTALL_DIR"] = str(install_dir)
+        result = subprocess.run(
+            ["bash", str(project / "install.sh")],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        rendered = result.stdout + result.stderr
+        if result.returncode == 0:
+            raise AssertionError(f"{language}: invalid bootstrap checkout unexpectedly passed")
+        return rendered
+
+
 def main() -> None:
     ru, _ = run("ru")
     en, _ = run("en")
@@ -102,7 +136,14 @@ def main() -> None:
             raise AssertionError(f"English CLI output is missing {fragment!r}")
     if "Enable the bridge?" in ru or "Включить мост?" in en:
         raise AssertionError("CLI did not use the saved interface language consistently")
-    print("install.sh RU/EN saved-language PTY checks passed.")
+    bootstrap_ru = run_bootstrap_error("ru")
+    bootstrap_en = run_bootstrap_error("en")
+    if "ОШИБКА:" not in bootstrap_ru or "не является копией server-deployment" not in bootstrap_ru:
+        raise AssertionError(f"Russian bootstrap error was not localized: {bootstrap_ru}")
+    if "ERROR:" not in bootstrap_en or "exists but is not a server-deployment checkout" not in bootstrap_en:
+        raise AssertionError(f"English bootstrap error was not preserved: {bootstrap_en}")
+
+    print("install.sh RU/EN saved-language PTY and bootstrap checks passed.")
 
 
 if __name__ == "__main__":
