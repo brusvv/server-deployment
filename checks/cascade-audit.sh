@@ -7,13 +7,18 @@ set -Eeuo pipefail
 ROLE="${1:-}"
 case "$ROLE" in
   A|B) ;;
-  *) echo "Usage: sudo bash checks/cascade-audit.sh A|B" >&2; exit 2 ;;
+  *) if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then echo "Использование: sudo bash checks/cascade-audit.sh A|B" >&2
+     else echo "Usage: sudo bash checks/cascade-audit.sh A|B" >&2; fi; exit 2 ;;
 esac
 
-section() { printf '\n===== %s =====\n' "$1"; }
+_audit_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
+section() { printf '\n===== %s =====\n' "$(_audit_msg "$1" "$2")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-section "Audit metadata"
+section "Audit metadata" "Метаданные аудита"
 printf 'Role label: VPS %s\n' "$ROLE"
 printf 'Timestamp: %s\n' "$(date -Is 2>/dev/null || date)"
 printf 'Hostname: %s\n' "$(hostname -f 2>/dev/null || hostname)"
@@ -27,58 +32,58 @@ printf 'CPU: %s vCPU(s)\n' "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unkn
 free -h 2>/dev/null || true
 df -h / 2>/dev/null || true
 
-section "Interfaces and routes"
+section "Interfaces and routes" "Сетевые интерфейсы и маршруты"
 if have ip; then
   ip -br address 2>/dev/null || true
   echo "-- routes --"
   ip route 2>/dev/null || true
   ip -6 route 2>/dev/null || true
 else
-  echo "ip command unavailable"
+  echo "$(_audit_msg "ip command unavailable" "команда ip недоступна")"
 fi
 
-section "Listening sockets"
+section "Listening sockets" "Прослушиваемые сокеты"
 if have ss; then
   # No process arguments are printed, only listener address/port and process name/PID.
   ss -lntup 2>/dev/null || ss -lnt 2>/dev/null || true
 else
-  echo "ss command unavailable"
+  echo "$(_audit_msg "ss command unavailable" "команда ss недоступна")"
 fi
 
-section "Relevant systemd services"
+section "Relevant systemd services" "Связанные службы systemd"
 if have systemctl; then
   systemctl list-units --type=service --all --no-legend 2>/dev/null \
     | grep -Ei 'haproxy|mtproxy|telemt|xray|remna|nginx|docker|containerd|certbot' \
-    || echo "No matching systemd units listed"
+    || echo "$(_audit_msg "No matching systemd units listed" "Подходящие юниты systemd не найдены")"
 else
-  echo "systemctl unavailable"
+  echo "$(_audit_msg "systemctl unavailable" "systemctl недоступен")"
 fi
 
-section "Docker inventory (names/images/status/ports only)"
+section "Docker inventory (names/images/status/ports only)" "Список Docker (только имена, образы, состояние и порты)"
 if have docker; then
   docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null \
-    || echo "Docker query unavailable"
-  echo "-- compose projects --"
+    || echo "$(_audit_msg "Docker query unavailable" "Не удалось получить сведения Docker")"
+  echo "$(_audit_msg "-- compose projects --" "-- проекты Compose --")"
   docker compose ls 2>/dev/null || true
 else
-  echo "Docker not installed"
+  echo "$(_audit_msg "Docker not installed" "Docker не установлен")"
 fi
 
-section "Firewall status"
+section "Firewall status" "Состояние firewall"
 if have ufw; then
   ufw status verbose 2>/dev/null || true
 else
-  echo "UFW not installed"
+  echo "$(_audit_msg "UFW not installed" "UFW не установлен")"
 fi
 if have nft; then
-  echo "-- nftables ruleset (read-only) --"
-  nft list ruleset 2>/dev/null || echo "nftables ruleset unavailable"
+  echo "$(_audit_msg "-- nftables ruleset (read-only) --" "-- правила nftables (только чтение) --")"
+  nft list ruleset 2>/dev/null || echo "$(_audit_msg "nftables ruleset unavailable" "Набор правил nftables недоступен")"
 elif have iptables; then
-  echo "-- iptables rules (read-only) --"
+  echo "$(_audit_msg "-- iptables rules (read-only) --" "-- правила iptables (только чтение) --")"
   iptables -S 2>/dev/null || true
 fi
 
-section "Cascade-specific reference ports"
+section "Cascade-specific reference ports" "Справочные порты каскадной схемы"
 case "$ROLE" in
   A)
     cat <<'INFO'
@@ -97,21 +102,21 @@ Optional bridge listener: use SS_BRIDGE_ENABLED and SS_BRIDGE_PORT from config/p
 Historical MTProto backend: 127.0.0.1:15443/tcp (verify current Telemt/HAProxy config).
 Panel -> local Node control traffic should remain internal where possible.
 INFO
-    section "Remnawave Nginx fingerprint (read-only)"
+    section "Remnawave Nginx fingerprint (read-only)" "Проверка конфигурации Nginx Remnawave (только чтение)"
     nginx_conf="/opt/remnawave/nginx.conf"
     if [[ -f "$nginx_conf" ]]; then
       if grep -Eq '^[[:space:]]*server_tokens[[:space:]]+off;' "$nginx_conf"; then
-        echo "PASS: server_tokens off is present in /opt/remnawave/nginx.conf"
+        echo "$(_audit_msg "PASS: server_tokens off is present in /opt/remnawave/nginx.conf" "PASS: директива server_tokens off присутствует в /opt/remnawave/nginx.conf")"
       else
-        echo "WARN: server_tokens off is missing from /opt/remnawave/nginx.conf"
+        echo "$(_audit_msg "WARN: server_tokens off is missing from /opt/remnawave/nginx.conf" "WARN: в /opt/remnawave/nginx.conf отсутствует server_tokens off")"
       fi
     else
-      echo "WARN: /opt/remnawave/nginx.conf not found; confirm actual eGamesAPI install path"
+      echo "$(_audit_msg "WARN: /opt/remnawave/nginx.conf not found; confirm actual eGamesAPI install path" "WARN: /opt/remnawave/nginx.conf не найден; проверь фактический каталог установки eGamesAPI")"
     fi
     if have docker && docker container inspect remnawave-nginx >/dev/null 2>&1; then
       docker exec remnawave-nginx nginx -t 2>&1 || echo "FAIL: remnawave-nginx config test failed"
     else
-      echo "WARN: remnawave-nginx container is not present"
+      echo "$(_audit_msg "WARN: remnawave-nginx container is not present" "WARN: контейнер remnawave-nginx отсутствует")"
     fi
     cat <<'HEADERS'
 Subscription response-header review (manual, Panel B):
@@ -125,7 +130,7 @@ HEADERS
     ;;
 esac
 
-section "Safety"
+section "Safety" "Безопасность"
 cat <<'INFO'
 This audit is read-only. It does not restart services, change firewall rules,
 read secrets, inspect container environment variables, or modify Xray/HAProxy.
