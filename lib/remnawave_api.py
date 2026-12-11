@@ -39,6 +39,11 @@ LEGACY_TOKEN_STATE_FILES = (
     DEFAULT_STATE_DIR / "remnawave" / "subscription-settings-api.json",
 )
 TOKEN_NAME = "server-deployment"
+
+
+def _operator_text(english: str, russian: str, **values: object) -> str:
+    template = russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+    return template.format(**values)
 TOKEN_EXPIRES_DAYS = 365
 TOKEN_SCOPE_REQUIREMENTS = {
     "config-profiles": {
