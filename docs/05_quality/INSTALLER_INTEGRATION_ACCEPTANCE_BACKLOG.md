@@ -1,6 +1,6 @@
 # Installer and integration acceptance backlog
 
-> **Active target:** `feature/remnawave-api-auth-and-fresh-install`  
+> **Active target:** `feature/mtproxyl-haproxy-nginx-inspector` (PR #18, draft)  
 > **Documentation/CI baseline:** `b9d5e6ed4aff952daff0269bddbc821400c04f78` (2026-12-06)
 > **Latest source-code CI baseline:** `bf40557e25afa85ede4451a65eea77ebfa052cb8` (2026-12-06)  
 > **Purpose:** consolidate the integration/acceptance gaps identified during the installer audit. This document supplements, and does not replace, the [installer validation plan](INSTALLER_VALIDATION_PLAN.md), [test catalog](TEST_CATALOG.md), [defect backlog](DEFECT_BACKLOG.md) and [HAProxy/MTProxyL acceptance plan](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md). The detailed Routing Protection test matrix is maintained in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
@@ -31,10 +31,11 @@ The profile definitions currently declare:
 
 | Profile | Required stage order | Optional stages | Actual boundary |
 |---|---|---|---|
-| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; API authentication can be configured later |
-| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Single-host Panel + Node and optional integrations |
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; shared API token is provisioned in the install hand-off or configured later |
+| Extended | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | One optional MTProxyL + HAProxy ingress stage; requires Xray loopback inbound |
+| Extended+ | `preflight → backup → system → remnawave → api → proxy-stack → validate → routing-protection → warp-masque` | `proxy-stack`, `warp-masque` | API and Routing Protection mandatory; proxy stack and WARP remain optional |
 | Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or A→B routing |
-| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit and optional integrations; live bridge is not automatically provisioned |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | Panel + local Exit; live bridge is not automatically provisioned |
 
 The eGamesAPI combined Panel + Node path remains explicitly documented as not recommended by upstream for production. A production-safe Panel-only / Node-only flow still requires a separately demonstrated implementation or a clearly documented operator-managed alternative.
 
@@ -42,10 +43,22 @@ The eGamesAPI combined Panel + Node path remains explicitly documented as not re
 
 The active branch contains shared Remnawave API code and Routing Protection components: Client Whitelist (five subscription-template formats), Server RU Guard for Xray Config Profiles, and nftables RU Guard. Their detailed test matrix, expected behavior, fault injection, rollback, runtime checks and acceptance gates are specified in [Routing Protection acceptance plan](ROUTING_PROTECTION_ACCEPTANCE_PLAN.md).
 
-**Important API permission gap:** the current shared token resolver requests only `config-profiles:list`, `config-profiles:get` and `config-profiles:update`. However, Client Whitelist uses the same shared token for `GET /api/subscription-templates`, `GET /api/subscription-templates/{uuid}` and `PATCH /api/subscription-templates`. Therefore the current token contract does not yet demonstrate that Client Whitelist can authenticate these operations. Do not mark Client Whitelist live-ready until the exact Subscription Template endpoint scopes have been read from the supported Panel's `GET /api/tokens/scopes` catalog and resolved fail-closed. Do not guess scope names or fall back to wildcard/resource-wide grants.
+**Shared API token contract (current implementation):** one credential named `server-deployment` is reused by five API consumer categories and carries exactly ten endpoint scopes:
+- `config-profiles:list`
+- `config-profiles:get`
+- `config-profiles:update`
+- `subscription-template:list`
+- `subscription-template:get`
+- `subscription-template:update`
+- `hosts:list`
+- `subscription-settings:get`
+- `subscription-settings:update`
+- `nodes:list`
+
+The three write-capable endpoint families are Config Profiles, Subscription Templates and Subscription Settings. Hosts and Nodes are read-only. The token excludes wildcard/resource-wide grants, user administration, Host/Node mutation and Squad changes. Important limitation: endpoint-level `config-profiles:update` and `subscription-template:update` are not scoped to one specific profile/template; token permissions are limited by endpoint, not by individual object UUID.
 
 Source presence and local tests do not establish:
-- that the live Panel exposes exact fine-grained scopes for every actual shared-token consumer (Subscription Templates and Config Profiles);
+- that the deployed Panel advertises and enforces the exact ten endpoint scopes for all five API consumer categories;
 - that the created token contains only the minimum endpoint scopes required by enabled consumers, with a 365-day lifetime and no wildcard/resource-wide grants;
 - that token creation, persistence, revocation and failure recovery work against the exact supported live Panel version;
 - that API-token management calls use the required browser client-type header for admin JWT requests, including remote HTTPS Panel URLs;
@@ -111,7 +124,7 @@ Do not enable user traffic until B, the bridge and routing have independently pa
 The local API tests do not replace a live compatibility check. Against a disposable supported Remnawave Panel, verify:
 - administrator login and API token issuance;
 - retrieve the administrator-only `GET /api/tokens/scopes` catalog and verify the actual `wildcard` / `resources[]` / `endpoints[]` response contract;
-- confirm the created token contains exactly `config-profiles:list`, `config-profiles:get` and `config-profiles:update`, and expires after 365 days;
+- confirm the created token contains exactly the ten scopes listed in the shared-token contract above and expires after 365 days;
 - verify that missing/ambiguous catalog data or unavailable fine-grained scopes causes setup to fail closed before token creation (no wildcard or resource-wide fallback);
 - secure on-disk permissions and ownership;
 - API request authentication and response parsing;
@@ -202,10 +215,10 @@ A single-host loopback simulation is not evidence for this test.
 
 On a disposable **Remnawave Panel 3.0.0+** matching the version selected by the supported eGamesAPI installation path:
 - authenticate as administrator and read `GET /api/tokens/scopes`;
-- verify the installer resolves the exact list, get and update scopes for Config Profiles from the live catalog;
+- verify the installer resolves the exact ten-scope union from the live catalog: Config Profiles list/get/update; Subscription Templates list/get/update; Hosts list; Subscription Settings get/update; Nodes list;
 - create the token and confirm the returned `scopes` contain only those required permissions and the expiry is 365 days;
-- verify `GET /api/config-profiles`, `GET /api/config-profiles/{uuid}` and `PATCH /api/config-profiles` work;
-- verify unrelated resources and destructive Config Profile operations are denied;
+- verify Config Profile list/get/update, Subscription Template list/get/update, Hosts list, Subscription Settings get/update and Nodes list work with the shared token;
+- verify unrelated resources, User administration, Host/Node/Squad mutations and other unlisted endpoints are denied;
 - verify token reuse, expiry handling, revocation rollback and secret-safe logs;
 - confirm the eGamesAPI Subscription Page token remains unchanged.
 
@@ -317,3 +330,30 @@ The documentation-only follow-up run [#1049](https://github.com/brusvv/server-de
 - process interruption/crash recovery between remote token creation and local persistence.
 
 Panel 2.x is out of scope. Do not mark the API integration fully accepted until the disposable Panel checks above are recorded against an exact source SHA.
+
+## Current branch work — localization and SNI ingress (2026-12-11)
+
+### Localization and terminal UX
+- [x] Correct stale CI assumptions for profile names, current Extended+ confirmation and current cascade menu wording.
+- [x] Translate the domain wizard, Xray loopback/PROXY Protocol operator runbook, MTProxyL hand-off, HAProxy setup/rollback, SNI bootstrap enable/disable, backup/restore, and selected preflight/API messages.
+- [x] Add language-aware shared confirmation suffixes: Russian `[да/нет]`, English `[y/N]`; empty input remains a safe decline.
+- [x] Show localized stage names in profile summary rather than internal stage IDs.
+- [x] Add ANSI highlighting for menu headings, progress, prompts and status messages; respect `NO_COLOR` and `TERM=dumb`.
+- [ ] Complete the full user-visible string audit across every module and management helper; retain protocol names, CLI options, API paths and config keys verbatim with Russian explanations.
+- [ ] Run and pass both-language PTY tests, including no-color terminal cases and exact confirmation behavior.
+- [ ] Complete clean disposable-VM install tests in Russian and English.
+
+### SNI loopback inbound test profile
+- [x] Operator selected dedicated test Config Profile `StealConfig`.
+- [x] Operator ran managed `apply`; command returned `Applied: ACTIVE` and recorded protected backup `/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`.
+- [ ] Enable `Steal-Haproxy` in the intended test Node → Core Configuration.
+- [ ] Enable it in the same Internal Squad(s) as `Steal`.
+- [ ] Verify Node Online; confirm `127.0.0.1:1443` listens and the old public `:443` listener remains active.
+- [ ] Confirm 1443 is not public and is not exposed by a Host/subscription.
+- [ ] Test client traffic through temporary HAProxy/MTProxyL bootstrap with PROXY protocol.
+- [ ] Only after separate acceptance, plan final public TCP/443 cutover. No public Host reassignment or cutover has been performed or approved here.
+
+The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
+
+### CI evidence status
+Current branch CI must be checked on the exact latest branch SHA after the localization and test-contract updates. A cancelled/superseded workflow run is not PASS; a pending workflow run is not PASS. Record both fast/static and integration jobs and the exact SHA once complete.
