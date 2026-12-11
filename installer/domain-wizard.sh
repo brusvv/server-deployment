@@ -12,7 +12,7 @@ _domain_wizard_prompt_color() {
   local value="$1"
   if _domain_wizard_use_color; then
     # Readline markers keep ANSI sequences out of the prompt's visible width.
-    printf '\\001\\033[1;36m\\002%s\\001\\033[0m\\002' "$value"
+    printf '\001\033[1;36m\002%s\001\033[0m\002' "$value"
   else
     printf '%s' "$value"
   fi
@@ -235,7 +235,7 @@ installer_domain_wizard() {
   current_redirects="$(_domain_wizard_read_value "$file" HTTP_REDIRECT_DOMAINS)"
 
   if _domain_wizard_is_ru; then
-    if _domain_wizard_use_color; then printf '\n\\033[1;36m  НАСТРОЙКА ДОМЕНОВ\\033[0m\n'
+    if _domain_wizard_use_color; then printf '\n\033[1;36m  НАСТРОЙКА ДОМЕНОВ\033[0m\n'
     else printf '\n  НАСТРОЙКА ДОМЕНОВ\n'; fi
     printf '  Укажи пять разных доменных имён. Нажми Enter, чтобы оставить сохранённое значение.\n\n'
     panel_label="Домен панели Remnawave"
