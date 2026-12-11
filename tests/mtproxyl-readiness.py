@@ -2,6 +2,7 @@
 """Readiness-contract tests for MTProxyL WEB + Selfmask HAProxy."""
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -47,7 +48,7 @@ UNTRUSTED_VALUE='$(touch SHOULD_NOT_EXIST)'
 """
 
 
-def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str):
+def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str, extra_env=None):
     args = [
         sys.executable, str(CHECKER),
         "--settings", str(settings),
@@ -61,7 +62,10 @@ def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str):
         "--selfsteal-domain", "node.example.org",
     ]
     args.extend(overrides)
-    return subprocess.run(args, text=True, capture_output=True, check=False)
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(args, text=True, capture_output=True, check=False, env=env)
 
 
 def main() -> None:
@@ -77,6 +81,12 @@ def main() -> None:
         assert "readiness: READY" in valid.stdout
         assert "WEB / Selfmask separation" in valid.stdout
         assert not (root / "SHOULD_NOT_EXIST").exists()
+
+        russian = run(settings, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert russian.returncode == 0, russian.stdout + russian.stderr
+        assert "Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО" in russian.stdout
+        assert "Разделение WEB и Selfmask" in russian.stdout
+        assert "[PASS]" in russian.stdout
 
         # The upstream WEB domain may be derived from the Selfmask domain,
         # but a saved explicit value must agree with domains.env.
