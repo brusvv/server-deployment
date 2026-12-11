@@ -796,6 +796,20 @@
         "pty"
       ],
       "notes": "Runs the real Remnawave API stage in a PTY with a fake API helper returning the intentional decline status. Confirms Standard propagates optional skip 10 while Extended+ remains blocking 11; no real API or credentials are used."
+    },
+    {
+      "id": "install-cli-i18n",
+      "path": "tests/install-cli-i18n.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with the saved language set to RU/EN. Confirms prompts/output use the persisted language and pressing Enter retains the disabled bridge settings without writing config changes."
     }
   ],
   "required_coverage": [
