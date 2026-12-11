@@ -319,6 +319,11 @@ exit 2
 
 
 def run():
+    # The explicit profile-stage entrypoint must preserve exit 10 from
+    # modules/15-proxy-stack.sh so installer/main.sh can report a real skip.
+    install_source = (ROOT / "install.sh").read_text(encoding="utf-8")
+    assert 'proxy-stack) run_stage "$STAGE" 15-proxy-stack.sh;;' in install_source
+    assert 'proxy-stack) run_optional_stage "$STAGE" 15-proxy-stack.sh;;' not in install_source
     assert_case(
         "standard",
         "1\n1\n1\n",
