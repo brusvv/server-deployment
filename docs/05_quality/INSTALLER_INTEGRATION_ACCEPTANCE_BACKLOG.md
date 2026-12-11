@@ -457,3 +457,46 @@ This verifies automated repository checks only. The full string audit, isolated 
 - Push run [#48781923755](https://github.com/brusvv/server-deployment/actions/runs/48781923755): Fast/static — PASS; Integration/filesystem — PASS.
 - PR run [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was running at the last status check; no PR-run PASS is claimed until it finishes.
 - This confirms CI test results only. Full string audit, isolated destructive-action PTY acceptance and clean disposable-VM installation in both languages remain open.
+
+
+### Work and verification plan update — 2026-12-11 19:52 MSK
+
+#### Completed in source / registered tests
+- [x] Ordinary yes/no prompts standardized to `[y/N]` in RU and EN. Accepted answers are ASCII `y/yes` and `n/no`; Enter declines; Cyrillic aliases are intentionally rejected.
+- [x] Added RU/EN operator messages for the shared Remnawave API token setup/status path in `lib/remnawave_api.py`, including administrator authorization, API URL, requested scopes, token validation/storage and cleanup warnings.
+- [x] Added bilingual Markdown report rendering for routing source auto-update in `lib/routing/source_auto_update.py`; identifiers, hashes, commits, paths, counts and machine states remain unchanged.
+- [x] Added RU/EN assertions for the shared API message helper and source auto-update report.
+- [x] Kept legacy WARP assertions deterministic in EN while retaining explicit RU locale assertions.
+- [x] Destructive component/self-removal PTY suite `tests/uninstall-pty.py` is registered in Integration CI and the test manifest.
+- [x] Latest Integration/filesystem job passed on code HEAD `39ad54fd31f4d123f2c40f2eb26f7e8cd9fa5dfd`.
+- [x] Cancelled Fast/static job was explicitly re-run; do not mark it PASS until the re-run concludes successfully.
+
+#### Remaining source audit
+- [ ] Finish exhaustive user-visible string scan across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/`, including rare rollback and API failure branches.
+- [ ] Review direct subprocess/OS/Docker/Git/HTTP exception display sites; localize the operator-facing explanation while preserving useful upstream diagnostic detail.
+- [ ] Add/complete RU/EN PTY assertions for each remaining interactive helper; preserve technical identifiers and exact typed safety phrases.
+- [ ] Verify all ordinary confirmation prompts consistently show `[y/N]` and reject Cyrillic yes/no aliases.
+
+#### Destructive-operation acceptance
+- [x] Source-level contracts and isolated PTY fixtures are present for component removal and Server Deployment self-removal.
+- [x] Latest Integration/filesystem job passed, including the registered uninstall PTY suite.
+- [ ] Review the job log to confirm the uninstall PTY test step itself passed (not merely that the aggregate job succeeded).
+- [ ] Run the destructive-flow suite once more locally in the target disposable VM before any real removal operation. Never test destructive flows against the working VPS.
+
+#### SNI / loopback inbound runtime acceptance
+- [x] Config Profile helper reported `Applied: ACTIVE` and recorded the protected backup listed above.
+- [x] Operator confirmed Node and Internal Squad activation.
+- [x] Supplied socket output showed Xray listening on `127.0.0.1:1443` and existing public `:443`.
+- [ ] Independently verify Node Online/heartbeat in Remnawave.
+- [ ] Verify `:1443` is not reachable from an external host and is not published by Host/subscription.
+- [ ] Verify real client traffic via temporary HAProxy/MTProxyL bootstrap and PROXY protocol.
+- [ ] Only after a separate acceptance decision, prepare the public TCP/443 cutover. No public Host reassignment or cutover is approved.
+
+#### Clean VM acceptance
+- [ ] Fresh disposable VM, Russian locale: install, configure, update, backup/restore, manage, uninstall.
+- [ ] Fresh disposable VM, English locale: repeat the same lifecycle.
+- [ ] Capture terminal screenshots/logs for color-capable PTY, `NO_COLOR=1` and `TERM=dumb`.
+- [ ] Confirm persisted logs contain no ANSI escape sequences.
+
+#### Current evidence boundary
+The source/test updates are on branch `feature/mtproxyl-haproxy-nginx-inspector`, code HEAD `39ad54fd31f4d123f2c40f2eb26f7e8cd9fa5dfd`. Integration/filesystem passed. Fast/static was cancelled and has been re-run; its final status is pending. No clean-VM, live Panel API, external port exposure or end-to-end client traffic PASS is claimed.
