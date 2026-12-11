@@ -62,15 +62,26 @@ load_config_error(){
   ' 2>&1 || true
 }
 
-write_ports 
-SS_BRIDGE_ENABLED="yes"\nSS_BRIDGE_PORT="9999"'
+write_ports_invalid_enabled(){
+  cat > "$test_root/config/ports.env" <<'EOF'
+SS_BRIDGE_ENABLED="yes"
+SS_BRIDGE_PORT="9999"
+EOF
+}
+write_ports_invalid_port(){
+  cat > "$test_root/config/ports.env" <<'EOF'
+SS_BRIDGE_ENABLED="0"
+SS_BRIDGE_PORT="abc"
+EOF
+}
+
+write_ports_invalid_enabled
 ru_error="$(load_config_error ru)"
 en_error="$(load_config_error en)"
 [[ "$ru_error" == *"SS_BRIDGE_ENABLED должен быть равен"* ]]
 [[ "$en_error" == *"SS_BRIDGE_ENABLED must be 0"* ]]
 
-write_ports 
-SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="abc"'
+write_ports_invalid_port
 ru_error="$(load_config_error ru)"
 en_error="$(load_config_error en)"
 [[ "$ru_error" == *"SS_BRIDGE_PORT должен быть целым числом"* ]]
