@@ -1001,39 +1001,39 @@ def render_quick(report: dict[str, Any]) -> None:
     port = target.get("port")
     network = str(target.get("network") or "tcp").upper()
     protocol = str(context.get("protocol") or "any").upper()
-    print(f"Target   : {destination}:{port} / {network} / {protocol}")
+    print(f"{_operator_text('Target', 'Назначение')}: {destination}:{port} / {network} / {protocol}")
     if selection:
         print(
-            f"Node     : {selection.get('node', 'unknown')} "
-            f"({selection.get('nodeUuid') or 'UUID unavailable'})"
+            f"{_operator_text('Node', 'Node')}: {selection.get('node', 'unknown')} "
+            f"({selection.get('nodeUuid') or _operator_text('UUID unavailable', 'UUID недоступен')})"
         )
-        print(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)")
+        print(_operator_text(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)", f"Профиль  : {selection.get('configProfile', 'unknown')} (активен на выбранной Node)"))
     if context.get("inboundTag"):
         print(f"Inbound  : {context['inboundTag']}")
     else:
-        print("Inbound  : any (not specified)")
+        print(_operator_text("Inbound  : any (not specified)", "Inbound  : любой (не задан)"))
     if context.get("user"):
         print(f"User     : {context['user']}")
     else:
-        print("User     : any (not specified)")
+        print(_operator_text("User     : any (not specified)", "User     : любой (не задан)"))
 
     if runtime.get("coreApi") == "RESPONDED":
-        print("Core API : available — TestRoute responded")
+        print(_operator_text("Core API : available — TestRoute responded", "Core API : доступен — TestRoute ответил"))
     elif runtime.get("coreApi") == "UNAVAILABLE":
-        print("Core API : unavailable")
+        print(_operator_text("Core API : unavailable", "Core API : недоступен"))
     else:
-        print("Core API : not confirmed")
+        print(_operator_text("Core API : not confirmed", "Core API : не подтверждён"))
 
     status = decision.get("status")
     if status == "CORE_CONFIRMED":
-        print("\nResult   : MATCHED")
-        print(f"Outbound : {_format_outbound_tag(decision.get('outboundTag')) or 'not returned'}")
+        print(_operator_text("\nРезультат: MATCHED", "\nРезультат: СОВПАЛО"))
+        print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision.get('outboundTag')) or _operator_text('not returned', 'не возвращён')}")
         groups = decision.get("outboundGroupTags") or []
         if groups:
-            print("Balancer : " + " → ".join(_format_outbound_tag(tag) for tag in groups))
+            print(_operator_text("Balancer", "Балансировщик") + " : " + " → ".join(_format_outbound_tag(tag) for tag in groups))
     elif status == "DEFAULT_OUTBOUND":
-        print("\nResult   : DEFAULT OUTBOUND")
-        print("Rule     : no explicit routing rule matched")
+        print(_operator_text("\nResult   : DEFAULT OUTBOUND", "\nРезультат: OUTBOUND ПО УМОЛЧАНИЮ"))
+        print(_operator_text("Rule     : no explicit routing rule matched", "Правило  : явное правило маршрутизации не совпало"))
         fallback = decision.get("fallback") or {}
         candidate = fallback.get("firstOutboundCandidate") or {}
         if candidate.get("tag"):
@@ -1045,11 +1045,11 @@ def render_quick(report: dict[str, Any]) -> None:
                 "not runtime-confirmed"
             )
         else:
-            print("Candidate: tag unavailable")
-        print("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.")
+            print(_operator_text("Candidate: tag unavailable", "Кандидат: тег недоступен"))
+        print(_operator_text("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.", "Значение : Xray использует первый настроенный outbound; TestRoute не возвращает его тег."))
     else:
-        print("\nResult   : NOT CONFIRMED")
-        print(f"Reason   : {decision.get('reason') or 'Core route test did not complete.'}")
+        print(_operator_text("\nResult   : NOT CONFIRMED", "\nРезультат: НЕ ПОДТВЕРЖДЕНО"))
+        print(f"{_operator_text('Reason', 'Причина')}: {decision.get('reason') or _operator_text('Core route test did not complete.', 'Проверка маршрута Core не завершилась.')}")
 
     dns = report.get("dns") or {}
     if target.get("kind") == "domain":
@@ -1068,8 +1068,8 @@ def render_quick(report: dict[str, Any]) -> None:
     if not context.get("user"):
         coverage.append("user filter omitted")
     if coverage:
-        print("Coverage : " + "; ".join(coverage))
-    print("Mode     : read-only; no connection was opened to the destination.")
+        print(_operator_text("Coverage", "Покрытие") + " : " + "; ".join(coverage))
+    print(_operator_text("Mode     : read-only; no connection was opened to the destination.", "Режим    : только чтение; соединение с целевым адресом не открывалось."))
     print("─" * 58)
 
 
@@ -1245,14 +1245,17 @@ def _interactive_source_ip(args: argparse.Namespace) -> None:
         try:
             args.source_ip = str(ipaddress.ip_address(args.source_ip.strip()))
         except ValueError:
-            raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+            raise InspectorError(_operator_text("Source IP must be a valid IPv4 or IPv6 address", "Source IP должен быть корректным IPv4- или IPv6-адресом")) from None
         return
     try:
         raw = input(
-            "Client source IP as seen by this Node [optional; Enter to skip]: "
+            _operator_text(
+                "Client source IP as seen by this Node [optional; Enter to skip]: ",
+                "IP клиента, видимый этой Node [необязательно; Enter — пропустить]: "
+            )
         ).strip()
     except (EOFError, UnicodeDecodeError):
-        raise InspectorError("Source IP input was interrupted") from None
+        raise InspectorError(_operator_text("Source IP input was interrupted", "Ввод Source IP прерван.")) from None
     if not raw:
         return
     try:
@@ -1263,13 +1266,13 @@ def _interactive_source_ip(args: argparse.Namespace) -> None:
 
 def _interactive_protocol(args: argparse.Namespace) -> None:
     """Mirror 3x-ui's Route Tester protocol hints for Xray TestRoute."""
-    print("\nProtocol context:")
+    print(_operator_text("\nProtocol context:", "\nКонтекст протокола:"))
     print("  1. HTTP")
     print("  2. TLS")
     print("  3. QUIC")
     print("  4. BitTorrent")
-    print("  5. Do not specify protocol")
-    choice = _choose_number("Protocol [1/2/3/4/5]: ", 5)
+    print("  5. " + _operator_text("Do not specify protocol", "Не указывать протокол"))
+    choice = _choose_number(_operator_text("Protocol [1/2/3/4/5]: ", "Протокол [1/2/3/4/5]: "), 5)
     args.protocol = {
         1: "http",
         2: "tls",
@@ -1280,19 +1283,19 @@ def _interactive_protocol(args: argparse.Namespace) -> None:
 
 
 def _interactive_network(args: argparse.Namespace) -> None:
-    print("\nNetwork:")
+    print(_operator_text("\nNetwork:", "\nСеть:"))
     print("  1. TCP")
     print("  2. UDP")
-    choice = _choose_number("Network [1/2]: ", 2)
+    choice = _choose_number(_operator_text("Network [1/2]: ", "Сеть [1/2]: "), 2)
     args.network = "tcp" if choice == 1 else "udp"
 
 
 def _interactive_port(args: argparse.Namespace) -> None:
     default = int(getattr(args, "port", 443) or 443)
     try:
-        raw = input(f"Port [{default}]: ").strip()
+        raw = input(_operator_text(f"Port [{default}]: ", f"Порт [{default}]: ")).strip()
     except (EOFError, UnicodeDecodeError):
-        raise InspectorError("Port input was interrupted") from None
+        raise InspectorError(_operator_text("Port input was interrupted", "Ввод порта прерван.")) from None
     if not raw:
         args.port = default
         return
