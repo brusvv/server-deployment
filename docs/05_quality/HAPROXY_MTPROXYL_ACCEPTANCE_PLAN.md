@@ -660,3 +660,15 @@ HAProxy не считается включённым по факту завер�
 - фактическую передачу исходного IP в upstream application.
 
 P5 (низкоуровневый preamble probe) — только диагностическая проверка. Решающий транспортный тест — реальное VLESS/REALITY подключение через HAProxy bootstrap port (P8). Успешный syntax check HAProxy или наличие listener не закрывает acceptance.
+
+
+### Work and verification update — 2026-12-12 00:35 MSK
+
+- Fixed two installer status-contract defects recorded in the backlog:
+  1. In Standard/Extended, an intentional decline of shared Remnawave API setup now exits with status `10` (optional skip). Extended+ still treats the same result as mandatory failure (`11`).
+  2. Explicit `install.sh --stage proxy-stack` now calls the stage runner directly and propagates status `10` to `installer/main.sh`; the all-stages legacy runner retains its optional-stage handling.
+- Added `tests/remnawave-api-stage-skip.py`: PTY-based test with a fake API helper returning status 10; Standard expects 10 and Extended+ expects 11. Registered it in `tests/ci-integration.sh` and `tests/test-manifest.json`.
+- Extended installer profile tests with a regression assertion that explicit proxy-stack dispatch uses `run_stage`, not `run_optional_stage`.
+- CI environment issue: the unrelated Microsoft APT source was isolated from ShellCheck installation. On run [#48841838592](https://github.com/brusvv/server-deployment/actions/runs/48841838592), Install ShellCheck passed and Integration/filesystem passed, but Fast/static was cancelled while its suite step was running. The cancellation is not a test failure and is not a pass. A retry was requested for that job; the later installer fixes are newer than that run and still require CI.
+- Current code head at this update: `386c4edd3b8b1b317f8f75114b0be0cb31f3e9b4`. No current-head CI result is recorded yet.
+- No VPS, Panel, Node, firewall, service or public :443 changes were performed. Runtime and disposable-VM acceptance remain pending.
