@@ -356,7 +356,7 @@ def run():
         "1\n4\n1\n1\n",
         ["preflight", "backup", "system", "validate"],
         profile="remnawave-cascade-entry",
-        output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — входной узел", "Входной сервер", "VPS B — панель + выходной узел", "Панель управления и выходной сервер"),
+        output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — входной узел", "Входной сервер", "VPS B — панель + выходной узел", "Панель Remnawave и зарубежный выходной сервер"),
     )
     assert_case(
         "cascade Panel + Exit",
