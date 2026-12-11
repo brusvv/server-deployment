@@ -14,6 +14,7 @@ die(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 warn(){ printf 'WARN: %s\n' "$*" >&2; }
 info(){ :; }
 err(){ printf 'ERROR: %s\n' "$*" >&2; }
+sd_msg(){ if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 confirm(){ return 1; }
 EOF
 
