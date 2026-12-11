@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import pty
+import select
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -33,19 +34,22 @@ def run_case(
     os.write(fd, payload)
     output = bytearray()
     status = None
-    deadline = time.time() + 5
-    while time.time() < deadline:
-        try:
-            chunk = os.read(fd, 4096)
-            if chunk:
-                output.extend(chunk)
-        except OSError:
-            pass
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        remaining = max(0.0, deadline - time.monotonic())
+        readable, _, _ = select.select([fd], [], [], min(0.1, remaining))
+        if readable:
+            try:
+                chunk = os.read(fd, 4096)
+                if chunk:
+                    output.extend(chunk)
+            except OSError:
+                # The PTY may close between select() and read() when the child exits.
+                pass
         waited, child_status = os.waitpid(pid, os.WNOHANG)
         if waited == pid:
             status = child_status
             break
-        time.sleep(0.02)
     if status is None:
         os.kill(pid, 9)
         os.waitpid(pid, 0)
