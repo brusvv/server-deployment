@@ -335,7 +335,7 @@
         "bash",
         "git"
       ],
-      "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity and --check no-install behavior; does not run upstream installer or alter firewall/services."
+      "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity, --check no-install behavior and RU/EN operator output; does not run the upstream installer or alter firewall/services."
     },
     {
       "id": "egamesapi-tty-handoff",
