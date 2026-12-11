@@ -865,28 +865,34 @@ def _format_outbound_tag(tag: Any, *, stream=None) -> str:
 
 def render(report: dict[str, Any]) -> None:
     target = report["target"]
-    print("\nDOMAIN ROUTE INSPECTOR — READ ONLY")
+    print("\n" + _operator_text("DOMAIN ROUTE INSPECTOR — READ ONLY", "ПРОВЕРКА МАРШРУТА ДОМЕНА — ТОЛЬКО ЧТЕНИЕ"))
     print("=" * 54)
-    print(f"Destination : {target['value']}")
-    print(f"Network     : {target['network'].upper()} / {target['port']}")
+    print(f"{_operator_text('Destination', 'Назначение')}: {target['value']}")
+    print(f"{_operator_text('Network', 'Сеть')}: {target['network'].upper()} / {target['port']}")
     selection = report.get("panelSelection")
     if selection:
-        print(f"Panel Node  : {selection['node']} ({selection.get('nodeUuid') or 'UUID unavailable'})")
-        print(f"Profile     : {selection['configProfile']}")
+        print(f"{_operator_text('Panel Node', 'Node в Panel')}: {selection['node']} ({selection.get('nodeUuid') or _operator_text('UUID unavailable', 'UUID недоступен')})")
+        print(f"{_operator_text('Profile', 'Профиль')}: {selection['configProfile']}")
         print(
-            "Node match  : operator-confirmed only; local TestRoute does not "
-            "prove that this Panel Node is the local container."
+            _operator_text(
+                "Node match  : operator-confirmed only; local TestRoute does not prove that this Panel Node is the local container.",
+                "Проверка Node: подтверждена оператором; локальный TestRoute не доказывает, что выбранная Node в Panel соответствует локальному контейнеру."
+            )
         )
     panel_profile = report.get("panelProfileSnapshot")
     if panel_profile:
         print(
-            f"Panel config: {panel_profile.get('profileName') or selection.get('configProfile')} "
-            f"({panel_profile.get('source')}; snapshot, not runtime-confirmed)"
+            _operator_text(
+                f"Panel config: {panel_profile.get('profileName') or selection.get('configProfile')} ({panel_profile.get('source')}; snapshot, not runtime-confirmed)",
+                f"Конфигурация Panel: {panel_profile.get('profileName') or selection.get('configProfile')} ({panel_profile.get('source')}; снимок, не подтверждён в работающем ядре)"
+            )
         )
         panel_routing = panel_profile.get("routing") or {}
         print(
-            "Panel rules : "
-            f"{panel_routing.get('ruleCount', 0)}; Panel outbounds: "
+            _operator_text(
+                "Panel rules : ",
+                "Правила Panel: "
+            ) + f"{panel_routing.get('ruleCount', 0)}; {_operator_text('Panel outbounds', 'outbound в Panel')}: "
             + ", ".join(
                 f"{_format_outbound_tag(item.get('tag'))} ({item.get('protocol') or 'unknown'})"
                 for item in panel_routing.get("outbounds", [])
@@ -895,39 +901,44 @@ def render(report: dict[str, Any]) -> None:
         )
     elif report.get("panelProfileSnapshotStatus") == "MISSING_SCOPE":
         print(
-            "Panel config: not fetched; token has list-only access. "
-            "Optional scopes: config-profiles:get / config-profiles:get-computed"
+            _operator_text(
+                "Panel config: not fetched; token has list-only access. Optional scopes: config-profiles:get / config-profiles:get-computed",
+                "Конфигурация Panel не получена: токен имеет только право чтения списка. Дополнительные права: config-profiles:get / config-profiles:get-computed"
+            )
         )
-    print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
+    print(f"{_operator_text('Runtime', 'Среда выполнения')}: {report['runtime'].get('version') or _operator_text('not detected', 'не обнаружена')}")
     api_status = report["runtime"].get("coreApi")
     if api_status == "RESPONDED":
-        print("Core API    : responded to TestRoute")
+        print(_operator_text("Core API    : responded to TestRoute", "Core API    : TestRoute ответил"))
     elif api_status == "UNAVAILABLE":
-        print("Core API    : unavailable")
+        print(_operator_text("Core API    : unavailable", "Core API    : недоступен"))
     else:
-        print(f"Core process: {'detected' if report['runtime']['process'] else 'not detected by process probe'}")
+        print(_operator_text(
+            f"Core process: {'detected' if report['runtime']['process'] else 'not detected by process probe'}",
+            f"Процесс Core: {'обнаружен' if report['runtime']['process'] else 'не обнаружен проверкой процессов'}"
+        ))
     snapshot = report.get("snapshot")
     if snapshot:
         routing = snapshot["routing"]
-        print(f"Config      : {snapshot['configPath']}")
+        print(f"{_operator_text('Config', 'Конфигурация')}: {snapshot['configPath']}")
         print(f"SHA-256     : {snapshot['sha256']}")
-        print(f"Inbounds    : {', '.join(routing['inbounds']) or '(none detected)'}")
+        print(f"Inbounds    : {', '.join(routing['inbounds']) or _operator_text('(none detected)', '(не обнаружены)')}")
         print(
-            "Outbounds   : "
-            + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or "(none)")
+            _operator_text("Outbounds", "Outbounds") + "   : "
+            + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or _operator_text("(none)", "(нет)"))
         )
-        print(f"Rules       : {routing['ruleCount']} (listed in JSON report)")
-        print(f"Strategy    : {routing['domainStrategy']}")
+        print(f"{_operator_text('Rules', 'Правила')}: {routing['ruleCount']} ({_operator_text('listed in JSON report', 'полный список в JSON-отчёте')})")
+        print(f"{_operator_text('Strategy', 'Стратегия')}: {routing['domainStrategy']}")
     dns = report.get("dns")
     if dns:
         print(f"DNS A       : {', '.join(dns['A']) or '(none)'}")
         print(f"DNS AAAA    : {', '.join(dns['AAAA']) or '(none)'}")
-        print(f"DNS note    : {dns.get('note', '')}")
+        print(f"{_operator_text('DNS note', 'Примечание DNS')}: {dns.get('note', '')}")
     decision = report["decision"]
-    print(f"Decision    : {decision['status']} — {decision['reason']}")
+    print(f"{_operator_text('Decision', 'Решение')}: {decision['status']} — {decision['reason']}")
     fallback = decision.get("fallback")
     if fallback:
-        print("Fallback    : first configured outbound (Xray default)")
+        print(_operator_text("Fallback    : first configured outbound (Xray default)", "Fallback    : первый настроенный outbound (по умолчанию Xray)"))
         candidate = fallback.get("firstOutboundCandidate")
         if candidate:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
@@ -936,7 +947,7 @@ def render(report: dict[str, Any]) -> None:
                 f"{candidate.get('source') or 'config snapshot'}; not runtime-confirmed"
             )
         else:
-            print("Fallback tag: not exposed by TestRoute")
+            print(_operator_text("Fallback tag: not exposed by TestRoute", "Fallback tag: не возвращается TestRoute"))
     elif decision.get("outboundTag"):
         print(f"Outbound    : {_format_outbound_tag(decision['outboundTag'])}")
     if decision.get("outboundGroupTags"):
@@ -945,7 +956,7 @@ def render(report: dict[str, Any]) -> None:
             + ", ".join(_format_outbound_tag(tag) for tag in decision["outboundGroupTags"])
         )
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
-        print("Rule tag    : not exposed by Xray TestRoute")
+        print(_operator_text("Rule tag    : not exposed by Xray TestRoute", "Rule tag    : не возвращается Xray TestRoute"))
     context = report.get("context", {})
     if context.get("inboundTag"):
         print(f"Inbound tag : {context['inboundTag']}")
@@ -956,18 +967,21 @@ def render(report: dict[str, Any]) -> None:
     if context.get("sourceIP"):
         print(f"Source IP   : {context['sourceIP']}")
     else:
-        print("Source IP   : not supplied")
+        print(_operator_text("Source IP   : not supplied", "Source IP   : не задан"))
     if context.get("attributes"):
         print("Attributes  : " + ", ".join(
             f"{key}={value}" for key, value in sorted(context["attributes"].items())
         ))
     if decision.get("limitations"):
-        print("\nContext / coverage notes:")
+        print(_operator_text("\nContext / coverage notes:", "\nКонтекст и ограничения проверки:"))
         for note in decision["limitations"]:
             print(f"  - {note}")
-    print("\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.")
+    print(_operator_text(
+        "\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.",
+        "\nРеальный трафик не отправлялся. TestRoute — локальный RPC в режиме чтения с PublishResult=false; конфигурация Panel, Xray и firewall не изменялась."
+    ))
     if report.get("checks"):
-        print("\nChecks:")
+        print(_operator_text("\nChecks:", "\nПроверки:"))
         for check in report["checks"]:
             print(f"  [{check['status']}] {check['id']}: {check['message']}")
 
@@ -981,7 +995,7 @@ def render_quick(report: dict[str, Any]) -> None:
     context = report.get("context") or {}
     runtime = report.get("runtime") or {}
 
-    print("\nQUICK ROUTE CHECK")
+    print("\n" + _operator_text("QUICK ROUTE CHECK", "БЫСТРАЯ ПРОВЕРКА МАРШРУТА"))
     print("─" * 58)
     destination = target["value"]
     port = target.get("port")
