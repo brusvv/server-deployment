@@ -181,6 +181,14 @@ Remaining localization work:
 - verify colors in a PTY and verify plain output with `NO_COLOR=1` and `TERM=dumb`;
 - ensure persistent logs strip ANSI escape sequences and remain readable.
 
+Additional source/test work completed on 2026-12-11:
+- localized remaining raw operator output found in the Xray network-adapter and HAProxy stages;
+- added a shared cyan Readline-safe style for confirmation prompts; menu and stage-log color palettes remain centralized in their existing helpers;
+- extended `installer-confirmation-ux.py` to cover localized prompt suffixes, affirmative/negative answers, input editing, color-capable terminals, `NO_COLOR=1` and `TERM=dumb`;
+- existing `ci-fast.sh` and `ci-integration.sh` already include these PTY, domain-wizard, menu and log tests.
+
+The full string audit remains open. Raw output in helpers and less frequently used error/rollback branches still needs review; do not infer full localization from the targeted module updates.
+
 Localization verification commands:
 ```bash
 bash tests/ci-fast.sh
