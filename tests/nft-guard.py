@@ -502,4 +502,16 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("external nftables edit was overwritten")
 
+_saved_language = nft_guard_cli.os.environ.get("SD_LANGUAGE")
+try:
+    nft_guard_cli.os.environ["SD_LANGUAGE"] = "ru"
+    assert nft_guard_cli._operator_text("Apply", "Применить") == "Применить"
+    nft_guard_cli.os.environ["SD_LANGUAGE"] = "en"
+    assert nft_guard_cli._operator_text("Apply", "Применить") == "Apply"
+finally:
+    if _saved_language is None:
+        nft_guard_cli.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        nft_guard_cli.os.environ["SD_LANGUAGE"] = _saved_language
+
 print("Transactional nftables RU Guard tests passed.")
