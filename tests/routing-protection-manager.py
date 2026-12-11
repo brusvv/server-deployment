@@ -416,4 +416,18 @@ with patch.object(pm, "build_whitelist_artifact", return_value={
     assert result["firewall_changed"] is False
     assert "rerun client-update" in result["follow_up"]
 
+# Interactive provider prompts share the same RU/EN language contract.
+_original_language = pm.os.environ.get("SD_LANGUAGE")
+try:
+    pm.os.environ["SD_LANGUAGE"] = "ru"
+    assert pm._operator_text("Provider", "Источник") == "Источник"
+    assert pm._operator_text("Custom GitHub repository", "Собственный репозиторий GitHub") == "Собственный репозиторий GitHub"
+    pm.os.environ["SD_LANGUAGE"] = "en"
+    assert pm._operator_text("Provider", "Источник") == "Provider"
+finally:
+    if _original_language is None:
+        pm.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        pm.os.environ["SD_LANGUAGE"] = _original_language
+
 print("Routing Protection manager read-only and local preparation tests passed.")
