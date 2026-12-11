@@ -10,11 +10,20 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def run_case(payload: bytes, expected: str, language: str = "en") -> None:
+def run_case(
+    payload: bytes,
+    expected: str,
+    language: str = "en",
+    term: str = "xterm-256color",
+    no_color: bool = False,
+) -> None:
     pid, fd = pty.fork()
     if pid == 0:
         env = os.environ.copy()
-        env.update(SD_MODE="run", SD_DRY_RUN="0", SD_ASSUME_YES="0", SD_LANGUAGE=language)
+        env.update(SD_MODE="run", SD_DRY_RUN="0", SD_ASSUME_YES="0", SD_LANGUAGE=language, TERM=term)
+        env.pop("NO_COLOR", None)
+        if no_color:
+            env["NO_COLOR"] = "1"
         os.execvpe(
             "bash",
             ["bash", "-c", f'source "{ROOT / "lib/common.sh"}"; if confirm "Proceed?"; then echo ACCEPTED; else echo DECLINED; fi'],
@@ -44,6 +53,12 @@ def run_case(payload: bytes, expected: str, language: str = "en") -> None:
     rendered = output.decode(errors="replace")
     assert os.waitstatus_to_exitcode(status) == 0, rendered
     assert expected in rendered, (expected, rendered)
+    suffix = "[да/нет]" if language == "ru" else "[y/N]"
+    assert f"Proceed? {suffix}" in rendered, rendered
+    if term == "dumb" or no_color:
+        assert "\\x1b" not in rendered, rendered
+    else:
+        assert "\\x1b[1;36m" in rendered and "\\x1b[0m" in rendered, rendered
 
 
 def main() -> None:
