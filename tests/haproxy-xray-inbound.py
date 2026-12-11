@@ -168,7 +168,7 @@ def main() -> None:
         ),
         (
             {**copy.deepcopy(original), "inbounds": original["inbounds"] + [{"tag": "Other", "port": 1443}]},
-            "используется несколькими inbound",
+            "уже используется inbound",
         ),
     ]
     for invalid, message in invalid_cases:
