@@ -18,7 +18,16 @@ MANAGER="$ROOT/lib/haproxy_bootstrap_manager.py"
 
 run_component() {
   local label="$1" module="$2"
-  info "$(sd_msg "===== $label =====" "===== $label =====")"
+  local display_label="$label"
+  case "$label" in
+    "Xray loopback inbound preparation")
+      display_label="$(sd_msg "$label" "Подготовка loopback inbound Xray")" ;;
+    "MTProxyL bootstrap preflight")
+      display_label="$(sd_msg "$label" "Предварительная проверка MTProxyL bootstrap")" ;;
+    "MTProxyL installation (WEB disabled during bootstrap)")
+      display_label="$(sd_msg "$label" "Установка MTProxyL (WEB выключен на этапе bootstrap)")" ;;
+  esac
+  info "===== $display_label ====="
   bash "$ROOT/modules/$module"
 }
 
