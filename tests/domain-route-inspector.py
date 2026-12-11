@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import redirect_stdout
+import io
+
+# Existing baseline assertions below expect the English renderer.
+os.environ.setdefault("SD_LANGUAGE", "en")
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -24,6 +29,39 @@ assert mod.normalize_target(" OZON.RU. ") == ("ozon.ru", "domain")
 assert mod.normalize_target("пример.рф") == ("xn--e1afmkfd.xn--p1ai", "domain")
 assert mod.normalize_target("203.0.113.8") == ("203.0.113.8", "ip")
 assert mod.normalize_target("2001:db8::1") == ("2001:db8::1", "ip")
+
+# The Route Inspector's operator text is bilingual while ordinary yes/no
+# confirmation remains ASCII-only, even in the Russian interface.
+_original_language = os.environ.get("SD_LANGUAGE")
+try:
+    os.environ["SD_LANGUAGE"] = "ru"
+    assert mod._operator_text("Status", "Состояние") == "Состояние"
+    quick_i18n = {
+        "target": {"value": "example.com", "port": 443, "network": "tcp", "kind": "domain"},
+        "panelSelection": {"node": "Local Node", "nodeUuid": "node-local", "configProfile": "Production"},
+        "decision": {"status": "CORE_CONFIRMED", "reason": "matched", "outboundTag": "DIRECT"},
+        "context": {"protocol": "tls"},
+        "runtime": {"coreApi": "RESPONDED"},
+        "dns": {"A": ["192.0.2.10"], "AAAA": []},
+    }
+    quick_i18n_output = io.StringIO()
+    with redirect_stdout(quick_i18n_output):
+        mod.render_quick(quick_i18n)
+    quick_i18n_text = quick_i18n_output.getvalue()
+    assert "БЫСТРАЯ ПРОВЕРКА МАРШРУТА" in quick_i18n_text
+    assert "Назначение:" in quick_i18n_text
+    assert "Результат: СОВПАЛО" in quick_i18n_text
+    assert "Core API : доступен" in quick_i18n_text
+    with patch("builtins.input", return_value="y"):
+        assert mod._interactive_show_details() is True
+    with patch("builtins.input", return_value="да"):
+        assert mod._interactive_show_details() is False
+finally:
+    if _original_language is None:
+        os.environ.pop("SD_LANGUAGE", None)
+    else:
+        os.environ["SD_LANGUAGE"] = _original_language
+
 
 # Docker container discovery uses a strict container identifier and read-only inspect.
 with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "remnanode"}, clear=False), \
