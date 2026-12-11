@@ -201,7 +201,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
         if current_override else None
     )
 
-    print(_operator_text("\\nClient Whitelist domain source provider:", "\\nИсточник доменов Client Whitelist:"))
+    print(_operator_text("\nClient Whitelist domain source provider:", "\nИсточник доменов Client Whitelist:"))
     print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
     print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
     print("  3. " + _operator_text("Custom GitHub repository (data/<tag> files)", "Собственный репозиторий GitHub (файлы data/<tag>)"))
@@ -217,7 +217,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
     repository = ""
     ref = ""
     if choice == "2":
-        print(_operator_text("\\nRoscomVPN proxy-compatible domain categories:", "\\nКатегории RoscomVPN, совместимые с прокси:"))
+        print(_operator_text("\nRoscomVPN proxy-compatible domain categories:", "\nКатегории RoscomVPN, совместимые с прокси:"))
         for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
             print(f"  {index}. {tag}")
         print(_operator_text("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.", "  Введи номера через запятую; Enter — выбрать YouTube, Google Play и Telegram."))
@@ -579,7 +579,7 @@ def edit_domain_source_overrides(
 ) -> dict[str, Any]:
     """Open the Client Whitelist source document in a local editor; SAVE is required."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ProtectionManagerError("domain source editing requires an interactive TTY")
+        raise ProtectionManagerError(_operator_text("Domain source editing requires an interactive TTY.", "Редактирование источников доменов требует интерактивного терминала."))
 
     current_manifest, _ = _load_generation_manifest(overrides_path=override_file)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(current_manifest)
@@ -617,20 +617,20 @@ def edit_domain_source_overrides(
         elif shutil.which("vi"):
             command = ["vi"]
         else:
-            raise ProtectionManagerError("no text editor found; set EDITOR or install nano")
+            raise ProtectionManagerError(_operator_text("No text editor found; set EDITOR or install nano.", "Текстовый редактор не найден; задай EDITOR или установи nano."))
         if not command or shutil.which(command[0]) is None:
             raise ProtectionManagerError(f"editor executable not found: {command[0] if command else ''}")
         try:
             result = subprocess.run([*command, str(temp_path)], check=False)
         except OSError as exc:
-            raise ProtectionManagerError(f"could not start text editor: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not start text editor: {exc}", f"Не удалось запустить текстовый редактор: {exc}")) from exc
         if result.returncode != 0:
-            raise ProtectionManagerError(f"text editor exited with status {result.returncode}")
+            raise ProtectionManagerError(_operator_text(f"Text editor exited with status {result.returncode}.", f"Текстовый редактор завершился с кодом {result.returncode}."))
 
         try:
             document = parse_domain_source_document_text(temp_path.read_bytes())
         except (OSError, DomainSourceError) as exc:
-            raise ProtectionManagerError(f"edited domain source document is invalid: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Edited domain source document is invalid: {exc}", f"Отредактированный документ источников доменов некорректен: {exc}")) from exc
         after_text = editor_header + yaml.safe_dump(
             document, allow_unicode=True, sort_keys=False, default_flow_style=False
         )
@@ -1121,7 +1121,7 @@ def main(argv: list[str] | None = None) -> int:
         print_json(result)
         return 0
     except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
