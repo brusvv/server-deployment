@@ -803,15 +803,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "remove":
             state = read_state(args.state_file)
             if not state:
-                raise InboundError("No managed inbound state exists")
+                raise InboundError(_operator_text("No managed inbound state exists", "Не найдено состояние управляемого inbound."))
             recorded_uuid = _validate_uuid(state.get("profile_uuid"))
             if args.profile_uuid and _validate_uuid(args.profile_uuid) != recorded_uuid:
                 raise InboundError(
                     "UUID выбранного профиля не совпадает с профилем, записанным для этого управляемого inbound."
                 )
-            _require_confirmation("REMOVE", "The managed loopback inbound will be removed from its Config Profile.")
+            _require_confirmation("REMOVE", _operator_text("The managed loopback inbound will be removed from its Config Profile.", "Управляемый loopback inbound будет удалён из этого Config Profile."))
             result = remove(panel, state_file=args.state_file, backup_dir=args.backup_dir)
-            print(f"Removed managed inbound; backup: {result['backup']}")
+            print(f"{_operator_text('Managed inbound removed', 'Управляемый inbound удалён')}; {_operator_text('backup', 'резервная копия')}: {result['backup']}")
             return 0
         profile_uuid, profile_name = select_profile(panel, args.profile_uuid)
         plan = prepare(
@@ -824,31 +824,38 @@ def main(argv: list[str] | None = None) -> int:
                 docker_binary=args.docker_binary,
             ),
         )
-        print(f"Config Profile: {profile_name}")
-        print(f"Target: {args.target_tag} -> {args.loopback_host}:{args.loopback_port}")
-        print(f"Action: {'add' if plan['changed'] else 'already present'}")
-        print("REALITY privateKey, shortIds, serverNames and fallback are preserved from the source inbound.")
-        print("The public source inbound is unchanged; Node/Squad activation is not performed by this tool.")
+        print(f"{_operator_text('Config Profile', 'Профиль Config Profile')}: {profile_name}")
+        print(f"{_operator_text('Target', 'Назначение')}: {args.target_tag} -> {args.loopback_host}:{args.loopback_port}")
+        action = _operator_text("add", "добавить") if plan["changed"] else _operator_text("already present", "уже существует")
+        print(f"{_operator_text('Action', 'Действие')}: {action}")
+        print(_operator_text(
+            "REALITY privateKey, shortIds, serverNames and fallback are preserved from the source inbound.",
+            "Параметры REALITY privateKey, shortIds, serverNames и fallback сохраняются из исходного inbound."
+        ))
+        print(_operator_text(
+            "The public source inbound is unchanged; Node/Squad activation is not performed by this tool.",
+            "Исходный публичный inbound не изменяется. Активация на Node и в Internal Squad(s) этим инструментом не выполняется."
+        ))
         if args.action == "preview":
-            print("DRY-RUN: no Panel PATCH, backup or state change was made.")
+            print(_operator_text("DRY-RUN: no Panel PATCH, backup or state change was made.", "ПРЕДПРОСМОТР: PATCH в Panel, резервная копия и изменение состояния не выполнялись."))
             return 0
         if not plan["changed"]:
             raise InboundError("Совпадающий inbound уже существует, но не зарегистрирован в Server Deployment. Автоматическое добавление в управление запрещено.")
         _require_confirmation(
             "SINGLE-NODE",
-            "Confirm this Config Profile is assigned only to the intended disposable/test Node. If shared with another Node, cancel and use a dedicated profile.",
+            _operator_text("Confirm this Config Profile is assigned only to the intended disposable/test Node. If shared with another Node, cancel and use a dedicated profile.", "Подтверди, что этот Config Profile назначен только тестовой Node. Если он общий с другой Node, отмени операцию и создай отдельный профиль."),
         )
-        _require_confirmation("PATCH", "A protected backup will be created before the Panel PATCH.")
+        _require_confirmation("PATCH", _operator_text("A protected backup will be created before the Panel PATCH.", "Перед PATCH в Panel будет создана защищённая резервная копия."))
         result = apply(
             panel, plan, state_file=args.state_file, backup_dir=args.backup_dir,
             source_tag=args.source_tag, target_tag=args.target_tag,
             loopback_host=args.loopback_host, loopback_port=args.loopback_port,
         )
-        print(f"Applied: {result['status']}; backup: {result.get('backup', 'not required')}")
-        print("Next: in Node → Core Configuration, enable Steal-Haproxy on the intended Node; then enable it in the same Internal Squad(s) as Steal.")
+        print(f"{_operator_text('Applied', 'Применено')}: {result['status']}; {_operator_text('backup', 'резервная копия')}: {result.get('backup', 'not required')}")
+        print(_operator_text("Next: in Node → Core Configuration, enable Steal-Haproxy on the intended Node; then enable it in the same Internal Squad(s) as Steal.", "Далее: в Node → Core Configuration включи Steal-Haproxy на нужной Node, затем добавь его в те же Internal Squad(s), где включён Steal."))
         return 0
     except (InboundError, remnawave_api.RemnawaveAPIError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
