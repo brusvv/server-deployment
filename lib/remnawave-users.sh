@@ -100,7 +100,7 @@ remnawave_users_migrate() (
             activeInternalSquads:$mapped
           } | with_entries(select(.value != null)) end
         ' "$source_json" >> "$payloads" 2>/dev/null; then
-            warn "Не удалось подготовить $username: проверьте squad mapping и ограничения полей API (username/tag/password)"
+            warn "$(_users_msg "Could not prepare $username: check squad mapping and API field constraints (username/tag/password)." "Не удалось подготовить $username: проверьте squad mapping и ограничения полей API (username/tag/password).")"
             failed=1
         fi
     done < <(jq -r '.users[].username' "$source_json")
@@ -116,9 +116,9 @@ remnawave_users_migrate() (
         ' "$payloads")
         if [ -n "$duplicates" ]; then
             duplicate_count=$(printf '%s\n' "$duplicates" | wc -l | tr -d ' ')
-            err "В исходных данных найдены дубликаты $duplicate_key (групп: $duplicate_count)"
-            err "Значения идентификаторов не выводятся, чтобы не раскрывать credentials"
-            err "Перенос остановлен до записи на целевую панель"
+            err "$(_users_msg "Duplicate $duplicate_key values were found in source data (groups: $duplicate_count)." "В исходных данных найдены дубликаты $duplicate_key (групп: $duplicate_count).")"
+            err "$(_users_msg "Identifier values are hidden to avoid exposing credentials." "Значения идентификаторов не выводятся, чтобы не раскрывать credentials.")"
+            err "$(_users_msg "Migration stopped before writing to the target Panel." "Перенос остановлен до записи на целевую панель.")"
             return 1
         fi
     done
@@ -139,27 +139,27 @@ remnawave_users_migrate() (
             local source_expire_ms target_expire_ms source_created_ms target_created_ms
             local source_reset_ms target_reset_ms
             source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
-                err "Не удалось разобрать исходный expireAt для $value"; return 1;
+                err "$(_users_msg "Could not parse source expireAt for $value." "Не удалось разобрать исходный expireAt для $value.")"; return 1;
             }
             target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
-                err "Целевой API вернул некорректный expireAt для $value"; return 1;
+                err "$(_users_msg "The target API returned an invalid expireAt for $value." "Целевой API вернул некорректный expireAt для $value.")"; return 1;
             }
             source_created_ms=""; target_created_ms=""
             if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
                 source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
-                    err "Не удалось разобрать исходный createdAt для $value"; return 1;
+                    err "$(_users_msg "Could not parse source createdAt for $value." "Не удалось разобрать исходный createdAt для $value.")"; return 1;
                 }
                 target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
-                    err "Целевой API вернул некорректный createdAt для $value"; return 1;
+                    err "$(_users_msg "The target API returned an invalid createdAt for $value." "Целевой API вернул некорректный createdAt для $value.")"; return 1;
                 }
             fi
             source_reset_ms=""; target_reset_ms=""
             if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
                 source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
-                    err "Не удалось разобрать исходный lastTrafficResetAt для $value"; return 1;
+                    err "$(_users_msg "Could not parse source lastTrafficResetAt for $value." "Не удалось разобрать исходный lastTrafficResetAt для $value.")"; return 1;
                 }
                 target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
-                    err "Целевой API вернул некорректный lastTrafficResetAt для $value"; return 1;
+                    err "$(_users_msg "The target API returned an invalid lastTrafficResetAt for $value." "Целевой API вернул некорректный lastTrafficResetAt для $value.")"; return 1;
                 }
             fi
             if ! jq -e --argjson source "$line" \
@@ -188,12 +188,12 @@ remnawave_users_migrate() (
                 (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
                  ($source.activeInternalSquads // [] | sort))
             ' "$response" >/dev/null 2>&1; then
-                err "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено."
+                err "$(_users_msg "A target record matching $value was found, but its user data differs from the source. Automatic continuation is blocked." "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено.")"
                 return 1
             fi
             source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
             target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
-                err "Целевой API не вернул числовой ID для $value"; return 1;
+                err "$(_users_msg "The target API did not return a numeric ID for $value." "Целевой API не вернул числовой ID для $value.")"; return 1;
             }
             jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
                 --arg username "$value" \
@@ -203,11 +203,11 @@ remnawave_users_migrate() (
             check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
                 -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
             if [ "$check_code" != "404" ]; then
-                err "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата."
+                err "$(_users_msg "The source user Short UUID is already in use or the check is unavailable (HTTP $check_code). No write was attempted." "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата.")"
                 return 1
             fi
         else
-            err "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата."
+            err "$(_users_msg "Could not check the user on the target Panel (HTTP $check_code). No write was attempted." "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата.")"
             return 1
         fi
     done < "$payloads"
@@ -219,38 +219,38 @@ remnawave_users_migrate() (
     journal="$journal_dir/remnawave-users-${target_host}.jsonl"
 
     echo ""
-    echo "  Будет создано пользователей: $user_count"
-    echo "  Internal squad на целевой панели: $squad_count"
-    echo "  Переносятся: username, статусы, сроки, UUID/пароли протоколов, лимиты, описание, теги, email/Telegram, HWID limit и squad membership."
+    echo "$(_users_msg "  Users to create: $user_count" "  Будет создано пользователей: $user_count")"
+    echo "$(_users_msg "  Internal squads on target Panel: $squad_count" "  Internal squad на целевой панели: $squad_count")"
+    echo "$(_users_msg "  Migrated fields: username, status, expiry, protocol UUIDs/passwords, limits, description, tags, email/Telegram, HWID limit and squad membership." "  Переносятся: username, статусы, сроки, UUID/пароли протоколов, лимиты, описание, теги, email/Telegram, HWID limit и squad membership.")"
     echo ""
-    warn "Не переносятся: накопленный трафик, HWID fingerprints, node/subscription history, внешние squad и node IDs."
-    info "Журнал операций: $journal"
+    warn "$(_users_msg "Not migrated: accumulated traffic, HWID fingerprints, node/subscription history, external squads and node IDs." "Не переносятся: накопленный трафик, HWID fingerprints, node/subscription history, внешние squad и node IDs.")"
+    info "$(_users_msg "Operation journal: $journal" "Журнал операций: $journal")"
     echo ""
-    echo "  Режим работы:"
-    echo "    1) Dry-run — только проверки и отчёт, без создания пользователей"
-    echo "    2) Apply   — создать пользователей на целевой панели"
+    echo "$(_users_msg "  Operation mode:" "  Режим работы:")"
+    echo "$(_users_msg "    1) Dry-run — checks and report only; no users created" "    1) Dry-run — только проверки и отчёт, без создания пользователей")"
+    echo "$(_users_msg "    2) Apply   — create users on the target Panel" "    2) Apply   — создать пользователей на целевой панели")"
     local mode
     read -rp "$(_users_msg "  Select mode [1/2]: " "  Выберите режим [1/2]: ")" mode < /dev/tty
     case "$mode" in
         1)
-            ok "Dry-run завершён: все $user_count пользователей прошли предварительную проверку"
-            info "Изменений на целевой панели не выполнено; новые записи в журнал не добавлялись."
+            ok "$(_users_msg "Dry-run complete: all $user_count users passed preflight." "Dry-run завершён: все $user_count пользователей прошли предварительную проверку.")"
+            info "$(_users_msg "No changes were made to the target Panel; no new journal records were added." "Изменений на целевой панели не выполнено; новые записи в журнал не добавлялись.")"
             return 0
             ;;
         2) ;;
-        *) warn "Неизвестный режим. Изменений нет."; return 1 ;;
+        *) warn "$(_users_msg "Unknown mode. No changes were made." "Неизвестный режим. Изменений нет.")"; return 1 ;;
     esac
 
-    warn "Целевые пользователи не перезаписываются. При совпадении уникальных полей API отклонит создание."
+    warn "$(_users_msg "Existing target users are never overwritten. The API rejects creation when unique fields conflict." "Целевые пользователи не перезаписываются. При совпадении уникальных полей API отклонит создание.")"
     read -rp "$(_users_msg "  Type yes to start: " "  Для запуска введите yes: ")" confirm < /dev/tty
-    [ "$confirm" = "yes" ] || { info "Отменено, изменений нет"; return 0; }
+    [ "$confirm" = "yes" ] || { info "$(_users_msg "Cancelled; no changes were made." "Отменено, изменений нет.")"; return 0; }
 
     # Do not create the journal directory/file during dry-run or cancellation.
     if ! install -d -m 700 "$journal_dir"; then
-        err "Не удалось создать каталог журнала миграции"; return 1
+        err "$(_users_msg "Could not create the migration journal directory." "Не удалось создать каталог журнала миграции.")"; return 1
     fi
     if ! touch "$journal" || ! chmod 600 "$journal"; then
-        err "Не удалось подготовить журнал миграции"; return 1
+        err "$(_users_msg "Could not prepare the migration journal." "Не удалось подготовить журнал миграции.")"; return 1
     fi
 
     local created=0 skipped=0 errors=0 journal_errors=0 timestamp result_status
