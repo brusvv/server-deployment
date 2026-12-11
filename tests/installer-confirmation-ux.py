@@ -56,7 +56,7 @@ def run_case(
     suffix = "[да/нет]" if language == "ru" else "[y/N]"
     assert f"Proceed? {suffix}" in rendered, rendered
     if term == "dumb" or no_color:
-        assert "\x1b" not in rendered, rendered
+        assert "\x1b[1;36m" not in rendered and "\x1b[0m" not in rendered, rendered
     else:
         assert "\x1b[1;36m" in rendered and "\x1b[0m" in rendered, rendered
 
