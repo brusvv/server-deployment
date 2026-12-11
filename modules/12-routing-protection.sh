@@ -156,7 +156,7 @@ python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STAT
   die "$(_sd_msg "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server." "API-токен Client Whitelist отсутствует или недействителен. Повтори настройку API для Extended+ через меню управления сервером.")"
 
 printf "\n"
-printf "%s\\n" "$(_sd_msg "Config Profiles returned by the local Remnawave Panel:" "Список Config Profiles из локальной панели Remnawave:")"
+printf "%s\n" "$(_sd_msg "Config Profiles returned by the local Remnawave Panel:" "Список Config Profiles из локальной панели Remnawave:")"
 profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE")" ||
   die "$(_sd_msg "Could not retrieve Config Profiles from the local Remnawave Panel." "Не удалось получить Config Profiles из локальной панели Remnawave.")"
 printf "%s\n" "$profile_output"
@@ -164,11 +164,11 @@ printf "%s\n" "$profile_output"
 profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
 (( profile_count > 0 )) || die "$(_sd_msg "The local Panel returned no selectable Config Profiles." "Локальная панель не вернула доступных для выбора Config Profiles.")"
 if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-  printf "\\nВыбери Config Profile, который использует RemnaNode на ЭТОМ VPS.\\n"
-  printf "Не выбирай профиль, относящийся только к другому VPS.\\n"
+  printf "\nВыбери Config Profile, который использует RemnaNode на ЭТОМ VPS.\n"
+  printf "Не выбирай профиль, относящийся только к другому VPS.\n"
 else
-  printf "\\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\\n"
-  printf "Do not select a profile belonging only to another VPS.\\n"
+  printf "\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\n"
+  printf "Do not select a profile belonging only to another VPS.\n"
 fi
 while true; do
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
@@ -198,7 +198,7 @@ python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
-printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
+printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
 run_tty "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
@@ -244,10 +244,10 @@ fi
 case "$auto_update_answer" in
   y|Y|yes|YES|д|Д|да|ДА)
     if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
-      printf '%s\\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
+      printf '%s\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
       read -e -r -p "$(_ui_prompt_text "Периодичность [1/2]: ")" auto_update_schedule </dev/tty
     else
-      printf '%s\\n' '  1. Weekly - recommended' '  2. Daily'
+      printf '%s\n' '  1. Weekly - recommended' '  2. Daily'
       read -e -r -p "$(_ui_prompt_text "Schedule [1/2]: ")" auto_update_schedule </dev/tty
     fi
     case "$auto_update_schedule" in
