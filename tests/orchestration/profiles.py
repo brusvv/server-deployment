@@ -324,7 +324,7 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "validate"],
         profile="remnawave-standard",
         optional="api",
-        output_contains=("Результат этапа api: пропущен", "SERVER DEPLOYMENT", "ГЛАВНОЕ МЕНЮ", "Установка", "СОСТОЯНИЕ СЕРВЕРА", "Одиночный сервер", "ПОДТВЕРЖДЕНИЕ УСТАНОВКИ", "До подтверждения изменения системы не выполняются"),
+        output_contains=("Этап «Авторизация Remnawave API» пропущен (необязательный).", "SERVER DEPLOYMENT", "ГЛАВНОЕ МЕНЮ", "Установка", "СОСТОЯНИЕ СЕРВЕРА", "Одиночный сервер", "ПОДТВЕРЖДЕНИЕ УСТАНОВКИ", "До подтверждения изменения системы не выполняются"),
     )
     assert_case(
         "extended with optional skips",
@@ -332,15 +332,15 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "warp-masque"],
         profile="remnawave-extended",
         optional="api proxy-stack warp-masque",
-        output_contains=("Расширенная установка", "Результат этапа api: пропущен", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Расширенная установка", "Этап «Авторизация Remnawave API» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
         "Extended+ includes mandatory Routing & Protection",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection", "warp-masque"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "Маршрутизация и защита", "warp-masque"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
-        output_contains=("Extended+ — защита и whitelist", "╭─ 04/09", "Установка Remnawave", "routing-protection", "Результат этапа proxy-stack: пропущен", "Результат этапа warp-masque: пропущен"),
+        output_contains=("Extended+ — защита и whitelist", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
         "optional API setup failure does not abort profile",
@@ -349,14 +349,14 @@ def run():
         profile="remnawave-standard",
         optional="api",
         optional_fail="api",
-        output_contains=("необязательный этап api не выполнен", "Не удалось выполнить необязательные этапы: api", "Профиль не следует считать полностью развёрнутым"),
+        output_contains=("Необязательный этап «Авторизация Remnawave API» не выполнен", "Не удалось выполнить необязательные этапы: Авторизация Remnawave API", "Профиль не следует считать полностью развёрнутым"),
     )
     assert_case(
         "cascade Entry",
         "1\n4\n1\n1\n",
         ["preflight", "backup", "system", "validate"],
         profile="remnawave-cascade-entry",
-        output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — Entry", "VPS B — Panel + Exit"),
+        output_contains=("КАСКАДНАЯ УСТАНОВКА", "VPS A — входной узел (Entry)", "VPS B — панель и выходной узел (Panel + Exit)"),
     )
     assert_case(
         "cascade Panel + Exit",
@@ -364,7 +364,7 @@ def run():
         ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "warp-masque"],
         profile="remnawave-cascade-exit-panel",
         optional="api proxy-stack warp-masque",
-        output_contains=("Результат этапа api: пропущен", "Профиль не следует считать полностью развёрнутым",),
+        output_contains=("Этап «Авторизация Remnawave API» пропущен (необязательный).", "Профиль не следует считать полностью развёрнутым",),
     )
     assert_case(
         "mandatory stage failure stops profile",
@@ -373,7 +373,7 @@ def run():
         profile="remnawave-standard",
         fail="remnawave",
         expected_code=42,
-        output_contains=("профиль остановлен",),
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "Extended+ Config Profile API is mandatory",
@@ -383,7 +383,7 @@ def run():
         optional="proxy-stack warp-masque",
         optional_fail="api",
         expected_code=11,
-        output_contains=("профиль остановлен",),
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "Extended+ API cannot be skipped when no TTY is available",
@@ -392,17 +392,17 @@ def run():
         profile="remnawave-extended-plus",
         optional="api",
         expected_code=10,
-        output_contains=("профиль остановлен",),
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "Extended+ Routing & Protection is mandatory",
         "1\n3\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection"],
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "Маршрутизация и защита"],
         profile="remnawave-extended-plus",
         optional="proxy-stack warp-masque",
-        fail="routing-protection",
+        fail="Маршрутизация и защита",
         expected_code=42,
-        output_contains=("профиль остановлен",),
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "decline profile confirmation",
@@ -412,19 +412,19 @@ def run():
     )
     disabled_output, disabled_commands = run_routing_protection_module("n")
     assert not any("source_auto_update.py configure --enable" in item for item in disabled_commands)
-    assert "auto-update remains disabled" in disabled_output
+    assert "Автоматическое обновление источников оставлено выключенным" in disabled_output
 
     weekly_output, weekly_commands = run_routing_protection_module("y", "1")
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in weekly_commands)
-    assert "auto-update enabled (weekly)" in weekly_output
+    assert "Автоматическое обновление источников включено (weekly)" in weekly_output
 
     daily_output, daily_commands = run_routing_protection_module("y", "2")
     assert any("source_auto_update.py configure --enable --schedule daily" in item for item in daily_commands)
-    assert "auto-update enabled (daily)" in daily_output
+    assert "Автоматическое обновление источников включено (daily)" in daily_output
 
     failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True)
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
-    assert "Could not enable the source auto-update timer" in failed_output
+    assert "Не удалось включить таймер автообновления источников" in failed_output
 
     english_output, _stages, _profiles, english_code = run_profile(
         "1\n1\n1\n" + "\n" * 6 + "n\n\ny\n",
@@ -432,7 +432,7 @@ def run():
         language="en",
     )
     assert english_code == 0, english_output
-    for phrase in ("Starting profile:", "System preparation", "Stage api: skipped (optional).", "completed its required stages"):
+    for phrase in ("Starting profile:", "System preparation", "Stage Remnawave API authorization: skipped (optional).", "completed its required stages"):
         assert phrase in english_output, (phrase, english_output)
     print("Installer profile and Extended+ Routing & Protection tests passed.")
 
