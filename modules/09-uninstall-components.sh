@@ -71,8 +71,8 @@ Server Deployment (включая ключи регистрации WARP и об
 Маршруты WARP в Config Profile Remnawave нужно отключить отдельно до удаления Panel.
 NOTICE
   printf "Каскадные маршруты VPS A и записи WARP в Config Profile удалённого сервера не изменяются. Отключи их отдельно до удаления локальной Panel.\n"
-  confirm "Проверь список ресурсов. Продолжить удаление?" || { info "Удаление отменено."; exit 0; }
-  read -r -p "Введи REMOVE, чтобы безвозвратно удалить перечисленные данные: " answer </dev/tty
+  confirm "Проверь список ресурсов. Продолжить удаление?" || { info "$(_sd_msg "Removal cancelled." "Удаление отменено.")"; exit 0; }
+  read -e -r -p "$(_ui_prompt_text "Введи точное слово REMOVE, чтобы безвозвратно удалить перечисленные данные: ")" answer </dev/tty
 else
 cat <<'NOTICE'
 
@@ -88,7 +88,7 @@ in a Remnawave Config Profile must be disabled separately before Panel removal.
 NOTICE
   printf "Remote VPS A cascade routes and WARP Config Profile entries are not modified by this local removal. Disable them separately before deleting the local Panel.\n"
   confirm "Review the detected resources and continue?" || { info "Removal cancelled."; exit 0; }
-  read -r -p "Type REMOVE to permanently destroy the listed application data: " answer </dev/tty
+  read -e -r -p "$(_ui_prompt_text "Type the exact word REMOVE to permanently destroy the listed application data: ")" answer </dev/tty
 fi
 [[ "$answer" == REMOVE ]] || { info "$(_sd_msg "Removal cancelled; confirmation phrase did not match." "Удаление отменено: подтверждающая фраза не совпала.")"; exit 0; }
 [[ "$answer" == REMOVE ]] || { info "Removal cancelled; confirmation phrase did not match."; exit 0; }
