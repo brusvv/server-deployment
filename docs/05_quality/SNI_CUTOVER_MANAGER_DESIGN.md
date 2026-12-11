@@ -236,3 +236,33 @@ The existing inspector's `READY WITH WARNINGS` exit code is intentionally not a 
 - No exposing loopback port 1443 or WEB private listeners publicly.
 - No automatic Remnawave Host or Config Profile mutation until supported API behavior is proven.
 - No PR merge or VPS deployment as part of this design checkpoint.
+
+## Operational checkpoint — 2026-12-11 (PR #18)
+
+This design document remains the specification for the **future disruptive public TCP/443 cutover**. It must not be read as a claim that the cutover manager or final WEB cutover is already complete.
+
+A separate managed Config Profile helper has since been implemented in the active sibling branch `feature/mtproxyl-haproxy-nginx-inspector`. On the disposable test VPS, the operator selected the dedicated `StealConfig` profile and ran the helper's `apply` operation. The command returned:
+
+```text
+Applied: ACTIVE
+backup: /var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json
+```
+
+This confirms that the helper applied and read back the Config Profile change. It does **not** establish that the new inbound is active in the Node runtime or Internal Squads.
+
+### Current gates after the profile apply
+
+- [x] Dedicated disposable Config Profile `StealConfig` selected.
+- [x] Managed `Steal-Haproxy` inbound added to that Config Profile at `127.0.0.1:1443` with `acceptProxyProtocol=true`.
+- [x] Protected Config Profile backup created before the Panel PATCH.
+- [ ] Enable `Steal-Haproxy` under the intended test Node → Core Configuration; keep `Steal` enabled.
+- [ ] Add `Steal-Haproxy` to the same Internal Squad(s) as `Steal`.
+- [ ] Verify Node Online and runtime listeners: existing public `:443` plus `127.0.0.1:1443`.
+- [ ] Prove that TCP/1443 is not publicly reachable and is not exposed by a public Host/subscription.
+- [ ] Verify actual VLESS/REALITY traffic through the temporary HAProxy bootstrap with PROXY protocol.
+- [ ] Complete MTProxyL/HAProxy runtime and fault-injection/rollback rehearsal.
+- [ ] Only after those gates pass, prepare a separate maintenance window for public TCP/443 cutover.
+
+No public Host was repointed, no public port was switched, no firewall rules or PROXY flags were changed, and MTProxyL/HAProxy have not been accepted on the live test host. The helper's backup contains sensitive Config Profile data (including REALITY material); retain its root-only permissions and do not paste its contents into chat or logs.
+
+This checkpoint supersedes any earlier status statement in this design file that the Config Profile had not yet been modified. It does not supersede the design's safety requirements or authorize the final cutover.
