@@ -150,7 +150,7 @@ def main() -> None:
     invalid_cases = [
         (
             {**copy.deepcopy(original), "inbounds": [{**original["inbounds"][0], "port": 8443}]},
-            "must use public port 443",
+            "должен использовать публичный порт 443",
         ),
         (
             {**copy.deepcopy(original), "inbounds": [{
@@ -160,20 +160,20 @@ def main() -> None:
                     "sockopt": {"acceptProxyProtocol": True},
                 },
             }]},
-            "already accepts PROXY protocol",
+            "уже принимает PROXY protocol",
         ),
         (
             {**copy.deepcopy(original), "inbounds": original["inbounds"] * 2},
-            "matched 2 entries",
+            "найден 2 раз",
         ),
         (
             {**copy.deepcopy(original), "inbounds": original["inbounds"] + [{"tag": "Other", "port": 1443}]},
-            "already used by inbound",
+            "используется несколькими inbound",
         ),
     ]
     for invalid, message in invalid_cases:
         expect_error(message, manager.build_candidate, invalid)
-    expect_error("strictly to 127.0.0.1", manager.build_candidate, original, loopback_host="0.0.0.0")
+    expect_error("должен прослушивать только 127.0.0.1", manager.build_candidate, original, loopback_host="0.0.0.0")
 
     with tempfile.TemporaryDirectory(prefix="haproxy-xray-inbound-") as temp:
         root = Path(temp)
