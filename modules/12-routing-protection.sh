@@ -163,8 +163,13 @@ printf "%s\n" "$profile_output"
 
 profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
 (( profile_count > 0 )) || die "$(_sd_msg "The local Panel returned no selectable Config Profiles." "Локальная панель не вернула доступных для выбора Config Profiles.")"
-printf "\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\n"
-printf "Do not select a profile belonging only to another VPS.\n"
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  printf "\\nВыбери Config Profile, который использует RemnaNode на ЭТОМ VPS.\\n"
+  printf "Не выбирай профиль, относящийся только к другому VPS.\\n"
+else
+  printf "\\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\\n"
+  printf "Do not select a profile belonging only to another VPS.\\n"
+fi
 while true; do
   if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
     read -r -p "Номер Config Profile [1-$profile_count]: " profile_choice </dev/tty
@@ -193,17 +198,17 @@ python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
-printf '\nAll previews passed. Each apply below asks for the exact word APPLY.\n'
+printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
-run_tty "Client Whitelist apply" \
+run_tty "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
 applied_components+=("Client Whitelist")
 
-run_tty "Xray Server Guard apply" \
+run_tty "$(_sd_msg "Xray Server Guard apply" "Применение Xray Server Guard")" \
   python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 applied_components+=("Xray Server Guard")
 
-run_tty "nftables Guard apply" \
+run_tty "$(_sd_msg "nftables Guard apply" "Применение nftables Guard")" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
 applied_components+=("nftables Guard")
 
@@ -237,9 +242,14 @@ else
   read -r -p "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: " auto_update_answer </dev/tty
 fi
 case "$auto_update_answer" in
-  y|Y|yes|YES)
-    printf '%s\n' '  1. Weekly - recommended' '  2. Daily'
-    read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
+  y|Y|yes|YES|д|Д|да|ДА)
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      printf '%s\\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
+      read -r -p "Периодичность [1/2]: " auto_update_schedule </dev/tty
+    else
+      printf '%s\\n' '  1. Weekly - recommended' '  2. Daily'
+      read -r -p "Schedule [1/2]: " auto_update_schedule </dev/tty
+    fi
     case "$auto_update_schedule" in
       2) auto_update_schedule=daily ;;
       *) auto_update_schedule=weekly ;;
