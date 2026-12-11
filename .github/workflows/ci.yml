@@ -30,6 +30,21 @@ jobs:
 
       - name: Install ShellCheck
         run: |
+          # The hosted image may contain an unrelated Microsoft APT source.
+          # It is not needed for this job and has intermittently returned 403,
+          # which makes apt-get update fail before ShellCheck can be installed.
+          apt_sources=()
+          [[ -f /etc/apt/sources.list ]] && apt_sources+=(/etc/apt/sources.list)
+          for source in /etc/apt/sources.list.d/*; do
+            [[ -f "$source" ]] && apt_sources+=("$source")
+          done
+          for source in "${apt_sources[@]}"; do
+            if grep -q 'packages.microsoft.com' "$source"; then
+              echo "::notice::Disabling unrelated Microsoft APT source: $source"
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
+
           sudo apt-get update
           sudo apt-get install --yes shellcheck
           python3 -m pip install --disable-pip-version-check PyYAML
