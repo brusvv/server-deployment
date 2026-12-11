@@ -29,6 +29,10 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 confirm() { return 0; }
 """, encoding="utf-8")
     module = root / "modules" / "04-mtproxyl.sh"
