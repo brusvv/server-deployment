@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Isolated PTY acceptance for destructive component and self-removal flows.
+
+All component paths live inside TemporaryDirectory fixtures. The self-removal
+success path uses /opt/server-deployment only when that path is absent, points
+it at a temporary fixture, and places a recording rm shim first in PATH. No
+real project, service, Docker volume, log or state directory is deleted.
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import pty
+import select
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPONENT_SCRIPT = ROOT / "modules" / "09-uninstall-components.sh"
+SELF_SCRIPT = ROOT / "modules" / "10-uninstall-self.sh"
+CANONICAL_PROJECT = pathlib.Path("/opt/server-deployment")
+
+
+def privileged(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    args = command if os.geteuid() == 0 else ["sudo", "-n", *command]
+    return subprocess.run(args, check=check, capture_output=True, text=True)
+
+
+def write_executable(path: pathlib.Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def run_pty(
+    script: pathlib.Path,
+    payload: bytes,
+    overrides: dict[str, str],
+    *,
+    timeout: float = 12.0,
+) -> tuple[str, int]:
+    env = os.environ.copy()
+    env.update(overrides)
+    env["TERM"] = "xterm-256color"
+    env.pop("NO_COLOR", None)
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        command = ["bash", str(script)]
+        if os.geteuid() == 0:
+            os.execvpe("bash", command, env)
+        explicit_env = [f"{key}={value}" for key, value in overrides.items()]
+        explicit_env.extend(["TERM=xterm-256color"])
+        explicit_env.append("PATH=" + env["PATH"])
+        os.execvpe("sudo", ["sudo", "-n", "env", *explicit_env, *command], env)
+
+    try:
+        os.write(fd, payload)
+    except OSError:
+        pass
+
+    output = bytearray()
+    status: int | None = None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            readable, _, _ = select.select([fd], [], [], 0.1)
+            if readable:
+                chunk = os.read(fd, 8192)
+                if chunk:
+                    output.extend(chunk)
+        except OSError:
+            pass
+
+        waited, child_status = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            status = child_status
+            # Drain anything already buffered after the child exits.
+            while True:
+                try:
+                    readable, _, _ = select.select([fd], [], [], 0)
+                    if not readable:
+                        break
+                    chunk = os.read(fd, 8192)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                except OSError:
+                    break
+            break
+
+    if status is None:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        raise AssertionError(
+            f"{script.name} PTY flow timed out:\n{output.decode(errors='replace')}"
+        )
+
+    rendered = output.decode(errors="replace")
+    return rendered, os.waitstatus_to_exitcode(status)
+
+
+def make_shims(directory: pathlib.Path, log: pathlib.Path) -> None:
+    write_executable(
+        directory / "systemctl",
+        """#!/bin/sh
+case "$1" in
+  list-unit-files)
+    printf '%s\\n' 'mtproxyl-haproxy.service enabled'
+    ;;
+  disable)
+    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    ;;
+  show)
+    printf '\\n'
+    ;;
+  daemon-reload)
+    printf 'systemctl daemon-reload\\n' >> "$TEST_COMMAND_LOG"
+    ;;
+  *)
+    printf 'unexpected systemctl call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    exit 64
+    ;;
+esac
+""",
+    )
+    write_executable(
+        directory / "docker",
+        """#!/bin/sh
+if [ "$1" = compose ] && [ "$2" = version ]; then
+  exit 0
+fi
+if [ "$1" = compose ] && [ "$2" = down ]; then
+  printf 'docker %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+  exit 0
+fi
+printf 'unexpected docker call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+exit 64
+""",
+    )
+    write_executable(
+        directory / "rm",
+        """#!/bin/sh
+printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+exit 0
+""",
+    )
+
+
+def make_component_fixture(base: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path], pathlib.Path]:
+    root = base / "project"
+    shims = base / "shims"
+    shims.mkdir()
+    log = base / "commands.log"
+    log.touch()
+
+    for item in ("lib", "config", "modules"):
+        (root / item).mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "lib" / "common.sh", root / "lib" / "common.sh")
+    shutil.copy2(ROOT / "lib" / "config.sh", root / "lib" / "config.sh")
+
+    remnawave = base / "remnawave"
+    mtproxyl = base / "mtproxyl"
+    haproxy = base / "mtproxyl-haproxy"
+    state = base / "state"
+    warp_state = state / "warp-masque"
+    outside = base / "must-survive"
+    for directory in (remnawave, mtproxyl, haproxy, warp_state, outside):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    (remnawave / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    for directory in (mtproxyl, haproxy, warp_state, outside):
+        (directory / "sentinel.txt").write_text("fixture\n", encoding="utf-8")
+
+    (root / "config" / "ports.env").write_text(
+        'SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n',
+        encoding="utf-8",
+    )
+    services = {
+        "REMNAWAVE_DIR": str(remnawave),
+        "STATE_DIR": str(state),
+        "MTProxyL_DIR": str(mtproxyl),
+        "MTPROXYL_HAPROXY_DIR": str(haproxy),
+        "WARP_STATE_DIR": str(warp_state),
+        "HAPROXY_SERVICE": "mtproxyl-haproxy.service",
+    }
+    (root / "config" / "services.env").write_text(
+        "".join(f"{key}={shlex.quote(value)}\n" for key, value in services.items()),
+        encoding="utf-8",
+    )
+    make_shims(shims, log)
+    env = {
+        "SD_ROOT": str(root),
+        "SD_LANGUAGE": "ru",
+        "SD_MODE": "run",
+        "SD_DRY_RUN": "0",
+        "SD_ASSUME_YES": "0",
+        "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+        "TEST_COMMAND_LOG": str(log),
+        "TEST_RM_LOG": str(base / "rm.log"),
+    }
+    return env, [remnawave, mtproxyl, haproxy, warp_state, state], outside
+
+
+def test_component_removal() -> None:
+    cases = (
+        ("decline-n", b"n\n", "ru", False),
+        ("decline-enter", b"\n", "ru", False),
+        ("invalid-confirm", b"maybe\n", "ru", False),
+        ("wrong-remove-phrase", b"y\nremove\n", "ru", False),
+        ("accept-ru", b"y\nREMOVE\n", "ru", True),
+        ("accept-en", b"y\nREMOVE\n", "en", True),
+    )
+    for name, payload, language, should_delete in cases:
+        with tempfile.TemporaryDirectory(prefix=f"uninstall-components-{name}-") as tmp:
+            base = pathlib.Path(tmp)
+            env, targets, outside = make_component_fixture(base)
+            env["SD_LANGUAGE"] = language
+            rendered, code = run_pty(COMPONENT_SCRIPT, payload, env)
+
+            assert code == 0, (name, code, rendered)
+            assert "[y/N]" in rendered, (name, rendered)
+            assert ("УДАЛЕНИЕ КОМПОНЕНТОВ" in rendered) == (language == "ru"), (name, rendered)
+            command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
+            rm_log_path = pathlib.Path(env["TEST_RM_LOG"])
+            rm_log = rm_log_path.read_text(encoding="utf-8") if rm_log_path.exists() else ""
+
+            if should_delete:
+                assert all(not path.exists() for path in targets), (name, targets)
+                assert outside.exists(), f"{name}: unrelated fixture path was removed"
+                assert "docker compose down --volumes --remove-orphans" in command_log, (name, command_log)
+                assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, (name, command_log)
+                assert "systemctl daemon-reload" in command_log, (name, command_log)
+                assert "Removal cancelled" not in rendered and "Удаление отменено" not in rendered, (name, rendered)
+            else:
+                assert all(path.exists() for path in targets), (name, targets)
+                assert outside.exists(), f"{name}: unrelated fixture path was removed"
+                assert command_log == "", (name, command_log)
+                assert rm_log == "", (name, rm_log)
+                assert ("удаление отменено" in rendered.lower() or "removal cancelled" in rendered.lower()), (name, rendered)
+
+
+def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    project = base / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / "config").mkdir()
+    (project / "lib").mkdir()
+    (project / "install.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    shutil.copy2(ROOT / "lib" / "common.sh", project / "lib" / "common.sh")
+    state = base / "state"
+    state.mkdir()
+    (state / "secret-state-fixture.txt").write_text("fixture\n", encoding="utf-8")
+    (project / "config" / "services.env").write_text(
+        f"STATE_DIR={shlex.quote(str(state))}\n",
+        encoding="utf-8",
+    )
+    rm_log = base / "rm.log"
+    shims = base / "shims"
+    shims.mkdir()
+    write_executable(
+        shims / "rm",
+        """#!/bin/sh
+printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+exit 0
+""",
+    )
+    return project, shims, rm_log
+
+
+def run_self_case(
+    root: pathlib.Path,
+    shims: pathlib.Path,
+    rm_log: pathlib.Path,
+    state: pathlib.Path,
+    language: str,
+    payload: bytes,
+) -> tuple[str, int]:
+    env = {
+        "SD_ROOT": str(root),
+        "SD_LANGUAGE": language,
+        "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+        "TEST_RM_LOG": str(rm_log),
+    }
+    return run_pty(SELF_SCRIPT, payload, env)
+
+
+def test_self_removal() -> None:
+    with tempfile.TemporaryDirectory(prefix="uninstall-self-") as tmp:
+        base = pathlib.Path(tmp)
+        project, shims, rm_log = make_self_fixture(base)
+        state = base / "state"
+        owns_canonical_path = not os.path.lexists(CANONICAL_PROJECT)
+
+        if owns_canonical_path:
+            privileged(["/bin/ln", "-s", str(project), str(CANONICAL_PROJECT)])
+            test_root = CANONICAL_PROJECT
+        else:
+            # Never touch an existing installation. Exercise the fail-closed
+            # non-default-root guard using only the disposable fixture.
+            test_root = project
+
+        try:
+            for language in ("ru", "en"):
+                for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
+                    rm_log.unlink(missing_ok=True)
+                    rendered, code = run_self_case(test_root, shims, rm_log, state, language, payload)
+                    assert code == 0, (language, label, code, rendered)
+                    assert "DELETE" in rendered, (language, label, rendered)
+                    assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", (language, label)
+                    assert state.exists(), (language, label)
+                    assert project.exists(), (language, label)
+
+                # On a clean runner, use a temporary symlink at the canonical
+                # path and intercept rm. On a host with a pre-existing install,
+                # a correctly typed phrase must still be stopped by the
+                # non-default-root guard and must not invoke rm.
+                rm_log.unlink(missing_ok=True)
+                rendered, code = run_self_case(test_root, shims, rm_log, state, language, b"DELETE\n")
+                if owns_canonical_path:
+                    assert code == 0, (language, code, rendered)
+                    calls = rm_log.read_text(encoding="utf-8").splitlines()
+                    assert len(calls) == 2, calls
+                    assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
+                    assert "/var/log/server-deployment" in calls[1], calls
+                    assert str(state) in calls[1], calls
+                    assert "/var/backups/server-deployment" not in "\n".join(calls), calls
+                    assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
+                    assert project.exists() and state.exists(), "rm shim must prevent real deletion"
+                else:
+                    assert code == 1, (language, code, rendered)
+                    assert "non-default project path" in rendered or "нестандартный каталог проекта" in rendered, rendered
+                    assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                    assert project.exists() and state.exists(), rendered
+        finally:
+            if owns_canonical_path and os.path.islink(CANONICAL_PROJECT):
+                privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+
+
+def main() -> None:
+    test_component_removal()
+    test_self_removal()
+    print("Destructive uninstall PTY safety tests passed.")
+
+
+if __name__ == "__main__":
+    main()
