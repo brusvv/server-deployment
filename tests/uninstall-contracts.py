@@ -14,10 +14,10 @@ assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
 assert 'docker compose down --volumes --remove-orphans' in components
 assert 'docker-compose down --volumes --remove-orphans' in components
-assert 'Type REMOVE to permanently destroy' in components
+assert 'Type the exact word REMOVE to permanently destroy' in components
 assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
 assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
-assert 'Type DELETE to remove only Server Deployment files:' in self_remove
+assert 'Type the exact word DELETE to remove only Server Deployment files:' in self_remove
 assert '/var/backups/server-deployment' in self_remove
 assert 'Installed services and Docker data will NOT be touched.' in self_remove
 assert '/var/backups/server-deployment' not in components.split('rm -rf', 1)[-1]
