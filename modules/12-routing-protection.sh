@@ -156,7 +156,7 @@ python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STAT
   die "$(_sd_msg "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server." "API-токен Client Whitelist отсутствует или недействителен. Повтори настройку API для Extended+ через меню управления сервером.")"
 
 printf "\n"
-printf "Config Profiles returned by the local Remnawave Panel:\n"
+printf "%s\\n" "$(_sd_msg "Config Profiles returned by the local Remnawave Panel:" "Список Config Profiles из локальной панели Remnawave:")"
 profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE")" ||
   die "$(_sd_msg "Could not retrieve Config Profiles from the local Remnawave Panel." "Не удалось получить Config Profiles из локальной панели Remnawave.")"
 printf "%s\n" "$profile_output"
@@ -207,6 +207,17 @@ run_tty "nftables Guard apply" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
 applied_components+=("nftables Guard")
 
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+cat <<'EOF'
+
+Защита Extended+ успешно применена.
+
+Следующие действия:
+  - Перезапусти локальную RemnaNode, чтобы загрузить обновлённый Xray Config Profile.
+  - Проверь реальный исходящий трафик клиента и блокировку RU-направлений.
+  - Проверь сохранение правил nftables после перезагрузки; отдельно проверь IPv4 и IPv6.
+EOF
+else
 cat <<'EOF'
 
 Extended+ Routing & Protection applied successfully.
@@ -216,6 +227,7 @@ Next actions:
   - Verify the actual client egress and RU blocking behavior.
   - Confirm nftables persistence after a reboot and test both IPv4 and IPv6 policy.
 EOF
+fi
 info "$(_sd_msg "Applied components successfully." "Компоненты успешно применены.")"
 
 printf '\n'
