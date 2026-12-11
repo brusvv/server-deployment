@@ -37,6 +37,12 @@ _log() {
   printf '%s\n' "$rendered" >&2
   [[ -z "$_log_file" ]] || printf '%s\n' "$line" >>"$_log_file"
 }
+# Resolve operator-facing text without translating protocol names, CLI flags or config keys.
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
+
 info() { _log INFO "$@"; }
 warn() { _log WARN "$@"; }
 err()  { _log ERROR "$@"; }
@@ -110,24 +116,23 @@ init_logging() {
 }
 
 require_root() {
-  [[ "${EUID:-$(id -u)}" == 0 ]] || die "Run as root (sudo)."
+  [[ "${EUID:-$(id -u)}" == 0 ]] || die "$(sd_msg "Run as root (sudo)." "Запусти команду от root (через sudo).")"
 }
 
 confirm() {
   [[ "$SD_MODE" == run && "$SD_DRY_RUN" == 0 ]] || {
-    warn "Check/dry-run mode: no changes."
+    warn "$(sd_msg "Check/dry-run mode: no changes." "Режим проверки/dry-run: изменения не вносятся.")"
     return 1
   }
   [[ "${SD_ASSUME_YES:-0}" == 1 ]] && return 0
-  [[ -r /dev/tty && -w /dev/tty ]] || die "Interactive confirmation requires a terminal."
+  [[ -r /dev/tty && -w /dev/tty ]] || die "$(sd_msg "Interactive confirmation requires a terminal." "Для подтверждения требуется интерактивный терминал.")"
 
-  local answer
-  # Readline provides consistent Backspace/Ctrl+U editing. Accept physical
-  # Y/N keys typed under the Russian layout as well (Н/Т).
-  read -e -r -p "$1 [y/N] " answer </dev/tty || return 1
-  case "$answer" in
-    [Yy]|[Нн]) return 0 ;;
-    [Nn]|[Тт]|"") return 1 ;;
+  local answer suffix
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then suffix="[да/нет]"; else suffix="[y/N]"; fi
+  read -e -r -p "$1 $suffix " answer </dev/tty || return 1
+  case "${answer,,}" in
+    y|yes|да|д) return 0 ;;
+    n|no|нет|н|"") return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -138,5 +143,5 @@ backup_file() {
   backup="$1.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.${RANDOM}"
   cp -a "$1" "$backup"
   chmod go-rwx "$backup" 2>/dev/null || true
-  info "Backup created: $backup"
+  info "$(sd_msg "Backup created: $backup" "Резервная копия создана: $backup")"
 }
