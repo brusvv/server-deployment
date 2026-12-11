@@ -27,8 +27,8 @@ _installer_stage_title() {
       api) printf 'Авторизация Remnawave API' ;;
       adapter) printf 'Сетевой адаптер' ;;
       proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
-      mtproxyl) printf 'MTProxyL (manual stage)' ;;
-      haproxy) printf 'HAProxy (manual stage)' ;;
+      mtproxyl) printf 'MTProxyL (ручной этап)' ;;
+      haproxy) printf 'HAProxy (ручной этап)' ;;
       validate) printf 'Проверка компонентов' ;;
       routing-protection) printf 'Маршрутизация и защита' ;;
       warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
@@ -43,8 +43,8 @@ _installer_stage_title() {
       api) printf 'Remnawave API authorization' ;;
       adapter) printf 'Network adapter' ;;
       proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
-      mtproxyl) printf 'MTProxyL (ручной этап)' ;;
-      haproxy) printf 'HAProxy (ручной этап)' ;;
+      mtproxyl) printf 'MTProxyL (manual stage)' ;;
+      haproxy) printf 'HAProxy (manual stage)' ;;
       validate) printf 'Component validation' ;;
       routing-protection) printf 'Routing & Protection' ;;
       warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
