@@ -18,7 +18,7 @@ MANAGER="$ROOT/lib/haproxy_bootstrap_manager.py"
 
 run_component() {
   local label="$1" module="$2"
-  info "===== $label ====="
+  info "$(sd_msg "===== $label =====" "===== $label =====")"
   bash "$ROOT/modules/$module"
 }
 
@@ -53,7 +53,7 @@ PY
 print_custom_config_status() {
   local raw
   raw="$(bash "$MTPROXYL_CLI" selfmask nginx-config status 2>/dev/null)" || {
-    warn "Could not read MTProxyL custom-config status."
+    warn "$(sd_msg "Could not read MTProxyL custom-config status." "Не удалось получить состояние пользовательской конфигурации MTProxyL.")"
     return 1
   }
   printf '%s\n' "$raw"
@@ -61,34 +61,34 @@ print_custom_config_status() {
 
 enable_custom_config() {
   if custom_config_is_active; then
-    info "MTProxyL custom HAProxy config is already enabled."
+    info "$(sd_msg "MTProxyL custom HAProxy config is already enabled." "Пользовательская конфигурация HAProxy в MTProxyL уже включена.")"
     return 0
   fi
 
   if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-    warn "MTProxyL custom HAProxy config is not active yet."
+    warn "$(sd_msg "MTProxyL custom HAProxy config is not active yet." "Пользовательская конфигурация HAProxy в MTProxyL пока не активна.")"
     print_custom_config_status || true
     return 10
   fi
 
   if ! ( : > /dev/tty ) 2>/dev/null; then
-    warn "Enabling MTProxyL custom config requires a controlling terminal."
+    warn "$(sd_msg "Enabling MTProxyL custom config requires a controlling terminal." "Для включения пользовательской конфигурации MTProxyL требуется интерактивный терминал.")"
     return 1
   fi
 
-  info "Enabling the supported MTProxyL custom-config mode."
-  info "MTProxyL will keep using this file; Server Deployment will own only its marked SNI block."
+  info "$(sd_msg "Enabling the supported MTProxyL custom-config mode." "Включается поддерживаемый режим пользовательской конфигурации MTProxyL.")"
+  info "$(sd_msg "MTProxyL will keep using this file; Server Deployment will own only its marked SNI block." "MTProxyL продолжит использовать этот файл. Server Deployment будет изменять только выделенный маркерами блок SNI.")"
   if ! bash "$MTPROXYL_CLI" selfmask nginx-config on </dev/tty >/dev/tty 2>&1; then
-    warn "MTProxyL custom-config activation failed."
+    warn "$(sd_msg "MTProxyL custom-config activation failed." "Не удалось включить пользовательскую конфигурацию MTProxyL.")"
     return 1
   fi
 
   if custom_config_is_active; then
-    info "MTProxyL custom HAProxy config is enabled and active."
+    info "$(sd_msg "MTProxyL custom HAProxy config is enabled and active." "Пользовательская конфигурация HAProxy в MTProxyL включена и активна.")"
     return 0
   fi
 
-  warn "MTProxyL custom-config activation was cancelled or did not become active."
+  warn "$(sd_msg "MTProxyL custom-config activation was cancelled or did not become active." "Включение пользовательской конфигурации MTProxyL отменено или она не перешла в активное состояние.")"
   print_custom_config_status || true
   return 10
 }
@@ -112,24 +112,24 @@ run_bootstrap_manager() {
 # If the complete MTProxyL installation already exists, resume its bootstrap
 # configuration instead of running the clean-install-only pinned wrapper again.
 if is_mtproxyl_installed; then
-  info "MTProxyL + HAProxy are already installed; resuming SNI bootstrap setup."
+  info "$(sd_msg "MTProxyL + HAProxy are already installed; resuming SNI bootstrap setup." "MTProxyL и HAProxy уже установлены. Продолжается настройка SNI bootstrap.")"
 elif mtproxyl_footprint_exists; then
-  warn "A partial MTProxyL installation was detected. The clean installer will not be re-run over existing files."
-  warn "Inspect MTProxyL paths and services manually, then use the SNI ingress menu to resume once the installation is consistent."
+  warn "$(sd_msg "A partial MTProxyL installation was detected. The clean installer will not be re-run over existing files." "Обнаружена неполная установка MTProxyL. Повторный запуск чистого установщика поверх существующих файлов запрещён.")"
+  warn "$(sd_msg "Inspect MTProxyL paths and services manually, then use the SNI ingress menu to resume once the installation is consistent." "Проверь пути и службы MTProxyL вручную. Когда установка будет приведена в согласованное состояние, продолжи через меню SNI-входа.")"
   exit 11
 else
   # The wrapper is deliberately a clean-install-only pinned installer.
   if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
     if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
-      info "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the reviewed pinned MTProxyL wrapper."
+      info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the reviewed pinned MTProxyL wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к проверенной и закреплённой версии установщика MTProxyL.")"
       exit 10
     fi
     if [[ "$MTPROXYL_INSTALLER_LOCAL" != /* || ! -f "$MTPROXYL_INSTALLER_LOCAL" || -L "$MTPROXYL_INSTALLER_LOCAL" ]]; then
-      warn "MTProxyL installer must be an absolute path to a regular, non-symlink file."
+      warn "$(sd_msg "MTProxyL installer must be an absolute path to a regular, non-symlink file." "Установщик MTProxyL должен быть обычным файлом по абсолютному пути, не являющимся символической ссылкой.")"
       exit 11
     fi
     if ! bash -n "$MTPROXYL_INSTALLER_LOCAL"; then
-      warn "MTProxyL installer failed Bash syntax validation."
+      warn "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
       exit 11
     fi
   fi
@@ -139,7 +139,7 @@ else
     :
   else
     result=$?
-    warn "Could not complete the Xray adapter preparation step (exit $result)."
+    warn "$(sd_msg "Could not complete the Xray adapter preparation step (exit $result)." "Не удалось завершить подготовку адаптера Xray (код выхода $result).")"
     exit 11
   fi
 
@@ -148,7 +148,7 @@ else
   case "${XRAY_SEND_PROXY:-0}:${XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED:-0}" in
     0:0|1:1) ;;
     *)
-      warn "XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED are inconsistent; inspect services.env before continuing."
+      warn "$(sd_msg "XRAY_SEND_PROXY and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED are inconsistent; inspect services.env before continuing." "Значения XRAY_SEND_PROXY и XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED противоречат друг другу. Перед продолжением проверь services.env.")"
       exit 11
       ;;
   esac
@@ -156,15 +156,15 @@ else
   if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
     # Module 04 delegates to the pinned wrapper's read-only --check mode.
     if run_component "MTProxyL bootstrap preflight" "04-mtproxyl.sh"; then
-      info "MTProxyL bootstrap preflight only; no installer or service was started."
+      info "$(sd_msg "MTProxyL bootstrap preflight only; no installer or service was started." "Выполнена только предварительная проверка MTProxyL bootstrap. Установщик и службы не запускались.")"
       exit 0
     else
       result=$?
       if [[ "$result" == "10" ]]; then
-        info "Proxy stack skipped: no reviewed MTProxyL installer was supplied."
+        info "$(sd_msg "Proxy stack skipped: no reviewed MTProxyL installer was supplied." "Этап прокси пропущен: проверенный установщик MTProxyL не указан.")"
         exit 10
       fi
-      warn "MTProxyL bootstrap preflight did not pass (exit $result)."
+      warn "$(sd_msg "MTProxyL bootstrap preflight did not pass (exit $result)." "Предварительная проверка MTProxyL bootstrap не пройдена (код выхода $result).")"
       exit 11
     fi
   fi
@@ -175,15 +175,15 @@ else
     result=$?
     case "$result" in
       10)
-        info "Proxy stack skipped; MTProxyL was not installed."
+        info "$(sd_msg "Proxy stack skipped; MTProxyL was not installed." "Этап прокси пропущен: MTProxyL не установлен.")"
         exit 10
         ;;
       11)
-        warn "MTProxyL hand-off did not complete; HAProxy bootstrap was not started."
+        warn "$(sd_msg "MTProxyL hand-off did not complete; HAProxy bootstrap was not started." "Передача управления установщику MTProxyL не завершилась. HAProxy bootstrap не запускался.")"
         exit 11
         ;;
       *)
-        warn "MTProxyL installation failed (exit $result); HAProxy bootstrap was not started."
+        warn "$(sd_msg "MTProxyL installation failed (exit $result); HAProxy bootstrap was not started." "Установка MTProxyL завершилась ошибкой (код выхода $result). HAProxy bootstrap не запускался.")"
         exit 11
         ;;
     esac
@@ -191,7 +191,7 @@ else
 fi
 
 if [[ ! -x "$MTPROXYL_CLI" || ! -f "$MTPROXYL_SETTINGS" || ! -x "$HAPROXY_BIN" || ! -f "$HAPROXY_CONFIG" ]]; then
-  warn "MTProxyL installation is partial: expected CLI, settings, HAProxy binary or active config is missing."
+  warn "$(sd_msg "MTProxyL installation is partial: expected CLI, settings, HAProxy binary or active config is missing." "Установка MTProxyL не завершена: отсутствует CLI, файл настроек, исполняемый файл HAProxy или активная конфигурация.")"
   exit 11
 fi
 
@@ -203,11 +203,11 @@ else
   result=$?
   case "$result" in
     10)
-      warn "MTProxyL is installed, but custom HAProxy config is not enabled. Proxy stack is PARTIAL."
+      warn "$(sd_msg "MTProxyL is installed, but custom HAProxy config is not enabled. Proxy stack is PARTIAL." "MTProxyL установлен, но пользовательская конфигурация HAProxy не включена. Состояние прокси-компонентов: ЧАСТИЧНО ГОТОВО.")"
       exit 11
       ;;
     *)
-      warn "Could not activate MTProxyL custom HAProxy config (exit $result). Proxy stack is PARTIAL."
+      warn "$(sd_msg "Could not activate MTProxyL custom HAProxy config (exit $result). Proxy stack is PARTIAL." "Не удалось включить пользовательскую конфигурацию HAProxy в MTProxyL (код выхода $result). Состояние прокси-компонентов: ЧАСТИЧНО ГОТОВО.")"
       exit 11
       ;;
   esac
@@ -217,55 +217,55 @@ fi
 # the native start command is idempotent and also repairs an installed-but-
 # stopped Telemt service before the SNI preflight checks its backend listener.
 if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
-  info "Ensuring the MTProxyL-managed Telemt engine is running."
+  info "$(sd_msg "Ensuring the MTProxyL-managed Telemt engine is running." "Проверяется запуск движка Telemt, управляемого MTProxyL.")"
   if ! bash "$MTPROXYL_CLI" start; then
-    warn "MTProxyL could not start its selected proxy engine; SNI bootstrap is not safe to apply."
+    warn "$(sd_msg "MTProxyL could not start its selected proxy engine; SNI bootstrap is not safe to apply." "MTProxyL не смог запустить выбранный прокси-движок. Включать SNI bootstrap небезопасно.")"
     exit 11
   fi
 fi
 
 status_json="$(bootstrap_status)" || {
-  warn "Could not inspect SNI bootstrap state."
+  warn "$(sd_msg "Could not inspect SNI bootstrap state." "Не удалось определить состояние SNI bootstrap.")"
   exit 11
 }
 state="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "UNKNOWN"))' <<<"$status_json")"
 case "$state" in
   ACTIVE)
-    info "Remnawave SNI bootstrap is already ACTIVE; no additional reload is needed."
+    info "$(sd_msg "Remnawave SNI bootstrap is already ACTIVE; no additional reload is needed." "SNI bootstrap Remnawave уже АКТИВЕН. Дополнительная перезагрузка не требуется.")"
     exit 0
     ;;
   OFF)
     ;;
   *)
     printf '%s\n' "$status_json"
-    warn "SNI bootstrap state is $state; automatic enable is blocked. Inspect it from Manage server → Network Services → Remnawave SNI ingress."
+    warn "$(sd_msg "SNI bootstrap state is $state; automatic enable is blocked. Inspect it from Manage server → Network Services → Remnawave SNI ingress." "Состояние SNI bootstrap: $state. Автоматическое включение заблокировано. Проверь его в меню «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
     exit 11
     ;;
 esac
 
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-  warn "MTProxyL is ready and its custom HAProxy config is active, but the SNI bootstrap is not enabled yet."
-  warn "A normal interactive run will ask for READY, set the PROXY-protocol guard flags and apply the temporary listener."
+  warn "$(sd_msg "MTProxyL is ready and its custom HAProxy config is active, but the SNI bootstrap is not enabled yet." "MTProxyL готов, пользовательская конфигурация HAProxy активна, но SNI bootstrap ещё не включён.")"
+  warn "$(sd_msg "A normal interactive run will ask for READY, set the PROXY-protocol guard flags and apply the temporary listener." "При обычном интерактивном запуске установщик запросит READY, установит защитные флаги PROXY protocol и включит временный listener.")"
   exit 0
 fi
 
 # This single manager owns the READY attestation, two guard flags, read-only
 # HAProxy preflight, apply, post-check and rollback. No separate HAProxy button.
 if run_bootstrap_manager; then
-  info "MTProxyL + HAProxy bootstrap completed. Temporary public test entry: TCP/${HAPROXY_SNI_BOOTSTRAP_PORT:-24444}."
-  info "WEB remains disabled and public Xray :443 remains untouched."
-  info "The source-restricted firewall allowance and final public :443 cutover are separate acceptance steps."
+  info "$(sd_msg "MTProxyL + HAProxy bootstrap completed. Temporary public test entry: TCP/${HAPROXY_SNI_BOOTSTRAP_PORT:-24444}." "Подготовка MTProxyL + HAProxy bootstrap завершена. Временная публичная точка входа для теста: TCP/${HAPROXY_SNI_BOOTSTRAP_PORT:-24444}.")"
+  info "$(sd_msg "WEB remains disabled and public Xray :443 remains untouched." "WEB остаётся выключенным, публичный Xray :443 не изменялся.")"
+  info "$(sd_msg "The source-restricted firewall allowance and final public :443 cutover are separate acceptance steps." "Разрешение firewall только для выбранного IP-источника и финальное переключение публичного :443 выполняются отдельными этапами приёмки.")"
   exit 0
 else
   result=$?
   case "$result" in
     10|11)
-      warn "MTProxyL is installed, but the SNI bootstrap is not fully active. Proxy stack is PARTIAL."
-      warn "Use Manage server → Network Services → Remnawave SNI ingress to inspect or complete it."
+      warn "$(sd_msg "MTProxyL is installed, but the SNI bootstrap is not fully active. Proxy stack is PARTIAL." "MTProxyL установлен, но SNI bootstrap активирован не полностью. Состояние прокси-компонентов: ЧАСТИЧНО ГОТОВО.")"
+      warn "$(sd_msg "Use Manage server → Network Services → Remnawave SNI ingress to inspect or complete it." "Для проверки или завершения настройки открой «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
       exit 11
       ;;
     *)
-      warn "SNI bootstrap enable failed (exit $result). Review the manager diagnostics before retrying."
+      warn "$(sd_msg "SNI bootstrap enable failed (exit $result). Review the manager diagnostics before retrying." "Не удалось включить SNI bootstrap (код выхода $result). Перед повторной попыткой изучи диагностику менеджера.")"
       exit 11
       ;;
   esac
