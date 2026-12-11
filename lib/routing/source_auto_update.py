@@ -54,6 +54,10 @@ SERVICE = "server-deployment-routing-sources.service"
 TIMER = "server-deployment-routing-sources.timer"
 IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
 IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 MINIMUM_IPV6_ZONE_RECORDS = 1000
 MAX_ZONE_BYTES = 32 * 1024 * 1024
 
@@ -931,12 +935,12 @@ def rollback_latest() -> dict:
         if index_file.is_symlink():
             raise UpdateError("latest backup index is symlinked")
         index = json.loads(index_file.read_text(encoding="utf-8"))
-        print(f"Latest local source promotion: {backup.name}")
-        print(f"Previous commit: {index.get('previous_commit')}")
-        print(f"Promoted commit: {index.get('new_commit')}")
-        print("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.")
-        print("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
-        if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
+        print(_operator_text(f"Latest local source promotion: {backup.name}", f"Последнее локальное обновление источников: {backup.name}"))
+        print(_operator_text(f"Previous commit: {index.get('previous_commit')}", f"Предыдущий commit: {index.get('previous_commit')}"))
+        print(_operator_text(f"Promoted commit: {index.get('new_commit')}", f"Применённый commit: {index.get('new_commit')}"))
+        print(_operator_text("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.", "Будут восстановлены только локальные файлы провайдера, ru.zone, ru6.zone, сгенерированный Client Whitelist и checkout DLC."))
+        print(_operator_text("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После отката уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        if input(_operator_text("Type ROLLBACK to restore this backup: ", "Введи ROLLBACK, чтобы восстановить эту резервную копию: ")).strip() != "ROLLBACK":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         result = rollback_backup(backup)
         result["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
@@ -956,11 +960,11 @@ def approve_pending() -> dict:
             raise UpdateError("pending report is missing or unsafe")
         result = json.loads(report_file.read_text(encoding="utf-8"))
         diff = result.get("diff", {})
-        print(f"Candidate commit: {result.get('candidate_commit')}")
-        print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
-        print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
-        print("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
-        if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
+        print(_operator_text(f"Candidate commit: {result.get('candidate_commit')}", f"Кандидат commit: {result.get('candidate_commit')}"))
+        print(_operator_text(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}", f"Изменения доменов: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}"))
+        print(_operator_text(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}", f"Изменения IPv4 CIDR: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}"))
+        print(_operator_text("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После применения уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        if input(_operator_text("Type PROMOTE to accept: ", "Введи PROMOTE, чтобы принять обновление: ")).strip() != "PROMOTE":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
@@ -1045,7 +1049,7 @@ def main() -> int:
             persist(failed)
         except Exception:
             pass
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
