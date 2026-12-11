@@ -279,11 +279,11 @@ exit 2
             read_until(marker)
             os.write(fd, (value + "\n").encode())
 
-        answer("Config Profile number [1-2]:", "2")
-        answer("Confirm 'StealConfig' is active", "YES")
-        answer("Enable automatic routing source refresh?", auto_answer)
+        answer("Номер Config Profile [1-2]:", "2")
+        answer("Подтверди, что 'StealConfig' активен", "YES")
+        answer("Включить автоматическое обновление источников маршрутизации?", "д" if auto_answer.lower() in {"y", "yes"} else "н")
         if auto_answer.lower() in {"y", "yes"}:
-            answer("Schedule [1/2]:", schedule)
+            answer("Периодичность [1/2]:", "1" if schedule == "1" else "2")
 
         while status is None and time.time() < deadline:
             try:
