@@ -63,7 +63,7 @@ _ui_color() {
 _ui_prompt_text() {
   local text="$1"
   if [[ -r /dev/tty && -w /dev/tty && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
-    printf '\\001\\033[1;36m\\002%s\\001\\033[0m\\002' "$text"
+    printf '\001\033[1;36m\002%s\001\033[0m\002' "$text"
   else
     printf '%s' "$text"
   fi
