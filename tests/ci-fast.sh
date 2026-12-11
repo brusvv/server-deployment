@@ -83,6 +83,7 @@ echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="
+bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
