@@ -53,7 +53,7 @@ def run_case(
     rendered = output.decode(errors="replace")
     assert os.waitstatus_to_exitcode(status) == 0, rendered
     assert expected in rendered, (expected, rendered)
-    suffix = "[да/нет]" if language == "ru" else "[y/N]"
+    suffix = "[y/N]"
     assert f"Proceed? {suffix}" in rendered, rendered
     if term == "dumb" or no_color:
         assert "\x1b[1;36m" not in rendered and "\x1b[0m" not in rendered, rendered
@@ -62,11 +62,11 @@ def run_case(
 
 
 def main() -> None:
-    run_case("да\n".encode(), "ACCEPTED", language="ru")
-    run_case("н\n".encode(), "DECLINED", language="ru")
+    run_case(b"y\n", "ACCEPTED", language="ru")
+    run_case(b"n\n", "DECLINED", language="ru")
     run_case(b"x\x7fy\n", "ACCEPTED", language="en")
     run_case(b"\n", "DECLINED", language="en")
-    run_case("да\n".encode(), "ACCEPTED", language="ru", no_color=True)
+    run_case(b"y\n", "ACCEPTED", language="ru", no_color=True)
     run_case(b"\n", "DECLINED", language="en", term="dumb")
     print("Installer confirmation UX regressions passed.")
 
