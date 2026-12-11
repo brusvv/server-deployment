@@ -102,7 +102,7 @@ def run_bootstrap_error(language: str) -> str:
         (home / ".config" / "server-deployment").mkdir(parents=True)
         shutil.copy2(ROOT / "install.sh", project / "install.sh")
         (home / ".config" / "server-deployment" / "selected_language").write_text(
-            language + "\\n", encoding="utf-8"
+            language + "\n", encoding="utf-8"
         )
         env = os.environ.copy()
         env.pop("SD_LANGUAGE", None)
