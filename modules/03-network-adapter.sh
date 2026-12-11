@@ -11,8 +11,8 @@ if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  info "$(sd_msg "Using the pending HAProxy port plan as the Xray target." "Для Xray используется ожидающий применения план портов HAProxy.")"
 fi
 
-printf 'Target Xray inbound: %s:%s\n' "$XRAY_LOOPBACK_HOST" "$XRAY_LOOPBACK_PORT"
-printf 'Expected fallback socket: %s\n' "$NGINX_SOCKET"
+printf '%s\n' "$(sd_msg "Target Xray inbound: $XRAY_LOOPBACK_HOST:$XRAY_LOOPBACK_PORT" "Целевой inbound Xray: $XRAY_LOOPBACK_HOST:$XRAY_LOOPBACK_PORT")"
+printf '%s\n' "$(sd_msg "Expected fallback socket: $NGINX_SOCKET" "Ожидаемый fallback socket: $NGINX_SOCKET")"
 if [[ -S "$NGINX_SOCKET" ]]; then
  info "$(sd_msg "Fallback socket exists" "Fallback socket существует.")"
 else
