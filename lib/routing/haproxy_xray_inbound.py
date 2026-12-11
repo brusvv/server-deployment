@@ -84,7 +84,8 @@ def _paint(value: str, tone: str = "info", *, stream=None) -> str:
     except (AttributeError, OSError):
         enabled = force
     code = _COLOR_CODES.get(tone)
-    return f"\\033[{code}m{value}\\033[0m" if enabled and code else value
+    escape = chr(27)
+    return f"{escape}[{code}m{value}{escape}[0m" if enabled and code else value
 
 
 def _print_field(label: str, value: str) -> None:
