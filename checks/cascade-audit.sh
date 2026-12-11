@@ -19,16 +19,16 @@ section() { printf '\n===== %s =====\n' "$(_audit_msg "$1" "$2")"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 section "Audit metadata" "Метаданные аудита"
-printf 'Role label: VPS %s\n' "$ROLE"
-printf 'Timestamp: %s\n' "$(date -Is 2>/dev/null || date)"
-printf 'Hostname: %s\n' "$(hostname -f 2>/dev/null || hostname)"
+printf '%s\n' "$(_audit_msg "Role label: VPS $ROLE" "Роль узла: VPS $ROLE")"
+printf '%s\n' "$(_audit_msg "Timestamp: $(date -Is 2>/dev/null || date)" "Время: $(date -Is 2>/dev/null || date)")"
+printf '%s\n' "$(_audit_msg "Hostname: $(hostname -f 2>/dev/null || hostname)" "Имя узла: $(hostname -f 2>/dev/null || hostname)")"
 if [[ -r /etc/os-release ]]; then
   # shellcheck disable=SC1091
   . /etc/os-release
-  printf 'OS: %s %s (%s)\n' "${PRETTY_NAME:-unknown}" "${VERSION_ID:-}" "${ID:-}"
+  printf '%s\n' "$(_audit_msg "OS: ${PRETTY_NAME:-unknown} ${VERSION_ID:-} (${ID:-})" "ОС: ${PRETTY_NAME:-unknown} ${VERSION_ID:-} (${ID:-})")"
 fi
-printf 'Kernel: %s\n' "$(uname -r)"
-printf 'CPU: %s vCPU(s)\n' "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unknown)"
+printf '%s\n' "$(_audit_msg "Kernel: $(uname -r)" "Ядро: $(uname -r)")"
+printf '%s\n' "$(_audit_msg "CPU: $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unknown) vCPU(s)" "CPU: $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo unknown) виртуальных ядер")"
 free -h 2>/dev/null || true
 df -h / 2>/dev/null || true
 
@@ -86,6 +86,15 @@ fi
 section "Cascade-specific reference ports" "Справочные порты каскадной схемы"
 case "$ROLE" in
   A)
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      cat <<'INFO'
+VPS A должна быть входной клиентской Node (Entry).
+Проверь фактические XHTTP listener и управляющий listener Node Remnawave.
+Panel на VPS B должна иметь доступ к настроенному управляющему порту Node
+на VPS A (значение по умолчанию в eGamesAPI bridge helper — 2222/tcp; проверь реальное значение).
+VPS A не должна публиковать входящий Shadowsocks-порт стороны B.
+INFO
+    else
     cat <<'INFO'
 VPS A is expected to be the client Entry Node.
 Inspect actual XHTTP listener(s) and the Remnawave Node control listener.
@@ -93,8 +102,18 @@ The Panel on B must be able to reach A's configured Node control port
 (default 2222/tcp in the eGamesAPI bridge helper; verify the real value).
 A should not expose the B-side Shadowsocks inbound port.
 INFO
+    fi
     ;;
   B)
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      cat <<'INFO'
+VPS B должна размещать Panel и выходную Node (Exit).
+Справочные публичные WEB-порты: 80/tcp и 443/tcp (HAProxy).
+Необязательный bridge listener: используй SS_BRIDGE_ENABLED и SS_BRIDGE_PORT из config/ports.env (по умолчанию выключен; порт 9999/tcp+udp).
+Исторический backend MTProto: 127.0.0.1:15443/tcp (проверь текущую конфигурацию Telemt/HAProxy).
+Трафик Panel -> локальная Node по возможности должен оставаться внутри сервера.
+INFO
+    else
     cat <<'INFO'
 VPS B is expected to host Panel + Exit Node.
 Reference public web ingress: 80/tcp and 443/tcp (HAProxy).
@@ -102,6 +121,7 @@ Optional bridge listener: use SS_BRIDGE_ENABLED and SS_BRIDGE_PORT from config/p
 Historical MTProto backend: 127.0.0.1:15443/tcp (verify current Telemt/HAProxy config).
 Panel -> local Node control traffic should remain internal where possible.
 INFO
+    fi
     section "Remnawave Nginx fingerprint (read-only)" "Проверка конфигурации Nginx Remnawave (только чтение)"
     nginx_conf="/opt/remnawave/nginx.conf"
     if [[ -f "$nginx_conf" ]]; then
@@ -114,10 +134,21 @@ INFO
       echo "$(_audit_msg "WARN: /opt/remnawave/nginx.conf not found; confirm actual eGamesAPI install path" "WARN: /opt/remnawave/nginx.conf не найден; проверь фактический каталог установки eGamesAPI")"
     fi
     if have docker && docker container inspect remnawave-nginx >/dev/null 2>&1; then
-      docker exec remnawave-nginx nginx -t 2>&1 || echo "FAIL: remnawave-nginx config test failed"
+      docker exec remnawave-nginx nginx -t 2>&1 || echo "$(_audit_msg "FAIL: remnawave-nginx config test failed" "FAIL: проверка конфигурации remnawave-nginx не пройдена")"
     else
       echo "$(_audit_msg "WARN: remnawave-nginx container is not present" "WARN: контейнер remnawave-nginx отсутствует")"
     fi
+    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      cat <<'HEADERS'
+Проверка заголовков ответа подписки (вручную, Panel B):
+- Settings -> Subscription Settings -> Custom Response Headers
+- Удали support-url, если он указывает на https://dummy.docs.rw
+- Сохрани ключ profile-title; измени его VALUE на нужное название бренда
+- Проверь profile-web-page-url и другие пользовательские заголовки на demo-домены
+- Отдельно проверь subscription-page brandingSettings.supportUrl
+Не добавляй UUID подписок и полные ссылки подписок в вывод аудита.
+HEADERS
+    else
     cat <<'HEADERS'
 Subscription response-header review (manual, Panel B):
 - Settings -> Subscription Settings -> Custom Response Headers
@@ -127,13 +158,23 @@ Subscription response-header review (manual, Panel B):
 - Check subscription-page brandingSettings.supportUrl separately
 Do not put subscription UUIDs or full subscription URLs in audit output.
 HEADERS
+    fi
     ;;
 esac
 
 section "Safety" "Безопасность"
+if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    cat <<'INFO'
+Аудит выполняется только для чтения. Он не перезапускает службы, не меняет правила firewall,
+не читает секреты и переменные окружения контейнеров, не изменяет Xray/HAProxy.
+В выводе могут присутствовать публичные/частные IP-адреса, имена узлов и исходные адреса правил firewall.
+Перед передачей за пределы команды проверь и при необходимости скрой эти данные.
+INFO
+  else
 cat <<'INFO'
 This audit is read-only. It does not restart services, change firewall rules,
 read secrets, inspect container environment variables, or modify Xray/HAProxy.
 The output may contain public/private IP addresses, hostnames, and firewall
 source addresses. Review/redact those before sharing it outside your team.
 INFO
+  fi
