@@ -26,4 +26,40 @@ finally:
     else:
         os.environ["SD_LANGUAGE"] = _original_language
 
+report_fixture = {
+    "mode": "PREPARED",
+    "checked_at": "2026-12-11T00:00:00Z",
+    "provider_id": "roscomvpn-geosite",
+    "repository": "https://example.invalid/routing",
+    "previous_commit": "a" * 40,
+    "candidate_commit": "b" * 40,
+    "previous_ru_zone_sha256": "c" * 64,
+    "candidate_ru_zone_sha256": "d" * 64,
+    "previous_ru6_zone_sha256": "e" * 64,
+    "candidate_ru6_zone_sha256": "f" * 64,
+    "ru6_zone": {"source": "ipverse"},
+    "diff": {
+        "added_domains_count": 2,
+        "removed_domains_count": 1,
+        "added_cidrs_count": 1,
+        "removed_cidrs_count": 0,
+        "added_domains": ["one.example", "two.example"],
+        "removed_domains": ["old.example"],
+        "added_cidrs": ["203.0.113.0/24"],
+        "removed_cidrs": [],
+        "review_required": True,
+    },
+}
+os.environ["SD_LANGUAGE"] = "ru"
+ru_report = updater.make_report(report_fixture)
+assert "Отчёт автообновления источников маршрутизации" in ru_report
+assert "Сводка изменений" in ru_report
+assert "Требуется ручная проверка" in ru_report
+assert "one.example" in ru_report and "b" * 40 in ru_report
+os.environ["SD_LANGUAGE"] = "en"
+en_report = updater.make_report(report_fixture)
+assert "Routing source auto-update report" in en_report
+assert "Change summary" in en_report
+assert "Manual review required" in en_report
+assert "one.example" in en_report and "b" * 40 in en_report
 print("Routing source auto-update localization tests passed.")
