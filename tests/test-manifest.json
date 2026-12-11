@@ -33,6 +33,18 @@
       "notes": "Runs the real preflight module in a disposable fixture without domains.env: Entry host-preparation must pass without WEB_DOMAIN, while Standard must still fail closed. Port checks use a fake ss command."
     },
     {
+      "id": "cascade-audit-i18n",
+      "path": "tests/cascade-audit-i18n.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Runs the read-only cascade audit with fake system commands and asserts bilingual headings, role guidance and safety notes. No real system inventory, service or firewall commands are executed."
+    },
+    {
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
