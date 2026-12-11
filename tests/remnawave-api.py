@@ -12,6 +12,9 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+_original_language = os.environ.get("SD_LANGUAGE")
+os.environ["SD_LANGUAGE"] = "en"
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "remnawave_api", ROOT / "lib" / "remnawave_api.py"
@@ -1202,5 +1205,20 @@ assert api.DEFAULT_CLIENT_WHITELIST_STATE_FILE == api.DEFAULT_STATE_FILE
 assert api.DEFAULT_CLIENT_HOST_INSPECTOR_STATE_FILE == api.DEFAULT_STATE_FILE
 assert api.DEFAULT_ROUTE_INSPECTOR_STATE_FILE == api.DEFAULT_STATE_FILE
 assert api.DEFAULT_SUBSCRIPTION_SETTINGS_STATE_FILE == api.DEFAULT_STATE_FILE
+
+# Shared API setup/status prompts follow the installer-selected locale.
+os.environ["SD_LANGUAGE"] = "ru"
+assert api._operator_text("Panel administrator login: ", "Логин администратора Panel: ") == "Логин администратора Panel: "
+assert api._operator_text(
+    "Requesting API scopes for {consumers}: {scopes}; token expires in {days} days.",
+    "Запрашиваются разрешения API для {consumers}: {scopes}; срок действия токена — {days} дней.",
+    consumers="config-profiles", scopes="config-profiles:list", days=30,
+).startswith("Запрашиваются разрешения API")
+os.environ["SD_LANGUAGE"] = "en"
+assert api._operator_text("Panel administrator login: ", "Логин администратора Panel: ") == "Panel administrator login: "
+if _original_language is None:
+    os.environ.pop("SD_LANGUAGE", None)
+else:
+    os.environ["SD_LANGUAGE"] = _original_language
 
 print("Shared Remnawave API tests passed.")
