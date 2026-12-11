@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 _menu_use_color=0
-if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then _menu_use_color=1; fi
+if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then _menu_use_color=1; fi
 
 _menu_style() { if [[ "$_menu_use_color" == "1" ]]; then printf '\033[%sm' "$1"; fi; }
 _menu_reset() { [[ "$_menu_use_color" == "1" ]] && printf '\033[0m'; return 0; }
@@ -28,7 +28,7 @@ _menu_load_language() {
     _menu_option '2.' 'Русский'
     printf '\n'
     local choice
-    choice="$(installer_menu_read '  Select [1/2]: ')" || return 1
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2]: ")" || return 1
     case "$choice" in 1) selected=en ;; 2) selected=ru ;; *) _menu_warn "$(_menu_t invalid)"; return 1 ;; esac
     mkdir -p "$(dirname "$file")"
     chmod 700 "$(dirname "$file")"
@@ -87,7 +87,7 @@ _menu_option() {
   printf ' %s\n' "$title"
   [[ -z "$description" ]] || printf '      %s\n' "$description"
 }
-_menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
+_menu_warn() { _menu_style '1;33'; printf '  %s: %s\n' "$(_menu_t warning_prefix)" "$*"; _menu_reset; }
 
 installer_menu_read() {
   local prompt="$1" answer
