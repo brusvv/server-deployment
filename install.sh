@@ -194,17 +194,17 @@ configure_bridge(){
   persist_bridge_settings "$enabled" "$port_value"
  fi
  if [[ "$current_enabled" == "1" && "$enabled" == "1" && "$current_port" != "$port_value" ]]; then
-  warn "Port changed in local config only. Teardown the existing Geo Bridge before creating or attaching profiles with the new port; existing inbound/outbound/firewall state was not migrated."
+  warn "$(sd_msg "Port changed in local config only. Teardown the existing Geo Bridge before creating or attaching profiles with the new port; existing inbound/outbound/firewall state was not migrated." "Порт изменён только в локальной конфигурации. Перед созданием или подключением профилей с новым портом выполни Teardown существующего Geo Bridge: текущие inbound/outbound и правила firewall не переносились.")"
  fi
  if [[ "$current_enabled" == "1" && "$enabled" == "0" ]]; then
-  warn "Local config only: existing routes keep running until eGamesAPI Teardown. Teardown removes Entry routes/outbound, service user/squad and recorded UFW rules; then review the leftover SS inbound in B's Config Profile. This wizard does not change live services."
+  warn "$(sd_msg "Local config only: existing routes keep running until eGamesAPI Teardown. Teardown removes Entry routes/outbound, service user/squad and recorded UFW rules; then review the leftover SS inbound in B's Config Profile. This wizard does not change live services." "Изменена только локальная конфигурация: текущие маршруты продолжат работать до eGamesAPI Teardown. Teardown удаляет маршруты/outbound Entry, пользователя и squad службы, а также записанные правила UFW. После этого проверь оставшийся SS inbound в Config Profile сервера B. Этот мастер не меняет работающие службы.")"
  fi
 }
 while (($#)); do
  case "$1" in
   --check) MODE=check;; --run) MODE=run;; --dry-run) DRY_RUN=1;; --configure-bridge) CONFIGURE_BRIDGE=1;;
-  --stage) shift; (($#)) || die "--stage needs a value"; STAGE="$1";;
-  -h|--help) usage; exit 0;; *) die "Unknown argument: $1";;
+  --stage) shift; (($#)) || die "$(sd_msg "--stage needs a value" "После --stage необходимо указать этап.")"; STAGE="$1";;
+  -h|--help) usage; exit 0;; *) die "$(sd_msg "Unknown argument: $1" "Неизвестный аргумент: $1")";;
  esac; shift
 done
 export SD_MODE="$MODE" SD_DRY_RUN="$DRY_RUN"
@@ -218,9 +218,9 @@ if [[ "$CONFIGURE_BRIDGE" == "1" ]]; then
  load_config
  set +a
  if [[ "$DRY_RUN" == "1" ]]; then
-  info "Dry-run complete. Bridge settings were not saved and no VPS service was changed."
+  info "$(sd_msg "Dry-run complete. Bridge settings were not saved and no VPS service was changed." "Dry-run завершён. Настройки моста не сохранены, службы VPS не изменялись.")"
  else
-  info "Configuration saved. No VPS service, firewall or Remnawave profile was changed."
+  info "$(sd_msg "Configuration saved. No VPS service, firewall or Remnawave profile was changed." "Конфигурация сохранена. Службы VPS, firewall и профили Remnawave не изменялись.")"
  fi
  exit 0
 fi
@@ -231,9 +231,29 @@ if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
  set +a
 fi
 init_logging
+stage_title() {
+ local name="$1"
+ case "$name" in
+  preflight) sd_msg "Preflight checks" "Предварительные проверки" ;;
+  backup) sd_msg "Backup" "Резервное копирование" ;;
+  system) sd_msg "System preparation" "Подготовка системы" ;;
+  remnawave) sd_msg "Remnawave installation" "Установка Remnawave" ;;
+  api) sd_msg "Remnawave API authorization" "Авторизация Remnawave API" ;;
+  adapter) sd_msg "Network adapter" "Сетевой адаптер" ;;
+  proxy-stack) sd_msg "MTProxyL + HAProxy ingress" "Входящий прокси MTProxyL + HAProxy" ;;
+  mtproxyl) sd_msg "MTProxyL" "MTProxyL" ;;
+  haproxy) sd_msg "HAProxy" "HAProxy" ;;
+  haproxy-bootstrap) sd_msg "Remnawave SNI bootstrap" "SNI bootstrap Remnawave" ;;
+  haproxy-bootstrap-disable) sd_msg "Disable Remnawave SNI bootstrap" "Отключение SNI bootstrap Remnawave" ;;
+  validate) sd_msg "Component validation" "Проверка компонентов" ;;
+  warp-masque) sd_msg "Cloudflare WARP / MASQUE" "Cloudflare WARP / MASQUE" ;;
+  routing-protection) sd_msg "Routing & Protection" "Маршрутизация и защита" ;;
+  *) printf '%s' "$name" ;;
+ esac
+}
 run_stage() {
  local name="$1" file="$2"
- info "===== $name ====="
+ info "===== $(stage_title "$name") ====="
  if [[ -n "$_log_file" ]]; then
   # Child stage stderr is piped through tee, so it is not a TTY. Enable the
   # same ANSI level colors for the live console, but strip them from the log.
@@ -250,10 +270,10 @@ run_optional_stage() {
  else
   result=$?
   if (( result == 10 )); then
-   info "Optional stage $name skipped."
+   info "$(sd_msg "Optional stage $(stage_title "$name") skipped." "Необязательный этап «$(stage_title "$name")» пропущен.")"
    return 0
   elif (( result == 11 )); then
-   warn "Optional stage $name failed; continuing with the remaining stages."
+   warn "$(sd_msg "Optional stage $(stage_title "$name") failed; continuing with the remaining stages." "Необязательный этап «$(stage_title "$name")» не выполнен. Продолжаем остальные этапы.")"
    return 0
   fi
   return "$result"
@@ -279,5 +299,5 @@ else
   mtproxyl) run_stage "$STAGE" 04-mtproxyl.sh;; haproxy) run_stage "$STAGE" 05-haproxy.sh;; haproxy-bootstrap) run_stage "$STAGE" 13-haproxy-bootstrap.sh;;
   validate) run_stage "$STAGE" 06-validation.sh;; haproxy-bootstrap-disable) run_stage "$STAGE" 14-haproxy-bootstrap-disable.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
   routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
-  *) die "Unknown stage: $STAGE";; esac
+  *) die "$(sd_msg "Unknown stage: $STAGE" "Неизвестный этап: $STAGE")";; esac
 fi
