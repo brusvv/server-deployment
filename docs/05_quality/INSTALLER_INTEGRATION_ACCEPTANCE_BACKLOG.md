@@ -416,6 +416,19 @@ Destructive-flow PTY acceptance:
 
 ### Localization source review — additional findings and boundaries
 
+#### Standalone routing/protection CLI localization — 2026-12-11
+
+Additional direct CLI surfaces reviewed and localized:
+- `lib/routing/client_protection.py`: Client Whitelist format coverage, reversible-template explanation, APPLY/DISABLE prompts, cancellation and status output. Typed `APPLY` and `DISABLE` remain exact.
+- `lib/routing/nft_guard.py`: nftables Guard apply prerequisites, scope explanation, APPLY prompt, cancel and error prefix. Typed `APPLY` remains exact; JSON status/result payloads are unchanged.
+- `lib/routing/server_guard.py`: VPS-A outbound selection, operator explanation of Cascade/Single-server modes, DNS preflight notes and Apply/Rollback prompts and outcomes. Typed `YES`, `APPLY` and `ROLLBACK` remain exact.
+- `lib/routing/protection_manager.py`: provider selection, RoscomVPN category prompts, editor failures, DLC checkout failures, source override validation/save and confirmation errors.
+- Added RU/EN helper assertions to `tests/client-protection.py`, `tests/nft-guard.py` and `tests/server-guard.py`; all three are in `tests/ci-fast.sh`.
+
+Remaining audit boundary:
+- Direct user-facing helper output under `checks/`, other less-frequently invoked `lib/routing` flows, and rollback/error branches still need a separate exhaustive scan. Do not mark the entire repository string audit complete yet.
+- Raw OS/Docker/Git/HTTP library exceptions may include English vendor text. Keep a localized operator explanation around the original cause where the exact upstream detail is useful.
+- The destructive removal PTY integration suite is registered and its current Integration/filesystem job has passed; Fast/static verification is still running for the latest source batch.
 #### Confirmation input contract — 2026-12-11
 
 All ordinary yes/no prompts use the ASCII input contract in both languages: `[y/N]`. `y`/`yes` accepts; `n`/`no` declines; Enter declines. The surrounding question and explanatory text are localized, but Cyrillic `д`, `н`, `да`, and `нет` are not accepted as confirmation tokens. The domain wizard follows the same contract for both the HTTP → HTTPS question and the final save confirmation. This rule does not replace typed safety phrases (`YES`, `REMOVE`, `DELETE`, `PATCH`, `SINGLE-NODE`), which remain exact and unchanged.
