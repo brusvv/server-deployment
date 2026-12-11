@@ -88,11 +88,11 @@ def get_status(
         marker_present = begin_count > 0 or end_count > 0
         marker_valid = begin_count == 1 and end_count == 1 and config_text.index(MANAGED_BEGIN) < config_text.index(MANAGED_END)
         if marker_present and not marker_valid:
-            details.append("Managed HAProxy markers are incomplete or duplicated.")
+            details.append(_operator_text("Managed HAProxy markers are incomplete or duplicated.", "Маркеры управляемого блока HAProxy отсутствуют, дублируются или расположены неверно."))
         service_active = runner(["systemctl", "is-active", "--quiet", service]).returncode == 0
         ss = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
         if ss.returncode not in (0, 1):
-            details.append("Could not inspect the bootstrap listener with ss.")
+            details.append(_operator_text("Could not inspect the bootstrap listener with ss.", "Не удалось проверить bootstrap listener с помощью ss."))
             inspection_ok = False
         listener_output = (ss.stdout or "").strip()
     except (OSError, UnicodeError, ValueError) as exc:
@@ -114,17 +114,17 @@ def get_status(
             state = "DEGRADED"
     elif listener_present:
         state = "CONFLICT"
-        details.append("Bootstrap port is occupied but no managed SNI block exists in the configured HAProxy file.")
+        details.append(_operator_text("Bootstrap port is occupied but no managed SNI block exists in the configured HAProxy file.", "Bootstrap-порт занят, но в указанном файле HAProxy нет управляемого SNI-блока."))
     elif send_proxy == "1" or accept_confirmed == "1":
         state = "DEGRADED"
-        details.append("PROXY-protocol guard flags are set, but the managed SNI listener is absent.")
+        details.append(_operator_text("PROXY-protocol guard flags are set, but the managed SNI listener is absent.", "Защитные флаги PROXY protocol включены, но управляемый SNI listener отсутствует."))
     else:
         state = "OFF"
 
     if marker_present and not marker_valid:
-        details.append("Refusing automatic changes until the managed HAProxy block is inspected.")
+        details.append(_operator_text("Refusing automatic changes until the managed HAProxy block is inspected.", "Автоматические изменения запрещены до проверки управляемого блока HAProxy."))
     if marker_present and marker_valid and listener_present and not listener_is_haproxy:
-        details.append("The configured bootstrap port is occupied by a process other than HAProxy.")
+        details.append(_operator_text("The configured bootstrap port is occupied by a process other than HAProxy.", "Указанный bootstrap-порт занят процессом, отличным от HAProxy."))
     return {
         "state": state,
         "bootstrap_port": port,
@@ -245,7 +245,7 @@ def run_stage(mode: str, stage: str) -> int:
             env["SD_ASSUME_YES"] = "1"
         return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     except OSError as exc:
-        print(f"ERROR: could not start installer stage: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {_operator_text('Could not start installer stage', 'Не удалось запустить этап установщика')}: {exc}", file=sys.stderr)
         return 127
 
 
@@ -270,76 +270,76 @@ def enable(args: argparse.Namespace) -> int:
     before = get_status(args.services_env, args.config, args.service)
     if before["state"] != "OFF":
         print_status(before)
-        print("ERROR: automatic enable is allowed only when the SNI bootstrap is fully OFF.", file=sys.stderr)
+        print(_operator_text("ERROR: automatic enable is allowed only when the SNI bootstrap is fully OFF.", "ОШИБКА: автоматическое включение разрешено только при полностью выключенном SNI bootstrap."), file=sys.stderr)
         return 1
     if not ask_profile_confirmation():
-        print("Enable cancelled; no files or services were changed.")
+        print(_operator_text("Enable cancelled; no files or services were changed.", "Включение отменено; файлы и службы не изменялись."))
         return 10
 
     try:
         backup = update_flags(args.services_env, True)
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"ERROR: could not enable PROXY-protocol guard flags: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR: could not enable PROXY-protocol guard flags', 'ОШИБКА: не удалось включить защитные флаги PROXY protocol')}: {exc}", file=sys.stderr)
         return 1
 
     code = run_stage("check", "haproxy-bootstrap")
     if code != 0:
         restore_backup(args.services_env, backup)
-        print(f"Preflight failed (exit {code}); services.env was restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"Preflight failed (exit {code}); services.env was restored from {backup}.", f"Предварительная проверка завершилась с кодом {code}; services.env восстановлен из {backup}."), file=sys.stderr)
         return code
     code = run_stage("run", "haproxy-bootstrap")
     if code != 0:
         restore_backup(args.services_env, backup)
-        print(f"Enable did not complete (exit {code}); services.env was restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"Enable did not complete (exit {code}); services.env was restored from {backup}.", f"Включение не завершилось (код {code}); services.env восстановлен из {backup}."), file=sys.stderr)
         return code
 
     after = get_status(args.services_env, args.config, args.service)
     if after["state"] != "ACTIVE":
         restore_backup(args.services_env, backup)
         print_status(after)
-        print(f"ERROR: post-apply verification failed. Guard flags restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"ERROR: post-apply verification failed. Guard flags restored from {backup}.", f"ОШИБКА: проверка после применения не пройдена. Защитные флаги восстановлены из {backup}."), file=sys.stderr)
         return 1
-    print(f"Enable complete. services.env backup: {backup}")
+    print(_operator_text(f"Enable complete. services.env backup: {backup}", f"Включение завершено. Резервная копия services.env: {backup}"))
     return 0
 
 
 def disable(args: argparse.Namespace) -> int:
     before = get_status(args.services_env, args.config, args.service)
     if before["state"] == "OFF":
-        print("SNI bootstrap is already OFF; no HAProxy reload is needed.")
+        print(_operator_text("SNI bootstrap is already OFF; no HAProxy reload is needed.", "SNI bootstrap уже выключен; перезагрузка HAProxy не требуется."))
         return 0
     if before["state"] in ("UNKNOWN", "CONFLICT"):
         print_status(before)
-        print("ERROR: refusing automatic disable while the managed state is ambiguous.", file=sys.stderr)
+        print(_operator_text("ERROR: refusing automatic disable while the managed state is ambiguous.", "ОШИБКА: автоматическое отключение запрещено, пока состояние управляемого блока неоднозначно."), file=sys.stderr)
         return 1
     if not before["managed_block"] and not before["listener_present"]:
         try:
             backup = update_flags(args.services_env, False)
         except (OSError, UnicodeError, ValueError) as exc:
-            print(f"ERROR: could not reset stale guard flags: {exc}", file=sys.stderr)
+            print(f"{_operator_text('ERROR: could not reset stale guard flags', 'ОШИБКА: не удалось сбросить устаревшие защитные флаги')}: {exc}", file=sys.stderr)
             return 1
-        print(f"No managed HAProxy listener was present. Stale guard flags reset; backup: {backup}")
+        print(_operator_text(f"No managed HAProxy listener was present. Stale guard flags reset; backup: {backup}", f"Управляемый listener HAProxy отсутствовал. Устаревшие защитные флаги сброшены; резервная копия: {backup}"))
         return 0
 
     code = run_stage("check", "haproxy-bootstrap-disable")
     if code != 0:
-        print(f"Disable preflight failed (exit {code}); no live change was made.", file=sys.stderr)
+        print(_operator_text(f"Disable preflight failed (exit {code}); no live change was made.", f"Предварительная проверка отключения завершилась с кодом {code}; работающие службы не изменялись."), file=sys.stderr)
         return code
     code = run_stage("run", "haproxy-bootstrap-disable")
     if code != 0:
-        print(f"Disable did not complete (exit {code}); guard flags were left unchanged.", file=sys.stderr)
+        print(_operator_text(f"Disable did not complete (exit {code}); guard flags were left unchanged.", f"Отключение не завершилось (код {code}); защитные флаги не изменены."), file=sys.stderr)
         return code
     try:
         backup = update_flags(args.services_env, False)
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"WARNING: HAProxy listener is disabled, but services.env flags could not be reset: {exc}", file=sys.stderr)
+        print(_operator_text(f"WARNING: HAProxy listener is disabled, but services.env flags could not be reset: {exc}", f"ВНИМАНИЕ: listener HAProxy отключён, но защитные флаги в services.env не удалось сбросить: {exc}"), file=sys.stderr)
         return 1
     after = get_status(args.services_env, args.config, args.service)
     if after["state"] != "OFF":
         print_status(after)
-        print(f"WARNING: disable completed, but status is not OFF. services.env backup: {backup}", file=sys.stderr)
+        print(_operator_text(f"WARNING: disable completed, but status is not OFF. services.env backup: {backup}", f"ВНИМАНИЕ: отключение завершено, но итоговый статус не OFF. Резервная копия services.env: {backup}"), file=sys.stderr)
         return 1
-    print(f"Disable complete. services.env backup: {backup}")
+    print(_operator_text(f"Disable complete. services.env backup: {backup}", f"Отключение завершено. Резервная копия services.env: {backup}"))
     return 0
 
 
