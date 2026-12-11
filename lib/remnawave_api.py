@@ -1165,7 +1165,7 @@ def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text("Manage the shared Server Deployment API token for Remnawave.", "Управление общим API-токеном Server Deployment для Remnawave."))
     parser.add_argument(
         "action",
         choices=(
@@ -1202,7 +1202,7 @@ def main(argv: list[str] | None = None) -> int:
                 or jwt_role(admin_access_token) != "ADMIN"
             ):
                 raise RemnawaveAPIError(
-                    "Expected one ADMIN access token on stdin; token was not accepted"
+                    _operator_text("Expected one ADMIN access token on stdin; token was not accepted", "В stdin ожидался один ADMIN access token; токен не принят.")
                 )
             configure_shared_api(
                 url=args.url,
@@ -1211,7 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            raise RemnawaveAPIError("Interactive Remnawave API configuration requires a TTY")
+            raise RemnawaveAPIError(_operator_text("Interactive Remnawave API configuration requires a TTY", "Для интерактивной настройки API Remnawave требуется TTY."))
         configure_shared_api(state_file=state_file)
         return 0
     except RemnawaveAPIError as exc:
