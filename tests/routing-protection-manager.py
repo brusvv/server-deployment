@@ -424,6 +424,19 @@ try:
     assert pm._operator_text("Custom GitHub repository", "Собственный репозиторий GitHub") == "Собственный репозиторий GitHub"
     pm.os.environ["SD_LANGUAGE"] = "en"
     assert pm._operator_text("Provider", "Источник") == "Provider"
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+
+    for language, expected_heading in (("en", "Client Whitelist domain source provider:"), ("ru", "Источник доменов Client Whitelist:")):
+        pm.os.environ["SD_LANGUAGE"] = language
+        menu_output = TtyIO()
+        with patch.object(pm.sys, "stdin", TtyIO("")), patch.object(pm.sys, "stdout", menu_output):
+            result = pm.select_domain_source_provider(input_fn=lambda prompt: "0")
+        assert result["mode"] == "CANCELLED"
+        assert expected_heading in menu_output.getvalue()
+        assert "\\nClient Whitelist" not in menu_output.getvalue()
 finally:
     if _original_language is None:
         pm.os.environ.pop("SD_LANGUAGE", None)
