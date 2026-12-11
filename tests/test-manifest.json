@@ -807,9 +807,10 @@
       "requires": [
         "python3",
         "pty",
-        "bash"
+        "bash",
+        "git"
       ],
-      "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with the saved language set to RU/EN. Confirms prompts/output use the persisted language and pressing Enter retains the disabled bridge settings without writing config changes."
+      "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with saved RU/EN language. Also runs the early bootstrap path against an existing non-checkout directory to verify saved-language diagnostics without cloning or changing any live service or project files. Enter retains disabled bridge settings."
     }
   ],
   "required_coverage": [
