@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -35,6 +36,7 @@ from routing.whitelist.api import (  # noqa: E402
     load_template_selectors,
     load_xray_proxy_tag,
     preview_client_whitelist,
+    _operator_text,
 )
 from routing.whitelist.dlc import (  # noqa: E402
     ExpandedClientList,
@@ -905,5 +907,22 @@ with tempfile.TemporaryDirectory() as temp:
     patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
     assert patches_after == patches_before
     assert lifecycle.status(lifecycle_state)["status"] == "ACTIVE"
+
+# Interactive apply confirmation follows the selected installer language.
+_original_language = os.environ.get("SD_LANGUAGE")
+try:
+    os.environ["SD_LANGUAGE"] = "ru"
+    assert _operator_text(
+        "This will PATCH the five discovered Remnawave Subscription Templates.",
+        "Будут изменены через PATCH пять обнаруженных Subscription Templates Remnawave.",
+    ).startswith("Будут изменены")
+    assert _operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ") == "Введи APPLY, чтобы продолжить: "
+    os.environ["SD_LANGUAGE"] = "en"
+    assert _operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ") == "Type APPLY to continue: "
+finally:
+    if _original_language is None:
+        os.environ.pop("SD_LANGUAGE", None)
+    else:
+        os.environ["SD_LANGUAGE"] = _original_language
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
