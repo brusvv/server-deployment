@@ -193,7 +193,7 @@ def main() -> None:
         # Missing PROXY_PORT is reported once, through the selected locale.
         saved_settings = settings.read_bytes()
         settings.write_text(
-            BASE_SETTINGS.replace("PROXY_PORT='24443'\\n", ""),
+            BASE_SETTINGS.replace("PROXY_PORT='24443'\n", ""),
             encoding="utf-8",
         )
         try:
