@@ -350,17 +350,27 @@ Panel 2.x is out of scope. Do not mark the API integration fully accepted until 
 - [x] Run and pass the full fast/static and integration CI jobs on exact code head `c3c568eddf56ffb8948e7e322a06d9a87d08144c` ([push CI run](https://github.com/brusvv/server-deployment/actions/runs/48781923755)); both jobs succeeded. PR workflow [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was still in progress at the last status check.
 - [ ] Complete clean disposable-VM install tests in Russian and English.
 
+### CI evidence after unified y/n and Node activation hand-off — 2026-12-11
+
+The exact code HEAD `e9e33f0ec936749c547c744cada94265ee61d927` passed:
+- Push run [#48782527581](https://github.com/brusvv/server-deployment/actions/runs/48782527581): Fast/static and Integration/filesystem — PASS.
+- PR run [#48782533907](https://github.com/brusvv/server-deployment/actions/runs/48782533907): Fast/static and Integration/filesystem — PASS.
+- PR run [#48782533953](https://github.com/brusvv/server-deployment/actions/runs/48782533953): migration API fixtures — PASS.
+
+These are automated repository checks, not live VPS acceptance. Operator-provided listener evidence is recorded separately in the SNI test profile section.
+
 ### SNI loopback inbound test profile
 - [x] Operator selected dedicated test Config Profile `StealConfig`.
 - [x] Operator ran managed `apply`; command returned `Applied: ACTIVE` and recorded protected backup `/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`.
 - [x] Operator confirms `Steal-Haproxy` is now present/enabled on the intended test Node in Core Configuration; runtime listener read-back is still pending.
 - [ ] Enable it in the same Internal Squad(s) as `Steal`.
-- [ ] Verify Node Online; confirm `127.0.0.1:1443` listens and the old public `:443` listener remains active.
+- [x] Operator verified with `sudo ss -lntp 'sport = :1443'` and `sudo ss -lntp 'sport = :443'`: `127.0.0.1:1443` and `*:443` both report LISTEN and are owned by the same `rw-core` process (PID 104279 in the supplied snapshot).
 - [ ] Confirm 1443 is not public and is not exposed by a Host/subscription.
 - [ ] Test client traffic through temporary HAProxy/MTProxyL bootstrap with PROXY protocol.
 - [ ] Only after separate acceptance, plan final public TCP/443 cutover. No public Host reassignment or cutover has been performed or approved here.
 
-Operator update — 2026-12-11: `Steal-Haproxy` has now been added/enabled on the intended Node. This closes the manual Core Configuration activation item only; it does not prove that `127.0.0.1:1443` is listening or that the inbound is enabled in the same Internal Squad(s) as `Steal`.
+Operator update — 2026-12-11: `Steal-Haproxy` has now been added/enabled on the intended Node. Listener read-back is now confirmed: Xray (`rw-core`) listens on both `127.0.0.1:1443` and the existing public `*:443`; both sockets were present in the same `ss` snapshot. This verifies the two listeners are loaded concurrently. It does not by itself prove Panel Node heartbeat, Internal Squad membership, external unreachability of 1443, or end-to-end PROXY/client traffic.
+- [ ] Verify Node Online independently in Remnawave Node status/heartbeat; socket ownership alone does not establish Panel heartbeat health.
 
 The operator-applied Config Profile change is not a Node-runtime or traffic PASS. Keep the existing public Host and `Steal :443` in place until the manual Node/Squad and traffic checks are complete.
 
