@@ -80,6 +80,7 @@ done
 
 # A non-color terminal must never receive ANSI escapes, even when the caller
 # explicitly requests forced colors for piped output.
+# shellcheck disable=SC2016 # Keep the child-shell test program literal.
 plain_output="$(
   env -u NO_COLOR TERM=dumb SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
     source "$SD_ROOT/lib/common.sh"
@@ -94,6 +95,7 @@ plain_output="$(
   echo "ANSI escapes leaked into TERM=dumb output" >&2
   exit 1
 }
+# shellcheck disable=SC2016 # Keep the child-shell test program literal.
 no_color_output="$(
   env NO_COLOR=1 TERM=xterm-256color SD_ROOT="$ROOT" SD_FORCE_COLOR_LOGS=1 bash -c '
     source "$SD_ROOT/lib/common.sh"
