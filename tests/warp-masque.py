@@ -2,6 +2,9 @@
 import contextlib, importlib.util, io, json, os, sys, tempfile
 from pathlib import Path
 from unittest.mock import patch
+
+_original_language = os.environ.get("SD_LANGUAGE")
+os.environ["SD_LANGUAGE"] = "en"
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("warp_masque",ROOT/"lib"/"warp_masque.py")
 wm=importlib.util.module_from_spec(spec); sys.modules[spec.name]=wm; spec.loader.exec_module(wm)
@@ -341,7 +344,6 @@ assert "Назад" in localized and "Back" not in localized
 assert f"{chr(27)}[1;36m╰" in localized
 
 # User-facing validation and confirmation strings use the shared language.
-_original_language = os.environ.get("SD_LANGUAGE")
 try:
     os.environ["SD_LANGUAGE"] = "ru"
     assert wm.tr("Transport must be h2 or h3") == "Транспорт должен быть h2 или h3."
