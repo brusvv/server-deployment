@@ -57,6 +57,8 @@ else
       warn "$(sd_msg "Extended+ API setup was declined. The profile stops before Routing & Protection; configure the token from Manage server and rerun Extended+." "Настройка API для Extended+ отклонена. Профиль остановится до этапа «Маршрутизация и защита». Настрой токен через меню управления сервером и повторно запусти Extended+.")"
     else
       info "$(sd_msg "Shared Server Deployment API token setup skipped; it can be configured later from Manage server." "Настройка общего API-токена Server Deployment пропущена. Её можно выполнить позже через меню управления сервером.")"
+      # Preserve the installer contract: 10 means an intentional optional skip.
+      exit 10
     fi
   else
     if (( extended_plus_required )); then
