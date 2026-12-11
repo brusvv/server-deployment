@@ -2,7 +2,7 @@
 
 ## 1. Scope and evidence classes
 
-This plan describes the current installer branch `feature/remnawave-api-auth-and-fresh-install`. Keep static checks, local regression, mocked integration, PTY interaction, disposable-VM installation, two-VPS routing and live endpoint acceptance separate. CI does not prove installation on a real VPS.
+This plan describes the active installer branch `feature/mtproxyl-haproxy-nginx-inspector` (PR #18, draft). Keep static checks, local regression, mocked integration, PTY interaction, disposable-VM installation, two-VPS routing and live endpoint acceptance separate. CI does not prove installation on a real VPS.
 
 The branch-specific open work and acceptance sequence are tracked in [INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md](INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md). Existing test inventory and CI membership are in [TEST_CATALOG.md](TEST_CATALOG.md).
 
@@ -12,10 +12,11 @@ The following sequences are read from the profile definitions:
 
 | Path | Stage sequence | Optional stages | Expected result / boundary |
 |---|---|---|---|
-| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; optional shared API authentication |
-| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Node and optional network/proxy integrations |
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; the shared API token is created during the installer hand-off or configured later |
+| Extended | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | One optional MTProxyL + HAProxy ingress stage; requires a prepared Xray loopback inbound |
+| Extended+ | `preflight → backup → system → remnawave → api → proxy-stack → validate → routing-protection → warp-masque` | `proxy-stack`, `warp-masque` | API authorization and Routing Protection are required; Routing Protection applies Client Whitelist, Xray Server RU Guard and host-wide nftables RU Guard |
 | Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or live A→B routing |
-| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit; live Shadowsocks bridge remains a separate operator workflow |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | Panel + local Exit; live Shadowsocks bridge remains a separate operator workflow |
 
 The combined eGamesAPI Panel + Node mode is documented by upstream as not recommended for production. The profile list is not proof of production suitability or a complete A→B cascade.
 
@@ -160,3 +161,54 @@ GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/r
 The documentation follow-up, run [#1049](https://github.com/brusvv/server-deployment/actions/runs/47627806883), passed both jobs on current documentation HEAD `b9d5e6ed4aff952daff0269bddbc821400c04f78`.
 
 CI evidence is automated/mock evidence only. The disposable Panel 3.x acceptance remains NOT_RUN, including real scope catalog compatibility, token creation and expiry read-back, Config Profile list/get/PATCH, denial of unrelated/destructive calls, live DELETE rollback and interrupted-process recovery. No disposable VM, live firewall runtime or two-node bridge acceptance is implied by these runs.
+
+## 7. Current installer localization and terminal UX work (2026-12-11)
+
+The Russian interface is being completed in phases. Do not equate menu translation with full localization of every installer-stage diagnostic.
+
+Implemented in the active branch:
+- Russian labels and explanations for Standard, Extended, Extended+, Cascade A and Cascade B profile selection and confirmation;
+- profile confirmation now displays human-readable localized stage names instead of internal stage IDs;
+- the domain wizard uses Russian role labels, HTTP → HTTPS questions, summaries, validation errors and save/backup messages;
+- shared confirmations display `[да/нет]` in Russian and `[y/N]` in English; empty input remains a safe decline;
+- operator instructions for Xray loopback/PROXY protocol and stage messages for MTProxyL, HAProxy, SNI bootstrap, backup/restore and several preflight/API steps have Russian translations;
+- terminal highlighting uses cyan/white for headings and input prompts, green for success, yellow for optional/warning states and red for errors; `NO_COLOR` and `TERM=dumb` disable ANSI output.
+
+Remaining localization work:
+- complete a scan of all user-visible output in `modules/00–15`, `installer/manage.sh`, helpers and error/rollback branches;
+- identify any English that is an intentional upstream menu label, executable command, API endpoint, protocol field or configuration key; preserve the exact technical token and add a Russian explanation instead of translating it;
+- run both Russian and English PTY scenarios for every confirmation and selection flow;
+- verify colors in a PTY and verify plain output with `NO_COLOR=1` and `TERM=dumb`;
+- ensure persistent logs strip ANSI escape sequences and remain readable.
+
+Localization verification commands:
+```bash
+bash tests/ci-fast.sh
+bash tests/ci-integration.sh
+bash tests/shellcheck.sh
+python3 tests/installer-domain-wizard.py
+python3 tests/installer-confirmation-ux.py
+python3 tests/installer-orchestration.py
+```
+
+These tests verify source/fixture/PTY behavior only. Disposable-VM installation in both languages remains a separate acceptance gate.
+
+## 8. Current SNI loopback inbound acceptance state (2026-12-11)
+
+The operator applied the managed Config Profile change to the dedicated test profile `StealConfig` using `lib/routing/haproxy_xray_inbound.py apply`. The command reported `Applied: ACTIVE` and created a protected backup at:
+
+`/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`
+
+This proves the Config Profile PATCH/read-back helper reported success. It does **not** prove the inbound is enabled on the Node, included in the applicable Internal Squads, listening on loopback or carrying client traffic.
+
+Pending manual/runtime evidence:
+1. Enable `Steal-Haproxy` under the intended test Node → Core Configuration; keep `Steal` enabled.
+2. Add `Steal-Haproxy` to the same Internal Squad(s) as `Steal`.
+3. Verify Node is Online and `ss` shows `127.0.0.1:1443` while the existing public `:443` listener remains intact.
+4. Verify 1443 is not publicly reachable and is not published by any Host/subscription.
+5. Test real client traffic through the temporary HAProxy/MTProxyL bootstrap listener with PROXY protocol enabled.
+6. Only after independent acceptance should final public TCP/443 cutover be planned. No production Host reassignment or public port cutover is approved by this status note.
+
+## 9. Current CI status
+
+The latest code changes include Russian copy updates, localized confirmations, PTY expectation updates and source-contract changes. The workflow must pass both `fast-static` and `integration-regression` on the exact current branch head before the localization batch is considered CI-verified. Pending/running workflow status is not PASS. CI is not evidence of a live VPS/Panel/Node test.
