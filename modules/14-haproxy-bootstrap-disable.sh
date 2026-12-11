@@ -54,7 +54,7 @@ for raw in open(sys.argv[1], encoding="utf-8"):
         print(next(value for value in match.groups() if value is not None))
         break
 else:
-    raise SystemExit("PROXY_PORT is missing from MTProxyL settings")
+    raise SystemExit(1)
 PY
 )" || die "$(sd_msg "Could not read MTProxyL PROXY_PORT." "Не удалось прочитать PROXY_PORT из настроек MTProxyL.")"
 [[ "$telemt_port" =~ ^[0-9]{1,5}$ ]] || die "$(sd_msg "MTProxyL PROXY_PORT is invalid." "Недопустимое значение MTProxyL PROXY_PORT.")"
