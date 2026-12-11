@@ -6,6 +6,7 @@ The MTProxyL settings file is parsed as data. It is never sourced or executed.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import sys
@@ -28,27 +29,76 @@ REQUIRED_SECTIONS = {
 }
 
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+_LABELS_RU = {
+    "MTProxyL settings": "Настройки MTProxyL",
+    "Selfmask domain agreement": "Совпадение домена Selfmask",
+    "WEB domain agreement": "Совпадение домена WEB",
+    "Remnawave SNI uniqueness": "Уникальность SNI Remnawave",
+    "Remnawave SNI allowlist": "Список разрешённых SNI Remnawave",
+    "WEB SNI separation": "Отделение SNI WEB",
+    "Selfmask SNI separation": "Отделение SNI Selfmask",
+    "WEB / Selfmask separation": "Разделение WEB и Selfmask",
+    "MTProxyL HAProxy config structure": "Структура конфигурации HAProxy MTProxyL",
+    "Selfmask bind port": "Порт привязки Selfmask",
+    "Selfmask port agreement": "Совпадение порта Selfmask",
+    "Selfmask loopback-only bind": "Привязка Selfmask только к loopback",
+    "Public WEB SNI route": "Публичный SNI-маршрут WEB",
+    "Public MTProto fallback": "Резервный маршрут MTProto",
+    "WEB TLS PROXY receiver": "Приём PROXY для WEB TLS",
+    "WEB TLS PROXY sender": "Отправка PROXY для WEB TLS",
+}
+
+
+_DETAILS_RU = {
+    "value is empty": "значение не задано",
+    "invalid hostname": "некорректное доменное имя",
+    "list is empty": "список пуст",
+    "contains at least one hostname": "содержит как минимум одно доменное имя",
+    "WEB_DOMAIN is outside REMNAWAVE_SNI_DOMAINS": "WEB_DOMAIN не входит в REMNAWAVE_SNI_DOMAINS",
+    "SELFMASK_DOMAIN is outside REMNAWAVE_SNI_DOMAINS": "SELFMASK_DOMAIN не входит в REMNAWAVE_SNI_DOMAINS",
+    "WEB_DOMAIN and SELFMASK_DOMAIN are distinct": "WEB_DOMAIN и SELFMASK_DOMAIN различаются",
+    "required WEB, Selfmask, MTProto and public frontends are present": "обязательные frontend WEB, Selfmask, MTProto и публичный frontend присутствуют",
+    "must be a TCP port from 1 to 65535": "должен быть TCP-портом от 1 до 65535",
+    "shared WEB TLS frontend has one loopback bind and accepts PROXY protocol": "общий WEB TLS frontend имеет одну loopback-привязку и принимает PROXY protocol",
+    "public SNI frontend sends PROXY protocol to WEB TLS frontend": "публичный SNI frontend отправляет PROXY protocol в WEB TLS frontend",
+    "unknown/non-WEB SNI falls through to mtproxyl_mtproto": "неизвестный или не-WEB SNI направляется в mtproxyl_mtproto",
+}
+
+
+def _localized_detail(detail: str) -> str:
+    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return _DETAILS_RU.get(detail, detail)
+    return detail
+
+
 class Readiness:
     def __init__(self) -> None:
         self.failures: list[str] = []
         self.passes: list[str] = []
 
     def check(self, ok: bool, label: str, detail: str) -> None:
+        if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+            label = _LABELS_RU.get(label, label)
+            detail = _localized_detail(detail)
         line = f"[{'PASS' if ok else 'BLOCK'}] {label}: {detail}"
         print(line)
         (self.passes if ok else self.failures).append(line)
 
     def finish(self) -> int:
         if self.failures:
-            print(
-                f"MTProxyL WEB + Selfmask HAProxy readiness: NOT READY "
-                f"({len(self.failures)} blocker(s), {len(self.passes)} passed check(s))"
-            )
+            print(_operator_text(
+                f"MTProxyL WEB + Selfmask HAProxy readiness: NOT READY ({len(self.failures)} blocker(s), {len(self.passes)} passed check(s))",
+                f"Проверка готовности MTProxyL WEB + Selfmask HAProxy: НЕ ГОТОВО ({len(self.failures)} блокирующих проблем, пройдено проверок: {len(self.passes)})"
+            ))
             return 1
-        print(
-            f"MTProxyL WEB + Selfmask HAProxy readiness: READY "
-            f"({len(self.passes)} checks passed)"
-        )
+        print(_operator_text(
+            f"MTProxyL WEB + Selfmask HAProxy readiness: READY ({len(self.passes)} checks passed)",
+            f"Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО (пройдено проверок: {len(self.passes)})"
+        ))
         return 0
 
 
