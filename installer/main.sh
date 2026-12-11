@@ -133,7 +133,7 @@ while true; do
     while true; do
       if installer_menu_select_profile; then
         [[ -f "$INSTALL_PROFILE_FILE" ]] || {
-          printf 'ERROR: installation profile not found: %s\n' "$INSTALL_PROFILE_FILE" >&2
+          _menu_warn "$(_menu_t profile_missing): $INSTALL_PROFILE_FILE"
           exit 1
         }
         # shellcheck disable=SC1090
@@ -158,7 +158,7 @@ while true; do
 done
 
 if [[ "${EUID:-$(id -u)}" != 0 ]]; then
-  printf 'ERROR: run the installer as root (sudo ./install.sh).\n' >&2
+  _menu_warn "$(_menu_t manage_root_required)"
   exit 1
 fi
 
