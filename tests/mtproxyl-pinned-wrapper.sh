@@ -99,6 +99,21 @@ run_check "$fixture" >"$TMP/baseline.out" 2>&1 || {
 }
 grep -Fq 'Preflight only: no MTProxyL installer' "$TMP/baseline.out"
 grep -Fq 'Pinned upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline.out"
+
+# Saved language must control the operator-facing wrapper summary and diagnostics.
+run_check "$fixture" SD_LANGUAGE=ru >"$TMP/baseline-ru.out" 2>&1 || {
+  cat "$TMP/baseline-ru.out" >&2
+  exit 1
+}
+grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru.out"
+grep -Fq 'Закреплённый upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline-ru.out"
+sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
+if run_check "$fixture" SD_LANGUAGE=ru >"$TMP/russian-error.out" 2>&1; then
+  echo "Russian Selfmask/Panel SNI collision unexpectedly passed" >&2
+  exit 1
+fi
+grep -Fq 'SELFMASK_DOMAIN не должен совпадать с доменами SNI Remnawave' "$TMP/russian-error.out"
+sed -i 's/SELFMASK_DOMAIN="panel.example.com"/SELFMASK_DOMAIN="mask.example.com"/' "$fixture/config/domains.env"
 # The first install is MTProto-only on the temporary port; WEB stays disabled
 # until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
 grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
