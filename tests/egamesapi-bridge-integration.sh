@@ -73,6 +73,20 @@ sr_ask_port() {
 }
 EOF
 
+# The standalone patcher help and read-only report follow the selected RU/EN language.
+ru_help="$(SD_LANGUAGE=ru python3 "$ROOT/checks/egamesapi-bridge-integration.py" --help)"
+ru_regional_help="$(SD_LANGUAGE=ru_RU python3 "$ROOT/checks/egamesapi-bridge-integration.py" --help)"
+en_help="$(SD_LANGUAGE=en python3 "$ROOT/checks/egamesapi-bridge-integration.py" --help)"
+grep -Fq 'Связать настройки моста Server Deployment' <<<"$ru_help"
+grep -Fq 'Связать настройки моста Server Deployment' <<<"$ru_regional_help"
+grep -Fq 'Connect Server Deployment bridge settings' <<<"$en_help"
+ru_check="$(SD_LANGUAGE=ru python3 "$ROOT/checks/egamesapi-bridge-integration.py" --check --config-file "$config" "$module")"
+grep -Fq 'ГОТОВО: найдены local-Exit guard' <<<"$ru_check"
+grep -Fq 'Когда мост выключен' <<<"$ru_check"
+en_check="$(SD_LANGUAGE=en python3 "$ROOT/checks/egamesapi-bridge-integration.py" --check --config-file "$config" "$module")"
+grep -Fq 'OK: local-Exit guard' <<<"$en_check"
+grep -Fq 'When disabled' <<<"$en_check"
+
 before="$(sha256sum "$module" | awk '{print $1}')"
 python3 "$ROOT/checks/egamesapi-bridge-integration.py" --check --config-file "$config" "$module" >/dev/null
 after="$(sha256sum "$module" | awk '{print $1}')"
