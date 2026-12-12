@@ -22,6 +22,7 @@ def prepare(tmp):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
+    shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -29,6 +30,10 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 _ui_color() { printf '%s' "$2"; }
 _ui_heading() { printf 'HEADING: %s\\n' "$*"; }
 _ui_step() { shift; printf 'STEP: %s\\n' "$*"; }
@@ -75,9 +80,12 @@ INSTALLER
   for backend in caddy nginx; do
    cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
 install_panel_node() {
+    local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
     reading "Subscription domain" SUB_DOMAIN
     reading "Node domain" SELFSTEAL_DOMAIN
+    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
 }
 MODULE
   done
@@ -161,7 +169,7 @@ def main():
         env["FAKE_INSTALLER_EXIT"] = "37"
         failed_status, failed_output = run_pty(module, env)
         assert failed_status == 37, failed_output
-        assert "failed with exit code 37" in failed_output, failed_output
+        assert "завершился с кодом 37" in failed_output, failed_output
         assert not checks_log.exists(), "post-install audits ran after the external installer failed"
         result_file.unlink()
 
@@ -185,7 +193,7 @@ def main():
             check=False, start_new_session=True
         )
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
-        assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr
+        assert "требуется управляющий терминал" in no_tty.stderr, no_tty.stderr
         assert not result_file.exists(), "eGamesAPI installer ran without a controlling TTY"
 
     print("eGamesAPI TTY hand-off behavioral tests passed.")

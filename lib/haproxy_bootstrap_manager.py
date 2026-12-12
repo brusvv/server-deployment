@@ -29,6 +29,11 @@ MANAGED_END = "# END SERVER-DEPLOYMENT SNI BOOTSTRAP"
 FLAG_KEYS = ("XRAY_SEND_PROXY", "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED")
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Resolve operator-facing strings without translating config keys or protocol names."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
 def parse_env(text: str) -> dict[str, str]:
     """Read simple KEY=value lines without executing the file as shell code."""
     result: dict[str, str] = {}
@@ -40,14 +45,20 @@ def parse_env(text: str) -> dict[str, str]:
         key = match.group(1)
         value = next((item for item in match.groups()[1:] if item is not None), "")
         if key in result:
-            raise ValueError(f"duplicate setting {key} at or before line {number}")
+            raise ValueError(_operator_text(
+                f"duplicate setting {key} at or before line {number}",
+                f"параметр {key} повторяется в строке {number} или выше"
+            ))
         result[key] = value
     return result
 
 
 def read_regular(path: pathlib.Path) -> str:
     if path.is_symlink() or not path.is_file():
-        raise ValueError(f"expected a regular non-symlink file: {path}")
+        raise ValueError(_operator_text(
+            f"expected a regular non-symlink file: {path}",
+            f"ожидался обычный файл без symlink: {path}"
+        ))
     return path.read_text(encoding="utf-8")
 
 
@@ -83,15 +94,15 @@ def get_status(
         marker_present = begin_count > 0 or end_count > 0
         marker_valid = begin_count == 1 and end_count == 1 and config_text.index(MANAGED_BEGIN) < config_text.index(MANAGED_END)
         if marker_present and not marker_valid:
-            details.append("Managed HAProxy markers are incomplete or duplicated.")
+            details.append(_operator_text("Managed HAProxy markers are incomplete or duplicated.", "Маркеры управляемого блока HAProxy отсутствуют, дублируются или расположены неверно."))
         service_active = runner(["systemctl", "is-active", "--quiet", service]).returncode == 0
         ss = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
         if ss.returncode not in (0, 1):
-            details.append("Could not inspect the bootstrap listener with ss.")
+            details.append(_operator_text("Could not inspect the bootstrap listener with ss.", "Не удалось проверить bootstrap listener с помощью ss."))
             inspection_ok = False
         listener_output = (ss.stdout or "").strip()
     except (OSError, UnicodeError, ValueError) as exc:
-        details.append(str(exc))
+        details.append(_operator_text(f"Could not inspect SNI bootstrap state: {exc}", f"Не удалось определить состояние SNI bootstrap: {exc}"))
         inspection_ok = False
 
     send_proxy = values.get("XRAY_SEND_PROXY", "0")
@@ -109,17 +120,17 @@ def get_status(
             state = "DEGRADED"
     elif listener_present:
         state = "CONFLICT"
-        details.append("Bootstrap port is occupied but no managed SNI block exists in the configured HAProxy file.")
+        details.append(_operator_text("Bootstrap port is occupied but no managed SNI block exists in the configured HAProxy file.", "Bootstrap-порт занят, но в указанном файле HAProxy нет управляемого SNI-блока."))
     elif send_proxy == "1" or accept_confirmed == "1":
         state = "DEGRADED"
-        details.append("PROXY-protocol guard flags are set, but the managed SNI listener is absent.")
+        details.append(_operator_text("PROXY-protocol guard flags are set, but the managed SNI listener is absent.", "Защитные флаги PROXY protocol включены, но управляемый SNI listener отсутствует."))
     else:
         state = "OFF"
 
     if marker_present and not marker_valid:
-        details.append("Refusing automatic changes until the managed HAProxy block is inspected.")
+        details.append(_operator_text("Refusing automatic changes until the managed HAProxy block is inspected.", "Автоматические изменения запрещены до проверки управляемого блока HAProxy."))
     if marker_present and marker_valid and listener_present and not listener_is_haproxy:
-        details.append("The configured bootstrap port is occupied by a process other than HAProxy.")
+        details.append(_operator_text("The configured bootstrap port is occupied by a process other than HAProxy.", "Указанный bootstrap-порт занят процессом, отличным от HAProxy."))
     return {
         "state": state,
         "bootstrap_port": port,
@@ -189,7 +200,10 @@ def update_flags(path: pathlib.Path, enabled: bool) -> pathlib.Path:
     missing = [key for key, count in counts.items() if count != 1]
     if missing:
         backup.unlink(missing_ok=True)
-        raise ValueError("services.env must contain exactly one line for: " + ", ".join(missing))
+        raise ValueError(_operator_text(
+            "services.env must contain exactly one line for: " + ", ".join(missing),
+            "в services.env должна быть ровно одна строка для параметров: " + ", ".join(missing)
+        ))
     atomic_write(path, "".join(output), reference=path)
     return backup
 
@@ -199,15 +213,23 @@ def restore_backup(path: pathlib.Path, backup: pathlib.Path) -> None:
 
 
 def ask_profile_confirmation() -> bool:
-    message = (
-        "\nПеред включением проверьте в Remnawave Config Profile:\n"
-        "  • у выделенного inbound 127.0.0.1:1443 (Steal-Haproxy) сохранено "
+    message = _operator_text(
+        "\nBefore enabling, verify in the Remnawave Config Profile:\n"
+        "  • the dedicated inbound 127.0.0.1:1443 (Steal-Haproxy) has "
+        "sockopt.acceptProxyProtocol=true;\n"
+        "  • the profile is assigned to the intended local Node;\n"
+        "  • the Node has been restarted with this profile.\n\n"
+        "This attestation is not checked through the Panel API. Public Xray :443 "
+        "must remain without acceptProxyProtocol.\n"
+        "Type READY to continue: ",
+        "\nПеред включением проверь в Remnawave Config Profile:\n"
+        "  • у выделенного inbound 127.0.0.1:1443 (Steal-Haproxy) установлено "
         "sockopt.acceptProxyProtocol=true;\n"
         "  • профиль назначен нужной локальной Node;\n"
         "  • Node перезапущена с этим профилем.\n\n"
         "Это подтверждение не проверяется через Panel API. Публичный Xray :443 "
         "должен остаться без acceptProxyProtocol.\n"
-        "Введите READY, чтобы продолжить: "
+        "Введи READY, чтобы продолжить: "
     )
     try:
         with open("/dev/tty", "r+", encoding="utf-8", errors="replace") as tty:
@@ -215,7 +237,7 @@ def ask_profile_confirmation() -> bool:
             tty.flush()
             return tty.readline().strip() == "READY"
     except OSError:
-        print("ERROR: enable requires an interactive terminal.", file=sys.stderr)
+        print(_operator_text("ERROR: enable requires an interactive terminal.", "ОШИБКА: для включения требуется интерактивный терминал."), file=sys.stderr)
         return False
 
 
@@ -232,124 +254,132 @@ def run_stage(mode: str, stage: str) -> int:
             env["SD_ASSUME_YES"] = "1"
         return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     except OSError as exc:
-        print(f"ERROR: could not start installer stage: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {_operator_text('Could not start installer stage', 'Не удалось запустить этап установщика')}: {exc}", file=sys.stderr)
         return 127
 
 
 def print_status(status: dict[str, object]) -> None:
-    print(f"SNI bootstrap: {status['state']}")
-    print(f"HAProxy listener: {'present' if status['listener_present'] else 'absent'} (TCP/{status['bootstrap_port']})")
-    print(f"Managed config block: {'present' if status['managed_block'] else 'absent/invalid'}")
-    print(f"HAProxy service: {'active' if status['service_active'] else 'inactive'}")
+    present = _operator_text("present", "есть")
+    absent = _operator_text("absent", "нет")
+    active = _operator_text("active", "активна")
+    inactive = _operator_text("inactive", "неактивна")
+    print(f"{_operator_text('SNI bootstrap', 'SNI bootstrap')}: {status['state']}")
+    print(f"{_operator_text('HAProxy listener', 'Listener HAProxy')}: {present if status['listener_present'] else absent} (TCP/{status['bootstrap_port']})")
+    print(f"{_operator_text('Managed config block', 'Управляемый блок конфигурации')}: {present if status['managed_block'] else _operator_text('absent/invalid', 'отсутствует/некорректен')}")
+    print(f"{_operator_text('HAProxy service', 'Служба HAProxy')}: {active if status['service_active'] else inactive}")
     print(f"XRAY_SEND_PROXY: {status['xray_send_proxy']}")
     print(f"XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED: {status['xray_accept_proxy_protocol_confirmed']}")
     if status["listener"]:
-        print(f"Listener owner: {status['listener']}")
+        print(f"{_operator_text('Listener owner', 'Владелец listener')}: {status['listener']}")
     for detail in status["details"]:  # type: ignore[union-attr]
-        print(f"NOTE: {detail}")
+        print(f"{_operator_text('NOTE', 'ПРИМЕЧАНИЕ')}: {detail}")
 
 
 def enable(args: argparse.Namespace) -> int:
     before = get_status(args.services_env, args.config, args.service)
     if before["state"] != "OFF":
         print_status(before)
-        print("ERROR: automatic enable is allowed only when the SNI bootstrap is fully OFF.", file=sys.stderr)
+        print(_operator_text("ERROR: automatic enable is allowed only when the SNI bootstrap is fully OFF.", "ОШИБКА: автоматическое включение разрешено только при полностью выключенном SNI bootstrap."), file=sys.stderr)
         return 1
     if not ask_profile_confirmation():
-        print("Enable cancelled; no files or services were changed.")
+        print(_operator_text("Enable cancelled; no files or services were changed.", "Включение отменено; файлы и службы не изменялись."))
         return 10
 
     try:
         backup = update_flags(args.services_env, True)
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"ERROR: could not enable PROXY-protocol guard flags: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR: could not enable PROXY-protocol guard flags', 'ОШИБКА: не удалось включить защитные флаги PROXY protocol')}: {exc}", file=sys.stderr)
         return 1
 
     code = run_stage("check", "haproxy-bootstrap")
     if code != 0:
         restore_backup(args.services_env, backup)
-        print(f"Preflight failed (exit {code}); services.env was restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"Preflight failed (exit {code}); services.env was restored from {backup}.", f"Предварительная проверка завершилась с кодом {code}; services.env восстановлен из {backup}."), file=sys.stderr)
         return code
     code = run_stage("run", "haproxy-bootstrap")
     if code != 0:
         restore_backup(args.services_env, backup)
-        print(f"Enable did not complete (exit {code}); services.env was restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"Enable did not complete (exit {code}); services.env was restored from {backup}.", f"Включение не завершилось (код {code}); services.env восстановлен из {backup}."), file=sys.stderr)
         return code
 
     after = get_status(args.services_env, args.config, args.service)
     if after["state"] != "ACTIVE":
         restore_backup(args.services_env, backup)
         print_status(after)
-        print(f"ERROR: post-apply verification failed. Guard flags restored from {backup}.", file=sys.stderr)
+        print(_operator_text(f"ERROR: post-apply verification failed. Guard flags restored from {backup}.", f"ОШИБКА: проверка после применения не пройдена. Защитные флаги восстановлены из {backup}."), file=sys.stderr)
         return 1
-    print(f"Enable complete. services.env backup: {backup}")
+    print(_operator_text(f"Enable complete. services.env backup: {backup}", f"Включение завершено. Резервная копия services.env: {backup}"))
     return 0
 
 
 def disable(args: argparse.Namespace) -> int:
     before = get_status(args.services_env, args.config, args.service)
     if before["state"] == "OFF":
-        print("SNI bootstrap is already OFF; no HAProxy reload is needed.")
+        print(_operator_text("SNI bootstrap is already OFF; no HAProxy reload is needed.", "SNI bootstrap уже выключен; перезагрузка HAProxy не требуется."))
         return 0
     if before["state"] in ("UNKNOWN", "CONFLICT"):
         print_status(before)
-        print("ERROR: refusing automatic disable while the managed state is ambiguous.", file=sys.stderr)
+        print(_operator_text("ERROR: refusing automatic disable while the managed state is ambiguous.", "ОШИБКА: автоматическое отключение запрещено, пока состояние управляемого блока неоднозначно."), file=sys.stderr)
         return 1
     if not before["managed_block"] and not before["listener_present"]:
         try:
             backup = update_flags(args.services_env, False)
         except (OSError, UnicodeError, ValueError) as exc:
-            print(f"ERROR: could not reset stale guard flags: {exc}", file=sys.stderr)
+            print(f"{_operator_text('ERROR: could not reset stale guard flags', 'ОШИБКА: не удалось сбросить устаревшие защитные флаги')}: {exc}", file=sys.stderr)
             return 1
-        print(f"No managed HAProxy listener was present. Stale guard flags reset; backup: {backup}")
+        print(_operator_text(f"No managed HAProxy listener was present. Stale guard flags reset; backup: {backup}", f"Управляемый listener HAProxy отсутствовал. Устаревшие защитные флаги сброшены; резервная копия: {backup}"))
         return 0
 
     code = run_stage("check", "haproxy-bootstrap-disable")
     if code != 0:
-        print(f"Disable preflight failed (exit {code}); no live change was made.", file=sys.stderr)
+        print(_operator_text(f"Disable preflight failed (exit {code}); no live change was made.", f"Предварительная проверка отключения завершилась с кодом {code}; работающие службы не изменялись."), file=sys.stderr)
         return code
     code = run_stage("run", "haproxy-bootstrap-disable")
     if code != 0:
-        print(f"Disable did not complete (exit {code}); guard flags were left unchanged.", file=sys.stderr)
+        print(_operator_text(f"Disable did not complete (exit {code}); guard flags were left unchanged.", f"Отключение не завершилось (код {code}); защитные флаги не изменены."), file=sys.stderr)
         return code
     try:
         backup = update_flags(args.services_env, False)
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"WARNING: HAProxy listener is disabled, but services.env flags could not be reset: {exc}", file=sys.stderr)
+        print(_operator_text(f"WARNING: HAProxy listener is disabled, but services.env flags could not be reset: {exc}", f"ВНИМАНИЕ: listener HAProxy отключён, но защитные флаги в services.env не удалось сбросить: {exc}"), file=sys.stderr)
         return 1
     after = get_status(args.services_env, args.config, args.service)
     if after["state"] != "OFF":
         print_status(after)
-        print(f"WARNING: disable completed, but status is not OFF. services.env backup: {backup}", file=sys.stderr)
+        print(_operator_text(f"WARNING: disable completed, but status is not OFF. services.env backup: {backup}", f"ВНИМАНИЕ: отключение завершено, но итоговый статус не OFF. Резервная копия services.env: {backup}"), file=sys.stderr)
         return 1
-    print(f"Disable complete. services.env backup: {backup}")
+    print(_operator_text(f"Disable complete. services.env backup: {backup}", f"Отключение завершено. Резервная копия services.env: {backup}"))
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text("Manage the temporary SNI bootstrap lifecycle.", "Управление жизненным циклом временного SNI bootstrap."))
     parser.add_argument("--services-env", type=pathlib.Path, default=SERVICES_ENV)
     parser.add_argument("--config", type=pathlib.Path, default=pathlib.Path(CONFIG))
     parser.add_argument("--service", default=SERVICE)
     sub = parser.add_subparsers(dest="command", required=True)
-    status_parser = sub.add_parser("status", help="show lifecycle status")
+    status_parser = sub.add_parser("status", help=_operator_text("show lifecycle status", "показать состояние"))
     status_parser.add_argument("--json", action="store_true")
-    sub.add_parser("enable", help="confirm the Xray profile and enable the SNI ingress")
-    sub.add_parser("disable", help="remove the managed SNI ingress and reset guard flags")
+    sub.add_parser("enable", help=_operator_text("confirm the Xray profile and enable the SNI ingress", "подтвердить профиль Xray и включить SNI-вход"))
+    sub.add_parser("disable", help=_operator_text("remove the managed SNI ingress and reset guard flags", "удалить управляемый SNI-вход и сбросить защитные флаги"))
     args = parser.parse_args()
 
-    if args.command == "status":
-        status = get_status(args.services_env, args.config, args.service)
-        if args.json:
-            print(json.dumps(status, ensure_ascii=False))
-        else:
-            print_status(status)
-        return 0
-    if args.command == "enable":
-        return enable(args)
-    if args.command == "disable":
-        return disable(args)
-    return 2
+    try:
+        if args.command == "status":
+            status = get_status(args.services_env, args.config, args.service)
+            if args.json:
+                print(json.dumps(status, ensure_ascii=False))
+            else:
+                print_status(status)
+            return 0
+        if args.command == "enable":
+            return enable(args)
+        if args.command == "disable":
+            return disable(args)
+        return 2
+    except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

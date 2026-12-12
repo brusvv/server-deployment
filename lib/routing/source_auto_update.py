@@ -54,6 +54,10 @@ SERVICE = "server-deployment-routing-sources.service"
 TIMER = "server-deployment-routing-sources.timer"
 IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
 IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 MINIMUM_IPV6_ZONE_RECORDS = 1000
 MAX_ZONE_BYTES = 32 * 1024 * 1024
 
@@ -358,60 +362,70 @@ def copy_private(source: Path, target: Path) -> None:
 def make_report(result: dict) -> str:
     diff = result.get("diff", {})
     lines = [
-        "# Routing source auto-update report", "",
-        f"- Status: **{result.get('mode')}**",
-        f"- Checked: {result.get('checked_at')}",
-        f"- Provider: {result.get('provider_id')}",
-        f"- Repository: {result.get('repository')}",
-        f"- Previous commit: {result.get('previous_commit')}",
-        f"- Candidate commit: {result.get('candidate_commit')}",
-        f"- Previous ru.zone SHA-256: {result.get('previous_ru_zone_sha256')}",
-        f"- Candidate ru.zone SHA-256: {result.get('candidate_ru_zone_sha256')}",
-        f"- Previous ru6.zone SHA-256: {result.get('previous_ru6_zone_sha256')}",
-        f"- Candidate ru6.zone SHA-256: {result.get('candidate_ru6_zone_sha256')}",
-        f"- IPv6 GeoIP source: {result.get('ru6_zone', {}).get('source')}",
-        "", "## Change summary", "",
-        f"- Domains added/removed: {diff.get('added_domains_count', 0)} / {diff.get('removed_domains_count', 0)}",
-        f"- IPv4 CIDRs added/removed: {diff.get('added_cidrs_count', 0)} / {diff.get('removed_cidrs_count', 0)}",
+        "# " + _operator_text("Routing source auto-update report", "Отчёт автообновления источников маршрутизации"), "",
+        f"- {_operator_text('Status', 'Статус')}: **{result.get('mode')}**",
+        f"- {_operator_text('Checked', 'Проверено')}: {result.get('checked_at')}",
+        f"- {_operator_text('Provider', 'Провайдер')}: {result.get('provider_id')}",
+        f"- {_operator_text('Repository', 'Репозиторий')}: {result.get('repository')}",
+        f"- {_operator_text('Previous commit', 'Предыдущий commit')}: {result.get('previous_commit')}",
+        f"- {_operator_text('Candidate commit', 'Commit-кандидат')}: {result.get('candidate_commit')}",
+        f"- {_operator_text('Previous ru.zone SHA-256', 'Предыдущий SHA-256 ru.zone')}: {result.get('previous_ru_zone_sha256')}",
+        f"- {_operator_text('Candidate ru.zone SHA-256', 'SHA-256 ru.zone кандидата')}: {result.get('candidate_ru_zone_sha256')}",
+        f"- {_operator_text('Previous ru6.zone SHA-256', 'Предыдущий SHA-256 ru6.zone')}: {result.get('previous_ru6_zone_sha256')}",
+        f"- {_operator_text('Candidate ru6.zone SHA-256', 'SHA-256 ru6.zone кандидата')}: {result.get('candidate_ru6_zone_sha256')}",
+        f"- {_operator_text('IPv6 GeoIP source', 'Источник IPv6 GeoIP')}: {result.get('ru6_zone', {}).get('source')}",
+        "", "## " + _operator_text("Change summary", "Сводка изменений"), "",
+        f"- {_operator_text('Domains added/removed', 'Добавлено/удалено доменов')}: {diff.get('added_domains_count', 0)} / {diff.get('removed_domains_count', 0)}",
+        f"- {_operator_text('IPv4 CIDRs added/removed', 'Добавлено/удалено IPv4 CIDR')}: {diff.get('added_cidrs_count', 0)} / {diff.get('removed_cidrs_count', 0)}",
         "",
     ]
-    for title, key in (("Added domains", "added_domains"), ("Removed domains", "removed_domains"),
-                       ("Added CIDRs", "added_cidrs"), ("Removed CIDRs", "removed_cidrs")):
+    for title, key, title_ru in (
+        ("Added domains", "added_domains", "Добавленные домены"),
+        ("Removed domains", "removed_domains", "Удалённые домены"),
+        ("Added CIDRs", "added_cidrs", "Добавленные CIDR"),
+        ("Removed CIDRs", "removed_cidrs", "Удалённые CIDR"),
+    ):
         values = diff.get(key) or []
         if values:
-            lines.extend([f"### {title}", ""])
+            lines.extend(["### " + _operator_text(title, title_ru), ""])
             lines.extend(f"- {value}" for value in values)
             lines.append("")
     if diff.get("review_required"):
-        lines.extend(["## Manual review required", "",
-                      "The diff is unusually large or there is no valid current baseline.",
-                      "The current pin, ru.zone, ru6.zone and generated artifact remain unchanged.",
-                      "Review the candidate and explicitly choose PROMOTE in Manage → Routing.", ""])
+        lines.extend([
+            "## " + _operator_text("Manual review required", "Требуется ручная проверка"), "",
+            _operator_text("The diff is unusually large or there is no valid current baseline.", "Изменения слишком велики либо отсутствует корректная текущая базовая версия."),
+            _operator_text("The current pin, ru.zone, ru6.zone and generated artifact remain unchanged.", "Текущая фиксация, ru.zone, ru6.zone и сгенерированный артефакт не изменены."),
+            _operator_text("Review the candidate and explicitly choose PROMOTE in Manage → Routing.", "Проверь кандидата и явно подтверди PROMOTE через Manage → Routing."), "",
+        ])
     else:
-        lines.extend(["## Source promotion", "",
-                      "The source pin, ru.zone, ru6.zone and generated artifact were promoted locally.",
-                      "An already-ACTIVE Client Whitelist is synchronized in the Panel; an OFF lifecycle stays OFF. Server Guard and nftables are not changed.", ""])
+        lines.extend([
+            "## " + _operator_text("Source promotion", "Применение источников"), "",
+            _operator_text("The source pin, ru.zone, ru6.zone and generated artifact were promoted locally.", "Фиксация источника, ru.zone, ru6.zone и сгенерированный артефакт обновлены локально."),
+            _operator_text("An already-ACTIVE Client Whitelist is synchronized in the Panel; an OFF lifecycle stays OFF. Server Guard and nftables are not changed.", "Уже АКТИВНЫЙ Client Whitelist синхронизирован с Panel; выключенный жизненный цикл остаётся выключенным. Server Guard и nftables не изменяются."), "",
+        ])
     template_sync = result.get("template_sync")
     if isinstance(template_sync, dict):
         lines.extend([
-            "## Remnawave Subscription Templates", "",
-            f"- Synchronization: **{template_sync.get('mode')}**",
-            f"- Changed templates: {template_sync.get('changed_templates', 0)}",
-            f"- Panel changed: {template_sync.get('panel_changed')}",
+            "## " + _operator_text("Remnawave Subscription Templates", "Шаблоны подписок Remnawave"), "",
+            f"- {_operator_text('Synchronization', 'Синхронизация')}: **{template_sync.get('mode')}**",
+            f"- {_operator_text('Changed templates', 'Изменено шаблонов')}: {template_sync.get('changed_templates', 0)}",
+            f"- {_operator_text('Panel changed', 'Panel изменена')}: {template_sync.get('panel_changed')}",
             "",
         ])
         if template_sync.get("error"):
-            lines.extend([f"- Error: {template_sync.get('error')}", ""])
+            lines.extend([f"- {_operator_text('Error', 'Ошибка')}: {template_sync.get('error')}", ""])
     if result.get("mode") == "TEMPLATE_SYNC_FAILED":
         lines.extend([
-            "## Template synchronization failed", "",
-            "The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.",
-            "The Client Whitelist lifecycle status indicates whether the Panel state is known.",
-            "Resolve the issue and run protection_manager.py client-update to reconcile it.", "",
+            "## " + _operator_text("Template synchronization failed", "Ошибка синхронизации шаблонов"), "",
+            _operator_text("The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.", "Локальное состояние источников сохранено. Если операция применила кандидата, его резервная копия для отката оставлена."),
+            _operator_text("The Client Whitelist lifecycle status indicates whether the Panel state is known.", "Статус жизненного цикла Client Whitelist показывает, известно ли текущее состояние Panel."),
+            _operator_text("Resolve the issue and run protection_manager.py client-update to reconcile it.", "Устрани проблему и запусти protection_manager.py client-update для синхронизации."), "",
         ])
-    lines.extend(["## Safety boundary", "",
-                  "Only an already-ACTIVE Client Whitelist is synchronized. An OFF lifecycle is never enabled implicitly.",
-                  "Xray Server Guard and nftables are not changed by this updater.", ""])
+    lines.extend([
+        "## " + _operator_text("Safety boundary", "Граница безопасности"), "",
+        _operator_text("Only an already-ACTIVE Client Whitelist is synchronized. An OFF lifecycle is never enabled implicitly.", "Синхронизируется только уже АКТИВНЫЙ Client Whitelist. Выключенный жизненный цикл никогда не включается автоматически."),
+        _operator_text("Xray Server Guard and nftables are not changed by this updater.", "Этот механизм не изменяет Xray Server Guard и nftables."), "",
+    ])
     return "\n".join(lines)
 
 
@@ -931,12 +945,12 @@ def rollback_latest() -> dict:
         if index_file.is_symlink():
             raise UpdateError("latest backup index is symlinked")
         index = json.loads(index_file.read_text(encoding="utf-8"))
-        print(f"Latest local source promotion: {backup.name}")
-        print(f"Previous commit: {index.get('previous_commit')}")
-        print(f"Promoted commit: {index.get('new_commit')}")
-        print("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.")
-        print("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
-        if input("Type ROLLBACK to restore this backup: ").strip() != "ROLLBACK":
+        print(_operator_text(f"Latest local source promotion: {backup.name}", f"Последнее локальное обновление источников: {backup.name}"))
+        print(_operator_text(f"Previous commit: {index.get('previous_commit')}", f"Предыдущий commit: {index.get('previous_commit')}"))
+        print(_operator_text(f"Promoted commit: {index.get('new_commit')}", f"Применённый commit: {index.get('new_commit')}"))
+        print(_operator_text("Only local provider files, ru.zone, ru6.zone, generated Client Whitelist and DLC checkout will be reverted.", "Будут восстановлены только локальные файлы провайдера, ru.zone, ru6.zone, сгенерированный Client Whitelist и checkout DLC."))
+        print(_operator_text("After rollback, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После отката уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        if input(_operator_text("Type ROLLBACK to restore this backup: ", "Введи ROLLBACK, чтобы восстановить эту резервную копию: ")).strip() != "ROLLBACK":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         result = rollback_backup(backup)
         result["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
@@ -956,11 +970,11 @@ def approve_pending() -> dict:
             raise UpdateError("pending report is missing or unsafe")
         result = json.loads(report_file.read_text(encoding="utf-8"))
         diff = result.get("diff", {})
-        print(f"Candidate commit: {result.get('candidate_commit')}")
-        print(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}")
-        print(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}")
-        print("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.")
-        if input("Type PROMOTE to accept: ").strip() != "PROMOTE":
+        print(_operator_text(f"Candidate commit: {result.get('candidate_commit')}", f"Кандидат commit: {result.get('candidate_commit')}"))
+        print(_operator_text(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}", f"Изменения доменов: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}"))
+        print(_operator_text(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}", f"Изменения IPv4 CIDR: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}"))
+        print(_operator_text("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После применения уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        if input(_operator_text("Type PROMOTE to accept: ", "Введи PROMOTE, чтобы принять обновление: ")).strip() != "PROMOTE":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
@@ -1045,7 +1059,7 @@ def main() -> int:
             persist(failed)
         except Exception:
             pass
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 

@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import redirect_stdout
+import io
+
+# Existing baseline assertions below expect the English renderer.
+os.environ.setdefault("SD_LANGUAGE", "en")
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -24,6 +29,94 @@ assert mod.normalize_target(" OZON.RU. ") == ("ozon.ru", "domain")
 assert mod.normalize_target("пример.рф") == ("xn--e1afmkfd.xn--p1ai", "domain")
 assert mod.normalize_target("203.0.113.8") == ("203.0.113.8", "ip")
 assert mod.normalize_target("2001:db8::1") == ("2001:db8::1", "ip")
+
+# The Route Inspector's operator text is bilingual while ordinary yes/no
+# confirmation remains ASCII-only, even in the Russian interface.
+_original_language = os.environ.get("SD_LANGUAGE")
+try:
+    os.environ["SD_LANGUAGE"] = "ru_RU"
+    assert mod._operator_text("Status", "Состояние") == "Состояние"
+    assert mod._report_text("Source IP was not supplied; source-address rules may produce a different result.") == "IP источника не задан; правила по адресу источника могут дать другой результат."
+    quick_i18n = {
+        "target": {"value": "example.com", "port": 443, "network": "tcp", "kind": "domain"},
+        "panelSelection": {"node": "Local Node", "nodeUuid": "node-local", "configProfile": "Production"},
+        "decision": {"status": "CORE_CONFIRMED", "reason": "matched", "outboundTag": "DIRECT"},
+        "context": {"protocol": "tls", "inboundTag": "Steal", "user": "admin"},
+        "runtime": {"coreApi": "RESPONDED"},
+        "dns": {"A": ["192.0.2.10"], "AAAA": []},
+    }
+    quick_i18n_output = io.StringIO()
+    with redirect_stdout(quick_i18n_output):
+        mod.render_quick(quick_i18n)
+    quick_i18n_text = quick_i18n_output.getvalue()
+    assert "БЫСТРАЯ ПРОВЕРКА МАРШРУТА" in quick_i18n_text
+    assert "Назначение:" in quick_i18n_text
+    assert "Результат: СОВПАЛО" in quick_i18n_text
+    assert "Core API : доступен" in quick_i18n_text
+    assert "Входящий Inbound: Steal" in quick_i18n_text
+    assert "Пользователь: admin" in quick_i18n_text
+
+    full_i18n_report = {
+        "target": {"value": "example.com", "kind": "domain", "network": "tcp", "port": 443},
+        "runtime": {"version": "Xray test", "process": True, "coreApi": "RESPONDED"},
+        "context": {"inboundTag": "Steal", "sourceIP": None, "user": None, "protocol": None, "attributes": {}},
+        "decision": {
+            "status": "DEFAULT_OUTBOUND",
+            "reason": "No explicit Xray routing rule matched (common.ErrNoClue). Normal Xray dispatch uses the default (first configured) outbound. TestRoute does not return that fallback outbound's tag.",
+            "fallback": {"firstOutboundCandidate": None},
+            "limitations": [
+                "InboundTag was not supplied; rules constrained to a particular inbound may produce a different result.",
+                "No TargetIPs were supplied. TestRoute does not resolve DNS; IP/CIDR/GeoIP-based rules are not represented.",
+                "Source IP was not supplied; source-address rules may produce a different result.",
+                "The RPC does not open a connection, test outbound reachability, or verify a cascade's next hop.",
+            ],
+        },
+        "dns": {
+            "A": ["192.0.2.10"], "AAAA": [],
+            "note": "System resolver does not expose DNS TTL. These A/AAAA answers are passed to TestRoute as TargetIPs; the Core may use a different DNS resolver or resolve a different address during real traffic.",
+        },
+        "checks": [{
+            "id": "XRAY_ROUTE_TEST", "status": "WARNING",
+            "message": "No explicit routing rule matched. Xray's normal dispatcher uses the default (first configured) outbound. Its tag is not exposed by TestRoute.",
+        }],
+    }
+    full_i18n_output = io.StringIO()
+    with redirect_stdout(full_i18n_output):
+        mod.render(full_i18n_report)
+    full_i18n_text = full_i18n_output.getvalue()
+    for expected in (
+        "Входящие Inbound:",
+        "Тег Inbound: Steal",
+        "IP источника: не задан",
+        "Решение: DEFAULT_OUTBOUND — Явное правило маршрутизации Xray не совпало",
+        "Контекст и ограничения проверки:",
+        "Ответы A/AAAA системного DNS-резолвера",
+        "Тег резервного outbound: TestRoute не возвращает его значение",
+        "Проверки:",
+    ):
+        assert expected in full_i18n_text, (expected, full_i18n_text)
+    for untranslated in (
+        "InboundTag was not supplied",
+        "No TargetIPs were supplied",
+        "Source IP was not supplied",
+        "The RPC does not open a connection",
+        "No explicit Xray routing rule matched",
+    ):
+        assert untranslated not in full_i18n_text, (untranslated, full_i18n_text)
+    # Localization is presentation-only; machine-readable result values stay unchanged.
+    assert full_i18n_report["decision"]["status"] == "DEFAULT_OUTBOUND"
+    assert full_i18n_report["decision"]["reason"].startswith("No explicit Xray routing rule matched")
+
+    with patch("builtins.input", return_value="y"):
+        assert mod._interactive_show_details() is True
+    with patch("builtins.input", return_value="да"):
+        assert mod._interactive_show_details() is False
+finally:
+    if _original_language is None:
+        os.environ.pop("SD_LANGUAGE", None)
+    else:
+        os.environ["SD_LANGUAGE"] = _original_language
+
 
 # Docker container discovery uses a strict container identifier and read-only inspect.
 with patch.dict(os.environ, {"SD_XRAY_CONTAINER": "remnanode"}, clear=False), \

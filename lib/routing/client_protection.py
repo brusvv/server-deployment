@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -38,6 +39,11 @@ FORMATS = whitelist_api.FORMATS
 
 class ClientProtectionError(RuntimeError):
     """Client protection scope or apply could not be validated safely."""
+
+
+def _operator_text(english: str, russian: str) -> str:
+    """Select operator-facing CLI text without translating product identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 def _fingerprint(settings: dict[str, Any]) -> str:
@@ -528,7 +534,10 @@ def _print_json(value: Any) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Client Whitelist lifecycle against Remnawave subscription templates.",
+        "Управление жизненным циклом Client Whitelist для шаблонов подписок Remnawave.",
+    ))
     parser.add_argument("action", choices=("preview", "apply", "status", "disable-preview", "disable", "install-preview", "install-enable", "list-templates", "select-templates"))
     parser.add_argument("--expanded-list", default=str(DEFAULT_EXPANDED_LIST))
     parser.add_argument("--subscription-settings-state", default=str(DEFAULT_SUBSCRIPTION_SETTINGS_STATE))
@@ -558,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.action == "select-templates":
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ClientProtectionError("select-templates requires an interactive TTY")
+                raise ClientProtectionError(_operator_text("select-templates requires an interactive TTY.", "select-templates требует интерактивного терминала."))
             result = whitelist_api.configure_template_selectors_interactive(
                 state_file=args.client_whitelist_state,
                 selectors_file=args.selectors_file,
@@ -584,11 +593,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.action == "install-preview":
                 return 0
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ClientProtectionError("install-enable requires an interactive TTY")
-            print("Extended+ applies Whitelist-only to all five supported client formats.")
-            print("The original template contents are stored so the operation can be reversed later.")
-            if input("Type APPLY to enable Client Whitelist for all five formats: ").strip() != "APPLY":
-                print("Cancelled; no Panel template was changed.")
+                raise ClientProtectionError(_operator_text("install-enable requires an interactive TTY.", "install-enable требует интерактивного терминала."))
+            print(_operator_text("Extended+ applies Whitelist-only to all five supported client formats.", "Extended+ включает режим Whitelist-only для всех пяти поддерживаемых форматов клиентов."))
+            print(_operator_text("The original template contents are stored so the operation can be reversed later.", "Исходное содержимое шаблонов сохраняется для последующего точного восстановления."))
+            if input(_operator_text("Type APPLY to enable Client Whitelist for all five formats: ", "Введи APPLY, чтобы включить Client Whitelist для всех пяти форматов: ")).strip() != "APPLY":
+                print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
             result = lifecycle.enable_all_formats(
                 args.expanded_list,
@@ -620,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            raise ClientProtectionError(f"{args.action} requires an interactive TTY")
+            raise ClientProtectionError(_operator_text(f"{args.action} requires an interactive TTY.", f"{args.action} требует интерактивного терминала."))
 
         if args.action == "disable":
             preview = lifecycle.preview_disable(
@@ -630,14 +639,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             _print_json(preview)
             if preview.get("status") == "ALREADY_OFF":
-                print("Client Whitelist is already OFF; no Panel changes were needed.")
+                print(_operator_text("Client Whitelist is already OFF; no Panel changes were needed.", "Client Whitelist уже выключен; изменения в Panel не требуются."))
                 return 0
             if not preview.get("can_disable"):
-                print("Disable is blocked; resolve the conflicts shown above first.")
+                print(_operator_text("Disable is blocked; resolve the conflicts shown above first.", "Отключение заблокировано; сначала устрани перечисленные выше конфликты."))
                 return 10
-            print("This restores the exact pre-Whitelist template payloads and sidecar.")
-            if input("Type DISABLE to continue: ").strip() != "DISABLE":
-                print("Cancelled; no Panel template was changed.")
+            print(_operator_text("This restores the exact pre-Whitelist template payloads and sidecar.", "Будут восстановлены точные исходные данные шаблонов и sidecar до включения Whitelist."))
+            if input(_operator_text("Type DISABLE to continue: ", "Введи DISABLE, чтобы продолжить: ")).strip() != "DISABLE":
+                print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
             result = lifecycle.disable(
                 confirmed=True,
@@ -654,17 +663,17 @@ def main(argv: list[str] | None = None) -> int:
         _print_json(preview)
         formats = preview["protection_scope"]["formats_to_protect"]
         if not formats:
-            print("No client template formats need protection; no Panel write was attempted.")
+            print(_operator_text("No client template formats need protection; no Panel write was attempted.", "Защита не требуется ни для одного формата клиентских шаблонов; запись в Panel не выполнялась."))
             return 10
         if not preview["protection_scope"]["apply_allowed"]:
-            print("Apply is blocked pending manual mapping:")
+            print(_operator_text("Apply is blocked pending manual mapping:", "Применение заблокировано до ручного сопоставления:"))
             for reason in preview["protection_scope"]["manual_review_reasons"]:
                 print("  - " + reason)
             return 10
-        print("Only the formats listed above will be patched. Full Tunnel defaults targeting the known proxy are changed to DIRECT.")
-        print("The original template contents are stored for a later exact restore.")
-        if input("Type APPLY to enable/update Client Whitelist: ").strip() != "APPLY":
-            print("Cancelled; no Panel template was changed.")
+        print(_operator_text("Only the formats listed above will be patched. Full Tunnel defaults targeting the known proxy are changed to DIRECT.", "PATCH затронет только перечисленные выше форматы. Настройки Full Tunnel, направленные на известный прокси, будут изменены на DIRECT."))
+        print(_operator_text("The original template contents are stored for a later exact restore.", "Исходное содержимое шаблонов сохраняется для последующего точного восстановления."))
+        if input(_operator_text("Type APPLY to enable/update Client Whitelist: ", "Введи APPLY, чтобы включить или обновить Client Whitelist: ")).strip() != "APPLY":
+            print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
             return 10
         result = lifecycle.enable_or_update(
             args.expanded_list,
@@ -678,7 +687,7 @@ def main(argv: list[str] | None = None) -> int:
         _print_json(result)
         return 0
     except KeyboardInterrupt:
-        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        print(_operator_text("INFO: operation cancelled; no further changes requested.", "ИНФО: операция отменена; дальнейшие изменения не запрашивались."), file=sys.stderr)
         return 130
     except (
         ClientProtectionError,
@@ -688,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         remnawave_api.RemnawaveAPIError,
         lifecycle.ClientWhitelistLifecycleError,
     ) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 

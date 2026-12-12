@@ -7,9 +7,9 @@ for service in "${XRAY_SERVICE_HINT:-}" "${HAPROXY_SERVICE:-}"; do
 
  if systemctl list-unit-files "$service" --no-legend 2>/dev/null | grep -q "$service"; then
   if systemctl is-active --quiet "$service"; then
-   info "$service active"
+   info "$(sd_msg "$service active" "$service активен")"
   else
-   warn "$service installed but inactive"
+   warn "$(sd_msg "$service installed but inactive" "$service установлен, но не активен")"
   fi
   continue
  fi
@@ -20,12 +20,12 @@ for service in "${XRAY_SERVICE_HINT:-}" "${HAPROXY_SERVICE:-}"; do
     docker inspect --format '{{.State.Running}}' "$service" >/dev/null 2>&1; then
   container_state="$(docker inspect --format '{{.State.Running}}' "$service" 2>/dev/null || true)"
   if [[ "$container_state" == "true" ]]; then
-   info "Docker container $service is running"
+   info "$(sd_msg "Docker container $service is running" "Docker-контейнер $service запущен")"
   else
-   warn "Docker container $service is not running"
+   warn "$(sd_msg "Docker container $service is not running" "Docker-контейнер $service не запущен")"
   fi
   continue
  fi
 
- warn "$service not found as a systemd unit or Docker container"
+ warn "$(sd_msg "$service not found as a systemd unit or Docker container" "$service не найден как systemd-служба или Docker-контейнер")"
 done

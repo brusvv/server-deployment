@@ -8,20 +8,49 @@ readonly UPSTREAM_BLOB_SHA="c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
 readonly UPSTREAM_VERSION="1.8.21"
 
 die() {
-  printf 'ERROR: %s\n' "$*" >&2
+  local message="$1"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
+  printf '%s: %s\n' "$(ui_msg "ERROR" "ОШИБКА")" "$message" >&2
   exit 1
 }
 
 info() {
-  printf 'INFO: %s\n' "$*"
+  local message="$1"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
+  printf '%s: %s\n' "$(ui_msg "INFO" "ИНФО")" "$message"
 }
 
 warn() {
-  printf 'WARNING: %s\n' "$*" >&2
+  local message="$1"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
+  printf '%s: %s\n' "$(ui_msg "WARNING" "ВНИМАНИЕ")" "$message" >&2
 }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SD_ROOT="${SD_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd -P)}"
+
+case "${SD_LANGUAGE:-}" in
+  ru*) export SD_LANGUAGE=ru ;;
+  en*) export SD_LANGUAGE=en ;;
+  *)
+
+  language_home="${HOME:-/root}"
+  if [[ -n "${SUDO_USER:-}" ]] && command -v getent >/dev/null 2>&1; then
+    language_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
+  fi
+  language_config="${XDG_CONFIG_HOME:-${language_home:-/root}/.config}"
+  if [[ -n "${SUDO_USER:-}" ]]; then language_config="${language_home:-/root}/.config"; fi
+  saved_language=""
+  if [[ -r "$language_config/server-deployment/selected_language" ]]; then
+    IFS= read -r saved_language < "$language_config/server-deployment/selected_language" || true
+  fi
+  case "$saved_language" in ru*) export SD_LANGUAGE=ru ;; en*) export SD_LANGUAGE=en ;; *) export SD_LANGUAGE=en ;; esac
+  ;;
+esac
+ui_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 DOMAINS_FILE="${SD_DOMAINS_FILE:-$SD_ROOT/config/domains.env}"
 PORTS_FILE="$SD_ROOT/config/ports.env"
 SERVICES_FILE="$SD_ROOT/config/services.env"
@@ -31,20 +60,20 @@ MODE="${1:-install}"
 case "$MODE" in
   install) ;;
   --check) ;;
-  *) die "Usage: $0 [--check]" ;;
+  *) die "$(ui_msg "Usage: $0 [--check]" "Использование: $0 [--check]")" "Использование: $0 [--check]" ;;
 esac
 shift || true
-[[ $# -eq 0 ]] || die "Unexpected extra arguments"
+[[ $# -eq 0 ]] || die "$(ui_msg "Unexpected extra arguments" "Обнаружены лишние аргументы командной строки")" "Обнаружены лишние аргументы командной строки"
 
-[[ "$(id -u)" -eq 0 ]] || die "Run this wrapper as root."
-[[ -f "$PORTS_FILE" && ! -L "$PORTS_FILE" ]] || die "Missing regular config file: $PORTS_FILE"
-[[ -f "$SERVICES_FILE" && ! -L "$SERVICES_FILE" ]] || die "Missing regular config file: $SERVICES_FILE"
-[[ -f "$DOMAINS_FILE" && ! -L "$DOMAINS_FILE" ]] || die "Missing regular config file: $DOMAINS_FILE"
-[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "Pinned MTProxyL installer is missing or is a symlink: $UPSTREAM_INSTALLER"
+[[ "$(id -u)" -eq 0 ]] || die "$(ui_msg "Run this wrapper as root." "Запусти этот установщик от имени root.")" "Запусти этот установщик от имени root."
+[[ -f "$PORTS_FILE" && ! -L "$PORTS_FILE" ]] || die "$(ui_msg "Missing regular config file: $PORTS_FILE" "Не найден обычный файл конфигурации: $PORTS_FILE")" "Не найден обычный файл конфигурации: $PORTS_FILE"
+[[ -f "$SERVICES_FILE" && ! -L "$SERVICES_FILE" ]] || die "$(ui_msg "Missing regular config file: $SERVICES_FILE" "Не найден обычный файл конфигурации: $SERVICES_FILE")" "Не найден обычный файл конфигурации: $SERVICES_FILE"
+[[ -f "$DOMAINS_FILE" && ! -L "$DOMAINS_FILE" ]] || die "$(ui_msg "Missing regular config file: $DOMAINS_FILE" "Не найден обычный файл конфигурации: $DOMAINS_FILE")" "Не найден обычный файл конфигурации: $DOMAINS_FILE"
+[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "$(ui_msg "Pinned MTProxyL installer is missing or is a symlink: $UPSTREAM_INSTALLER" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER")" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER"
 
-command -v ss >/dev/null 2>&1 || die "ss (iproute2) is required."
-command -v git >/dev/null 2>&1 || die "git is required to verify the vendored upstream file."
-command -v getent >/dev/null 2>&1 || die "getent is required for DNS preflight."
+command -v ss >/dev/null 2>&1 || die "$(ui_msg "ss (iproute2) is required." "Требуется ss (iproute2).")" "Требуется ss (iproute2)."
+command -v git >/dev/null 2>&1 || die "$(ui_msg "git is required to verify the vendored upstream file." "Для проверки встроенного файла upstream требуется git.")" "Для проверки встроенного файла upstream требуется git."
+command -v getent >/dev/null 2>&1 || die "$(ui_msg "getent is required for DNS preflight." "Для предварительной проверки DNS требуется getent.")" "Для предварительной проверки DNS требуется getent."
 
 # These are trusted local project configuration files, also sourced by Server Deployment.
 set -a
@@ -73,8 +102,8 @@ domain_valid() {
 
 require_domain() {
   local key="$1" value="$2"
-  [[ -n "$value" ]] || die "$key is empty in config/domains.env."
-  domain_valid "$value" || die "$key is not a valid lowercase ASCII/IDNA hostname in config/domains.env."
+  [[ -n "$value" ]] || die "$(ui_msg "$key is empty in config/domains.env." "В config/domains.env не задано значение $key.")" "В config/domains.env не задано значение $key."
+  domain_valid "$value" || die "$(ui_msg "$key is not a valid lowercase ASCII/IDNA hostname in config/domains.env." "$key в config/domains.env не является корректным lowercase ASCII/IDNA hostname.")" "$key в config/domains.env не является корректным lowercase ASCII/IDNA hostname."
 }
 
 same_domain() {
@@ -100,13 +129,13 @@ for value in "${extra_sni[@]:-}"; do
   remnawave_names+=("$value")
 done
 
-same_domain "$SELFMASK_DOMAIN" "$WEB_DOMAIN" && die "SELFMASK_DOMAIN and WEB_DOMAIN must be different."
+same_domain "$SELFMASK_DOMAIN" "$WEB_DOMAIN" && die "$(ui_msg "SELFMASK_DOMAIN and WEB_DOMAIN must be different." "SELFMASK_DOMAIN и WEB_DOMAIN должны различаться.")" "SELFMASK_DOMAIN и WEB_DOMAIN должны различаться."
 for value in "${remnawave_names[@]:-}"; do
   if same_domain "$SELFMASK_DOMAIN" "$value"; then
-    die "SELFMASK_DOMAIN must not overlap with Remnawave SNI domains."
+    die "$(ui_msg "SELFMASK_DOMAIN must not overlap with Remnawave SNI domains." "SELFMASK_DOMAIN не должен совпадать с доменами SNI Remnawave.")" "SELFMASK_DOMAIN не должен совпадать с доменами SNI Remnawave."
   fi
   if same_domain "$WEB_DOMAIN" "$value"; then
-    die "WEB_DOMAIN must not overlap with Remnawave SNI domains."
+    die "$(ui_msg "WEB_DOMAIN must not overlap with Remnawave SNI domains." "WEB_DOMAIN не должен совпадать с доменами SNI Remnawave.")" "WEB_DOMAIN не должен совпадать с доменами SNI Remnawave."
   fi
 done
 
@@ -114,54 +143,54 @@ bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-24443}"
 http_port="${PUBLIC_HTTP_PORT:-80}"
 xray_host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
 xray_port="${XRAY_LOOPBACK_PORT:-1443}"
-[[ "$bootstrap_port" =~ ^[0-9]{1,5}$ ]] || die "MTPROXYL_BOOTSTRAP_PORT must be numeric."
-(( 10#$bootstrap_port >= 1024 && 10#$bootstrap_port <= 65535 )) || die "MTPROXYL_BOOTSTRAP_PORT must be between 1024 and 65535."
-[[ "$bootstrap_port" != "80" && "$bootstrap_port" != "443" ]] || die "Bootstrap port must not be 80 or 443."
-[[ "$http_port" == "80" ]] || die "This reviewed MTProxyL bootstrap expects PUBLIC_HTTP_PORT=80."
-[[ "$xray_host" == "127.0.0.1" && "$xray_port" == "1443" ]] || die "This reviewed bootstrap expects Xray at 127.0.0.1:1443."
+[[ "$bootstrap_port" =~ ^[0-9]{1,5}$ ]] || die "$(ui_msg "MTPROXYL_BOOTSTRAP_PORT must be numeric." "MTPROXYL_BOOTSTRAP_PORT должен быть числом.")" "MTPROXYL_BOOTSTRAP_PORT должен быть числом."
+(( 10#$bootstrap_port >= 1024 && 10#$bootstrap_port <= 65535 )) || die "$(ui_msg "MTPROXYL_BOOTSTRAP_PORT must be between 1024 and 65535." "MTPROXYL_BOOTSTRAP_PORT должен находиться в диапазоне 1024–65535.")" "MTPROXYL_BOOTSTRAP_PORT должен находиться в диапазоне 1024–65535."
+[[ "$bootstrap_port" != "80" && "$bootstrap_port" != "443" ]] || die "$(ui_msg "Bootstrap port must not be 80 or 443." "Порт bootstrap не должен быть равен 80 или 443.")" "Порт bootstrap не должен быть равен 80 или 443."
+[[ "$http_port" == "80" ]] || die "$(ui_msg "This reviewed MTProxyL bootstrap expects PUBLIC_HTTP_PORT=80." "Для проверенного bootstrap MTProxyL требуется PUBLIC_HTTP_PORT=80.")" "Для проверенного bootstrap MTProxyL требуется PUBLIC_HTTP_PORT=80."
+[[ "$xray_host" == "127.0.0.1" && "$xray_port" == "1443" ]] || die "$(ui_msg "This reviewed bootstrap expects Xray at 127.0.0.1:1443." "Для проверенного bootstrap требуется Xray на 127.0.0.1:1443.")" "Для проверенного bootstrap требуется Xray на 127.0.0.1:1443."
 
-listener_80="$(ss -H -lntp "( sport = :$http_port )" 2>/dev/null)" || die "Could not inspect TCP/$http_port."
-[[ -z "$listener_80" ]] || die "TCP/$http_port is occupied. Refusing installer hand-off."
-listener_bootstrap="$(ss -H -lntp "( sport = :$bootstrap_port )" 2>/dev/null)" || die "Could not inspect TCP/$bootstrap_port."
-[[ -z "$listener_bootstrap" ]] || die "TCP/$bootstrap_port is occupied. Refusing installer hand-off."
+listener_80="$(ss -H -lntp "( sport = :$http_port )" 2>/dev/null)" || die "$(ui_msg "Could not inspect TCP/$http_port." "Не удалось проверить TCP/$http_port.")" "Не удалось проверить TCP/$http_port."
+[[ -z "$listener_80" ]] || die "$(ui_msg "TCP/$http_port is occupied. Refusing installer hand-off." "TCP/$http_port занят. Передача управления установщику запрещена.")" "TCP/$http_port занят. Передача управления установщику запрещена."
+listener_bootstrap="$(ss -H -lntp "( sport = :$bootstrap_port )" 2>/dev/null)" || die "$(ui_msg "Could not inspect TCP/$bootstrap_port." "Не удалось проверить TCP/$bootstrap_port.")" "Не удалось проверить TCP/$bootstrap_port."
+[[ -z "$listener_bootstrap" ]] || die "$(ui_msg "TCP/$bootstrap_port is occupied. Refusing installer hand-off." "TCP/$bootstrap_port занят. Передача управления установщику запрещена.")" "TCP/$bootstrap_port занят. Передача управления установщику запрещена."
 
-listener_443="$(ss -H -lntp '( sport = :443 )' 2>/dev/null)" || die "Could not inspect TCP/443."
-[[ -n "$listener_443" && "$listener_443" == *rw-core* ]] || die "Expected current rw-core listener on public TCP/443; refusing to continue."
-listener_xray="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || die "Could not inspect Xray loopback port."
-[[ -n "$listener_xray" && "$listener_xray" == *127.0.0.1:$xray_port* && "$listener_xray" == *rw-core* ]] || die "Expected rw-core listener on 127.0.0.1:$xray_port; refusing to continue."
+listener_443="$(ss -H -lntp '( sport = :443 )' 2>/dev/null)" || die "$(ui_msg "Could not inspect TCP/443." "Не удалось проверить TCP/443.")" "Не удалось проверить TCP/443."
+[[ -n "$listener_443" && "$listener_443" == *rw-core* ]] || die "$(ui_msg "Expected current rw-core listener on public TCP/443; refusing to continue." "Ожидался текущий listener rw-core на публичном TCP/443. Продолжение запрещено.")" "Ожидался текущий listener rw-core на публичном TCP/443. Продолжение запрещено."
+listener_xray="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || die "$(ui_msg "Could not inspect Xray loopback port." "Не удалось проверить loopback-порт Xray.")" "Не удалось проверить loopback-порт Xray."
+[[ -n "$listener_xray" && "$listener_xray" == *127.0.0.1:$xray_port* && "$listener_xray" == *rw-core* ]] || die "$(ui_msg "Expected rw-core listener on 127.0.0.1:$xray_port; refusing to continue." "Ожидался listener rw-core на 127.0.0.1:$xray_port. Продолжение запрещено.")" "Ожидался listener rw-core на 127.0.0.1:$xray_port. Продолжение запрещено."
 
 if [[ -e /opt/mtproxyl/mtproxyl.sh || -e /opt/mtproxyl/settings.conf || -e /opt/mtproxyl-haproxy/sbin/haproxy ]]; then
-  die "An MTProxyL installation already exists. This bootstrap wrapper is for a clean first install only."
+  die "$(ui_msg "An MTProxyL installation already exists. This bootstrap wrapper is for a clean first install only." "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки.")" "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки."
 fi
 
-actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "Could not hash the vendored installer."
-[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "Vendored MTProxyL installer hash mismatch; restore the pinned file from Git."
-bash -n "$UPSTREAM_INSTALLER" || die "Pinned upstream installer failed bash -n."
+actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(ui_msg "Could not hash the vendored installer." "Не удалось вычислить хеш встроенного установщика.")" "Не удалось вычислить хеш встроенного установщика."
+[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "Vendored MTProxyL installer hash mismatch; restore the pinned file from Git." "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git.")" "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git."
+bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "Pinned upstream installer failed bash -n." "Закреплённый upstream-установщик не прошёл проверку bash -n.")" "Закреплённый upstream-установщик не прошёл проверку bash -n."
 
-getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS."
+getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "$(ui_msg "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS." "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS.")" "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS."
 # WEB is intentionally disabled during bootstrap. Its DNS and :443 path are
 # checked by the later WEB/cutover preflight, not by this temporary MTProto leg.
 
-info "MTProxyL upstream version: $UPSTREAM_VERSION"
-info "Pinned upstream commit: $UPSTREAM_COMMIT"
-info "Bootstrap TCP port: $bootstrap_port"
-info "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port"
-info "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase."
+info "$(ui_msg "MTProxyL upstream version: $UPSTREAM_VERSION" "Версия upstream MTProxyL: $UPSTREAM_VERSION")" "Версия upstream MTProxyL: $UPSTREAM_VERSION"
+info "$(ui_msg "Pinned upstream commit: $UPSTREAM_COMMIT" "Закреплённый upstream commit: $UPSTREAM_COMMIT")" "Закреплённый upstream commit: $UPSTREAM_COMMIT"
+info "$(ui_msg "Bootstrap TCP port: $bootstrap_port" "Временный TCP-порт bootstrap: $bootstrap_port")" "Временный TCP-порт bootstrap: $bootstrap_port"
+info "$(ui_msg "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port")" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port"
+info "$(ui_msg "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase." "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443.")" "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443."
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-  warn "UFW is active. Pinned Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443."
-  warn "This wrapper does not change UFW. TCP/$bootstrap_port will remain blocked until a separate operator-approved rule is added."
+  warn "$(ui_msg "UFW is active. Pinned Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443." "UFW активен. Закреплённый сценарий Selfmask Let's Encrypt добавляет правила ALLOW для TCP/80 и TCP/443.")" "UFW активен. Закреплённый сценарий Selfmask Let's Encrypt добавляет правила ALLOW для TCP/80 и TCP/443."
+  warn "$(ui_msg "This wrapper does not change UFW. TCP/$bootstrap_port will remain blocked until a separate operator-approved rule is added." "Этот wrapper не изменяет UFW. TCP/$bootstrap_port останется заблокированным, пока оператор отдельно не добавит разрешающее правило.")" "Этот wrapper не изменяет UFW. TCP/$bootstrap_port останется заблокированным, пока оператор отдельно не добавит разрешающее правило."
 fi
 
 if [[ "$MODE" == "--check" ]]; then
-  info "Preflight only: no MTProxyL installer, firewall rule or service was changed."
+  info "$(ui_msg "Preflight only: no MTProxyL installer, firewall rule or service was changed." "Только предварительная проверка: установщик MTProxyL, правила firewall и службы не изменялись.")" "Только предварительная проверка: установщик MTProxyL, правила firewall и службы не изменялись."
   exit 0
 fi
 
-[[ -t 0 && -t 1 ]] || die "Interactive controlling TTY required. Run through the Server Deployment MTProxyL stage."
+[[ -t 0 && -t 1 ]] || die "$(ui_msg "Interactive controlling TTY required. Run through the Server Deployment MTProxyL stage." "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment.")" "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment."
 export MTPROXYL_BRANCH="$UPSTREAM_COMMIT"
 
-info "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)."
+info "$(ui_msg "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
 exec bash "$UPSTREAM_INSTALLER" -- \
   --mode manager \
   --engine binary \

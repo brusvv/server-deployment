@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 _menu_use_color=0
-if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then _menu_use_color=1; fi
+if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then _menu_use_color=1; fi
 
 _menu_style() { if [[ "$_menu_use_color" == "1" ]]; then printf '\033[%sm' "$1"; fi; }
 _menu_reset() { [[ "$_menu_use_color" == "1" ]] && printf '\033[0m'; return 0; }
@@ -11,16 +11,23 @@ _menu_t() { printf '%s' "${MENU_TEXT[$1]:-$1}"; }
 
 _menu_load_language() {
   local selected="${SD_LANGUAGE:-}" user_home="${HOME:-/root}" config_home file
+  case "$selected" in
+    ru*) selected=ru ;;
+    en*) selected=en ;;
+    *) selected="" ;;
+  esac
   if [[ -n "${SUDO_USER:-}" ]]; then
     user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
     user_home="${user_home:-/root}"
   fi
   if [[ -n "${SUDO_USER:-}" ]]; then config_home="$user_home/.config"; else config_home="${XDG_CONFIG_HOME:-$user_home/.config}"; fi
   file="$config_home/server-deployment/selected_language"
-  if [[ "$selected" != "ru" && "$selected" != "en" ]]; then
-    if [[ -r "$file" ]]; then IFS= read -r selected < "$file" || true; fi
-  fi
-  if [[ "$selected" != "ru" && "$selected" != "en" ]]; then selected=""; fi
+  if [[ -z "$selected" && -r "$file" ]]; then IFS= read -r selected < "$file" || true; fi
+  case "$selected" in
+    ru*) selected=ru ;;
+    en*) selected=en ;;
+    *) selected="" ;;
+  esac
   if [[ -z "$selected" ]]; then
     _menu_title "$( _menu_t language_title )"
     printf '\n  %s\n\n' "$(_menu_t language_prompt)"
@@ -28,7 +35,7 @@ _menu_load_language() {
     _menu_option '2.' 'Русский'
     printf '\n'
     local choice
-    choice="$(installer_menu_read '  Select [1/2]: ')" || return 1
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2]: ")" || return 1
     case "$choice" in 1) selected=en ;; 2) selected=ru ;; *) _menu_warn "$(_menu_t invalid)"; return 1 ;; esac
     mkdir -p "$(dirname "$file")"
     chmod 700 "$(dirname "$file")"
@@ -48,8 +55,8 @@ _menu_title() {
   _menu_style '1;36'; printf '  %s' "$(_menu_t brand)"; _menu_reset
   _menu_style '2'; printf '  %s' "$(_menu_t subtitle)"; _menu_reset
   printf '\n  ──────────────────────────────────────────────────────\n'
-  printf '  %s\n' "$title"
-  [[ -z "$subtitle" ]] || printf '  %s\n' "$subtitle"
+  _menu_style '1;37'; printf '  %s\n' "$title"; _menu_reset
+  [[ -z "$subtitle" ]] || { _menu_style '2'; printf '  %s\n' "$subtitle"; _menu_reset; }
 }
 _menu_status_value() {
   local label="$1" value="$2" tone="${3:-}" label_width padding
@@ -87,7 +94,7 @@ _menu_option() {
   printf ' %s\n' "$title"
   [[ -z "$description" ]] || printf '      %s\n' "$description"
 }
-_menu_warn() { _menu_style '33'; printf '  WARN: %s\n' "$*"; _menu_reset; }
+_menu_warn() { _menu_style '1;33'; printf '  %s: %s\n' "$(_menu_t warning_prefix)" "$*"; _menu_reset; }
 
 installer_menu_read() {
   local prompt="$1" answer
@@ -171,10 +178,12 @@ installer_menu_confirm_profile() {
   if [[ -n "$desc_key" ]]; then printf '  %s\n' "$(_menu_t "$desc_key")"; else printf '  %s\n' "$PROFILE_DESCRIPTION"; fi
   _menu_section "$(_menu_t stages)"
   printf '  %s\n' "$(_menu_t required_stages)"
-  printf '  - %s\n' "${PROFILE_STAGES[@]}"
+  printf '  '
+  _menu_style '36'; printf '%s\n' "$(_installer_stage_list "${PROFILE_STAGES[@]}")"; _menu_reset
   if declare -p PROFILE_OPTIONAL_STAGES >/dev/null 2>&1 && (("${#PROFILE_OPTIONAL_STAGES[@]}" > 0)); then
     printf '\n  %s\n' "$(_menu_t optional_stages)"
-    printf '  - %s\n' "${PROFILE_OPTIONAL_STAGES[@]}"
+    printf '  '
+    _menu_style '33'; printf '%s\n' "$(_installer_stage_list "${PROFILE_OPTIONAL_STAGES[@]}")"; _menu_reset
   fi
   printf '\n  %s\n' "$(_menu_t no_changes)"
   printf '  ──────────────────────────────────────────────────────\n'

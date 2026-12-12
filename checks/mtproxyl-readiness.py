@@ -6,6 +6,7 @@ The MTProxyL settings file is parsed as data. It is never sourced or executed.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import sys
@@ -28,33 +29,121 @@ REQUIRED_SECTIONS = {
 }
 
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+_LABELS_RU = {
+    "MTProxyL settings": "Настройки MTProxyL",
+    "Selfmask domain agreement": "Совпадение домена Selfmask",
+    "WEB domain agreement": "Совпадение домена WEB",
+    "Remnawave SNI uniqueness": "Уникальность SNI Remnawave",
+    "Remnawave SNI allowlist": "Список разрешённых SNI Remnawave",
+    "WEB SNI separation": "Отделение SNI WEB",
+    "Selfmask SNI separation": "Отделение SNI Selfmask",
+    "WEB / Selfmask separation": "Разделение WEB и Selfmask",
+    "MTProxyL HAProxy config structure": "Структура конфигурации HAProxy MTProxyL",
+    "Selfmask bind port": "Порт привязки Selfmask",
+    "Selfmask port agreement": "Совпадение порта Selfmask",
+    "Selfmask loopback-only bind": "Привязка Selfmask только к loopback",
+    "Public WEB SNI route": "Публичный SNI-маршрут WEB",
+    "Public MTProto fallback": "Резервный маршрут MTProto",
+    "WEB TLS PROXY receiver": "Приём PROXY для WEB TLS",
+    "WEB TLS PROXY sender": "Отправка PROXY для WEB TLS",
+}
+
+
+def _localized_label(label: str) -> str:
+    """Translate readiness labels when Russian output is selected."""
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return label
+    direct = _LABELS_RU.get(label)
+    if direct:
+        return direct
+    if label.endswith(" syntax"):
+        return "Синтаксис " + label[:-len(" syntax")]
+    return label
+
+
+_DETAILS_RU = {
+    "value is empty": "значение не задано",
+    "invalid hostname": "некорректное доменное имя",
+    "list is empty": "список пуст",
+    "contains at least one hostname": "содержит как минимум одно доменное имя",
+    "WEB_DOMAIN is outside REMNAWAVE_SNI_DOMAINS": "WEB_DOMAIN не входит в REMNAWAVE_SNI_DOMAINS",
+    "SELFMASK_DOMAIN is outside REMNAWAVE_SNI_DOMAINS": "SELFMASK_DOMAIN не входит в REMNAWAVE_SNI_DOMAINS",
+    "WEB_DOMAIN and SELFMASK_DOMAIN are distinct": "WEB_DOMAIN и SELFMASK_DOMAIN различаются",
+    "required WEB, Selfmask, MTProto and public frontends are present": "обязательные frontend WEB, Selfmask, MTProto и публичный frontend присутствуют",
+    "must be a TCP port from 1 to 65535": "должен быть TCP-портом от 1 до 65535",
+    "shared WEB TLS frontend has one loopback bind and accepts PROXY protocol": "общий WEB TLS frontend имеет одну loopback-привязку и принимает PROXY protocol",
+    "public SNI frontend sends PROXY protocol to WEB TLS frontend": "публичный SNI frontend отправляет PROXY protocol в WEB TLS frontend",
+    "unknown/non-WEB SNI falls through to mtproxyl_mtproto": "неизвестный или не-WEB SNI направляется в mtproxyl_mtproto",
+}
+
+
+def _localized_detail(detail: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return detail
+    direct = _DETAILS_RU.get(detail)
+    if direct:
+        return direct
+    if detail == "unique":
+        return "дубликатов нет"
+    if detail == "separate":
+        return "домен не совпадает с другими SNI"
+    if detail.startswith("duplicate domain "):
+        return "домен повторяется: " + detail[len("duplicate domain "):]
+    if detail.startswith("frontend mtproxyl_selfmask has exactly one bind on "):
+        return "frontend mtproxyl_selfmask должен иметь ровно одну привязку на " + detail.rsplit(" on ", 1)[1]
+    match = re.fullmatch(r"mtproxyl_public routes (\S+) to (\S+)", detail)
+    if match:
+        return f"mtproxyl_public направляет {match.group(1)} в {match.group(2)}"
+    match = re.fullmatch(r"(.+) is (not )?in REMNAWAVE_SNI_DOMAINS", detail)
+    if match:
+        state = "не входит в" if match.group(2) else "входит в"
+        return f"{match.group(1)} {state} REMNAWAVE_SNI_DOMAINS"
+    if detail.startswith("domains.env=") and "; MTProxyL=" in detail:
+        configured, saved = detail.split("; MTProxyL=", 1)
+        return configured.replace("domains.env=", "domains.env: ") + "; значение MTProxyL: " + saved
+    if detail.startswith("expected ") and ", found " in detail:
+        expected, found = detail[len("expected "):].split(", found ", 1)
+        return f"ожидалось {expected}, обнаружено {found}"
+    return detail
+
+
 class Readiness:
     def __init__(self) -> None:
         self.failures: list[str] = []
         self.passes: list[str] = []
 
     def check(self, ok: bool, label: str, detail: str) -> None:
+        if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+            label = _localized_label(label)
+            detail = _localized_detail(detail)
         line = f"[{'PASS' if ok else 'BLOCK'}] {label}: {detail}"
         print(line)
         (self.passes if ok else self.failures).append(line)
 
     def finish(self) -> int:
         if self.failures:
-            print(
-                f"MTProxyL WEB + Selfmask HAProxy readiness: NOT READY "
-                f"({len(self.failures)} blocker(s), {len(self.passes)} passed check(s))"
-            )
+            print(_operator_text(
+                f"MTProxyL WEB + Selfmask HAProxy readiness: NOT READY ({len(self.failures)} blocker(s), {len(self.passes)} passed check(s))",
+                f"Проверка готовности MTProxyL WEB + Selfmask HAProxy: НЕ ГОТОВО ({len(self.failures)} блокирующих проблем, пройдено проверок: {len(self.passes)})"
+            ))
             return 1
-        print(
-            f"MTProxyL WEB + Selfmask HAProxy readiness: READY "
-            f"({len(self.passes)} checks passed)"
-        )
+        print(_operator_text(
+            f"MTProxyL WEB + Selfmask HAProxy readiness: READY ({len(self.passes)} checks passed)",
+            f"Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО (пройдено проверок: {len(self.passes)})"
+        ))
         return 0
 
 
 def read_settings(path: pathlib.Path) -> dict[str, str]:
     if path.is_symlink() or not path.is_file():
-        raise OSError(f"not a regular non-symlink file: {path}")
+        raise OSError(_operator_text(
+            f"not a regular non-symlink file: {path}",
+            f"ожидался обычный файл без symlink: {path}"
+        ))
     values: dict[str, str] = {}
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
@@ -99,16 +188,21 @@ def extract_section(lines: list[str], kind: str, name: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--settings", required=True, type=pathlib.Path)
-    parser.add_argument("--config", required=True, type=pathlib.Path)
-    parser.add_argument("--web-domain", required=True)
-    parser.add_argument("--selfmask-domain", required=True)
-    parser.add_argument("--selfmask-port", default="8444")
-    parser.add_argument("--remnawave-sni-domains", default="")
-    parser.add_argument("--panel-domain", default="")
-    parser.add_argument("--subscription-domain", default="")
-    parser.add_argument("--selfsteal-domain", default="")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Read-only readiness check for the MTProxyL WEB + Selfmask HAProxy layout.",
+        "Проверка готовности схемы MTProxyL WEB + Selfmask с HAProxy (только чтение)."
+    ))
+    parser.add_argument("--settings", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to MTProxyL settings.conf", "Путь к settings.conf MTProxyL"))
+    parser.add_argument("--config", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to the active custom HAProxy config", "Путь к активной пользовательской конфигурации HAProxy"))
+    parser.add_argument("--web-domain", required=True, help=_operator_text("Configured WEB hostname", "Домен WEB из конфигурации проекта"))
+    parser.add_argument("--selfmask-domain", required=True, help=_operator_text("Configured Selfmask hostname", "Домен Selfmask из конфигурации проекта"))
+    parser.add_argument("--selfmask-port", default="8444", help=_operator_text("Loopback Selfmask backend port", "Порт backend Selfmask на loopback"))
+    parser.add_argument("--remnawave-sni-domains", default="", help=_operator_text("Space/comma-separated Remnawave SNI hostnames", "Список SNI-доменов Remnawave через пробел или запятую"))
+    parser.add_argument("--panel-domain", default="", help=_operator_text("Panel hostname", "Домен Panel"))
+    parser.add_argument("--subscription-domain", default="", help=_operator_text("Subscription hostname", "Домен подписок"))
+    parser.add_argument("--selfsteal-domain", default="", help=_operator_text("Node/SelfSteal hostname", "Домен Node/SelfSteal"))
     args = parser.parse_args()
 
     result = Readiness()

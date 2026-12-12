@@ -8,16 +8,90 @@ require_root
 
 if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  load_port_plan
- info "Using the pending HAProxy port plan as the Xray target."
+ info "$(sd_msg "Using the pending HAProxy port plan as the Xray target." "Для Xray используется ожидающий применения план портов HAProxy.")"
 fi
 
-printf 'Target Xray inbound: %s:%s\n' "$XRAY_LOOPBACK_HOST" "$XRAY_LOOPBACK_PORT"
-printf 'Expected fallback socket: %s\n' "$NGINX_SOCKET"
+printf '%s\n' "$(sd_msg "Target Xray inbound: $XRAY_LOOPBACK_HOST:$XRAY_LOOPBACK_PORT" "Целевой inbound Xray: $XRAY_LOOPBACK_HOST:$XRAY_LOOPBACK_PORT")"
+printf '%s\n' "$(sd_msg "Expected fallback socket: $NGINX_SOCKET" "Ожидаемый fallback socket: $NGINX_SOCKET")"
 if [[ -S "$NGINX_SOCKET" ]]; then
- info "Fallback socket exists"
+ info "$(sd_msg "Fallback socket exists" "Fallback socket существует.")"
 else
- warn "Fallback socket not found; eGamesAPI may not be installed yet."
+ warn "$(sd_msg "Fallback socket not found; eGamesAPI may not be installed yet." "Fallback socket не найден. Возможно, eGamesAPI ещё не установлен.")"
 fi
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
+cat <<'EOF'
+HAProxy должен занять публичный TCP/443 только после контролируемого переключения.
+После передачи этого порта HAProxy старый публичный inbound Xray не должен
+продолжать прослушивать 0.0.0.0:443.
+
+В выбранном Config Profile Remnawave (сейчас используется профиль StealConfig)
+добавь второй inbound со следующими параметрами:
+- уникальный tag, например Steal-Haproxy;
+- listen=127.0.0.1 и port=1443 (либо значения XRAY_LOOPBACK_HOST/XRAY_LOOPBACK_PORT);
+- протокол VLESS и та же транспортная конфигурация и параметры REALITY, что у
+  текущего inbound Steal;
+- тот же fallback REALITY: /dev/shm/nginx.sock и xver=1;
+- установи streamSettings.sockopt.acceptProxyProtocol=true только для этого
+  выделенного inbound. Временный SNI bootstrap от HAProxy отправляет PROXY v1.
+- примени Config Profile к нужной локальной Node и перезапусти/переразвёрни её;
+- не меняй вручную XRAY_SEND_PROXY и
+  XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED в services.env. Менеджер bootstrap
+  создаёт резервную копию services.env и включает оба флага только после того,
+  как оператор явно подтвердит готовность вводом READY;
+- никогда не включай acceptProxyProtocol на существующем публичном inbound :443.
+
+Не добавляй статические UUID пользователей в settings.clients. Список VLESS-клиентов
+ведёт Remnawave: в Config Profile массив clients может быть пустым, а итоговая
+конфигурация Node наполняется на основе пользователей и выданных им доступов.
+
+После добавления inbound включи его в настройках Node:
+Nodes → Management → карточка Node → Core Configuration.
+Существующий inbound Steal при этом оставь включённым.
+
+Затем открой каждый Internal Squad, который сейчас предоставляет доступ к Steal,
+и включи Steal-Haproxy в тех же группах. Это позволит выдавать тем же пользователям
+доступ через loopback inbound. Пока НЕ создавай публичный Host для Steal-Haproxy
+и не переназначай на него существующий Host. Без привязанного Host новый inbound
+не публикуется как клиентская точка подключения. Порт 1443 не должен появиться
+в публичной Host/подписке.
+
+Все существующие публичные Host оставь привязанными к Steal, пока он обслуживает
+публичный :443. Перед будущим переключением зафиксируй их Address, видимость,
+Remark, SNI, fingerprint, flow и прочие Advanced Options. Только после того,
+как HAProxy успешно займёт публичный :443, переназначь каждый нужный публичный
+Host с Steal на Steal-Haproxy и явно укажи внешний Port=443.
+Обычно Host наследует порт inbound; если не изменить его вручную, наружу может
+попасть внутренний порт 1443. Сохрани публичный Address/SNI и остальные клиентские
+параметры. На этапе bootstrap Host менять нельзя.
+
+Пока оставь существующий публичный inbound на :443 без изменений. Примени профиль
+и перезапусти/переразвёрни Node. Убедись, что Node остаётся Online, исходный
+публичный inbound работает, а новый loopback listener действительно запущен.
+Затем проверь реальный клиентский трафик через bootstrap-вход MTProxyL/HAProxy
+(24443), при этом HAProxy должен отправлять PROXY protocol. Только после этого
+можно планировать удаление старого публичного inbound.
+
+Финальное переключение :443 — отдельный этап. Только тогда отключи или удали
+старый публичный inbound :443, оставив loopback inbound. Перезапусти Node,
+убедись, что порт :443 освободился, и только после этого запускай этап HAProxy
+с HAPROXY_TARGET_PUBLIC_HTTPS_PORT=443.
+
+Не включай acceptProxyProtocol на исходном публичном inbound, пока клиенты
+подключаются к нему напрямую: прямые подключения не отправляют PROXY-заголовок.
+
+На этапе ручной подготовки Xray оставь XRAY_SEND_PROXY и
+XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED в безопасном состоянии 0. Не редактируй
+эти флаги вручную. Менеджер SNI lifecycle создаёт резервную копию services.env
+и меняет оба значения на 1 только после ввода READY. Это подтверждает, что
+acceptProxyProtocol=true сохранён на loopback inbound и Node уже загрузила
+обновлённый профиль. При ошибке менеджер восстанавливает прежние значения.
+
+Этот этап не изменяет Config Profile, Node или Host в Remnawave.
+Автоматическое изменение Remnawave пока отключено: сначала необходимо закрепить
+и проверить OpenAPI-схему установленной Panel, выбор профиля, идентификатор
+inbound и формат запроса обновления.
+EOF
+else
 cat <<'EOF'
 HAProxy must own public TCP/443 only after the guarded cutover. Do not leave the
 public Xray inbound bound to 0.0.0.0:443 once HAProxy takes that port.
@@ -84,3 +158,4 @@ Automatic Remnawave mutation remains disabled until the installed Panel's
 OpenAPI schema, profile selection, inbound identifier and update payload are
 pinned and tested.
 EOF
+fi

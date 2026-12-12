@@ -4,9 +4,9 @@
 # shellcheck disable=SC2034
 PROFILE_ID="remnawave-standard"
 # shellcheck disable=SC2034
-PROFILE_TITLE="Обычная установка Remnawave — Panel + Node"
+PROFILE_TITLE="Стандартная установка Remnawave — панель + узел"
 # shellcheck disable=SC2034
-PROFILE_DESCRIPTION="Установка eGamesAPI: Remnawave Panel + локальная Node, а также bundled subscription page/reverse proxy. После проверки контейнеров можно отдельно настроить общий Remnawave API token; отказ от него не блокирует базовую установку. Важно: upstream не рекомендует комбинированный Panel + Node режим для production."
+PROFILE_DESCRIPTION="Установка через eGamesAPI: панель Remnawave + локальный узел Node, а также встроенная страница подписок и обратный прокси. После проверки контейнеров можно отдельно настроить общий API-токен Remnawave; отказ от него не блокирует базовую установку. Разработчики eGamesAPI не рекомендуют совмещать Panel и Node на одном сервере для production."
 # shellcheck disable=SC2034
 PROFILE_STAGES=(
   preflight

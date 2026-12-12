@@ -5,11 +5,12 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 
 source "$ROOT_DIR/installer/menu.sh"
+source "$ROOT_DIR/installer/domain-wizard.sh"
 source "$ROOT_DIR/installer/lang/en.sh"
 
 installer_menu_select_language() {
   while ! _menu_load_language; do
-    _menu_warn "Choose 1 or 2."
+    _menu_warn "$(_menu_t language_invalid)"
   done
 }
 
@@ -42,8 +43,8 @@ _installer_stage_title() {
       api) printf 'Remnawave API authorization' ;;
       adapter) printf 'Network adapter' ;;
       proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
-      mtproxyl) printf 'MTProxyL (ручной этап)' ;;
-      haproxy) printf 'HAProxy (ручной этап)' ;;
+      mtproxyl) printf 'MTProxyL (manual stage)' ;;
+      haproxy) printf 'HAProxy (manual stage)' ;;
       validate) printf 'Component validation' ;;
       routing-protection) printf 'Routing & Protection' ;;
       warp-masque) printf 'Cloudflare WARP / MASQUE' ;;
@@ -75,7 +76,7 @@ _installer_stage_header() {
   printf "%s" "$title"
   _menu_reset
   if [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
-    if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
+    if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
     printf '  '
     _menu_style '1;33'
     printf "[%s]" "$optional_label"
@@ -87,26 +88,27 @@ _installer_stage_header() {
   _menu_reset
 }
 _installer_stage_result() {
-  local kind="$1" stage="$2" result="${3:-}" symbol style message
+  local kind="$1" stage="$2" result="${3:-}" symbol style message stage_label
+  stage_label="$(_installer_stage_title "$stage")"
   case "$kind" in
     success) symbol='✓'; style='1;32' ;;
     skipped|warning) symbol='!'; style='1;33' ;;
     error) symbol='✗'; style='1;31' ;;
     *) symbol='·'; style='1;36' ;;
   esac
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     case "$kind" in
-      success) message="Результат этапа $stage: успешно." ;;
-      skipped) message="Результат этапа $stage: пропущен (необязательный этап)." ;;
-      warning) message="необязательный этап $stage не выполнен; продолжаем профиль." ;;
-      error) message="Этап $stage завершился с кодом $result; профиль остановлен." ;;
+      success) message="Этап «$stage_label»: успешно." ;;
+      skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
+      warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
+      error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
   else
     case "$kind" in
-      success) message="Stage $stage: completed." ;;
-      skipped) message="Stage $stage: skipped (optional)." ;;
-      warning) message="Optional stage $stage failed; continuing the profile." ;;
-      error) message="Stage $stage exited with code $result; profile stopped." ;;
+      success) message="Stage $stage_label: completed." ;;
+      skipped) message="Stage $stage_label: skipped (optional)." ;;
+      warning) message="Optional stage $stage_label failed; continuing the installation." ;;
+      error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
   fi
   printf '  '
@@ -115,12 +117,23 @@ _installer_stage_result() {
   _menu_reset
   printf "  %s\n" "$message"
 }
+
+_installer_stage_list() {
+  local stage
+  local -a labels=()
+  for stage in "$@"; do
+    labels+=("$(_installer_stage_title "$stage")")
+  done
+  local IFS=', '
+  printf '%s' "${labels[*]}"
+}
+
 while true; do
   if installer_menu_main; then
     while true; do
       if installer_menu_select_profile; then
         [[ -f "$INSTALL_PROFILE_FILE" ]] || {
-          printf 'ERROR: installation profile not found: %s\n' "$INSTALL_PROFILE_FILE" >&2
+          _menu_warn "$(_menu_t profile_missing): $INSTALL_PROFILE_FILE"
           exit 1
         }
         # shellcheck disable=SC1090
@@ -145,19 +158,33 @@ while true; do
 done
 
 if [[ "${EUID:-$(id -u)}" != 0 ]]; then
-  printf 'ERROR: run the installer as root (sudo ./install.sh).\n' >&2
+  _menu_warn "$(_menu_t manage_root_required)"
   exit 1
 fi
 
 printf '\n'
+# VPS A / Entry is host preparation only; all other profiles use application domains.
+if [[ "$PROFILE_ID" != "remnawave-cascade-entry" ]]; then
+  if installer_domain_wizard "$ROOT_DIR/config/domains.env"; then
+    :
+  else
+    result=$?
+    if (( result == 10 )); then
+      printf '\n%s\n' "$(_menu_t closed)"
+      exit 0
+    fi
+    exit "$result"
+  fi
+fi
+
 _menu_style '1;36'
-if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
   printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
 else
   printf "◆ Starting profile: %s\n" "$PROFILE_TITLE"
 fi
 _menu_reset
-if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
   printf "  До подтверждения система не изменялась.\n"
 else
   printf "  No system changes are made before confirmation.\n"
@@ -191,19 +218,19 @@ for stage in "${PROFILE_STAGES[@]}"; do
 done
 
 if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
-    if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "${skipped_stages[*]}"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "${failed_optional_stages[*]}"; fi
+    if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     printf "Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n"
   else
     printf "\nProfile %s completed its required stages.\n" "$PROFILE_ID"
-    if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "${skipped_stages[*]}"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "${failed_optional_stages[*]}"; fi
+    if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
+    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     printf "The profile is not fully deployed until these components are completed.\n"
   fi
 else
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил все объявленные этапы.\n" "$PROFILE_ID"
   else
     printf "\nProfile %s completed all declared stages.\n" "$PROFILE_ID"

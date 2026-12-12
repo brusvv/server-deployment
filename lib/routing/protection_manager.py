@@ -121,7 +121,7 @@ def _load_generation_manifest(
         try:
             context = prepare_generation_source()
         except GenerationSourceError as exc:
-            raise ProtectionManagerError(str(exc)) from exc
+            raise ProtectionManagerError(_operator_text(f"Could not prepare the generation source: {exc}", f"Не удалось подготовить источник генерации: {exc}")) from exc
         selected_manifest = Path(context["manifest_path"])
         repository_root = Path(context["repository_root"])
     else:
@@ -141,7 +141,7 @@ def _load_generation_manifest(
 def _reject_symlink_components(path: Path, label: str) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
-            raise ProtectionManagerError(f"symlink in {label} path is not allowed: {component}")
+            raise ProtectionManagerError(_operator_text(f"Symlink in {label} path is not allowed: {component}", f"Symlink в пути {label} запрещён: {component}"))
 
 
 def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
@@ -154,7 +154,7 @@ def _git(repo_dir: Path, *args: str, timeout: int = 30) -> str:
             timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ProtectionManagerError(f"Git operation failed: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Git operation failed: {exc}", f"Ошибка выполнения Git: {exc}")) from exc
     return result.stdout.strip()
 
 
@@ -181,10 +181,15 @@ def show_domain_source_provider() -> dict[str, Any]:
     }
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Localize prompts while preserving provider names, paths and CLI identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
 def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
     """Interactively select the pinned v2fly, RoscomVPN or a custom GitHub source."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ProtectionManagerError("domain source provider selection requires an interactive TTY")
+        raise ProtectionManagerError(_operator_text("Domain source provider selection requires an interactive TTY.", "Выбор источника доменов требует интерактивного терминала."))
 
     current_override, _ = load_source_override()
     previous_domains = (
@@ -196,43 +201,43 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
         if current_override else None
     )
 
-    print("\\nClient Whitelist domain source provider:")
-    print("  1. v2fly/domain-list-community (default, manifest-pinned)")
-    print("  2. RoscomVPN Geosite (proxy-oriented categories)")
-    print("  3. Custom GitHub repository (data/<tag> files)")
-    print("  0. Cancel")
-    choice = input_fn("Provider [1/2/3/0]: ").strip()
+    print(_operator_text("\nClient Whitelist domain source provider:", "\nИсточник доменов Client Whitelist:"))
+    print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
+    print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
+    print("  3. " + _operator_text("Custom GitHub repository (data/<tag> files)", "Собственный репозиторий GitHub (файлы data/<tag>)"))
+    print("  0. " + _operator_text("Cancel", "Отмена"))
+    choice = input_fn(_operator_text("Provider [1/2/3/0]: ", "Источник [1/2/3/0]: ")).strip()
     if choice == "0":
         return {"mode": "CANCELLED", "provider_changed": False}
     if choice not in {"1", "2", "3"}:
-        raise ProtectionManagerError("Invalid source provider selection")
+        raise ProtectionManagerError(_operator_text("Invalid source provider selection.", "Выбран некорректный источник доменов."))
 
     provider_id = "v2fly"
     tags: list[str] = []
     repository = ""
     ref = ""
     if choice == "2":
-        print("\\nRoscomVPN proxy-compatible domain categories:")
+        print(_operator_text("\nRoscomVPN proxy-compatible domain categories:", "\nКатегории RoscomVPN, совместимые с прокси:"))
         for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
             print(f"  {index}. {tag}")
-        print("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.")
-        raw = input_fn("Categories [1,2,3]: ").strip() or "1,2,3"
+        print(_operator_text("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.", "  Введи номера через запятую; Enter — выбрать YouTube, Google Play и Telegram."))
+        raw = input_fn(_operator_text("Categories [1,2,3]: ", "Категории [1,2,3]: ")).strip() or "1,2,3"
         try:
             indices = [int(item.strip()) for item in raw.split(",")]
         except ValueError:
-            raise ProtectionManagerError("Categories must be comma-separated numbers") from None
+            raise ProtectionManagerError(_operator_text("Categories must be comma-separated numbers.", "Номера категорий нужно разделять запятыми.")) from None
         if not indices or any(index < 1 or index > len(ROSCOMVPN_PROXY_TAGS) for index in indices):
-            raise ProtectionManagerError("A RoscomVPN category number is out of range")
+            raise ProtectionManagerError(_operator_text("A RoscomVPN category number is out of range.", "Номер категории RoscomVPN вне допустимого диапазона."))
         tags = list(dict.fromkeys(ROSCOMVPN_PROXY_TAGS[index - 1] for index in indices))
         repository = ROSCOMVPN_REPOSITORY
         ref = "master"
         provider_id = "roscomvpn-geosite"
     elif choice == "3":
         from routing.source_provider import normalize_github_repository, normalize_ref
-        repository = input_fn("GitHub repository URL [https://github.com/brusvv/routing-sources]: ").strip()
+        repository = input_fn(_operator_text("GitHub repository URL [https://github.com/brusvv/routing-sources]: ", "URL репозитория GitHub [https://github.com/brusvv/routing-sources]: ")).strip()
         repository = normalize_github_repository(repository or "https://github.com/brusvv/routing-sources")
-        ref = normalize_ref(input_fn("Branch or tag [main]: ").strip() or "main")
-        raw_tags = input_fn("List tags/categories separated by commas: ").strip()
+        ref = normalize_ref(input_fn(_operator_text("Branch or tag [main]: ", "Ветка или тег [main]: ")).strip() or "main")
+        raw_tags = input_fn(_operator_text("List tags/categories separated by commas: ", "Теги/категории через запятую: ")).strip()
         tags = validate_tags([item.strip() for item in raw_tags.split(",") if item.strip()])
         provider_id = "custom"
 
@@ -256,7 +261,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
             })
             base_manifest = load_source_manifest(overrides_path=None)
     except (SourceProviderError, DLCExpansionError) as exc:
-        raise ProtectionManagerError(str(exc)) from exc
+        raise ProtectionManagerError(_operator_text(f"Could not load the selected domain source provider: {exc}", f"Не удалось загрузить выбранный источник доменов: {exc}")) from exc
 
     domains = previous_domains if previous_domains is not None else list(base_manifest["client_whitelist"]["extra_domains"])
     cidrs = previous_cidrs if previous_cidrs is not None else list(base_manifest["client_whitelist"]["extra_cidrs"])
@@ -271,7 +276,7 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
         })
         effective = load_source_manifest()
     except Exception as exc:
-        raise ProtectionManagerError(f"Could not save selected domain source provider: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Could not save selected domain source provider: {exc}", f"Не удалось сохранить выбранный источник доменов: {exc}")) from exc
 
     return {
         "mode": "DOMAIN_SOURCE_PROVIDER_SELECTED",
@@ -302,7 +307,7 @@ def ensure_pinned_dlc_checkout(
     _reject_symlink_components(target, "DLC checkout")
 
     if shutil.which("git") is None:
-        raise ProtectionManagerError("Git is required to fetch the pinned Client Whitelist source")
+        raise ProtectionManagerError(_operator_text("Git is required to fetch the pinned Client Whitelist source.", "Для получения закреплённого источника Client Whitelist требуется Git."))
 
     def git(*args: str, timeout: int = 30, check: bool = True):
         try:
@@ -314,11 +319,11 @@ def ensure_pinned_dlc_checkout(
                 timeout=timeout,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise ProtectionManagerError(f"could not inspect or update DLC checkout: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not inspect or update the DLC checkout: {exc}", f"Не удалось проверить или обновить DLC checkout: {exc}")) from exc
 
     if target.exists():
         if not target.is_dir():
-            raise ProtectionManagerError(f"DLC checkout path is not a directory: {target}")
+            raise ProtectionManagerError(_operator_text(f"DLC checkout path is not a directory: {target}", f"Путь DLC checkout не является каталогом: {target}"))
         try:
             return verify_dlc_checkout(target, manifest)
         except DLCExpansionError as verify_error:
@@ -327,7 +332,7 @@ def ensure_pinned_dlc_checkout(
         status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
         if status:
             raise ProtectionManagerError(
-                "DLC checkout has local modifications or untracked files; refusing to update it"
+                _operator_text("DLC checkout has local modifications or untracked files; refusing to update it.", "В DLC checkout есть локальные изменения или неотслеживаемые файлы; обновление запрещено.")
             )
         remote = git("remote", "get-url", "origin").stdout.strip().removesuffix(".git").rstrip("/")
         expected_remote = source["repository"].removesuffix(".git").rstrip("/")
@@ -339,7 +344,7 @@ def ensure_pinned_dlc_checkout(
             })
         if remote not in allowed_remotes:
             raise ProtectionManagerError(
-                "existing DLC checkout origin does not match the active source provider; refusing to modify it"
+                _operator_text("Existing DLC checkout origin does not match the active source provider; refusing to modify it.", "Origin существующего DLC checkout не совпадает с активным источником; изменение каталога запрещено.")
             )
         current_commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
         if current_commit == source["commit"]:
@@ -350,15 +355,15 @@ def ensure_pinned_dlc_checkout(
             check=False,
         )
         if ancestor.returncode != 0:
-            raise ProtectionManagerError(
-                "new pinned DLC commit is not a fast-forward from the existing checkout; "
-                "manual reconciliation is required"
-            )
+            raise ProtectionManagerError(_operator_text(
+                "The pinned DLC commit is not a fast-forward from the existing checkout; manual reconciliation is required.",
+                "Закреплённый commit DLC не является fast-forward относительно текущего checkout; требуется ручная сверка."
+            ))
         try:
             git("fetch", "--quiet", "origin", source["commit"], timeout=300)
             fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
             if fetched != source["commit"]:
-                raise ProtectionManagerError("fetched DLC object does not match the manifest pin")
+                raise ProtectionManagerError(_operator_text("Fetched DLC object does not match the manifest pin.", "Полученный объект DLC не совпадает с commit, закреплённым в манифесте."))
             git("checkout", "--quiet", "--detach", source["commit"], timeout=120)
             return verify_dlc_checkout(target, manifest)
         except Exception as exc:
@@ -368,11 +373,11 @@ def ensure_pinned_dlc_checkout(
                 git("checkout", "--quiet", "--detach", current_commit, timeout=120)
             except Exception as rollback_exc:
                 raise ProtectionManagerError(
-                    f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})"
+                    _operator_text(f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})", f"Не удалось обновить закреплённый DLC commit ({exc}) и восстановить предыдущий checkout ({rollback_exc})")
                 ) from exc
             if isinstance(exc, ProtectionManagerError):
                 raise
-            raise ProtectionManagerError(f"could not advance the clean DLC checkout: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not advance the clean DLC checkout: {exc}", f"Не удалось обновить чистый DLC checkout: {exc}")) from exc
 
     parent = target.parent
     _reject_symlink_components(parent, "DLC checkout parent")
@@ -409,7 +414,7 @@ def ensure_pinned_dlc_checkout(
         if isinstance(exc, ProtectionManagerError):
             raise
         raise ProtectionManagerError(
-            f"could not fetch/verify the pinned DLC commit {source['commit']}: {exc}"
+            _operator_text(f"Could not fetch/verify the pinned DLC commit {source['commit']}: {exc}", f"Не удалось получить или проверить закреплённый DLC commit {source['commit']}: {exc}")
         ) from exc
 
 
@@ -456,10 +461,10 @@ def _backup_domain_source_file(
 ) -> Path:
     _reject_symlink_components(source, "domain source override")
     if not source.is_file():
-        raise ProtectionManagerError(f"domain source override is not a regular file: {source}")
+        raise ProtectionManagerError(_operator_text(f"Domain source override is not a regular file: {source}", f"Файл переопределения источников доменов не является обычным файлом: {source}"))
     info = source.stat()
     if info.st_size > 256 * 1024:
-        raise ProtectionManagerError("domain source override exceeds 256 KiB")
+        raise ProtectionManagerError(_operator_text("Domain source override exceeds 256 KiB.", "Файл переопределения источников доменов превышает 256 КиБ."))
     raw = source.read_bytes()
     target_dir = Path(backup_dir).expanduser().absolute()
     _reject_symlink_components(target_dir, "domain source backup")
@@ -499,11 +504,11 @@ def save_domain_source_overrides(
 ) -> dict[str, Any]:
     """Validate a complete source edit, verify pinned DLC tags and save privately."""
     if confirmed is not True:
-        raise ProtectionManagerError("saving domain source changes requires explicit confirmation")
+        raise ProtectionManagerError(_operator_text("Saving domain source changes requires explicit confirmation.", "Для сохранения изменений источников доменов требуется явное подтверждение."))
     try:
         validated = validate_domain_source_document(document)
     except DomainSourceError as exc:
-        raise ProtectionManagerError(str(exc)) from exc
+        raise ProtectionManagerError(_operator_text(f"Invalid domain source document: {exc}", f"Некорректный документ источников доменов: {exc}")) from exc
 
     base_manifest, generation_context = _load_generation_manifest(overrides_path=None)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(base_manifest)
@@ -514,9 +519,9 @@ def save_domain_source_overrides(
             reject_unsupported=base_manifest.get("_source_provider_id", "v2fly") != "v2fly",
         )
     except DLCExpansionError as exc:
-        raise ProtectionManagerError(f"DLC tag validation failed: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"DLC tag validation failed: {exc}", f"Проверка DLC-тегов не пройдена: {exc}")) from exc
     if not suffix and not exact:
-        raise ProtectionManagerError("selected DLC tags produced no domains")
+        raise ProtectionManagerError(_operator_text("Selected DLC tags produced no domains.", "Выбранные DLC-теги не содержат доменов."))
 
     target = Path(override_file).expanduser().absolute()
     _reject_symlink_components(target, "domain source override")
@@ -545,7 +550,7 @@ def save_domain_source_overrides(
     try:
         digest = write_source_override(validated, path=target)
     except DomainSourceError as exc:
-        raise ProtectionManagerError(f"could not save domain source overrides: {exc}") from exc
+        raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
 
     effective, _ = _load_generation_manifest(overrides_path=target)
     return {
@@ -574,7 +579,7 @@ def edit_domain_source_overrides(
 ) -> dict[str, Any]:
     """Open the Client Whitelist source document in a local editor; SAVE is required."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ProtectionManagerError("domain source editing requires an interactive TTY")
+        raise ProtectionManagerError(_operator_text("Domain source editing requires an interactive TTY.", "Редактирование источников доменов требует интерактивного терминала."))
 
     current_manifest, _ = _load_generation_manifest(overrides_path=override_file)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(current_manifest)
@@ -612,20 +617,20 @@ def edit_domain_source_overrides(
         elif shutil.which("vi"):
             command = ["vi"]
         else:
-            raise ProtectionManagerError("no text editor found; set EDITOR or install nano")
+            raise ProtectionManagerError(_operator_text("No text editor found; set EDITOR or install nano.", "Текстовый редактор не найден; задай EDITOR или установи nano."))
         if not command or shutil.which(command[0]) is None:
-            raise ProtectionManagerError(f"editor executable not found: {command[0] if command else ''}")
+            raise ProtectionManagerError(_operator_text(f"Editor executable not found: {command[0] if command else ''}.", f"Исполняемый файл редактора не найден: {command[0] if command else ''}."))
         try:
             result = subprocess.run([*command, str(temp_path)], check=False)
         except OSError as exc:
-            raise ProtectionManagerError(f"could not start text editor: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Could not start text editor: {exc}", f"Не удалось запустить текстовый редактор: {exc}")) from exc
         if result.returncode != 0:
-            raise ProtectionManagerError(f"text editor exited with status {result.returncode}")
+            raise ProtectionManagerError(_operator_text(f"Text editor exited with status {result.returncode}.", f"Текстовый редактор завершился с кодом {result.returncode}."))
 
         try:
             document = parse_domain_source_document_text(temp_path.read_bytes())
         except (OSError, DomainSourceError) as exc:
-            raise ProtectionManagerError(f"edited domain source document is invalid: {exc}") from exc
+            raise ProtectionManagerError(_operator_text(f"Edited domain source document is invalid: {exc}", f"Отредактированный документ источников доменов некорректен: {exc}")) from exc
         after_text = editor_header + yaml.safe_dump(
             document, allow_unicode=True, sort_keys=False, default_flow_style=False
         )
@@ -644,18 +649,14 @@ def edit_domain_source_overrides(
             lineterm="",
         )
         print("\n".join(diff))
-        if os.environ.get("SD_LANGUAGE") == "ru":
-            print(
-                "\nРедактируются только источники Client Whitelist: DLC-теги, "
-                "дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
-            )
-            answer = input_fn("Введите SAVE для сохранения изменений: ").strip()
-        else:
-            print(
-                "\nThe editor changes only Client Whitelist domain sources (DLC tags, "
-                "extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged."
-            )
-            answer = input_fn("Type SAVE to persist these source changes: ").strip()
+        print(_operator_text(
+            "\nThe editor changes only Client Whitelist domain sources (DLC tags, extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged.",
+            "\nРедактируются только источники Client Whitelist: DLC-теги, дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
+        ))
+        answer = input_fn(_operator_text(
+            "Type SAVE to persist these source changes: ",
+            "Введите SAVE для сохранения изменений: "
+        )).strip()
         if answer != "SAVE":
             return {
                 "mode": "CANCELLED",
@@ -850,7 +851,7 @@ def status_report(
     if repo_path.exists():
         try:
             if active_manifest is None:
-                raise ProtectionManagerError("active source provider manifest is unavailable")
+                raise ProtectionManagerError(_operator_text("Active source provider manifest is unavailable.", "Манифест активного источника доменов недоступен."))
             verify_dlc_checkout(repo_path, active_manifest)
             report["client_whitelist"]["dlc_checkout"] = "PASS"
         except Exception as exc:
@@ -950,7 +951,10 @@ def print_json(result: dict[str, Any]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Client Whitelist, routing protections and local generation sources.",
+        "Управление Client Whitelist, защитой маршрутизации и локальными источниками генерации."
+    ))
     parser.add_argument(
         "action",
         choices=(
@@ -1001,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
             result = generation_source_summary()
         elif args.action == "generation-source-set":
             if not args.generation_source:
-                raise ProtectionManagerError("generation-source-set requires github or local")
+                raise ProtectionManagerError(_operator_text("generation-source-set requires github or local.", "Для generation-source-set допустимы только github или local."))
             write_source_selection(args.generation_source)
             result = generation_source_summary()
         elif args.action == "prepare-dlc":
@@ -1056,27 +1060,18 @@ def main(argv: list[str] | None = None) -> int:
             if preview.get("status") != "READY":
                 return 1
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ProtectionManagerError(
-                    "client-reconcile-state requires an interactive TTY for explicit confirmation"
-                )
-            if os.environ.get("SD_LANGUAGE") == "ru":
-                print(
-                    "\nОперация изменит только локальное состояние Lifecycle. "
-                    "Шаблоны Remnawave, sidecar Sing-box и nftables не изменяются. "
-                    "Исходная конфигурация до включения Whitelist сохраняется."
-                )
-                answer = input(
-                    "Введите RECONCILE, чтобы принять проверенные текущие правила Whitelist: "
-                ).strip()
-            else:
-                print(
-                    "\nThis operation updates only the local Lifecycle checkpoint. "
-                    "It does not PATCH Remnawave templates, modify the Sing-box sidecar, "
-                    "or change nftables. The original pre-enable template baseline is preserved."
-                )
-                answer = input(
-                    "Type RECONCILE to adopt the verified current Client Whitelist rules: "
-                ).strip()
+                raise ProtectionManagerError(_operator_text(
+                    "client-reconcile-state requires an interactive TTY for explicit confirmation.",
+                    "client-reconcile-state требует интерактивного терминала для явного подтверждения."
+                ))
+            print(_operator_text(
+                "\nThis operation updates only the local Lifecycle checkpoint. It does not PATCH Remnawave templates, modify the Sing-box sidecar, or change nftables. The original pre-enable template baseline is preserved.",
+                "\nОперация изменит только локальное состояние Lifecycle. Шаблоны Remnawave, sidecar Sing-box и nftables не изменяются. Исходная конфигурация до включения Whitelist сохраняется."
+            ))
+            answer = input(_operator_text(
+                "Type RECONCILE to adopt the verified current Client Whitelist rules: ",
+                "Введите RECONCILE, чтобы принять проверенные текущие правила Whitelist: "
+            )).strip()
             if answer != "RECONCILE":
                 print_json({
                     "mode": "CANCELLED",
@@ -1103,7 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "server-guard-preview":
             if not args.profile_name:
-                raise ProtectionManagerError("--profile-name is required for Server Guard preview")
+                raise ProtectionManagerError(_operator_text("--profile-name is required for Server Guard preview.", "Для предпросмотра Server Guard требуется указать --profile-name."))
             result = preview_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
@@ -1116,7 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
         print_json(result)
         return 0
     except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 

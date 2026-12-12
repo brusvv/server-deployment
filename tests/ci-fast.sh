@@ -22,6 +22,7 @@ python3 -m py_compile \
   lib/backup_archive.py \
   lib/haproxy_config.py \
   lib/haproxy_bootstrap_config.py \
+  tests/haproxy-config-i18n.py \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
@@ -46,6 +47,7 @@ python3 -m py_compile \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
+  checks/mtproxyl-offline-render.py \
   checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
@@ -54,7 +56,9 @@ python3 -m py_compile \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
   tests/haproxy-bootstrap-sni.py \
+  tests/haproxy-bootstrap-manager-ux.py \
   tests/installer-confirmation-ux.py \
+  tests/installer-domain-wizard.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
   tests/orchestration/language_selector.py \
@@ -73,13 +77,14 @@ python3 -m py_compile \
   tests/nft-guard.py \
   tests/routing-protection-manager.py \
   tests/domain-sources.py \
-  tests/domain-sources.py \
   tests/uninstall-contracts.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="
+bash tests/cascade-audit-i18n.sh
+bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
@@ -91,15 +96,19 @@ python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
+python3 tests/haproxy-config-i18n.py
+python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
+python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
+python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.

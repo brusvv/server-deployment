@@ -80,12 +80,19 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+        ru_dictionary = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
+        en_dictionary = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
+        assert "manage_backup_path_prompt" in manage_source
+        assert "Backup path or filename [latest]" not in manage_source
+        assert "Путь или имя резервной копии [latest]" in ru_dictionary
+        assert "Backup path or filename [latest]" in en_dictionary
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "External management panels", "Uninstall"]
+             "Configure shared Server Deployment API token", "External management panels", "Uninstall"]
             if language == "en"
             else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
-                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Внешние панели управления", "Удаление"]
+                  "Перенос и миграция данных", "Настроить общий API-токен Server Deployment", "Внешние панели управления", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
@@ -144,10 +151,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"3\n4"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
-                 "Configure read-only Route Inspector API token"]
+                 "Configure shared Server Deployment API token"]
                 if language == "en"
                 else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
-                      "Настроить read-only API-токен валидатора"]
+                      "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in diagnostics_labels), plain
         if inputs.startswith(b"3\n5"):
@@ -179,14 +186,14 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "Inspect Xray JSON Template and outbound tags (read-only)"]
                 if language == "en"
                 else ["Управление Response Rules, HWID и параметрами выдачи подписки",
-                      "Проверить Xray JSON Template и outbound-теги (read-only)"]
+                      "Проверить шаблон Xray JSON и outbound-теги (только чтение)"]
             )
             assert all(label in plain for label in subscription_labels), plain
         if inputs.startswith(b"3\n2"):
             lifecycle_labels = (
-                ["Client Whitelist status", "Configure dedicated Client Whitelist API token"]
+                ["Client Whitelist status", "Configure shared Server Deployment API token"]
                 if language == "en"
-                else ["Состояние Client Whitelist", "Настроить отдельный API-токен Client Whitelist"]
+                else ["Состояние Client Whitelist", "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
         if inputs.startswith(b"3\n3"):
@@ -198,7 +205,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "List saved Xray Server Guard backups",
                  "Manual ALLOW status: rule priority and DNS"]
                 if language == "en"
-                else ["Проверить Config Profile (read-only)", "Предпросмотр Xray Server Guard",
+                else ["Проверить Config Profile (только чтение)", "Предпросмотр Xray Server Guard",
                       "Список резервных копий Xray Server Guard",
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
@@ -242,6 +249,7 @@ def run():
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
+    run_management_menu("ru_RU", b"0\n")
     print("Installer management menu tests passed.")
 
 

@@ -14,6 +14,10 @@ require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 EOF
   cp "$ROOT/modules/15-proxy-stack.sh" "$repo/modules/15-proxy-stack.sh"
 }

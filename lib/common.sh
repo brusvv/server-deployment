@@ -21,7 +21,7 @@ _log() {
   line="[$timestamp] [$level] $message"
   rendered="$line"
 
-  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 2 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
     case "$level" in
       INFO)  prefix=$'\033[36m' ;;
       WARN)  prefix=$'\033[33m' ;;
@@ -37,6 +37,12 @@ _log() {
   printf '%s\n' "$rendered" >&2
   [[ -z "$_log_file" ]] || printf '%s\n' "$line" >>"$_log_file"
 }
+# Resolve operator-facing text without translating protocol names, CLI flags or config keys.
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
+
 info() { _log INFO "$@"; }
 warn() { _log WARN "$@"; }
 err()  { _log ERROR "$@"; }
@@ -45,8 +51,19 @@ die()  { err "$*"; exit 1; }
 # Shared terminal UI primitives for installer stages.
 _ui_color() {
   local style="$1" text="$2"
-  if [[ ( -t 1 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" ]]; then
+  if [[ ( -t 1 || "${SD_FORCE_COLOR_LOGS:-0}" == "1" ) && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
     printf '\033[%sm%s\033[0m' "$style" "$text"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+# Readline ignores ANSI sequences wrapped in these markers when calculating
+# prompt width. Keep prompts highlighted without breaking cursor positioning.
+_ui_prompt_text() {
+  local text="$1"
+  if [[ -r /dev/tty && -w /dev/tty && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+    printf '\001\033[1;36m\002%s\001\033[0m\002' "$text"
   else
     printf '%s' "$text"
   fi
@@ -110,24 +127,25 @@ init_logging() {
 }
 
 require_root() {
-  [[ "${EUID:-$(id -u)}" == 0 ]] || die "Run as root (sudo)."
+  [[ "${EUID:-$(id -u)}" == 0 ]] || die "$(sd_msg "Run as root (sudo)." "Запусти команду от root (через sudo).")"
 }
 
 confirm() {
   [[ "$SD_MODE" == run && "$SD_DRY_RUN" == 0 ]] || {
-    warn "Check/dry-run mode: no changes."
+    warn "$(sd_msg "Check/dry-run mode: no changes." "Режим проверки/dry-run: изменения не вносятся.")"
     return 1
   }
   [[ "${SD_ASSUME_YES:-0}" == 1 ]] && return 0
-  [[ -r /dev/tty && -w /dev/tty ]] || die "Interactive confirmation requires a terminal."
+  [[ -r /dev/tty && -w /dev/tty ]] || die "$(sd_msg "Interactive confirmation requires a terminal." "Для подтверждения требуется интерактивный терминал.")"
 
-  local answer
-  # Readline provides consistent Backspace/Ctrl+U editing. Accept physical
-  # Y/N keys typed under the Russian layout as well (Н/Т).
-  read -e -r -p "$1 [y/N] " answer </dev/tty || return 1
-  case "$answer" in
-    [Yy]|[Нн]) return 0 ;;
-    [Nn]|[Тт]|"") return 1 ;;
+  local answer suffix
+  suffix="[y/N]"
+  local prompt
+  prompt="$(_ui_prompt_text "$1 $suffix ")"
+  read -e -r -p "$prompt" answer </dev/tty || return 1
+  case "${answer,,}" in
+    y|yes) return 0 ;;
+    n|no|"") return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -138,5 +156,5 @@ backup_file() {
   backup="$1.before-server-deployment.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}.${RANDOM}"
   cp -a "$1" "$backup"
   chmod go-rwx "$backup" 2>/dev/null || true
-  info "Backup created: $backup"
+  info "$(sd_msg "Backup created: $backup" "Резервная копия создана: $backup")"
 }

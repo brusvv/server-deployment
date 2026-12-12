@@ -33,6 +33,18 @@
       "notes": "Runs the real preflight module in a disposable fixture without domains.env: Entry host-preparation must pass without WEB_DOMAIN, while Standard must still fail closed. Port checks use a fake ss command."
     },
     {
+      "id": "cascade-audit-i18n",
+      "path": "tests/cascade-audit-i18n.sh",
+      "area": "cascade",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Runs the read-only cascade audit with fake system commands and asserts bilingual headings, role guidance and safety notes. No real system inventory, service or firewall commands are executed."
+    },
+    {
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
@@ -44,6 +56,20 @@
         "pty"
       ],
       "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+    },
+    {
+      "id": "installer-domain-wizard",
+      "path": "tests/installer-domain-wizard.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Runs the actual domain wizard in a PTY. Covers required hostname collection, invalid input retry, full Remnawave SNI allowlist generation, comma-separated redirect selection, all-host redirect, disabled redirects, preserved defaults, secure mode 0600 and timestamped backup."
     },
     {
       "id": "proxy-stack-orchestration",
@@ -161,6 +187,20 @@
       "notes": "PTY fixture runs the real HAProxy stage with mocked systemctl/ss/haproxy; verifies unready backends and an occupied explicit public HTTPS cutover target both save a pending plan without modifying active config or reloading the service."
     },
     {
+      "id": "haproxy-confirmation-contract",
+      "path": "tests/haproxy-confirmation-ux.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Extracts and executes the real HAProxy confirm_tty function in isolated PTYs. Verifies [y/N], ASCII y/yes acceptance, n/Enter/Cyrillic answer decline in ru, ru_RU and en locales; no HAProxy config, service or network state is changed."
+    },
+    {
       "id": "haproxy-bootstrap-stage",
       "path": "tests/haproxy-bootstrap-stage.py",
       "area": "haproxy",
@@ -172,6 +212,30 @@
         "bash"
       ],
       "notes": "Runs the real WEB-disabled bootstrap stage in read-only mode using fake systemctl, ss and HAProxy. Verifies Xray/Telemt listeners, SNI candidate syntax invocation, no active config/settings mutation, temp-file cleanup and fail-closed handling when acceptProxyProtocol confirmation is absent or the bootstrap port is occupied."
+    },
+    {
+      "id": "haproxy-bootstrap-manager-ux",
+      "path": "tests/haproxy-bootstrap-manager-ux.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Checks English/Russian SNI bootstrap manager status rendering and argparse help without invoking service lifecycle actions or modifying files."
+    },
+    {
+      "id": "haproxy-xray-inbound",
+      "path": "tests/haproxy-xray-inbound.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests managed Config Profile loopback inbound construction, original public inbound and REALITY credential preservation, strict loopback/PROXY settings, protected backups and state, Xray stdin config-test invocation, read-back after an ambiguous API response, drift-safe removal and optimistic concurrency. Uses a fake Panel; no live API is mutated."
     },
     {
       "id": "egamesapi-bridge-adapters",
@@ -285,7 +349,7 @@
         "bash",
         "git"
       ],
-      "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity and --check no-install behavior; does not run upstream installer or alter firewall/services."
+      "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity, --check no-install behavior and RU/EN operator output; does not run the upstream installer or alter firewall/services."
     },
     {
       "id": "egamesapi-tty-handoff",
@@ -416,6 +480,21 @@
         "python3"
       ],
       "notes": "Checks that the management menu exposes separate component and self-removal actions, component removal explicitly tears down Compose volumes behind a typed confirmation, and self-removal preserves backups and installed services."
+    },
+    {
+      "id": "uninstall-pty-safety",
+      "path": "tests/uninstall-pty.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "bash",
+        "pty",
+        "sudo"
+      ],
+      "notes": "Runs actual component and self-removal scripts in isolated PTYs. Component targets are temporary fixture directories with fake systemctl/Docker commands; self-removal uses a temporary canonical-path symlink and a recording rm shim, or verifies fail-closed behavior when /opt/server-deployment already exists. Covers y/N refusal, Enter, invalid answers/phrases, REMOVE/DELETE acceptance, Docker volume teardown ordering, explicit path allowlists and backup preservation."
     },
     {
       "id": "haproxy-optional-sni",
@@ -575,6 +654,19 @@
       "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting and fail-closed provider identity."
     },
     {
+      "id": "source-auto-update-i18n",
+      "path": "tests/source-auto-update-i18n.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Checks RU/EN rendering for the source promotion and rollback CLI confirmation strings; does not execute a source promotion, rollback or Panel mutation."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",
@@ -641,6 +733,18 @@
       "notes": "Tests real API-based user migration flow with mocked Docker and curl: dry-run without POST/journal, partial Apply, exact reconciliation/retry, conflict abort before POST, missing Internal Squad, token redaction and private temporary credential/journal permissions. Does not transfer traffic counters, HWID devices, metadata or history and does not prove live Panel API compatibility."
     },
     {
+      "id": "remnawave-users-i18n",
+      "path": "tests/remnawave-users-i18n.sh",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Sources the Remnawave users helper and verifies RU/EN message selection plus bilingual migration/audit prompts. Does not connect to a Panel or migrate users."
+    },
+    {
       "id": "mtproxyl-web-selfmask-readiness",
       "path": "tests/mtproxyl-readiness.py",
       "area": "mtproxyl",
@@ -663,7 +767,76 @@
         "python3",
         "socket"
       ],
-      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Verifies service state/ExecStart, HAProxy syntax, listener ownership, SNI routes, Xray loopback target, local backend reachability and no file changes. No live VPS or firewall/service changes."
+      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Models pinned MTProxyL 1.8.21 native FRONT_SERVER=haproxy shared-WEB topology. Verifies service state/ExecStart, HAProxy syntax, listener ownership, Remnawave-before-WEB SNI route order, exact WEB_TLS_PORT / WEB_MTPROXY_PORT / WEB_LISTEN_PORT mapping, send-proxy and accept-proxy agreement, Selfmask routing, WEB HTTP without PROXY, local backend reachability, fail-closed negative cases and no file changes. Does not prove actual HAProxy PROXY negotiation, live Xray/Telemt behavior, certificates, DNS, client-IP propagation or real client sessions."
+    },
+    {
+      "id": "mtproxyl-offline-renderer",
+      "path": "tests/mtproxyl-offline-render.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "python3",
+        "bash",
+        "openssl",
+        "git"
+      ],
+      "notes": "Mocks pinned upstream source blob hashes, OpenSSL, ss, systemd and HAProxy while running the isolated native renderer and project HAProxy patcher. Verifies pre-WEB snapshots, fail-closed ownership/source checks, Remnawave-before-WEB SNI precedence, PROXY-aware bootstrap migration and rule order, public versus loopback listener scope, Selfmask static-service readiness, exact candidate syntax test, no-overwrite/no-mutation and negative cases. Does not prove live MTProxyL renderer compatibility, production HAProxy syntax, live TLS/client traffic or disposable-VM rollback."
+    },
+    {
+      "id": "mtproxyl-web-preflight",
+      "path": "tests/mtproxyl-web-preflight.py",
+      "area": "mtproxyl",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "mocked_commands",
+      "requires": [
+        "python3",
+        "openssl",
+        "git"
+      ],
+      "notes": "Mocks systemd, ss, DNS, OpenSSL and git blob hashing while exercising the read-only pre-enable WEB gate. Verifies pinned MTProxyL source blobs, required explicit settings, loopback-only WEB bind, DNS/certificate prerequisites, PROXY_PORT transition side effects, Xray/Telemt/bootstrap ownership, free private listeners, HAProxy syntax/unit identity and no file changes. Does not prove live DNS provider behavior, inbound port-80 reachability, real certificate issuance or WEB client traffic."
+    },
+    {
+      "id": "remnawave-api-stage-skip",
+      "path": "tests/remnawave-api-stage-skip.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "python3",
+        "pty"
+      ],
+      "notes": "Runs the real Remnawave API stage in a PTY with a fake API helper returning the intentional decline status. Confirms Standard propagates optional skip 10 while Extended+ remains blocking 11; no real API or credentials are used."
+    },
+    {
+      "id": "install-cli-i18n",
+      "path": "tests/install-cli-i18n.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash",
+        "git"
+      ],
+      "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with saved RU/EN language. Also runs the early bootstrap path against an existing non-checkout directory to verify saved-language diagnostics without cloning or changing any live service or project files. Enter retains disabled bridge settings."
+    },
+    {
+      "id": "haproxy-helper-cli-i18n",
+      "path": "tests/haproxy-config-i18n.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs."
     }
   ],
   "required_coverage": [

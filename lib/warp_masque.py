@@ -158,7 +158,45 @@ _RU = {
     "Cloudflare WARP / MASQUE registration": "Регистрация Cloudflare WARP / MASQUE",
     "present": "есть",
     "not registered": "не зарегистрирована",
-    "Managed profiles: {count}": "Профилей под управлением: {count}"
+    "Managed profiles: {count}": "Профилей под управлением: {count}",
+    "ERROR": "ОШИБКА",
+    "Transport must be h2 or h3": "Транспорт должен быть h2 или h3.",
+    "Invalid outbound tag": "Некорректный тег outbound.",
+    "Unsafe permissions on {path}; expected 0600": "Небезопасные права доступа к {path}; требуется 0600.",
+    "Cannot read {path}: {error}": "Не удалось прочитать {path}: {error}",
+    "Unexpected Config Profiles API response": "API Config Profiles вернул неожиданный ответ.",
+    "Cannot verify Xray-core version locally or in a Remnawave Node container; refusing to apply MASQUE.": "Не удалось проверить версию Xray-core локально или в контейнере Node Remnawave; применение MASQUE запрещено.",
+    "MASQUE requires Xray-core >= {minimum}": "Для MASQUE требуется Xray-core версии не ниже {minimum}.",
+    "OpenSSL is required": "Требуется OpenSSL.",
+    "Cloudflare registration returned no device id/token": "Ответ регистрации Cloudflare не содержит ID устройства или token.",
+    "Cloudflare returned no MASQUE endpoint public key": "Cloudflare не вернул публичный ключ MASQUE endpoint.",
+    "Cloudflare returned no valid MASQUE endpoint": "Cloudflare не вернул корректный MASQUE endpoint.",
+    "Cloudflare returned no tunnel addresses": "Cloudflare не вернул адреса туннеля.",
+    "Invalid domain: {item}": "Некорректный домен: {item}",
+    "Unexpected Config Profile response or UUID mismatch": "Ответ Config Profile неожиданного формата или UUID не совпадает.",
+    "Config Profile contains an unexpected inbound/outbound/routing structure": "Config Profile содержит неожиданную структуру inbound/outbound/routing.",
+    "WARP profile changes require exactly one attached Node; found {count}. Split shared profiles before proceeding.": "Для изменения профиля WARP должна быть подключена ровно одна Node; найдено: {count}. Раздели общий профиль перед продолжением.",
+    "Profile outbounds is not an array": "Поле outbounds профиля не является массивом.",
+    "Outbound tag {tag} already exists or was edited outside this manager": "Тег outbound {tag} уже существует или был изменён вне этого менеджера.",
+    "Managed outbound disappeared; inspect profile before continuing": "Управляемый outbound исчез; проверь профиль перед продолжением.",
+    "Profile routing is not an object": "Поле routing профиля не является объектом.",
+    "Profile routing.rules is not an array": "Поле routing.rules профиля не является массивом.",
+    "Managed route rule was changed manually": "Управляемое правило маршрутизации было изменено вручную.",
+    "Other routing rules reference the WARP tag; resolve them manually": "Другие правила маршрутизации ссылаются на тег WARP; исправь их вручную.",
+    "Profile is not managed by this tool": "Профиль не находится под управлением этого инструмента.",
+    "Managed outbound missing/modified; refusing cleanup": "Управляемый outbound отсутствует или изменён; очистка запрещена.",
+    "Managed routing rule missing/modified; refusing cleanup": "Управляемое правило маршрутизации отсутствует или изменено; очистка запрещена.",
+    "Other routing rules still reference WARP; remove them manually first": "Другие правила маршрутизации всё ещё ссылаются на WARP; сначала удали эти ссылки вручную.",
+    "Invalid selection": "Некорректный выбор.",
+    "Unexpected Config Profile response": "Config Profile вернул неожиданный ответ.",
+    "UDP endpoint probe failed: {error}": "Проверка UDP endpoint не удалась: {error}",
+    "Usage: warp_masque.py [menu|initial|status]": "Использование: warp_masque.py [menu|initial|status]",
+    "Invalid routing policy": "Некорректная политика маршрутизации.",
+    "no attached nodes": "нет подключённых Node",
+    "unnamed": "без имени",
+    "unknown UUID": "UUID неизвестен",
+    "untagged": "без тега",
+    "unknown": "неизвестно"
 }
 
 
@@ -203,8 +241,8 @@ def load_settings():
             if not line or line.startswith("#") or "=" not in line: continue
             key, value = line.split("=", 1)
             if key.strip() in cfg: cfg[key.strip()] = value.strip().strip("'").strip('"')
-    if cfg["WARP_MASQUE_TRANSPORT"] not in ("h2", "h3"): raise WarpError("Transport must be h2 or h3")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cfg["WARP_MASQUE_TAG"]): raise WarpError("Invalid outbound tag")
+    if cfg["WARP_MASQUE_TRANSPORT"] not in ("h2", "h3"): raise WarpError(tr("Transport must be h2 or h3"))
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cfg["WARP_MASQUE_TAG"]): raise WarpError(tr("Invalid outbound tag"))
     return cfg
 
 def paths(cfg):
@@ -227,9 +265,9 @@ def write_secure(path, data):
 
 def read_json(path, default):
     if not path.exists(): return default
-    if path.stat().st_mode & 0o077: raise WarpError(f"Unsafe permissions on {path}; expected 0600")
+    if path.stat().st_mode & 0o077: raise WarpError(tr("Unsafe permissions on {path}; expected 0600", path=path))
     try: return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as e: raise WarpError(f"Cannot read {path}: {e}") from e
+    except (OSError, json.JSONDecodeError) as e: raise WarpError(tr("Cannot read {path}: {error}", path=path, error=e)) from e
 
 def save_json(path, value):
     write_secure(path, (json.dumps(value, ensure_ascii=False, indent=2)+"\n").encode())
@@ -302,7 +340,7 @@ def get_panel(cfg):
 def profiles(panel):
     result = panel_call(panel,"GET","/api/config-profiles")
     rows = result.get("configProfiles") if isinstance(result,dict) else None
-    if not isinstance(rows,list): raise WarpError("Unexpected Config Profiles API response")
+    if not isinstance(rows,list): raise WarpError(tr("Unexpected Config Profiles API response"))
     return rows
 
 def select_profile(panel):
@@ -310,7 +348,7 @@ def select_profile(panel):
     if not rows: raise WarpError(tr("No Config Profiles found"))
     section(tr("Remnawave Config Profiles"))
     for i,row in enumerate(rows,1):
-        nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or "no attached nodes"
+        nodes = ", ".join(n.get("name","?") for n in row.get("nodes",[])) or tr("no attached nodes")
         print(f"  {i}. {row.get('name')} | {row.get('uuid')} | {nodes}")
     value = input(tr("Select [{first}-{last}]: ", first=1, last=len(rows))).strip()
     if not value.isdigit() or not 1 <= int(value) <= len(rows): raise WarpError(tr("Invalid profile selection"))
@@ -332,17 +370,17 @@ def xray_version(cfg):
         except (OSError,subprocess.SubprocessError): continue
         m=re.search(r"(?<!\d)(\d+)\.(\d+)\.(\d+)(?!\d)",output)
         if m: return tuple(map(int,m.groups())), output.splitlines()[0]
-    raise WarpError("Cannot verify Xray-core version locally or in a Remnawave Node container; refusing to apply MASQUE.")
+    raise WarpError(tr("Cannot verify Xray-core version locally or in a Remnawave Node container; refusing to apply MASQUE."))
 
 def require_xray(cfg):
     version,label=xray_version(cfg)
     minimum=tuple(map(int,cfg["WARP_MASQUE_MIN_XRAY_VERSION"].split(".")))
-    if version < minimum: raise WarpError(f"{label}: MASQUE requires Xray-core >= {cfg['WARP_MASQUE_MIN_XRAY_VERSION']}")
+    if version < minimum: raise WarpError(f"{label}: {tr('MASQUE requires Xray-core >= {minimum}', minimum=cfg['WARP_MASQUE_MIN_XRAY_VERSION'])}")
     print(tr("Xray version OK: {label}", label=label))
 
 def gen_p256():
     openssl=shutil.which("openssl")
-    if not openssl: raise WarpError("OpenSSL is required")
+    if not openssl: raise WarpError(tr("OpenSSL is required"))
     with tempfile.TemporaryDirectory(prefix="warp-masque-") as temp:
         key=Path(temp)/"key.pem"
         subprocess.run([openssl,"ecparam","-name","prime256v1","-genkey","-noout","-out",str(key)],check=True,stderr=subprocess.PIPE)
@@ -375,28 +413,28 @@ def register(cfg):
         "tos":tos,"model":"PC","serial_number":secrets.token_bytes(8).hex(),
         "os_version":"10","key_type":"curve25519","tunnel_type":"wireguard","locale":"en_US"})
     device,token=first.get("id"),first.get("token")
-    if not device or not token: raise WarpError("Cloudflare registration returned no device id/token")
+    if not device or not token: raise WarpError(tr("Cloudflare registration returned no device id/token"))
     h=dict(headers); h["Authorization"]="Bearer "+token
     enrolled=http_json(base+"/"+urllib.parse.quote(str(device),safe=""),"PATCH",h,{
         "key":public,"key_type":"secp256r1","tunnel_type":"masque","name":"server-deployment"})
     config=enrolled.get("config",{}); peers=config.get("peers") or []
     addresses=config.get("interface",{}).get("addresses",{})
-    if not peers or not peers[0].get("public_key"): raise WarpError("Cloudflare returned no MASQUE endpoint public key")
+    if not peers or not peers[0].get("public_key"): raise WarpError(tr("Cloudflare returned no MASQUE endpoint public key"))
     endpoint=endpoint_host((peers[0].get("endpoint") or {}).get("v4","")) or endpoint_host((peers[0].get("endpoint") or {}).get("v6",""))
-    if not endpoint: raise WarpError("Cloudflare returned no valid MASQUE endpoint")
+    if not endpoint: raise WarpError(tr("Cloudflare returned no valid MASQUE endpoint"))
     assigned=[]
     for family in ("v4","v6"):
         value=addresses.get(family)
         if value:
             try: assigned.append(str(ipaddress.ip_interface(value)))
             except ValueError: assigned.append(str(ipaddress.ip_address(value)))
-    if not assigned: raise WarpError("Cloudflare returned no tunnel addresses")
+    if not assigned: raise WarpError(tr("Cloudflare returned no tunnel addresses"))
     return {"registrationId":str(device),"privateKey":private,"publicKey":peers[0]["public_key"],
             "address":assigned,"endpoint":endpoint,"registeredAt":dt.datetime.now(dt.timezone.utc).isoformat()}
 
 def build_outbound(creds,cfg,transport=None):
     transport=transport or cfg["WARP_MASQUE_TRANSPORT"]
-    if transport not in ("h2","h3"): raise WarpError("Transport must be h2 or h3")
+    if transport not in ("h2","h3"): raise WarpError(tr("Transport must be h2 or h3"))
     return {"tag":cfg["WARP_MASQUE_TAG"],"protocol":"masque",
         "settings":{"address":creds["endpoint"],"port":int(cfg["WARP_MASQUE_ENDPOINT_PORT"])},
         "streamSettings":{"network":"masque","security":"tls",
@@ -408,7 +446,7 @@ def build_rule(mode,tag,domains=None):
     if mode=="none": return None
     if mode=="all": return {"type":"field","outboundTag":tag}
     if mode=="domains" and domains: return {"type":"field","domain":["domain:"+d for d in domains],"outboundTag":tag}
-    raise WarpError("Invalid routing policy")
+    raise WarpError(tr("Invalid routing policy"))
 
 def is_catch_all(rule):
     keys=("inboundTag","domain","ip","port","source","user","protocol","attrs","network","sourcePort")
@@ -423,7 +461,7 @@ def validate_domains(raw):
     for item in re.split(r"[\s,;]+",raw.strip()):
         if not item: continue
         domain=item.removeprefix("domain:").lower().rstrip(".")
-        if not DOMAIN_RE.fullmatch(domain): raise WarpError(f"Invalid domain: {item}")
+        if not DOMAIN_RE.fullmatch(domain): raise WarpError(tr("Invalid domain: {item}", item=item))
         if domain not in result: result.append(domain)
     return result
 
@@ -431,7 +469,7 @@ def get_profile(panel,uuid):
     result=panel_call(panel,"GET","/api/config-profiles/"+urllib.parse.quote(uuid,safe=""))
     if isinstance(result,dict) and isinstance(result.get("configProfile"),dict): result=result["configProfile"]
     if not isinstance(result,dict) or result.get("uuid")!=uuid or not isinstance(result.get("config"),dict):
-        raise WarpError("Unexpected Config Profile response or UUID mismatch")
+        raise WarpError(tr("Unexpected Config Profile response or UUID mismatch"))
     return result
 
 def inspect_profile(panel, uuid):
@@ -443,27 +481,27 @@ def inspect_profile(panel, uuid):
     routing = config.get("routing", {})
     rules = routing.get("rules", []) if isinstance(routing, dict) else []
     if not isinstance(inbounds, list) or not isinstance(outbounds, list) or not isinstance(rules, list):
-        raise WarpError("Config Profile contains an unexpected inbound/outbound/routing structure")
+        raise WarpError(tr("Config Profile contains an unexpected inbound/outbound/routing structure"))
     nodes = profile.get("nodes") or []
     heading(tr("Config Profile — read-only inspection"))
-    print(tr("Name: {value}", value=profile.get("name", "unnamed")))
+    print(tr("Name: {value}", value=profile.get("name", tr("unnamed"))))
     print(tr("UUID: {value}", value=profile["uuid"]))
     print(tr("Attached Nodes: {count}", count=len(nodes)))
     for node in nodes:
-        print(f"  - {node.get('name', 'unnamed')} ({node.get('uuid', 'unknown UUID')})")
+        print(f"  - {node.get('name', tr('unnamed'))} ({node.get('uuid', tr('unknown UUID'))})")
     print(tr("Inbounds: {count}", count=len(inbounds)))
     for item in inbounds:
         if isinstance(item, dict):
-            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')} | port {item.get('port', 'unknown')}")
+            print(f"  - {item.get('tag', tr('untagged'))} | {item.get('protocol', tr('unknown'))} | port {item.get('port', 'unknown')}")
     print(tr("Outbounds: {count}", count=len(outbounds)))
     for item in outbounds:
         if isinstance(item, dict):
-            print(f"  - {item.get('tag', 'untagged')} | {item.get('protocol', 'unknown')}")
+            print(f"  - {item.get('tag', tr('untagged'))} | {item.get('protocol', tr('unknown'))}")
     print(tr("Routing rules: {count}", count=len(rules)))
     safe_rule_fields = ("type", "inboundTag", "domain", "ip", "port", "network", "protocol", "outboundTag")
     for index, rule in enumerate(rules, 1):
         if not isinstance(rule, dict):
-            print(f"  {index}. [non-object rule]")
+            print(f"  {index}. [{tr('non-object rule')}]")
             continue
         parts = []
         for key in safe_rule_fields:
@@ -477,7 +515,7 @@ def inspect_profile(panel, uuid):
             if len(rendered) > 180:
                 rendered = rendered[:177] + "..."
             parts.append(f"{key}={rendered}")
-        print(f"  {index}. " + ("; ".join(parts) if parts else "[no standard match fields]"))
+        print(f"  {index}. " + ("; ".join(parts) if parts else f"[{tr('no standard match fields')}]"))
     print(tr("Secrets and raw config values were not displayed; no changes were made."))
     return profile
 
@@ -489,14 +527,14 @@ def backup_profile(profile,cfg):
 def confirm_single_node_scope(profile):
     nodes=profile.get("nodes") or []
     if len(nodes)!=1:
-        raise WarpError(f"WARP profile changes require exactly one attached Node; found {len(nodes)}. Split shared profiles before proceeding.")
+        raise WarpError(tr("WARP profile changes require exactly one attached Node; found {count}. Split shared profiles before proceeding.", count=len(nodes)))
     node=nodes[0]
     node_name=node.get("name") or node.get("uuid") or "unnamed Node"
     node_uuid=node.get("uuid","unknown UUID")
     print(tr("Selected Config Profile: {name} ({uuid})", name=profile.get("name"), uuid=profile.get("uuid")))
     print(tr("Attached Node: {name} ({uuid})", name=node_name, uuid=node_uuid))
     print(tr("The manager cannot independently prove this Node is the VPS where it is running."))
-    if input("Confirm this is the local VPS Node? Type LOCAL: ").strip()!="LOCAL":
+    if input(tr("Confirm this is the local VPS Node. Type LOCAL: ")).strip()!="LOCAL":
         raise WarpError(tr("Local Node confirmation failed; no profile changes were made."))
 
 def patch_profile(panel,profile,config,cfg):
@@ -506,7 +544,7 @@ def patch_profile(panel,profile,config,cfg):
     if check["config"]!=config:
         try: panel_call(panel,"PATCH","/api/config-profiles",{"uuid":profile["uuid"],"config":profile["config"]})
         except WarpError: pass
-        raise WarpError("Panel did not confirm the new config; rollback was attempted")
+        raise WarpError(tr("Panel did not confirm the new config; rollback was attempted"))
 
 def update_profile(panel,uuid,creds,cfg,mode,domains=None):
     require_xray(cfg)
@@ -514,29 +552,29 @@ def update_profile(panel,uuid,creds,cfg,mode,domains=None):
     profile=get_profile(panel,uuid); config=json.loads(json.dumps(profile["config"]))
     record=managed.get(uuid); tag=cfg["WARP_MASQUE_TAG"]
     outbounds=config.setdefault("outbounds",[])
-    if not isinstance(outbounds,list): raise WarpError("Profile outbounds is not an array")
+    if not isinstance(outbounds,list): raise WarpError(tr("Profile outbounds is not an array"))
     found=[x for x in outbounds if isinstance(x,dict) and x.get("tag")==tag]
     outbound=build_outbound(creds,cfg)
     if found:
         if len(found)!=1 or not record or found[0]!=record.get("outbound"):
-            raise WarpError(f"Outbound tag {tag} already exists or was edited outside this manager")
+            raise WarpError(tr("Outbound tag {tag} already exists or was edited outside this manager", tag=tag))
         outbounds[outbounds.index(found[0])]=outbound
     else:
-        if record: raise WarpError("Managed outbound disappeared; inspect profile before continuing")
+        if record: raise WarpError(tr("Managed outbound disappeared; inspect profile before continuing"))
         outbounds.append(outbound)
     routing=config.setdefault("routing",{})
-    if not isinstance(routing,dict): raise WarpError("Profile routing is not an object")
+    if not isinstance(routing,dict): raise WarpError(tr("Profile routing is not an object"))
     rules=routing.setdefault("rules",[])
-    if not isinstance(rules,list): raise WarpError("Profile routing.rules is not an array")
+    if not isinstance(rules,list): raise WarpError(tr("Profile routing.rules is not an array"))
     old=record.get("rule") if record else None
     if old is not None:
-        if old not in rules: raise WarpError("Managed route rule was changed manually")
+        if old not in rules: raise WarpError(tr("Managed route rule was changed manually"))
         rules.remove(old)
     rule=build_rule(mode,tag,domains)
     if rule is not None:
         insert_before_fallback(rules,rule)
     if any(isinstance(x,dict) and x.get("outboundTag")==tag and x!=rule for x in rules):
-        raise WarpError("Other routing rules reference the WARP tag; resolve them manually")
+        raise WarpError(tr("Other routing rules reference the WARP tag; resolve them manually"))
     confirm_single_node_scope(profile)
     patch_profile(panel,profile,config,cfg)
     managed[uuid]={"profileName":profile.get("name",""),"outbound":outbound,"rule":rule,
@@ -546,21 +584,21 @@ def update_profile(panel,uuid,creds,cfg,mode,domains=None):
 
 def disable_profile(panel,uuid,cfg):
     p=paths(cfg); managed=read_json(p["managed"],{}); record=managed.get(uuid)
-    if not record: raise WarpError("Profile is not managed by this tool")
+    if not record: raise WarpError(tr("Profile is not managed by this tool"))
     profile=get_profile(panel,uuid)
     confirm_single_node_scope(profile)
     config=json.loads(json.dumps(profile["config"])); tag=cfg["WARP_MASQUE_TAG"]
     outbounds=config.get("outbounds",[])
     found=[x for x in outbounds if isinstance(x,dict) and x.get("tag")==tag]
-    if len(found)!=1 or found[0]!=record.get("outbound"): raise WarpError("Managed outbound missing/modified; refusing cleanup")
+    if len(found)!=1 or found[0]!=record.get("outbound"): raise WarpError(tr("Managed outbound missing/modified; refusing cleanup"))
     outbounds.remove(found[0])
     routing=config.get("routing",{}); rules=routing.get("rules",[]) if isinstance(routing,dict) else []
     old=record.get("rule")
     if old is not None:
-        if old not in rules: raise WarpError("Managed routing rule missing/modified; refusing cleanup")
+        if old not in rules: raise WarpError(tr("Managed routing rule missing/modified; refusing cleanup"))
         rules.remove(old)
     if any(isinstance(x,dict) and x.get("outboundTag")==tag for x in rules):
-        raise WarpError("Other routing rules still reference WARP; remove them manually first")
+        raise WarpError(tr("Other routing rules still reference WARP; remove them manually first"))
     patch_profile(panel,profile,config,cfg); managed.pop(uuid,None); save_json(p["managed"],managed)
     print(tr("WARP outbound removed. Registration credentials retained for later re-enable."))
 
@@ -590,7 +628,7 @@ def enable_flow(cfg):
     else: raise WarpError(tr("Invalid routing choice"))
     transport=input(tr("Transport h2/h3 [{transport}]: ", transport=cfg["WARP_MASQUE_TRANSPORT"])).strip().lower()
     if transport:
-        if transport not in ("h2","h3"): raise WarpError("Transport must be h2 or h3")
+        if transport not in ("h2","h3"): raise WarpError(tr("Transport must be h2 or h3"))
         cfg["WARP_MASQUE_TRANSPORT"]=transport
     update_profile(panel,profile["uuid"],creds,cfg,mode,domains)
 
@@ -601,7 +639,7 @@ def managed_profile(panel,cfg):
     section(tr("Managed WARP profiles"))
     for i,(uuid,item) in enumerate(rows,1): print(f"  {i}. {item.get('profileName')} | {uuid} | {item.get('transport')} | {item.get('routeMode')}")
     value=input(tr("Select [{first}-{last}]: ", first=1, last=len(rows))).strip()
-    if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError("Invalid selection")
+    if not value.isdigit() or not 1<=int(value)<=len(rows): raise WarpError(tr("Invalid selection"))
     return rows[int(value)-1][0]
 
 def managed_profile_state(panel, uuid, cfg):
@@ -609,11 +647,11 @@ def managed_profile_state(panel, uuid, cfg):
     managed = read_json(paths(cfg)["managed"], {})
     record = managed.get(uuid)
     if not isinstance(record, dict):
-        raise WarpError("Profile is not managed by this tool")
+        raise WarpError(tr("Profile is not managed by this tool"))
     profile = get_profile(panel, uuid)
     config = profile.get("config") if isinstance(profile, dict) else None
     if not isinstance(config, dict):
-        raise WarpError("Unexpected Config Profile response")
+        raise WarpError(tr("Unexpected Config Profile response"))
     tag = cfg["WARP_MASQUE_TAG"]
     outbounds = config.get("outbounds", [])
     routing = config.get("routing", {})
@@ -692,7 +730,7 @@ def manage_active_warp_profiles(cfg):
         else:
             pick = input(tr("Transport h2/h3 [{value}]: ", value=current.get("transport", "h2"))).strip().lower()
             if pick and pick not in ("h2", "h3"):
-                raise WarpError("Transport must be h2 or h3")
+                raise WarpError(tr("Transport must be h2 or h3"))
             if pick:
                 cfg["WARP_MASQUE_TRANSPORT"] = pick
         update_profile(panel, uuid, creds, cfg, mode, domains)
@@ -714,7 +752,7 @@ def probe(cfg):
                 return
             except OSError as exc:
                 last_error=exc
-        raise WarpError(f"UDP endpoint probe failed: {last_error}")
+        raise WarpError(tr("UDP endpoint probe failed: {error}", error=last_error))
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); context.check_hostname=False
     context.verify_mode=ssl.CERT_NONE; context.set_alpn_protocols(["h2"])
     with socket.create_connection((host,port),timeout=7) as raw:
@@ -784,7 +822,17 @@ def menu(cfg):
             else:
                 print(tr("Unknown selection."))
         except (WarpError, OSError, ValueError, KeyError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
+            print(f"{tr('ERROR')}: {exc}", file=sys.stderr)
+
+
+def parse_yes_no(answer: str) -> bool | None:
+    """Return True for yes, False for no/Enter, or None for invalid input."""
+    normalized = answer.strip().casefold()
+    if normalized in ("", "n", "no"):
+        return False
+    if normalized in ("y", "yes"):
+        return True
+    return None
 
 
 def initial(cfg):
@@ -792,16 +840,17 @@ def initial(cfg):
         print(tr("Non-interactive run: WARP MASQUE remains disabled by default.")); return 10
     while True:
         try:
-            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] ")).strip().casefold()
+            answer = input(tr("Configure optional Cloudflare WARP via Xray MASQUE now? [y/N] "))
         except (UnicodeDecodeError, EOFError):
             print(tr("Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh."))
             return 10
-        if answer in ("", "n", "no", "т", "нет"):
+        decision = parse_yes_no(answer)
+        if decision is False:
             print(tr("Skipped; configure later with ./manage.sh.")); return 10
-        if answer in ("y", "yes", "д", "да"):
+        if decision is True:
             enable_flow(cfg)
             return 0
-        print(tr("Please answer y/yes or n/no (also accepts Russian layout: д/т)."))
+        print(tr("Please answer y/yes or n/no."))
 
 def main():
     cfg=load_settings(); command=sys.argv[1] if len(sys.argv)>1 else "menu"
@@ -810,7 +859,7 @@ def main():
     elif command=="status":
         p=paths(cfg); print(tr("Registration: present" if read_json(p["creds"], {}) else "Registration: not registered"))
         print(tr("Managed profiles: {count}", count=len(read_json(p["managed"], {}))))
-    else: raise WarpError("Usage: warp_masque.py [menu|initial|status]")
+    else: raise WarpError(tr("Usage: warp_masque.py [menu|initial|status]"))
 
 def cli() -> int:
     try:
@@ -819,7 +868,7 @@ def cli() -> int:
         print("\n" + color("1;33", tr("Cancelled by Ctrl+C. Returning to the shell.")))
         return 130
     except (WarpError,OSError,ValueError,KeyError) as exc:
-        print(f"ERROR: {exc}",file=sys.stderr)
+        print(f"{tr('ERROR')}: {exc}",file=sys.stderr)
         return 1
     return 0
 

@@ -5,7 +5,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export SD_ROOT="$ROOT_DIR"
 
 if [[ ! -t 0 || ! -t 1 ]]; then
-  printf "ERROR: server management requires an interactive terminal.\\n" >&2
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf 'ОШИБКА: Для управления сервером нужен интерактивный терминал.\n' >&2
+  else printf 'ERROR: Server management requires an interactive terminal.\n' >&2; fi
   exit 2
 fi
 
@@ -107,7 +108,7 @@ manage_backup_restore() {
 
   _menu_title "$(_menu_t manage_backup_select)"
   printf '  %s: %s\n\n' "$(_menu_t manage_backup_source)" "$BACKUP_SOURCE_DIR"
-  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "No." "Name" "Size" "Date (UTC)" "Format" "$(_menu_t manage_backup_check_short)"
+  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "$(_menu_t backup_column_number)" "$(_menu_t backup_column_name)" "$(_menu_t backup_column_size)" "$(_menu_t backup_column_date)" "$(_menu_t backup_column_format)" "$(_menu_t manage_backup_check_short)"
   for i in "${!archives[@]}"; do
     archive="${archives[$i]}"
     size="$(du -h -- "$archive" | awk '{print $1}')"
@@ -129,7 +130,11 @@ manage_backup_restore() {
   size="$(du -h -- "$selected" | awk '{print $1}')"
   modified="$(date -u -r "$selected" '+%Y-%m-%d %H:%M:%S')"
   _menu_title "$(_menu_t manage_backup_details)"
-  printf '  Name: %s\n  Size: %s\n  Date (UTC): %s\n  Format: tar.gz\n' "$(basename -- "$selected")" "$size" "$modified"
+  printf '  %s: %s\n  %s: %s\n  %s: %s\n  %s: tar.gz\n' \
+    "$(_menu_t backup_detail_name)" "$(basename -- "$selected")" \
+    "$(_menu_t backup_detail_size)" "$size" \
+    "$(_menu_t backup_detail_date)" "$modified" \
+    "$(_menu_t backup_detail_format)"
   if python3 "$ROOT_DIR/lib/backup_archive.py" "$selected" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config"; then
     validation="$(_menu_t manage_backup_valid)"
   else
@@ -172,8 +177,8 @@ manage_backups_menu() {
 manage_audit() {
   local role
   _menu_title "$(_menu_t manage_role)"
-  printf '  1. VPS A — Entry\n'
-  printf '  2. VPS B — Panel + Exit\n'
+  printf '  1. %s\n' "$(_menu_t role_entry)"
+  printf '  2. %s\n' "$(_menu_t role_exit)"
   printf '  0. %s\n\n' "$(_menu_t back)"
   role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
   case "$role" in
@@ -451,11 +456,11 @@ manage_xray_server_guard_menu() {
       OFF:3) manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:3) manage_run "$(_menu_t manage_routing_server_guard_update)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:4)
-        backup="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || return 0
         if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" --backup "$backup"
         else manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile"; fi ;;
       ACTIVE:5)
-        backup="$(installer_menu_read "  Backup path or filename [latest]: ")" || return 0
+        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || return 0
         if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile" --backup "$backup"
         else manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile"; fi ;;
       ACTIVE:6|OFF:4|DRIFT:3|UNTRACKED_ACTIVE:3|UNKNOWN:3) manage_run "$(_menu_t manage_routing_server_guard_backups)" python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" ;;
@@ -689,6 +694,7 @@ manage_haproxy_bootstrap_menu() {
         _menu_option '1.' "$(_menu_t manage_haproxy_bootstrap_status)"
         ;;
     esac
+    _menu_option '3.' "$(_menu_t manage_haproxy_xray_inbound)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
@@ -700,6 +706,8 @@ manage_haproxy_bootstrap_menu() {
         manage_run "$(_menu_t manage_haproxy_bootstrap_enable)" python3 "$helper" "${manager_args[@]}" enable ;;
       ACTIVE:2|DEGRADED:2)
         manage_run "$(_menu_t manage_haproxy_bootstrap_disable)" python3 "$helper" "${manager_args[@]}" disable ;;
+      *:3)
+        manage_run "$(_menu_t manage_haproxy_xray_inbound)" python3 "$ROOT_DIR/lib/routing/haproxy_xray_inbound.py" menu ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

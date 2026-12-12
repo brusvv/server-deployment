@@ -4,9 +4,9 @@
 # shellcheck disable=SC2034
 PROFILE_ID="remnawave-cascade-exit-panel"
 # shellcheck disable=SC2034
-PROFILE_TITLE="Каскад Remnawave — VPS B / Panel + Exit"
+PROFILE_TITLE="Каскад Remnawave — VPS B / панель + выходной узел"
 # shellcheck disable=SC2034
-PROFILE_DESCRIPTION="Роль зарубежного сервера с Panel и локальным Exit Node через закреплённый eGamesAPI installer. После проверки Panel можно отдельно настроить общий Remnawave API token. Upstream не рекомендует объединённый Panel + Node режим для production. Входящий стек MTProxyL + HAProxy выбирается одним необязательным этапом и требует Xray на loopback. Живой A→B bridge автоматически не создаётся."
+PROFILE_DESCRIPTION="Роль зарубежного сервера с панелью Remnawave и локальным выходным узлом Node через закреплённый установщик eGamesAPI. После проверки панели можно отдельно настроить общий API-токен Remnawave. Разработчики eGamesAPI не рекомендуют совмещать Panel и Node на одном сервере для production. Входящий стек MTProxyL + HAProxy подключается одним необязательным этапом и требует Xray inbound на loopback. Рабочий A→B bridge автоматически не создаётся."
 # shellcheck disable=SC2034
 PROFILE_STAGES=(
   preflight

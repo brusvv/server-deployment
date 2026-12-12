@@ -1094,4 +1094,34 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
 
+_saved_language = server_guard_cli.os.environ.get("SD_LANGUAGE")
+try:
+    server_guard_cli.os.environ["SD_LANGUAGE"] = "ru"
+    assert server_guard_cli._operator_text("Apply", "Применить") == "Применить"
+    server_guard_cli.os.environ["SD_LANGUAGE"] = "en"
+    assert server_guard_cli._operator_text("Apply", "Применить") == "Apply"
+finally:
+    if _saved_language is None:
+        server_guard_cli.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        server_guard_cli.os.environ["SD_LANGUAGE"] = _saved_language
+
+# Direct CLI help is localized and the helper accepts regional Russian locales.
+for locale, expected, forbidden in (
+    ("ru", "Управление Xray Server RU Guard", "Manage Xray Server RU Guard"),
+    ("ru_RU", "Управление Xray Server RU Guard", "Manage Xray Server RU Guard"),
+    ("en", "Manage Xray Server RU Guard", "Управление Xray Server RU Guard"),
+):
+    env = server_guard_cli.os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "server_guard.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+server_guard_cli.os.environ["SD_LANGUAGE"] = "ru_RU"
+assert server_guard_cli._operator_text("Apply", "Применить") == "Применить"
 print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")

@@ -4,9 +4,9 @@
 # shellcheck disable=SC2034
 PROFILE_ID="remnawave-extended-plus"
 # shellcheck disable=SC2034
-PROFILE_TITLE="Remnawave Extended+ — Foreign Single + защита"
+PROFILE_TITLE="Remnawave Extended+ — зарубежный сервер с защитой"
 # shellcheck disable=SC2034
-PROFILE_DESCRIPTION="Расширенная одиночная установка Panel + локальная Node. Обязательные этапы: общий Config Profile API token и Routing & Protection — Client Whitelist, Xray Server RU Guard и host-wide nftables RU Guard. Предназначен для зарубежного одиночного сервера, не для VPS A / RU Entry и не для VPS B / Cascade Exit."
+PROFILE_DESCRIPTION="Расширенная установка на одном зарубежном сервере: панель Remnawave + локальный узел Node. Обязательные этапы: общий API-токен для Config Profile и настройка защиты — Client Whitelist, Xray Server RU Guard и nftables RU Guard, действующий на всём хосте. Профиль предназначен для одиночного зарубежного сервера, а не для VPS A / RU Entry или VPS B / Cascade Exit."
 # shellcheck disable=SC2034
 PROFILE_STAGES=(
   preflight
