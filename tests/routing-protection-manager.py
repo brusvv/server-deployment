@@ -390,7 +390,8 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert result["panel_changed"] is None
     assert result["template_sync_required"] is True
     assert "client-update" in result["follow_up"]
-    report = source_auto_update.make_report(result)
+    with patch.dict(source_auto_update.os.environ, {"SD_LANGUAGE": "en"}):
+        report = source_auto_update.make_report(result)
     assert "Template synchronization failed" in report
     assert "Panel changed: None" in report
 
