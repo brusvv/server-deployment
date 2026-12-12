@@ -102,7 +102,7 @@ class _InteractiveBuffer(io.StringIO):
 
 _cancel_stdout = _InteractiveBuffer()
 _cancel_stderr = io.StringIO()
-with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch(
+with patch.dict(server_guard_cli.os.environ, {"SD_LANGUAGE": "en"}), patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch(
     "routing.server_guard.preview_server_ru_guard",
     return_value={
         "allow_dns_preflight": {
