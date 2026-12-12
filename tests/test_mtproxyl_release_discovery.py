@@ -19,7 +19,15 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         seen = []
         def fetch(url):
             seen.append(url)
-            return json.dumps(payload).encode()
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.21"):
+                response = {"object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
+            elif url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
+                response = {"object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
         return fetch, seen
 
     def test_only_exact_asset_name_is_selected_and_verified_pin_passes(self):
@@ -30,7 +38,9 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         ])
         fetch, seen = self.fetch_payload([item])
         result = discover(fetch)
-        self.assertEqual(seen, [API_URL])
+        self.assertEqual(seen, [API_URL,
+            "https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v1.8.21",
+            "https://api.github.com/repos/Liafanx/MTProxyL/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"])
         self.assertEqual(result[0]["asset"], "mtproxyl-1.8.21.tar.gz")
         self.assertEqual(result[0]["status"], "verified")
 
@@ -47,6 +57,18 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         result = discover(fetch)
         self.assertEqual(result[0]["status"], "blocked")
         self.assertIsNone(result[0]["pinned_commit"])
+
+    def test_tag_commit_mismatch_blocks_known_version(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", digest)
+        ])])
+        original = fetch
+        def wrong_tag(url):
+            if url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
+                return json.dumps({"object": {"sha": "0" * 40, "type": "commit"}}).encode()
+            return original(url)
+        self.assertEqual(discover(wrong_tag)[0]["status"], "blocked")
 
     def test_digest_mismatch_blocks_known_version(self):
         fetch, _ = self.fetch_payload([release("v1.8.21", [
