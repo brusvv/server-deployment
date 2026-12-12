@@ -37,6 +37,11 @@ SETUP_MARKER = "SERVER_DEPLOYMENT_MANAGED_BRIDGE_SETUP_GUARD"
 ATTACH_MARKER = "SERVER_DEPLOYMENT_MANAGED_BRIDGE_ATTACH_GUARD"
 PORT_MARKER = "SERVER_DEPLOYMENT_MANAGED_BRIDGE_PORT_CHECK"
 
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
 SAME_BOX_SIGNATURES = (
     'if ! sr_find_node_by_host "$host"',
     '[ "$SR_NODE_CONNECTED" != "true" ]',
@@ -154,33 +159,45 @@ def backup_path(target: Path) -> Path:
     return candidate
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Connect Server Deployment bridge settings to eGamesAPI Server Routing.",
+        "Связать настройки моста Server Deployment с Server Routing в eGamesAPI.",
+    ))
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--check", action="store_true", help="check exact patch context only")
-    action.add_argument("--apply", action="store_true", help="apply after typed confirmation")
+    action.add_argument("--check", action="store_true", help=_operator_text(
+        "check exact patch context only", "проверить точный контекст патча без изменений"
+    ))
+    action.add_argument("--apply", action="store_true", help=_operator_text(
+        "apply after typed confirmation", "применить после подтверждения вводом"
+    ))
     parser.add_argument("--config-file", type=Path, required=True,
-                        help="absolute path to server-deployment config/ports.env")
-    parser.add_argument("module", type=Path, help="absolute path to eGamesAPI server_routing.sh")
+                        help=_operator_text("absolute path to server-deployment config/ports.env",
+                                            "абсолютный путь к config/ports.env Server Deployment"))
+    parser.add_argument("module", type=Path, help=_operator_text(
+        "absolute path to eGamesAPI server_routing.sh",
+        "абсолютный путь к server_routing.sh eGamesAPI",
+    ))
     args = parser.parse_args()
 
     target, config_file = args.module, args.config_file
     if not target.is_absolute() or not config_file.is_absolute():
-        parser.error("module and config-file paths must be absolute")
+        parser.error(_operator_text("module and config-file paths must be absolute",
+                                    "пути module и config-file должны быть абсолютными"))
     if target.is_symlink() or not target.is_file():
-        print(f"ERROR: refusing missing module or symlink: {target}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {_operator_text('refusing missing module or symlink', 'модуль отсутствует или является symlink')}: {target}", file=sys.stderr)
         return 2
 
     try:
         enabled, port = validate_config(config_file)
         original_text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 2
 
     missing = [signature for signature in SAME_BOX_SIGNATURES if signature not in original_text]
     if missing:
-        print("ERROR: local-Exit compatibility patch must be applied first.", file=sys.stderr)
-        print("Run checks/egamesapi-local-exit-compat.py --check/--apply before this adapter.", file=sys.stderr)
+        print(_operator_text("ERROR: local-Exit compatibility patch must be applied first.", "ОШИБКА: сначала необходимо применить патч совместимости local-Exit."), file=sys.stderr)
+        print(_operator_text("Run checks/egamesapi-local-exit-compat.py --check/--apply before this adapter.", "Перед этим адаптером запустите checks/egamesapi-local-exit-compat.py --check/--apply."), file=sys.stderr)
         return 2
 
     expected_block = build_block(config_file)
@@ -194,10 +211,10 @@ def main() -> int:
                 and original_text.count(ATTACH_PORT_MARKER) == 1
                 and original_text.count(ROUTE_MODE_MARKER) == 1
                 and original_text.count(ATTACH_MODE_MARKER) == 1):
-            print(f"OK: managed bridge configuration adapter is already present: {target}")
-            print(f"Config source: {config_file} (enabled={enabled}, port={port})")
+            print(f"{_operator_text('OK: managed bridge configuration adapter is already present', 'ГОТОВО: управляемый адаптер конфигурации моста уже установлен')}: {target}")
+            print(f"{_operator_text('Config source', 'Источник конфигурации')}: {config_file} (enabled={enabled}, port={port})")
             return 0
-        print("ERROR: a partial or different server-deployment adapter is present; refusing to stack patches.", file=sys.stderr)
+        print(_operator_text("ERROR: a partial or different server-deployment adapter is present; refusing to stack patches.", "ОШИБКА: найден частичный или другой адаптер Server Deployment; наложение патчей запрещено."), file=sys.stderr)
         return 2
 
     required = {
@@ -210,25 +227,25 @@ def main() -> int:
     }
     bad = {key: count for key, count in required.items() if count != 1}
     if bad:
-        print("ERROR: unexpected eGamesAPI source context; no changes made.", file=sys.stderr)
+        print(_operator_text("ERROR: unexpected eGamesAPI source context; no changes made.", "ОШИБКА: контекст исходников eGamesAPI не совпадает с ожидаемым; изменения не внесены."), file=sys.stderr)
         for key, count in bad.items():
-            print(f"  expected one {key!r}, found {count}", file=sys.stderr)
+            print(f"  {_operator_text('expected one', 'ожидалось одно вхождение')} {key!r}, {_operator_text('found', 'найдено')} {count}", file=sys.stderr)
         return 2
 
-    print("OK: local-Exit guard and exact setup/attach/port contexts found.")
+    print(_operator_text("OK: local-Exit guard and exact setup/attach/port contexts found.", "ГОТОВО: найдены local-Exit guard и точные контексты setup/attach/port."))
     print(f"Config source: {config_file} (enabled={enabled}, port={port})")
-    print("When disabled, setup and attach will be blocked; eGamesAPI teardown stays available.")
+    print(_operator_text("When disabled, setup and attach will be blocked; eGamesAPI teardown stays available.", "Когда мост выключен, setup и attach будут заблокированы; teardown eGamesAPI останется доступен."))
     if args.check:
-        print("CHECK ONLY: no file or backup was changed.")
+        print(_operator_text("CHECK ONLY: no file or backup was changed.", "ТОЛЬКО ПРОВЕРКА: файлы и резервные копии не изменялись."))
         return 0
 
-    print(f"Target: {target}")
+    print(f"{_operator_text('Target', 'Целевой файл')}: {target}")
     try:
-        answer = input("Type APPLY to back up and patch eGamesAPI Server Routing: ")
+        answer = input(_operator_text("Type APPLY to back up and patch eGamesAPI Server Routing: ", "Введите APPLY, чтобы создать резервную копию и изменить Server Routing eGamesAPI: "))
     except EOFError:
         answer = ""
     if answer != "APPLY":
-        print("Cancelled; no changes made.")
+        print(_operator_text("Cancelled; no changes made.", "Отменено; изменения не внесены."))
         return 0
 
     new_text = original_text.replace(PORT_LINE, PORT_LINE + "\n" + expected_block, 1)
@@ -284,15 +301,15 @@ def main() -> int:
             raise RuntimeError("patched module failed bash -n: " + syntax.stderr.strip())
         os.replace(temp_name, target)
         temp_name = None
-        print(f"APPLIED: {target}")
-        print(f"BACKUP: {backup}")
-        print("No Remnawave profile, node, user, squad, firewall, or service was changed.")
+        print(f"{_operator_text('APPLIED', 'ПРИМЕНЕНО')}: {target}")
+        print(f"{_operator_text('BACKUP', 'РЕЗЕРВНАЯ КОПИЯ')}: {backup}")
+        print(_operator_text("No Remnawave profile, node, user, squad, firewall, or service was changed.", "Профили Remnawave, Node, пользователи, группы, firewall и службы не изменялись."))
         return 0
     except Exception as exc:
-        print(f"ERROR: patch failed: {exc}", file=sys.stderr)
-        print("The original module was not replaced.", file=sys.stderr)
+        print(f"{_operator_text('ERROR: patch failed', 'ОШИБКА: не удалось применить патч')}: {exc}", file=sys.stderr)
+        print(_operator_text("The original module was not replaced.", "Исходный модуль не заменён."), file=sys.stderr)
         if backup.exists():
-            print(f"Backup retained: {backup}", file=sys.stderr)
+            print(f"{_operator_text('Backup retained', 'Резервная копия сохранена')}: {backup}", file=sys.stderr)
         return 1
     finally:
         if temp_name:
