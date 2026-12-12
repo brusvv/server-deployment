@@ -112,11 +112,10 @@ confirm_tty() {
  [[ "$SD_MODE" == run && "$SD_DRY_RUN" == 0 ]] || return 1
  [[ "${SD_ASSUME_YES:-0}" == 1 ]] && return 0
  local suffix="[y/N]"
- [[ "${SD_LANGUAGE:-en}" == "ru" ]] && suffix="[да/нет]"
  local prompt
  prompt="$(_ui_prompt_text "$1 $suffix ")"
  read -e -r -p "$prompt" answer </dev/tty
- case "${answer,,}" in y|yes|да|д) return 0 ;; *) return 1 ;; esac
+ case "${answer,,}" in y|yes) return 0 ;; *) return 1 ;; esac
 }
 haproxy_bind_ready() {
  local port="$1"
