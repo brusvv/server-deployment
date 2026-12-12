@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Read-only MTProxyL GitHub Release discovery with a fail-closed allowlist.
+
+This module never downloads or executes release assets. A version is installable
+only when its immutable upstream commit, installer blob, and archive digest are
+recorded in the local reviewed registry.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any
+
+API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=30"
+SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+
+# Reviewed baseline only. Do not add a version until source/topology tests pass.
+VERIFIED = {
+    "1.8.21": {
+        "commit": "10b789b29a079be295a3bf850660832716a8bb83",
+        "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+        "archive_sha256": "9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3",
+    },
+}
+
+
+class DiscoveryError(RuntimeError):
+    pass
+
+
+def _version(tag: str) -> tuple[int, int, int] | None:
+    match = SEMVER_RE.fullmatch(tag)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def _asset_for(release: dict[str, Any], version: str) -> dict[str, Any] | None:
+    wanted = f"mtproxyl-{version}.tar.gz"
+    matches = [
+        asset for asset in release.get("assets", [])
+        if isinstance(asset, dict) and asset.get("name") == wanted
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def discover(fetch=None) -> list[dict[str, Any]]:
+    """Return releases with installability status; fail closed on API errors."""
+    if fetch is None:
+        def fetch(url: str) -> bytes:
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "server-deployment-mtproxyl-release-check",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=12) as response:
+                if response.status != 200:
+                    raise DiscoveryError(f"GitHub API returned HTTP {response.status}")
+                return response.read()
+
+    try:
+        payload = json.loads(fetch(API_URL))
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
+    if not isinstance(payload, list):
+        raise DiscoveryError("GitHub Releases response is not a JSON array")
+
+    results = []
+    seen: set[str] = set()
+    for release in payload:
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            continue
+        tag = release.get("tag_name", "")
+        parsed = _version(tag) if isinstance(tag, str) else None
+        if parsed is None:
+            continue
+        version = ".".join(map(str, parsed))
+        if version in seen:
+            continue
+        seen.add(version)
+        asset = _asset_for(release, version)
+        digest = asset.get("digest") if asset else None
+        digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
+        pin = VERIFIED.get(version)
+        verified = bool(
+            pin and asset and digest_match
+            and digest_match.group(1) == pin["archive_sha256"]
+            and asset.get("size", 0) > 0
+            and isinstance(asset.get("browser_download_url"), str)
+            and asset["browser_download_url"].startswith("https://")
+        )
+        results.append({
+            "version": version,
+            "tag": tag,
+            "asset": asset.get("name") if asset else None,
+            "asset_size": asset.get("size") if asset else None,
+            "digest": digest if digest_match else None,
+            "status": "verified" if verified else "blocked",
+            "reason": None if verified else (
+                "version is not in the reviewed compatibility registry"
+                if not pin else
+                "exact release asset or trusted SHA-256 digest is missing/mismatched"
+            ),
+            "pinned_commit": pin["commit"] if verified else None,
+            "pinned_installer_blob": pin["installer_blob"] if verified else None,
+        })
+    results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
+    args = parser.parse_args(argv)
+    try:
+        releases = discover()
+    except DiscoveryError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if args.installable_only:
+        releases = [item for item in releases if item["status"] == "verified"]
+    if args.json:
+        print(json.dumps(releases, indent=2))
+    else:
+        for item in releases:
+            suffix = "INSTALLABLE" if item["status"] == "verified" else "BLOCKED"
+            print(f'{item["version"]}: {suffix}' + (f' ({item["reason"]})' if item["reason"] else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
