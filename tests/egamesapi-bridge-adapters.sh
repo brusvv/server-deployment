@@ -121,7 +121,7 @@ failure_after="$(sha256sum "$failure_module" | awk '{print $1}')"
   cat "$tmp/rollback.out" >&2
   exit 1
 }
-grep -q "ROLLBACK: original eGamesAPI module restored" "$tmp/rollback.out" || {
+grep -Eq "ROLLBACK: original eGamesAPI module restored|ОТКАТ: исходный модуль eGamesAPI восстановлен" "$tmp/rollback.out" || {
   echo "Rollback confirmation was not reported" >&2
   cat "$tmp/rollback.out" >&2
   exit 1
