@@ -19,7 +19,7 @@ applied_components=()
 
 _sd_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 
 run_tty() {
@@ -29,7 +29,7 @@ run_tty() {
     return 0
   else
     local result=$?
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       printf '\nОШИБКА: этап «%s» завершился с кодом %s.\n' "$label" "$result" >&2
     else
       printf '\nERROR: %s failed (exit %s).\n' "$label" "$result" >&2
@@ -94,7 +94,7 @@ if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
   die "$(_sd_msg "Extended+ Routing & Protection requires a controlling terminal; refusing headless setup." "Для настройки защиты Extended+ нужен интерактивный терминал. Запуск без терминала запрещён.")"
 fi
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'EOF'
 Extended+ — маршрутизация и защита для одного зарубежного сервера
 
@@ -163,7 +163,7 @@ printf "%s\n" "$profile_output"
 
 profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
 (( profile_count > 0 )) || die "$(_sd_msg "The local Panel returned no selectable Config Profiles." "Локальная панель не вернула доступных для выбора Config Profiles.")"
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   printf "\nВыбери Config Profile, который использует RemnaNode на ЭТОМ VPS.\n"
   printf "Не выбирай профиль, относящийся только к другому VPS.\n"
 else
@@ -171,7 +171,7 @@ else
   printf "Do not select a profile belonging only to another VPS.\n"
 fi
 while true; do
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
     read -e -r -p "$(_ui_prompt_text "Номер Config Profile [1-$profile_count]: ")" profile_choice </dev/tty
   else
     read -e -r -p "$(_ui_prompt_text "Config Profile number [1-$profile_count]: ")" profile_choice </dev/tty
@@ -181,7 +181,7 @@ while true; do
   PROFILE_NAME=$(printf '%s\n' "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")
   [[ -n "$PROFILE_NAME" ]] || { warn "$(_sd_msg "The selected profile could not be resolved." "Не удалось определить выбранный профиль.")"; continue; }
   profile_confirm=""
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
     read -e -r -p "$(_ui_prompt_text "Подтверди, что '$PROFILE_NAME' активен на локальной RemnaNode. Введи точное слово YES: ")" profile_confirm </dev/tty
   else
     read -e -r -p "$(_ui_prompt_text "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type the exact word YES: ")" profile_confirm </dev/tty
@@ -212,7 +212,7 @@ run_tty "$(_sd_msg "nftables Guard apply" "Применение nftables Guard")
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
 applied_components+=("nftables Guard")
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'EOF'
 
 Защита Extended+ успешно применена.
@@ -236,14 +236,14 @@ fi
 info "$(_sd_msg "Applied components successfully." "Компоненты успешно применены.")"
 
 printf '\n'
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   read -e -r -p "$(_ui_prompt_text "Включить автоматическое обновление источников маршрутизации? По умолчанию — раз в неделю. Panel и firewall этим обновлением не изменяются. [y/N]: ")" auto_update_answer </dev/tty
 else
   read -e -r -p "$(_ui_prompt_text "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: ")" auto_update_answer </dev/tty
 fi
 case "$auto_update_answer" in
   y|Y|yes|YES)
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       printf '%s\n' '  1. Еженедельно — рекомендуется' '  2. Ежедневно'
       read -e -r -p "$(_ui_prompt_text "Периодичность [1/2]: ")" auto_update_schedule </dev/tty
     else
