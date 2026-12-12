@@ -6,6 +6,19 @@ trap 'rm -rf -- "$tmp"' EXIT
 config="$tmp/ports.env"
 module="$tmp/server_routing.sh"
 
+# The helper CLI follows the selected operator language.
+ru_help="$(SD_LANGUAGE=ru bash "$ROOT/checks/egamesapi-bridge-adapters.sh" --help)"
+en_help="$(SD_LANGUAGE=en bash "$ROOT/checks/egamesapi-bridge-adapters.sh" --help)"
+grep -Fq 'Использование:' <<<"$ru_help"
+grep -Fq -- '--check проверяет оба адаптера только на временной копии.' <<<"$ru_help"
+grep -Fq 'Usage:' <<<"$en_help"
+grep -Fq -- '--check validates both adapter patches on a temporary copy only.' <<<"$en_help"
+if SD_LANGUAGE=ru bash "$ROOT/checks/egamesapi-bridge-adapters.sh" --invalid >"$tmp/invalid-ru.out" 2>&1; then
+  echo "Invalid bridge-adapter argument unexpectedly passed" >&2
+  exit 1
+fi
+grep -Fq 'ОШИБКА: Неизвестный аргумент: --invalid' "$tmp/invalid-ru.out"
+
 cat > "$config" <<'EOF'
 SS_BRIDGE_ENABLED="1"
 SS_BRIDGE_PORT="24443"
