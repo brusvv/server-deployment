@@ -621,3 +621,44 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 ### Evidence boundary
 
 The current updates are repository source/test changes only. They do not prove disposable-VM installation, live Panel API scope enforcement, actual HAProxy PROXY negotiation, external :1443 isolation or end-to-end client traffic. No VPS, Remnawave profile/Host, firewall, service or public :443 changes were made by this continuation.
+
+## Verification update — 2026-12-12 (regional locale and HAProxy confirmation audit)
+
+### Code checkpoint and CI evidence
+
+- Source checkpoint before the documentation update: `1855ce5ca44fe9a1f1fd0416edd8d0c7cfa62ef9`.
+- PR #18 remains open, Draft and mergeable. No merge was performed.
+- Pull-request run [#48966820471](https://github.com/brusvv/server-deployment/actions/runs/48966820471) for `shell checks` is queued; no Fast/static or Integration/filesystem PASS is claimed for this exact source checkpoint yet.
+- Remnawave user migration fixtures [#48966820398](https://github.com/brusvv/server-deployment/actions/runs/48966820398): PASS on the exact source checkpoint.
+- Previous Integration attempt [#48966318120](https://github.com/brusvv/server-deployment/actions/runs/48966318120) reached and passed destructive uninstall PTY tests, but later stopped in the management-menu regional-locale fixture. The remaining test defect was double-escaped PTY newlines; the test was corrected in `6de5c00b40ea4eedb629ca530c775c86560e0f9a`. The current source checkpoint reruns the workflow.
+
+### Localization and confirmation changes
+
+- All 16 `modules/00–15` were scanned for exact `SD_LANGUAGE == "ru"` branches. No remaining exact Russian-only comparisons were found after normalization.
+- The shared `lib/common.sh` message helper, installer bootstrap and second CLI resolver, management language loader, management startup, domain wizard, Remnawave user helper, routing-provider manager, Xray loopback inbound helper and pinned MTProxyL wrapper now recognize regional values beginning with `ru`. The eGamesAPI hand-off maps regional Russian values to the upstream-supported language key `ru`.
+- Checks and helper diagnostics reviewed in this pass include cascade audit, Remnawave container audit, MTProxyL readiness/runtime inspector/WEB preflight/offline renderer and HAProxy bootstrap diagnostics. Regional-locale and failure-path regressions were added where a direct helper is independently executable.
+- HAProxy's own `confirm_tty()` now follows the repository-wide `[y/N]` contract in both languages: only ASCII `y/yes` accepts; `n/no`, Enter, and Cyrillic aliases decline. Added `tests/haproxy-confirmation-ux.py`, which executes the real function in an isolated PTY across RU, RU_RU and EN, and registered it in the Integration runner and test manifest.
+- Regional RU coverage was added to the management menu, domain wizard, install bootstrap, eGamesAPI prefill, Remnawave user helper, pinned MTProxyL wrapper, routing manager, Xray inbound manager and destructive uninstall PTY scenarios.
+- Installer language dictionaries remain aligned at 223 keys per language with no missing counterparts or duplicate keys (verified earlier in this audit pass).
+
+### Destructive-operation test evidence
+
+- `tests/uninstall-pty.py` remains registered in Integration CI. The exact log for earlier successful Integration run [#48891585283](https://github.com/brusvv/server-deployment/actions/runs/48891585283) explicitly contains `Destructive uninstall PTY safety tests passed.`.
+- The later regional uninstall case also reached deletion successfully in run [#48966084453](https://github.com/brusvv/server-deployment/actions/runs/48966084453), but its expected-prompt assertion originally compared only exact `ru`. The assertion was corrected to use the same `ru*` rule. Current exact-HEAD revalidation is pending.
+- Component/self-removal tests continue to use temporary paths and fake service/Docker commands; they do not call production removal targets.
+
+### Remaining source and acceptance work
+
+- [ ] Obtain Fast/static PASS and Integration/filesystem PASS on the same exact current source SHA.
+- [ ] Review any remaining direct third-party exception text in less frequently used helper/rollback paths. Preserve the underlying diagnostic while making the operator-facing context understandable in Russian.
+- [ ] Finish clean disposable-VM lifecycle acceptance in Russian and English, including install, manage, update, backup/restore and uninstall.
+- [ ] Verify colors on PTY, plain output with `NO_COLOR=1` and `TERM=dumb`, and ANSI-free persisted logs.
+- [ ] Verify Node Online/heartbeat through Panel read-back.
+- [ ] The operator confirmed that `Steal-Haproxy` is in the same Internal Squad(s) as `Steal`; this is operator-confirmed, not an independent API read-back.
+- [ ] User-supplied `ss` output showed `127.0.0.1:1443` and the existing public `:443` both owned by `rw-core`. External inaccessibility of :1443 and Host/subscription exposure are not independently checked.
+- [ ] Verify real traffic through temporary HAProxy/MTProxyL with PROXY sender/receiver agreement on a disposable or explicitly approved test path.
+- [ ] Keep public Host and TCP/443 unchanged until all earlier gates pass and a separate cutover is approved.
+
+### Evidence boundary
+
+The current work modifies repository code, tests and documentation only. No VPS, Config Profile, Host, Internal Squad, firewall, running service, subscription or public :443 change was performed. No live HAProxy PROXY negotiation or end-to-end client traffic PASS is claimed.
