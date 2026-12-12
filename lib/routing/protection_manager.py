@@ -183,7 +183,7 @@ def show_domain_source_provider() -> dict[str, Any]:
 
 def _operator_text(english: str, russian: str) -> str:
     """Localize prompts while preserving provider names, paths and CLI identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
