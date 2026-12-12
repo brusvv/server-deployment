@@ -150,10 +150,13 @@ def main() -> None:
         raise AssertionError("CLI did not use the saved interface language consistently")
     bootstrap_ru = run_bootstrap_error("ru")
     bootstrap_en = run_bootstrap_error("en")
+    bootstrap_ru_regional = run_bootstrap_error("ru_RU")
     if "ОШИБКА:" not in bootstrap_ru or "не является копией server-deployment" not in bootstrap_ru:
         raise AssertionError(f"Russian bootstrap error was not localized: {bootstrap_ru}")
     if "ERROR:" not in bootstrap_en or "exists but is not a server-deployment checkout" not in bootstrap_en:
         raise AssertionError(f"English bootstrap error was not preserved: {bootstrap_en}")
+    if "ОШИБКА:" not in bootstrap_ru_regional or "не является копией server-deployment" not in bootstrap_ru_regional:
+        raise AssertionError(f"Regional Russian bootstrap error was not localized: {bootstrap_ru_regional}")
 
     print("install.sh RU/EN saved-language PTY and bootstrap checks passed.")
 
