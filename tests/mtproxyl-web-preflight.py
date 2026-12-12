@@ -129,6 +129,7 @@ def main() -> None:
             bin_dir / "ss",
             "#!/bin/sh\n"
             "cat <<'EOF'\n"
+            "if [ \"$TEST_SS_FAIL\" = \"1\" ]; then echo 'netlink permission denied'; exit 1; fi\n"
             'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=100,fd=3))\n'
             'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("haproxy",pid=200,fd=4))\n'
             'LISTEN 0 4096 0.0.0.0:24444 0.0.0.0:* users:(("haproxy",pid=200,fd=5))\n'
@@ -243,6 +244,16 @@ def main() -> None:
         assert "старый прямой listener Telemt" in russian.stdout
         assert "порт 15443 свободен" in russian.stdout
         assert "[PASS]" in russian.stdout
+
+        # Unexpected external-tool diagnostics retain their cause behind a
+        # localized operator-facing context.
+        ss_failure = run(command, {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "SD_LANGUAGE": "ru",
+            "TEST_SS_FAIL": "1",
+        })
+        assert ss_failure.returncode == 1
+        assert "Список TCP-сокетов: исходное сообщение диагностики: netlink permission denied" in ss_failure.stdout
         for label in (
             "MTProxyL version", "MTProxyL commit marker",
             "MTProxyL source integrity lib/front.sh", "PROXY_PORT change side effects",
