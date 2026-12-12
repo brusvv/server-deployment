@@ -1106,4 +1106,22 @@ finally:
     else:
         server_guard_cli.os.environ["SD_LANGUAGE"] = _saved_language
 
+# Direct CLI help is localized and the helper accepts regional Russian locales.
+for locale, expected, forbidden in (
+    ("ru", "Управление Xray Server RU Guard", "Manage Xray Server RU Guard"),
+    ("ru_RU", "Управление Xray Server RU Guard", "Manage Xray Server RU Guard"),
+    ("en", "Manage Xray Server RU Guard", "Управление Xray Server RU Guard"),
+):
+    env = server_guard_cli.os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "server_guard.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+server_guard_cli.os.environ["SD_LANGUAGE"] = "ru_RU"
+assert server_guard_cli._operator_text("Apply", "Применить") == "Применить"
 print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")
