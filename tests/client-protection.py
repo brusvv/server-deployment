@@ -6,6 +6,7 @@ import copy
 import importlib.util
 import json
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -616,5 +617,24 @@ finally:
         module.os.environ.pop("SD_LANGUAGE", None)
     else:
         module.os.environ["SD_LANGUAGE"] = _saved_language
+
+# The direct helper CLI must describe itself in the selected operator language.
+for locale, expected, forbidden in (
+    ("ru", "Управление жизненным циклом Client Whitelist", "Manage Client Whitelist lifecycle"),
+    ("ru_RU", "Управление жизненным циклом Client Whitelist", "Manage Client Whitelist lifecycle"),
+    ("en", "Manage Client Whitelist lifecycle", "Управление жизненным циклом"),
+):
+    env = module.os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "client_protection.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+module.os.environ["SD_LANGUAGE"] = "ru_RU"
+assert module._operator_text("Status", "Состояние") == "Состояние"
 
 print("Response Rules-aware Client Whitelist scope, concurrency and lifecycle state tests passed.")
