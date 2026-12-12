@@ -840,7 +840,7 @@ with patch.dict(os.environ):
     with contextlib.redirect_stdout(blocked_tty):
         mod.render_quick(blocked_quick)
 blocked_tty_text = blocked_tty.getvalue()
-assert "Outbound : \033[31mBLOCK\033[0m" in blocked_tty_text
+assert "Outbound: \033[31mBLOCK\033[0m" in blocked_tty_text
 assert "Balancer : \033[32mDIRECT\033[0m" in blocked_tty_text
 
 full_color_report = {
