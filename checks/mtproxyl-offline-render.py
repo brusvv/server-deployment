@@ -1069,7 +1069,11 @@ def main() -> int:
         ))
         return 0
     except (OSError, UnicodeError, ValueError, PreflightError, subprocess.TimeoutExpired) as exc:
-        print(_operator_text("ERROR:", "ОШИБКА:") + f" {exc}", file=sys.stderr)
+        detail = _operator_text(
+            f"Unable to prepare the HAProxy candidate: {exc}",
+            f"Не удалось подготовить кандидатную конфигурацию HAProxy: {exc}",
+        )
+        print(_operator_text("ERROR:", "ОШИБКА:") + f" {detail}", file=sys.stderr)
         print(_operator_text(
             "MTProxyL offline renderer: BLOCKED; active configuration and services were not changed.",
             "Предпросмотр WEB не пройден: активная конфигурация и службы не изменялись."
