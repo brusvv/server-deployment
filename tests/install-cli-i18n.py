@@ -6,6 +6,7 @@ import os
 import pathlib
 import pty
 import shutil
+import select
 import subprocess
 import tempfile
 import time
@@ -56,11 +57,15 @@ def run(language: str) -> tuple[str, str]:
             deadline = time.monotonic() + 10
             sent = False
             while time.monotonic() < deadline:
-                try:
-                    chunk = os.read(master, 65536)
-                except OSError:
-                    break
-                if chunk:
+                remaining = max(0.0, deadline - time.monotonic())
+                readable, _, _ = select.select([master], [], [], min(0.1, remaining))
+                if readable:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
                     output.extend(chunk)
                     if not sent and (
                         b"Enable the bridge?" in output
@@ -68,12 +73,19 @@ def run(language: str) -> tuple[str, str]:
                     ):
                         os.write(master, b"\r")
                         sent = True
-                if process.poll() is not None:
-                    # Drain any final bytes before leaving.
                     continue
+                # A child may exit without producing another byte; stop only
+                # after the PTY has been drained, but never block past deadline.
+                if process.poll() is not None:
+                    break
             if process.poll() is None:
+                rendered_so_far = output.decode("utf-8", errors="replace")
                 process.kill()
-                raise AssertionError(f"{language}: install.sh timed out")
+                process.wait()
+                raise AssertionError(
+                    f"{language}: install.sh timed out (prompt_reached={sent}); "
+                    f"PTY output so far:\\n{rendered_so_far}"
+                )
             status = process.wait()
         finally:
             os.close(master)
