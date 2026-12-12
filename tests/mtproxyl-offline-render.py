@@ -438,6 +438,22 @@ def localized_output() -> None:
         fixture.close()
 
 
+def localized_error_context() -> None:
+    fixture = Fixture()
+    try:
+        # A missing pinned source is a safe, deterministic preflight failure.
+        missing = fixture.mtproxyl / "lib" / "web.sh"
+        missing.unlink()
+        result = fixture.run({"SD_LANGUAGE": "ru"})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "ОШИБКА: Не удалось подготовить кандидатную конфигурацию HAProxy:" in result.stderr
+        assert "pinned MTProxyL source is missing or symlinked" in result.stderr
+        assert "Предпросмотр WEB не пройден" in result.stdout
+        assert not fixture.output.exists()
+    finally:
+        fixture.close()
+
+
 def main() -> None:
     happy_path()
     localized_output()
