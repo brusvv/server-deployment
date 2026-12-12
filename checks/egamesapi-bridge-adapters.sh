@@ -8,7 +8,7 @@ MODULE=""
 
 _ui() {
   local english="$1" russian="$2"
-  if [[ "\${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$russian"; else printf '%s' "$english"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$russian"; else printf '%s' "$english"; fi
 }
 
 usage() {
@@ -44,7 +44,7 @@ while (($#)); do
       exit 0
       ;;
     *)
-      die "$(_ui 'Unknown argument: $1' 'Неизвестный аргумент: $1')"
+      die "$(_ui 'Unknown argument:' 'Неизвестный аргумент:') $1"
       ;;
   esac
   shift
@@ -53,8 +53,8 @@ done
 [[ -n "$MODE" ]] || die "$(_ui 'Select --check or --apply.' 'Выберите режим --check или --apply.')"
 [[ "$CONFIG_FILE" = /* ]] || die "$(_ui '--config-file must be an absolute path.' '--config-file должен содержать абсолютный путь.')"
 [[ "$MODULE" = /* ]] || die "$(_ui '--module must be an absolute path.' '--module должен содержать абсолютный путь.')"
-[[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || die "$(_ui 'Config file missing, not regular, or a symlink: $CONFIG_FILE' 'Файл конфигурации отсутствует, не является обычным файлом или является symlink: $CONFIG_FILE')"
-[[ -f "$MODULE" && ! -L "$MODULE" ]] || die "$(_ui 'eGamesAPI module missing, not regular, or a symlink: $MODULE' 'Модуль eGamesAPI отсутствует, не является обычным файлом или является symlink: $MODULE')"
+[[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || die "$(_ui 'Config file missing, not regular, or a symlink:' 'Файл конфигурации отсутствует, не является обычным файлом или является symlink:') $CONFIG_FILE"
+[[ -f "$MODULE" && ! -L "$MODULE" ]] || die "$(_ui 'eGamesAPI module missing, not regular, or a symlink:' 'Модуль eGamesAPI отсутствует, не является обычным файлом или является symlink:') $MODULE"
 command -v python3 >/dev/null 2>&1 || die "$(_ui 'python3 is required.' 'Требуется python3.')"
 
 LOCAL_PATCH="$ROOT/checks/egamesapi-local-exit-compat.py"
@@ -88,8 +88,8 @@ on_exit() {
   trap - EXIT
   if (( status != 0 && rollback_required == 1 )); then
     if ! restore_original_module; then
-      printf '%s\n' "$(_ui 'CRITICAL: automatic rollback failed; restore the original module from %s manually.' 'КРИТИЧЕСКАЯ ОШИБКА: автоматический откат не выполнен; восстановите исходный модуль вручную из %s.')" "$original_module" >&2
-      printf '%s\n' "$(_ui 'The transaction snapshot is being retained at: %s' 'Транзакционная копия сохранена по пути: %s')" "$original_module" >&2
+      printf '%s %s\n' "$(_ui 'CRITICAL: automatic rollback failed; restore the original module from' 'КРИТИЧЕСКАЯ ОШИБКА: автоматический откат не выполнен; восстановите исходный модуль вручную из')" "$original_module" >&2
+      printf '%s %s\n' "$(_ui 'The transaction snapshot is being retained at:' 'Транзакционная копия сохранена по пути:') "$original_module" >&2
       exit 90
     fi
   fi
