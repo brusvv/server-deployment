@@ -11,16 +11,23 @@ _menu_t() { printf '%s' "${MENU_TEXT[$1]:-$1}"; }
 
 _menu_load_language() {
   local selected="${SD_LANGUAGE:-}" user_home="${HOME:-/root}" config_home file
+  case "$selected" in
+    ru*) selected=ru ;;
+    en*) selected=en ;;
+    *) selected="" ;;
+  esac
   if [[ -n "${SUDO_USER:-}" ]]; then
     user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
     user_home="${user_home:-/root}"
   fi
   if [[ -n "${SUDO_USER:-}" ]]; then config_home="$user_home/.config"; else config_home="${XDG_CONFIG_HOME:-$user_home/.config}"; fi
   file="$config_home/server-deployment/selected_language"
-  if [[ "$selected" != "ru" && "$selected" != "en" ]]; then
-    if [[ -r "$file" ]]; then IFS= read -r selected < "$file" || true; fi
-  fi
-  if [[ "$selected" != "ru" && "$selected" != "en" ]]; then selected=""; fi
+  if [[ -z "$selected" && -r "$file" ]]; then IFS= read -r selected < "$file" || true; fi
+  case "$selected" in
+    ru*) selected=ru ;;
+    en*) selected=en ;;
+    *) selected="" ;;
+  esac
   if [[ -z "$selected" ]]; then
     _menu_title "$( _menu_t language_title )"
     printf '\n  %s\n\n' "$(_menu_t language_prompt)"
