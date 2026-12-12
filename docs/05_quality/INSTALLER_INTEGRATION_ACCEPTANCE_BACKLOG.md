@@ -577,3 +577,10 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 - The two candidate-generation helpers used by HAProxy/SNI stages now localize their CLI descriptions, help text and primary validation errors. The new `tests/haproxy-config-i18n.py` covers RU/EN output and regional `ru_RU`; it is registered in the fast suite and test manifest.
 - Corrected the component-removal confirmation in `modules/09-uninstall-components.sh`, which had remained English in the Russian branch. `tests/uninstall-pty.py` now asserts the exact RU/EN question and cancellation message, not merely a generic cancellation substring.
 - No removal operation was executed outside the existing isolated PTY fixtures. The full audit remains open for rare rollback and external-tool failure messages.
+
+
+### HAProxy helper fallback diagnostics — 2026-12-12
+
+- Added a localized operator-facing context for unclassified filesystem/OS/encoding failures from the HAProxy candidate generator and SNI bootstrap config helper. The original exception detail remains appended for troubleshooting; known validation messages retain their more precise translations.
+- Extended `tests/haproxy-config-i18n.py` with missing-source and invalid-UTF-8 settings cases to verify both the localized context and preserved underlying cause. These fixtures use temporary files only.
+- This closes the fallback presentation gap for these two CLI helpers; it does not mean the repository-wide source localization audit is complete.

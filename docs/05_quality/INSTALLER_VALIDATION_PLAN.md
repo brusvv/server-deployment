@@ -337,3 +337,9 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 - Added fast RU/EN/ru_RU CLI checks for the HAProxy candidate generator and SNI bootstrap config helper, using temporary source/target paths only.
 - Tightened uninstall PTY assertions so the destructive component-removal prompt and cancellation text must match the selected language. Existing fake-command and temporary-path safety boundaries remain in place.
 - These checks do not replace clean disposable-VM install or uninstall acceptance.
+
+
+### HAProxy helper fallback errors — 2026-12-12
+
+- Added RU/EN fallback diagnostics for otherwise-unmapped OS/filesystem/encoding exceptions from the HAProxy config and SNI bootstrap helper CLIs. Raw cause text is preserved after a localized operator explanation.
+- Fast/static regression now covers these generic exception paths using temporary missing/corrupt fixture files. No active config, service or firewall is modified.

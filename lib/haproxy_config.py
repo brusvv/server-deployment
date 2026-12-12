@@ -62,7 +62,7 @@ def _operator_error(message: str) -> str:
         return "список доменов HTTP-перенаправления не должен быть пустым"
     if message.startswith("xray-send-proxy must be 0 or 1"):
         return "параметр xray-send-proxy должен быть равен 0 или 1"
-    return message
+    return "ошибка подготовки кандидатной конфигурации HAProxy: " + message
 
 
 HEADER = re.compile(r"^(?:global|defaults|frontend\s+\S+|backend\s+\S+|listen\s+\S+)\s*(?:#.*)?$")

@@ -30,6 +30,7 @@ def _operator_error(message: str) -> str:
         "MTProxyL PROXY_PROTOCOL is enabled; a separate Telemt PROXY-protocol plan is required": "в MTProxyL включён PROXY_PROTOCOL; для Telemt требуется отдельный план работы с PROXY protocol",
         "Selfmask domain must not also be routed to Xray": "домен Selfmask не должен маршрутизироваться в Xray",
         "configured WEB domain must not also be routed to Xray": "домен WEB из конфигурации не должен маршрутизироваться в Xray",
+        "Xray PROXY protocol is not confirmed. Set XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 and XRAY_SEND_PROXY=1 only after verifying acceptProxyProtocol=true on the dedicated 127.0.0.1 Xray inbound.": "использование PROXY protocol в Xray не подтверждено. Устанавливай XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=1 и XRAY_SEND_PROXY=1 только после проверки acceptProxyProtocol=true на выделенном inbound Xray 127.0.0.1",
     }
     direct = exact.get(message)
     if direct:
@@ -73,7 +74,7 @@ def _operator_error(message: str) -> str:
         return "неуправляемая секция HAProxy уже существует: " + message.split(":", 1)[1].strip()
     if message.startswith("required unless --remove-bootstrap is used:"):
         return "обязательные параметры, если не используется --remove-bootstrap: " + message.split(":", 1)[1].strip()
-    return message
+    return "ошибка подготовки SNI bootstrap: " + message
 
 
 BEGIN = "# BEGIN SERVER-DEPLOYMENT SNI BOOTSTRAP"

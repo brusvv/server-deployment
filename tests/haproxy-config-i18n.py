@@ -82,6 +82,17 @@ def test_haproxy_config_error() -> None:
         assert en.returncode == 1, en.stdout + en.stderr
         assert "ERROR: invalid Remnawave SNI domain: invalid_domain" in en.stderr
 
+        # An unknown OS/filesystem error retains its useful cause but receives
+        # a localized operator-facing context in Russian.
+        missing_source = root / "missing.cfg"
+        args_missing = [str(missing_source), str(target), *args[2:]]
+        args_missing[args_missing.index("--domains") + 1] = "panel.example.com"
+        fallback_ru = run(HAPROXY_CONFIG, args_missing, "ru_RU")
+        assert fallback_ru.returncode == 1, fallback_ru.stdout + fallback_ru.stderr
+        assert "ОШИБКА: ошибка подготовки кандидатной конфигурации HAProxy:" in fallback_ru.stderr
+        assert "No such file or directory" in fallback_ru.stderr
+        assert not target.exists()
+
 
 def test_bootstrap_config_error() -> None:
     with tempfile.TemporaryDirectory(prefix="haproxy-bootstrap-config-i18n-") as raw:
@@ -98,6 +109,20 @@ def test_bootstrap_config_error() -> None:
         en = run(BOOTSTRAP_CONFIG, [str(missing), str(target), "--remove-bootstrap"], "en")
         assert en.returncode == 1, en.stdout + en.stderr
         assert "ERROR: active HAProxy config is not a regular non-symlink file" in en.stderr
+
+        # Decode failures keep the Python codec detail behind localized context.
+        invalid_settings = root / "invalid-settings.conf"
+        invalid_settings.write_bytes(b"FRONT_SERVER='haproxy'\n\xff")
+        fallback_args = [
+            str(missing), str(target), "--settings", str(invalid_settings),
+            "--port", "24444", "--telemt-port", "24443", "--domains", "panel.example.com",
+            "--xray-send-proxy", "1",
+        ]
+        fallback_ru = run(BOOTSTRAP_CONFIG, fallback_args, "ru_RU")
+        assert fallback_ru.returncode == 1, fallback_ru.stdout + fallback_ru.stderr
+        assert "ОШИБКА: ошибка подготовки SNI bootstrap:" in fallback_ru.stderr
+        assert "codec can't decode byte" in fallback_ru.stderr
+        assert not target.exists()
 
 
 def main() -> None:
