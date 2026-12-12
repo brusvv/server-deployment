@@ -229,6 +229,7 @@ def test_component_removal() -> None:
         ("invalid-confirm", b"maybe\n", "ru", False),
         ("wrong-remove-phrase", b"y\nremove\n", "ru", False),
         ("accept-ru", b"y\nREMOVE\n", "ru", True),
+        ("accept-ru-regional", b"y\nREMOVE\n", "ru_RU", True),
         ("accept-en", b"y\nREMOVE\n", "en", True),
     )
     for name, payload, language, should_delete in cases:
@@ -240,7 +241,7 @@ def test_component_removal() -> None:
 
             assert code == 0, (name, code, rendered)
             assert "[y/N]" in rendered, (name, rendered)
-            assert ("УДАЛЕНИЕ КОМПОНЕНТОВ" in rendered) == (language == "ru"), (name, rendered)
+            assert ("УДАЛЕНИЕ КОМПОНЕНТОВ" in rendered) == language.lower().startswith("ru"), (name, rendered)
             expected_prompt = (
                 "Проверь список ресурсов. Продолжить удаление?"
                 if language == "ru" else "Review the detected resources and continue?"
@@ -335,7 +336,7 @@ def test_self_removal() -> None:
             test_root = project
 
         try:
-            for language in ("ru", "en"):
+            for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
                     rm_log.unlink(missing_ok=True)
                     rendered, code = run_self_case(test_root, shims, rm_log, state, language, payload)
