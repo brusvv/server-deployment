@@ -40,7 +40,7 @@ _log() {
 # Resolve operator-facing text without translating protocol names, CLI flags or config keys.
 sd_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 
 info() { _log INFO "$@"; }
