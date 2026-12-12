@@ -1062,13 +1062,13 @@ def render_quick(report: dict[str, Any]) -> None:
         )
         print(_operator_text(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)", f"Профиль  : {selection.get('configProfile', 'unknown')} (активен на выбранной Node)"))
     if context.get("inboundTag"):
-        print(f"Inbound  : {context['inboundTag']}")
+        print(f"{_operator_text('Inbound', 'Входящий Inbound')}: {context['inboundTag']}")
     else:
-        print(_operator_text("Inbound  : any (not specified)", "Inbound  : любой (не задан)"))
+        print(_operator_text("Inbound  : any (not specified)", "Входящий Inbound: любой (не задан)"))
     if context.get("user"):
-        print(f"User     : {context['user']}")
+        print(f"{_operator_text('User', 'Пользователь')}: {context['user']}")
     else:
-        print(_operator_text("User     : any (not specified)", "User     : любой (не задан)"))
+        print(_operator_text("User     : any (not specified)", "Пользователь: любой (не задан)"))
 
     if runtime.get("coreApi") == "RESPONDED":
         print(_operator_text("Core API : available — TestRoute responded", "Core API : доступен — TestRoute ответил"))

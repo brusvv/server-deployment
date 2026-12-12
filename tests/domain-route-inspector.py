@@ -41,7 +41,7 @@ try:
         "target": {"value": "example.com", "port": 443, "network": "tcp", "kind": "domain"},
         "panelSelection": {"node": "Local Node", "nodeUuid": "node-local", "configProfile": "Production"},
         "decision": {"status": "CORE_CONFIRMED", "reason": "matched", "outboundTag": "DIRECT"},
-        "context": {"protocol": "tls"},
+        "context": {"protocol": "tls", "inboundTag": "Steal", "user": "admin"},
         "runtime": {"coreApi": "RESPONDED"},
         "dns": {"A": ["192.0.2.10"], "AAAA": []},
     }
@@ -53,6 +53,8 @@ try:
     assert "Назначение:" in quick_i18n_text
     assert "Результат: СОВПАЛО" in quick_i18n_text
     assert "Core API : доступен" in quick_i18n_text
+    assert "Входящий Inbound: Steal" in quick_i18n_text
+    assert "Пользователь: admin" in quick_i18n_text
 
     full_i18n_report = {
         "target": {"value": "example.com", "kind": "domain", "network": "tcp", "port": 443},
