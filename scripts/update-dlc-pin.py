@@ -25,6 +25,10 @@ from routing.common.models import DomainRule, parse_rule_lines  # noqa: E402
 from routing.whitelist.dlc import expand_dlc_tags, load_source_manifest  # noqa: E402
 
 DEFAULT_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
+
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -236,7 +240,7 @@ def propose_update(
     old_commit = manifest["dlc"]["commit"]
     new_commit = resolve_remote_head(repository)
     if new_commit == old_commit:
-        print(f"DLC is already current: {old_commit}")
+        print(f"{_operator_text('DLC is already current', 'DLC уже актуален')}: {old_commit}")
         write_output_flag(False)
         return False
 
@@ -275,17 +279,23 @@ def propose_update(
     manifest_path.write_text(updated, encoding="utf-8")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report, encoding="utf-8")
-    print(f"DLC update proposed: {old_commit} -> {new_commit}")
-    print(f"Expansion: {counts}")
+    print(f"{_operator_text('DLC update proposed', 'Предложено обновление DLC')}: {old_commit} -> {new_commit}")
+    print(f"{_operator_text('Expansion', 'Результат расширения')}: {counts}")
     write_output_flag(True)
     return True
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=ROOT / "config/routing/sources/client-whitelist.yaml")
-    parser.add_argument("--report", type=Path, default=ROOT / "docs/dlc-update-report.md")
-    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Prepare a reviewed update proposal for the pinned v2fly/domain-list-community source.",
+        "Подготовить предложение обновления закреплённого источника v2fly/domain-list-community для проверки.",
+    ))
+    parser.add_argument("--manifest", type=Path, default=ROOT / "config/routing/sources/client-whitelist.yaml",
+                        help=_operator_text("Client Whitelist source manifest", "Манифест источника Client Whitelist"))
+    parser.add_argument("--report", type=Path, default=ROOT / "docs/dlc-update-report.md",
+                        help=_operator_text("Markdown review report output path", "Путь для Markdown-отчёта проверки"))
+    parser.add_argument("--repository", default=DEFAULT_REPOSITORY,
+                        help=_operator_text("Reviewed upstream Git repository", "Проверенный upstream Git-репозиторий"))
     args = parser.parse_args()
     try:
         propose_update(
@@ -295,7 +305,7 @@ def main() -> int:
         )
         return 0
     except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         write_output_flag(False)
         return 1
 
