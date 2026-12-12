@@ -128,8 +128,8 @@ def main() -> None:
         write_executable(
             bin_dir / "ss",
             "#!/bin/sh\n"
-            "cat <<'EOF'\n"
             "if [ \"$TEST_SS_FAIL\" = \"1\" ]; then echo 'netlink permission denied'; exit 1; fi\n"
+            "cat <<'EOF'\n"
             'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("rw-core",pid=100,fd=3))\n'
             'LISTEN 0 4096 0.0.0.0:80 0.0.0.0:* users:(("haproxy",pid=200,fd=4))\n'
             'LISTEN 0 4096 0.0.0.0:24444 0.0.0.0:* users:(("haproxy",pid=200,fd=5))\n'
