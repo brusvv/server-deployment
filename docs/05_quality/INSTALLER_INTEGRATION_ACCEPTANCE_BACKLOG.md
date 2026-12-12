@@ -584,3 +584,40 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 - Added a localized operator-facing context for unclassified filesystem/OS/encoding failures from the HAProxy candidate generator and SNI bootstrap config helper. The original exception detail remains appended for troubleshooting; known validation messages retain their more precise translations.
 - Extended `tests/haproxy-config-i18n.py` with missing-source and invalid-UTF-8 settings cases to verify both the localized context and preserved underlying cause. These fixtures use temporary files only.
 - This closes the fallback presentation gap for these two CLI helpers; it does not mean the repository-wide source localization audit is complete.
+
+## Verification update — 2026-12-12 (current PR #18 HEAD)
+
+### Exact checkpoint and CI
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact HEAD: `2f44182a40664fa345241fc6cb8f697327cc4c09`.
+- PR #18 remains open, Draft and mergeable. No merge was performed.
+- Shell checks PR run [#48964364606](https://github.com/brusvv/server-deployment/actions/runs/48964364606): Fast/static and Integration/filesystem are in progress. Do not mark the source batch CI PASS until both finish successfully on this exact SHA.
+- Remnawave user migration fixture run [#48964364556](https://github.com/brusvv/server-deployment/actions/runs/48964364556): PASS.
+- The previous Fast/static failure on HEAD `f05483dde39866766cffac0f15575110c65c3dc1` was a Python `NameError`: `Readiness.check()` called the missing `_localized_label()`. The original readiness checker was restored and the missing seven-line helper added in the follow-up diff; the checker’s main validation logic was retained.
+
+### Localization and test changes in this continuation
+
+- `installer/lang/en.sh` and `installer/lang/ru.sh`: 223 unique keys each; no missing counterpart keys or duplicate keys.
+- `checks/mtproxyl-readiness.py`: fixed the missing label localizer; translated dynamic `... syntax` labels and common SNI/duplicate-domain/bind details.
+- `checks/cascade-audit.sh`: normalizes locale detection for `ru_RU` and translates the remaining `-- routes --` section label.
+- `checks/remnawave-container-audit.sh`: accepts regional Russian locale values rather than requiring exact `ru`.
+- `checks/mtproxyl-web-preflight.py`: unexpected external-tool details now receive a Russian diagnostic context while preserving the original cause.
+- `checks/mtproxyl-runtime-inspect.py`: a missing, symlinked or non-regular `settings.conf` now produces a localized operator explanation.
+- `checks/mtproxyl-offline-render.py`: blocked candidate-generation errors now include localized HAProxy-candidate context and preserve the original exception.
+- Added/extended regional-locale and negative-path regressions in `tests/cascade-audit-i18n.sh`, `tests/remnawave-container-audit.sh`, `tests/mtproxyl-readiness.py`, `tests/mtproxyl-web-preflight.py`, `tests/mtproxyl-runtime-inspect.py` and `tests/mtproxyl-offline-render.py`. Existing Integration/fast suite registration is reused; no CI test was removed or weakened.
+
+### Remaining work and acceptance gates
+
+- [ ] Obtain Fast/static PASS and Integration/filesystem PASS on the same exact HEAD `2f44182a...`.
+- [ ] Continue the exhaustive source-level scan across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/`, prioritizing uncommon rollback and external-tool/API failure paths.
+- [ ] Review remaining direct helper `--help` and stderr output; keep technical identifiers and useful vendor diagnostics intact but add localized operator context.
+- [ ] Repeat component-removal and Server Deployment self-removal PTY tests on a clean disposable VM before authorizing real removal.
+- [ ] Complete clean disposable-VM install/manage/update/backup/restore/uninstall in Russian and English.
+- [ ] Verify colors on a PTY, plain output with `NO_COLOR=1` and `TERM=dumb`, and ANSI-free persisted logs.
+- [ ] Independently verify Node Online/heartbeat, Internal Squad read-back, :1443 external inaccessibility, Host/subscription exposure and real traffic through HAProxy/MTProxyL with PROXY.
+- [ ] Keep public Host and TCP/443 unchanged until runtime gates pass and a separate cutover is explicitly approved.
+
+### Evidence boundary
+
+The current updates are repository source/test changes only. They do not prove disposable-VM installation, live Panel API scope enforcement, actual HAProxy PROXY negotiation, external :1443 isolation or end-to-end client traffic. No VPS, Remnawave profile/Host, firewall, service or public :443 changes were made by this continuation.
