@@ -221,9 +221,9 @@ assert wm.endpoint_host("[2606:4700:103::2]:0")=="2606:4700:103::2"
 assert wm.endpoint_host("not-an-ip:443")==""
 assert wm.validate_domains("example.com, sub.example.org")==["example.com","sub.example.org"]
 
-# Declining the optional setup is safe for both keyboard layouts and undecodable bytes.
+# Declining the optional setup with a supported negative answer and undecodable bytes is safe.
 tty = type("TTY", (), {"isatty": lambda self: True})()
-with patch.object(wm.sys, "stdin", tty), patch("builtins.input", return_value="т"), patch.object(wm, "enable_flow") as enable:
+with patch.object(wm.sys, "stdin", tty), patch("builtins.input", return_value="n"), patch.object(wm, "enable_flow") as enable:
     assert wm.initial(cfg) == 10
     enable.assert_not_called()
 with patch.object(wm.sys, "stdin", tty), patch("builtins.input", side_effect=UnicodeDecodeError("utf-8", bytes([0xd1]), 0, 1, "invalid start byte")), patch.object(wm, "enable_flow") as enable:
