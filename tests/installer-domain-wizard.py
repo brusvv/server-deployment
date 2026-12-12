@@ -89,6 +89,7 @@ def main() -> None:
             "n\n"
             "panel-lab.example.com,sub-lab.example.com\n"
             "\n",
+            language="ru_RU",
         )
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
