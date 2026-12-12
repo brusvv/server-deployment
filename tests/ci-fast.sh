@@ -22,6 +22,7 @@ python3 -m py_compile \
   lib/backup_archive.py \
   lib/haproxy_config.py \
   lib/haproxy_bootstrap_config.py \
+  tests/haproxy-config-i18n.py \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
@@ -95,6 +96,7 @@ python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
+python3 tests/haproxy-config-i18n.py
 python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py

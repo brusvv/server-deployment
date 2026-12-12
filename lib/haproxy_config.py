@@ -3,9 +3,66 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
+
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+def _operator_error(message: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return message
+    if message.startswith("invalid Remnawave SNI domain:"):
+        return "некорректный домен SNI Remnawave: " + message.split(":", 1)[1].strip()
+    if message.startswith("duplicate Remnawave SNI domain:"):
+        return "домен SNI Remnawave указан повторно: " + message.split(":", 1)[1].strip()
+    if message.startswith("HTTP redirect domain:") or message.startswith("invalid HTTP redirect domain:"):
+        return "некорректный домен HTTP-перенаправления: " + message.split(":", 1)[1].strip()
+    if message.startswith("duplicate HTTP redirect domain:"):
+        return "домен HTTP-перенаправления указан повторно: " + message.split(":", 1)[1].strip()
+    if message.startswith("invalid TCP port:"):
+        return "некорректный TCP-порт: " + message.split(":", 1)[1].strip()
+    if message.startswith("invalid backend host:"):
+        return "некорректный адрес backend: " + message.split(":", 1)[1].strip()
+    if message.startswith("expected exactly one "):
+        return "ожидался ровно один " + message[len("expected exactly one "):].replace(", found ", "; найдено ")
+    if message.startswith("expected at least one TCP bind in frontend "):
+        return "ожидалась как минимум одна TCP-привязка в frontend " + message[len("expected at least one TCP bind in frontend "):].replace(", found ", "; найдено ")
+    if message.startswith("cannot parse bind endpoint in frontend "):
+        return "не удалось разобрать адрес bind в frontend " + message[len("cannot parse bind endpoint in frontend "):]
+    if message.startswith("expected exactly one server "):
+        return "ожидался ровно один сервер " + message[len("expected exactly one server "):].replace(", found ", "; найдено ")
+    if message.startswith("expected one legacy or renamed MTProxyL WEB backend"):
+        return "ожидался один исходный или переименованный backend WEB MTProxyL, но не оба"
+    if message.startswith("expected exactly one WEB frontend default_backend reference"):
+        return "в frontend WEB должна быть ровно одна ссылка default_backend"
+    if message.startswith("MTProxyL WEB backend was not found"):
+        return "backend WEB MTProxyL не найден"
+    if message.startswith("expected exactly one default_backend in frontend "):
+        return "ожидалась ровно одна директива default_backend во frontend " + message[len("expected exactly one default_backend in frontend "):]
+    if message.startswith("duplicate backend mtproxyl_acme"):
+        return "backend mtproxyl_acme продублирован"
+    if message.startswith("duplicate Remnawave ACL or route"):
+        return "ACL или маршрут Remnawave продублирован во frontend mtproxyl_public"
+    if message.startswith("expected exactly one WEB SNI route"):
+        return "ожидался ровно один SNI-маршрут WEB: " + message.split(";", 1)[-1].strip()
+    if message.startswith("expected exactly one MTProto default route"):
+        return "ожидался ровно один маршрут MTProto по умолчанию"
+    if message.startswith("WEB SNI route became ambiguous"):
+        return "после нормализации приоритета Remnawave маршрут SNI WEB стал неоднозначным"
+    if message.startswith("'all' must be used alone"):
+        return "значение 'all' должно использоваться отдельно в настройках HTTP-перенаправления"
+    if message.startswith("WEB_DOMAIN must not also appear"):
+        return "WEB_DOMAIN не должен входить в REMNAWAVE_SNI_DOMAINS"
+    if message.startswith("HTTP redirect domain list must not be empty"):
+        return "список доменов HTTP-перенаправления не должен быть пустым"
+    if message.startswith("xray-send-proxy must be 0 or 1"):
+        return "параметр xray-send-proxy должен быть равен 0 или 1"
+    return message
 
 
 HEADER = re.compile(r"^(?:global|defaults|frontend\s+\S+|backend\s+\S+|listen\s+\S+)\s*(?:#.*)?$")
@@ -353,29 +410,54 @@ def patch(args):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("source")
-    parser.add_argument("target")
-    parser.add_argument("--domains", required=True)
-    parser.add_argument("--web-domain", required=True)
-    parser.add_argument("--redirect-domains", default="")
-    parser.add_argument("--acme-host", default="127.0.0.1")
-    parser.add_argument("--acme-port", default="18080")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Build a candidate HAProxy configuration for the managed MTProxyL and Remnawave SNI routes.",
+        "Подготовка кандидатной конфигурации HAProxy для управляемых маршрутов SNI MTProxyL и Remnawave."
+    ))
+    parser.add_argument("source", help=_operator_text("Source HAProxy config (read-only)", "Исходная конфигурация HAProxy (только чтение)"))
+    parser.add_argument("target", help=_operator_text("Candidate output path", "Путь для сохранения кандидатной конфигурации"))
+    parser.add_argument("--domains", required=True, help=_operator_text("Space/comma-separated Remnawave SNI hostnames", "SNI-домены Remnawave через пробел или запятую"))
+    parser.add_argument("--web-domain", required=True, help=_operator_text("WEB hostname used by the SNI route", "Домен WEB для SNI-маршрута"))
+    parser.add_argument("--redirect-domains", default="", help=_operator_text("Optional HTTP Host redirect allowlist; use all alone to redirect every Host", "Необязательный список Host для HTTP-перенаправления; значение all отдельно включает перенаправление всех Host"))
+    parser.add_argument("--acme-host", default="127.0.0.1", help=_operator_text("Local ACME challenge backend host", "Адрес локального backend ACME challenge"))
+    parser.add_argument("--acme-port", default="18080", help=_operator_text("Local ACME challenge backend port", "Порт локального backend ACME challenge"))
     parser.add_argument(
         "--xray-send-proxy",
         choices=("0", "1"),
         default="0",
-        help="send a PROXY protocol v1 header to the Xray backend (requires Xray acceptProxyProtocol)",
+        help=_operator_text(
+            "Send a PROXY protocol v1 header to Xray (requires Xray acceptProxyProtocol).",
+            "Передавать заголовок PROXY protocol v1 в Xray (требуется acceptProxyProtocol в Xray)."
+        ),
     )
-    for key in ("http-port", "https-port", "xray-port", "mtproto-port", "web-tls-port", "web-http-port", "static-port", "selfsteal-backend-port", "selfsteal-port"):
-        parser.add_argument(f"--{key}", required=True)
-    for key in ("xray-host", "mtproto-host", "web-tls-host", "web-http-host", "static-host", "selfsteal-backend-host"):
-        parser.add_argument(f"--{key}", required=True)
+    port_help = {
+        "http-port": ("Public HTTP port", "Публичный HTTP-порт"),
+        "https-port": ("Public HTTPS port", "Публичный HTTPS-порт"),
+        "xray-port": ("Loopback Xray inbound port", "Порт loopback inbound Xray"),
+        "mtproto-port": ("Private MTProto backend port", "Порт приватного backend MTProto"),
+        "web-tls-port": ("Private WEB TLS port", "Приватный TLS-порт WEB"),
+        "web-http-port": ("Private WEB HTTP port", "Приватный HTTP-порт WEB"),
+        "static-port": ("Static content backend port", "Порт backend статического содержимого"),
+        "selfsteal-backend-port": ("Selfmask backend port", "Порт backend Selfmask"),
+        "selfsteal-port": ("Selfmask frontend port", "Порт frontend Selfmask"),
+    }
+    for key, (en, ru) in port_help.items():
+        parser.add_argument(f"--{key}", required=True, help=_operator_text(en, ru))
+    host_help = {
+        "xray-host": ("Loopback Xray host", "Адрес loopback Xray"),
+        "mtproto-host": ("Private MTProto backend host", "Адрес приватного backend MTProto"),
+        "web-tls-host": ("Private WEB TLS host", "Адрес приватного TLS backend WEB"),
+        "web-http-host": ("Private WEB HTTP host", "Адрес приватного HTTP backend WEB"),
+        "static-host": ("Static content backend host", "Адрес backend статического содержимого"),
+        "selfsteal-backend-host": ("Selfmask backend host", "Адрес backend Selfmask"),
+    }
+    for key, (en, ru) in host_help.items():
+        parser.add_argument(f"--{key}", required=True, help=_operator_text(en, ru))
     args = parser.parse_args()
     try:
         patch(args)
     except (OSError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {_operator_error(str(exc))}", file=sys.stderr)
         raise SystemExit(1)
 
 

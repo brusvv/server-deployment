@@ -8,9 +8,73 @@ and forwards all other TCP payloads unchanged to the existing Telemt listener.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import sys
+
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+def _operator_error(message: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return message
+    exact = {
+        "REMNAWAVE_SNI_DOMAINS must contain at least one hostname": "REMNAWAVE_SNI_DOMAINS должен содержать хотя бы одно доменное имя",
+        "managed SNI bootstrap block is not present": "управляемый блок SNI bootstrap отсутствует",
+        "managed SNI bootstrap markers are incomplete or duplicated": "маркеры управляемого блока SNI отсутствуют, неполны или продублированы",
+        "MTProxyL / HAProxy ports must be decimal integers": "порты MTProxyL и HAProxy должны быть целыми десятичными числами",
+        "bootstrap port must be distinct from public 80/443, Telemt, Xray and Selfmask ports": "bootstrap-порт должен отличаться от публичных 80/443, портов Telemt, Xray и Selfmask",
+        "MTProxyL PROXY_PROTOCOL is enabled; a separate Telemt PROXY-protocol plan is required": "в MTProxyL включён PROXY_PROTOCOL; для Telemt требуется отдельный план работы с PROXY protocol",
+        "Selfmask domain must not also be routed to Xray": "домен Selfmask не должен маршрутизироваться в Xray",
+        "configured WEB domain must not also be routed to Xray": "домен WEB из конфигурации не должен маршрутизироваться в Xray",
+    }
+    direct = exact.get(message)
+    if direct:
+        return direct
+    if message.startswith("settings are not a regular non-symlink file:"):
+        return "settings MTProxyL должен быть обычным файлом без symlink: " + message.split(":", 1)[1].strip()
+    if message.startswith("invalid Remnawave SNI hostname:"):
+        return "некорректный домен SNI Remnawave: " + message.split(":", 1)[1].strip()
+    if message.startswith("duplicate Remnawave SNI hostname:"):
+        return "домен SNI Remnawave указан повторно: " + message.split(":", 1)[1].strip()
+    if message.startswith("MTProxyL "):
+        key, rest = message[len("MTProxyL "):].split(" ", 1)
+        if " must be " in rest and "; found " in rest:
+            expected, actual = rest.split("; found ", 1)
+            return f"параметр MTProxyL {key} {expected.replace('must be', 'должен быть').replace(' for bootstrap-only mode', ' для режима только bootstrap')}; обнаружено {actual}"
+    if message.startswith("PROXY_PORT is outside "):
+        return "PROXY_PORT " + message[len("PROXY_PORT is outside "):]
+    if message.startswith("Selfmask backend port is outside "):
+        return "порт backend Selfmask " + message[len("Selfmask backend port is outside "):]
+    if message.startswith("bootstrap port is outside "):
+        return "bootstrap-порт " + message[len("bootstrap port is outside "):]
+    if message.startswith("Xray loopback port is outside "):
+        return "порт loopback Xray " + message[len("Xray loopback port is outside "):]
+    if message.startswith("Telemt backend port "):
+        return message.replace("Telemt backend port ", "порт backend Telemt ").replace(" does not match MTProxyL PROXY_PORT ", " не совпадает с MTProxyL PROXY_PORT ")
+    if message.startswith("MTProxyL PROXY_BIND_IP must be "):
+        return message.replace("MTProxyL PROXY_BIND_IP must be ", "MTProxyL PROXY_BIND_IP должен быть ").replace(" so the loopback HAProxy backend can reach Telemt", ", чтобы loopback backend HAProxy мог подключиться к Telemt")
+    if message.startswith(("PANEL_DOMAIN ", "SUBSCRIPTION_DOMAIN ", "SELFSTEAL_DOMAIN ")) and " is missing from REMNAWAVE_SNI_DOMAINS" in message:
+        key, value = message.split(" ", 1)
+        value = value.split(" is missing from", 1)[0]
+        return f"домен {key} {value} отсутствует в REMNAWAVE_SNI_DOMAINS"
+    if message.startswith("active HAProxy config is not a regular non-symlink file:"):
+        return "активная конфигурация HAProxy должна быть обычным файлом без symlink: " + message.split(":", 1)[1].strip()
+    if message.startswith("current MTProxyL Selfmask config is missing required sections:"):
+        return "в текущей конфигурации Selfmask MTProxyL отсутствуют обязательные секции: " + message.split(":", 1)[1].strip()
+    if message.startswith("Selfmask must keep exactly one loopback bind on "):
+        return "Selfmask должен иметь ровно одну привязку loopback на " + message[len("Selfmask must keep exactly one loopback bind on "):]
+    if message.startswith("bootstrap port ") and " is already used by another bind in the active config" in message:
+        return message.replace("bootstrap port ", "bootstrap-порт ").replace(" is already used by another bind in the active config", " уже используется другой привязкой в активной конфигурации")
+    if message.startswith("unmanaged HAProxy section already exists:"):
+        return "неуправляемая секция HAProxy уже существует: " + message.split(":", 1)[1].strip()
+    if message.startswith("required unless --remove-bootstrap is used:"):
+        return "обязательные параметры, если не используется --remove-bootstrap: " + message.split(":", 1)[1].strip()
+    return message
+
 
 BEGIN = "# BEGIN SERVER-DEPLOYMENT SNI BOOTSTRAP"
 END = "# END SERVER-DEPLOYMENT SNI BOOTSTRAP"
@@ -236,20 +300,24 @@ def remove_patch(source: pathlib.Path, target: pathlib.Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=pathlib.Path)
-    parser.add_argument("target", type=pathlib.Path)
-    parser.add_argument("--remove-bootstrap", action="store_true")
-    parser.add_argument("--settings", type=pathlib.Path)
-    parser.add_argument("--port")
-    parser.add_argument("--xray-host", default="127.0.0.1")
-    parser.add_argument("--xray-port", default="1443")
-    parser.add_argument("--telemt-host", default="127.0.0.1")
-    parser.add_argument("--telemt-port")
-    parser.add_argument("--domains")
-    parser.add_argument("--xray-send-proxy", choices=("0", "1"), default="0")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Prepare or remove the temporary SNI bootstrap block in a custom HAProxy config.",
+        "Подготовить или удалить временный блок SNI bootstrap в пользовательской конфигурации HAProxy."
+    ))
+    parser.add_argument("source", type=pathlib.Path, help=_operator_text("Active HAProxy config (read-only input)", "Активная конфигурация HAProxy (только чтение)"))
+    parser.add_argument("target", type=pathlib.Path, help=_operator_text("Candidate config output path", "Путь для сохранения кандидатной конфигурации"))
+    parser.add_argument("--remove-bootstrap", action="store_true", help=_operator_text("Remove the managed bootstrap block", "Удалить управляемый блок bootstrap"))
+    parser.add_argument("--settings", type=pathlib.Path, help=_operator_text("MTProxyL settings.conf path", "Путь к settings.conf MTProxyL"))
+    parser.add_argument("--port", help=_operator_text("Temporary SNI bootstrap listener port", "Порт временного SNI bootstrap listener"))
+    parser.add_argument("--xray-host", default="127.0.0.1", help=_operator_text("Loopback Xray host", "Адрес loopback Xray"))
+    parser.add_argument("--xray-port", default="1443", help=_operator_text("Dedicated loopback Xray inbound port", "Порт выделенного loopback inbound Xray"))
+    parser.add_argument("--telemt-host", default="127.0.0.1", help=_operator_text("Telemt backend host", "Адрес backend Telemt"))
+    parser.add_argument("--telemt-port", help=_operator_text("Telemt PROXY_PORT backend port", "Порт backend PROXY_PORT Telemt"))
+    parser.add_argument("--domains", help=_operator_text("Remnawave SNI hostnames", "SNI-домены Remnawave"))
+    parser.add_argument("--xray-send-proxy", choices=("0", "1"), default="0",
+                        help=_operator_text("Send PROXY protocol to the dedicated Xray inbound", "Передавать PROXY protocol в выделенный inbound Xray"))
     for key in ("panel-domain", "subscription-domain", "selfsteal-domain"):
-        parser.add_argument(f"--{key}", default="")
+        parser.add_argument(f"--{key}", default="", help=_operator_text(f"Expected {key.removeprefix('--')} in Remnawave SNI set", f"Ожидаемое значение {key.removeprefix('--')} в списке SNI Remnawave"))
     args = parser.parse_args()
     try:
         if args.remove_bootstrap:
@@ -257,10 +325,10 @@ def main() -> int:
         else:
             missing = [name for name in ("settings", "port", "telemt_port", "domains") if getattr(args, name) is None]
             if missing:
-                parser.error("required unless --remove-bootstrap is used: " + ", ".join("--" + name.replace("_", "-") for name in missing))
+                parser.error(_operator_error("required unless --remove-bootstrap is used: " + ", ".join("--" + name.replace("_", "-") for name in missing)))
             patch(args)
     except (OSError, UnicodeError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {_operator_error(str(exc))}", file=sys.stderr)
         return 1
     return 0
 

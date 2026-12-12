@@ -811,6 +811,18 @@
         "git"
       ],
       "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with saved RU/EN language. Also runs the early bootstrap path against an existing non-checkout directory to verify saved-language diagnostics without cloning or changing any live service or project files. Enter retains disabled bridge settings."
+    },
+    {
+      "id": "haproxy-helper-cli-i18n",
+      "path": "tests/haproxy-config-i18n.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_config_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs."
     }
   ],
   "required_coverage": [

@@ -324,3 +324,9 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 
 - The WEB preflight regression now checks localized Telemt handover state, TCP socket count, Xray listener preservation, private listener reservation and the staged `PROXY_PORT` blocker. Technical identifiers and runtime values remain unchanged.
 - This is read-only mocked acceptance. It does not execute WEB enable, mutate Telemt settings, reload HAProxy or change listeners.
+
+
+### HAProxy helper localization — 2026-12-12
+
+- Added Fast/static RU/EN/ru_RU tests for both the managed HAProxy candidate generator and SNI bootstrap candidate helper. Tests use temporary configs/paths only; they do not call systemd, mutate active config or reload HAProxy.
+- Retain the existing disposable-VM gate for real stage acceptance and rollback. Source-level localization and fixture tests are not runtime acceptance.

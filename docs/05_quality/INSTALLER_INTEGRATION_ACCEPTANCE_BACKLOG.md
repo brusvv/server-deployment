@@ -563,3 +563,10 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 - Completed a second pass over the MTProxyL WEB preflight report strings: added Russian explanations for the Telemt bootstrap/staged state, DNS agreement, listener ownership/count, private-port reservation, and config-bind checks. Removed duplicate fallback branches and duplicate mapping keys.
 - Extended the WEB preflight RU test to assert the localized listener and port-reservation output, while keeping process names, ports, addresses and protocol identifiers visible as technical evidence.
 - The readiness and WEB preflight tests now cover successful and blocked flows plus RU/EN help output and the regional `ru_RU` locale. The full audit across all CLI helpers and uncommon rollback failures remains open.
+
+
+### Follow-up audit — HAProxy helper CLIs (2026-12-12)
+
+- Localized the operator-facing CLI help and validation errors for `lib/haproxy_config.py` and `lib/haproxy_bootstrap_config.py`. The commands are invoked by the normal HAProxy and SNI bootstrap stages, so their stderr is visible during installation.
+- Added `tests/haproxy-config-i18n.py` and registered it in the fast suite and test manifest. It exercises both helpers in RU/EN, including regional `ru_RU`, and verifies that invalid candidate generation leaves the target path absent.
+- Machine identifiers, SNI hostnames, port numbers, file paths and PROXY protocol option names remain unchanged. The exhaustive audit remains open for uncommon helper and rollback diagnostics.
