@@ -1314,12 +1314,15 @@ def apply_client_whitelist(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Remnawave Client Whitelist API discovery, preview, apply and rollback.",
+        "Управление обнаружением шаблонов Remnawave, предпросмотром, применением и откатом Client Whitelist.",
+    ))
     parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray", "list-templates", "select-templates"))
     parser.add_argument(
         "--expanded-list",
         required=False,
-        help="verified generated list and adjacent provenance sidecar (preview/apply only)",
+        help=_operator_text("verified generated list and adjacent provenance sidecar (preview/apply only)", "проверенный сгенерированный список и соседний файл provenance (только preview/apply)"),
     )
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE))
     parser.add_argument("--host-state-file", default=str(DEFAULT_HOST_INSPECTOR_STATE_FILE))
@@ -1335,7 +1338,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "select-templates":
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise WhitelistApplyCancelled("select-templates requires an interactive TTY")
+                raise WhitelistApplyCancelled(_operator_text("select-templates requires an interactive TTY", "select-templates требует интерактивного терминала"))
             result = configure_template_selectors_interactive(
                 state_file=args.state_file,
                 selectors_file=args.selectors_file,
