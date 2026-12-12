@@ -54,9 +54,14 @@ _LABELS_RU = {
 
 
 def _localized_label(label: str) -> str:
-    """Translate a known readiness label when Russian output is selected."""
-    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-        return _LABELS_RU.get(label, label)
+    """Translate readiness labels when Russian output is selected."""
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return label
+    direct = _LABELS_RU.get(label)
+    if direct:
+        return direct
+    if label.endswith(" syntax"):
+        return "Синтаксис " + label[:-len(" syntax")]
     return label
 
 
@@ -77,8 +82,29 @@ _DETAILS_RU = {
 
 
 def _localized_detail(detail: str) -> str:
-    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-        return _DETAILS_RU.get(detail, detail)
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return detail
+    direct = _DETAILS_RU.get(detail)
+    if direct:
+        return direct
+    if detail == "unique":
+        return "дубликатов нет"
+    if detail == "separate":
+        return "домен не совпадает с другими SNI"
+    if detail.startswith("duplicate domain "):
+        return "домен повторяется: " + detail[len("duplicate domain "):]
+    if detail.startswith("frontend mtproxyl_selfmask has exactly one bind on "):
+        return "frontend mtproxyl_selfmask должен иметь ровно одну привязку на " + detail.rsplit(" on ", 1)[1]
+    match = re.fullmatch(r"mtproxyl_public routes (\S+) to (\S+)", detail)
+    if match:
+        return f"mtproxyl_public направляет {match.group(1)} в {match.group(2)}"
+    match = re.fullmatch(r"(.+) is (not )?in REMNAWAVE_SNI_DOMAINS", detail)
+    if match:
+        state = "не входит в" if match.group(2) else "входит в"
+        return f"{match.group(1)} {state} REMNAWAVE_SNI_DOMAINS"
+    if detail.startswith("domains.env=") and "; MTProxyL=" in detail:
+        configured, saved = detail.split("; MTProxyL=", 1)
+        return configured.replace("domains.env=", "domains.env: ") + "; значение MTProxyL: " + saved
     return detail
 
 
