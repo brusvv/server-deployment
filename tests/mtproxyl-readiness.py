@@ -86,6 +86,12 @@ def main() -> None:
         assert russian.returncode == 0, russian.stdout + russian.stderr
         assert "Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО" in russian.stdout
         assert "Разделение WEB и Selfmask" in russian.stdout
+        assert "Синтаксис PANEL_DOMAIN" in russian.stdout
+        assert "Синтаксис SUBSCRIPTION_DOMAIN" in russian.stdout
+        assert "Синтаксис SELFSTEAL_DOMAIN (Node)" in russian.stdout
+        assert "mtproxyl_public направляет cdn.example.org" in russian.stdout
+        assert "frontend mtproxyl_selfmask должен иметь ровно одну привязку" in russian.stdout
+        assert "frontend mtproxyl_selfmask has exactly one bind" not in russian.stdout
         assert "[PASS]" in russian.stdout
         help_env = os.environ.copy()
         help_env["SD_LANGUAGE"] = "ru_RU"
@@ -184,6 +190,16 @@ def main() -> None:
         localized_link_error = run(linked, config, extra_env={"SD_LANGUAGE": "ru"})
         assert localized_link_error.returncode == 1
         assert "ожидался обычный файл без symlink" in localized_link_error.stdout
+
+        # Duplicate SNI entries must produce an operator-facing Russian detail.
+        duplicate_sni = run(
+            settings, config, "--remnawave-sni-domains",
+            "panel.example.org sub.example.org node.example.org panel.example.org",
+            extra_env={"SD_LANGUAGE": "ru"},
+        )
+        assert duplicate_sni.returncode == 1
+        assert "домен повторяется: panel.example.org" in duplicate_sni.stdout
+        assert "duplicate domain" not in duplicate_sni.stdout
 
     print("MTProxyL WEB + Selfmask readiness regressions passed.")
 
