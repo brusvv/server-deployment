@@ -187,6 +187,20 @@
       "notes": "PTY fixture runs the real HAProxy stage with mocked systemctl/ss/haproxy; verifies unready backends and an occupied explicit public HTTPS cutover target both save a pending plan without modifying active config or reloading the service."
     },
     {
+      "id": "haproxy-confirmation-contract",
+      "path": "tests/haproxy-confirmation-ux.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal",
+      "requires": [
+        "python3",
+        "pty",
+        "bash"
+      ],
+      "notes": "Extracts and executes the real HAProxy confirm_tty function in isolated PTYs. Verifies [y/N], ASCII y/yes acceptance, n/Enter/Cyrillic answer decline in ru, ru_RU and en locales; no HAProxy config, service or network state is changed."
+    },
+    {
       "id": "haproxy-bootstrap-stage",
       "path": "tests/haproxy-bootstrap-stage.py",
       "area": "haproxy",
