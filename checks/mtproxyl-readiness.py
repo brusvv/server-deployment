@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Readiness checks for the pinned MTProxyL 1.8.21 WEB + Selfmask HAProxy layout."""
+"""Read-only readiness check for the MTProxyL-managed WEB + Selfmask HAProxy layout.
+
+The MTProxyL settings file is parsed as data. It is never sourced or executed.
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +10,12 @@ import os
 import pathlib
 import re
 import sys
+
+DOMAIN_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$"
+)
+SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
+SECTION_RE = re.compile(r"^\s*(frontend|backend)\s+(\S+)\s*(?:#.*)?$")
 
 REQUIRED_SECTIONS = {
     ("frontend", "mtproxyl_http"),
@@ -111,46 +120,65 @@ def read_settings(path: pathlib.Path) -> dict[str, str]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        match = re.fullmatch(r"""([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")s*""", line)
+        match = SETTING_RE.fullmatch(line)
         if match:
-            values[match.group(1)] = next(value for value in match.groups()[1:] if value is not None)
+            values[match.group(1)] = next(
+                value for value in match.groups()[1:] if value is not None
+            )
     return values
 
 
-def parse_sections(text: str) -> set[tuple[str, str]]:
-    sections: set[tuple[str, str]] = set()
-    for line in text.splitlines():
-        match = re.match(r"^s*(frontend|backend)s+([A-Za-z0-9_.-]+)", line)
-        if match:
-            sections.add((match.group(1), match.group(2)))
-    return sections
+def split_domains(raw: str) -> list[str]:
+    return [item for item in re.split(r"[\s,]+", raw.strip()) if item]
+
+
+def normalized_domain(value: str, label: str, result: Readiness) -> str:
+    value = value.strip().rstrip(".")
+    valid = bool(DOMAIN_RE.fullmatch(value))
+    result.check(valid, f"{label} syntax", value if value else "value is empty")
+    return value.lower() if valid else ""
+
+
+def extract_section(lines: list[str], kind: str, name: str) -> list[str]:
+    starts = [
+        index for index, line in enumerate(lines)
+        if (match := SECTION_RE.match(line))
+        and match.group(1) == kind and match.group(2) == name
+    ]
+    if len(starts) != 1:
+        return []
+    start = starts[0]
+    end = next(
+        (
+            index for index in range(start + 1, len(lines))
+            if SECTION_RE.match(lines[index])
+        ),
+        len(lines),
+    )
+    return lines[start:end]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=_operator_text(
-        "Read-only readiness checks for MTProxyL WEB + Selfmask HAProxy.",
-        "Проверка готовности схемы MTProxyL WEB + Selfmask (только чтение)."
+        "Read-only readiness check for the MTProxyL WEB + Selfmask HAProxy layout.",
+        "Проверка готовности схемы MTProxyL WEB + Selfmask с HAProxy (только чтение)."
     ))
-    parser.add_argument("--settings", type=pathlib.Path, required=True, help=_operator_text("Path to MTProxyL settings.conf", "Путь к settings.conf MTProxyL"))
-    parser.add_argument("--config", type=pathlib.Path, required=True, help=_operator_text("Path to custom HAProxy config", "Путь к пользовательской конфигурации HAProxy"))
-    parser.add_argument("--web-domain", required=True, help=_operator_text("Configured WEB domain", "Домен WEB из конфигурации"))
-    parser.add_argument("--selfmask-domain", required=True, help=_operator_text("Configured Selfmask domain", "Домен Selfmask из конфигурации"))
-    parser.add_argument("--selfmask-port", default="8444", help=_operator_text("Selfmask loopback port", "Loopback-порт Selfmask"))
-    parser.add_argument("--remnawave-sni-domains", default="", help=_operator_text("Whitespace-separated Remnawave SNI hostnames", "Домены SNI Remnawave через пробел"))
-    parser.add_argument("--panel-domain", default="", help=_operator_text("Panel hostname", "Домен панели"))
+    parser.add_argument("--settings", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to MTProxyL settings.conf", "Путь к settings.conf MTProxyL"))
+    parser.add_argument("--config", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to the active custom HAProxy config", "Путь к активной пользовательской конфигурации HAProxy"))
+    parser.add_argument("--web-domain", required=True, help=_operator_text("Configured WEB hostname", "Домен WEB из конфигурации проекта"))
+    parser.add_argument("--selfmask-domain", required=True, help=_operator_text("Configured Selfmask hostname", "Домен Selfmask из конфигурации проекта"))
+    parser.add_argument("--selfmask-port", default="8444", help=_operator_text("Loopback Selfmask backend port", "Порт backend Selfmask на loopback"))
+    parser.add_argument("--remnawave-sni-domains", default="", help=_operator_text("Space/comma-separated Remnawave SNI hostnames", "Список SNI-доменов Remnawave через пробел или запятую"))
+    parser.add_argument("--panel-domain", default="", help=_operator_text("Panel hostname", "Домен Panel"))
     parser.add_argument("--subscription-domain", default="", help=_operator_text("Subscription hostname", "Домен подписок"))
-    parser.add_argument("--selfsteal-domain", default="", help=_operator_text("Node Selfsteal hostname", "Домен Selfsteal узла Node"))
+    parser.add_argument("--selfsteal-domain", default="", help=_operator_text("Node/SelfSteal hostname", "Домен Node/SelfSteal"))
     args = parser.parse_args()
+
     result = Readiness()
     try:
         settings = read_settings(args.settings)
-        config = args.config
-        if config.is_symlink() or not config.is_file():
-            raise OSError(_operator_text(
-                f"not a regular non-symlink file: {config}",
-                f"ожидался обычный файл без symlink: {config}"
-            ))
-        config_text = config.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         result.check(False, "MTProxyL settings", str(exc))
         return result.finish()
@@ -163,66 +191,189 @@ def main() -> int:
         ("WEB_LAYOUT", "shared"),
     ):
         actual = settings.get(key, "")
-        result.check(actual.lower() == expected, key, f"expected {expected!r}, found {actual!r}")
+        result.check(
+            actual.lower() == expected,
+            key,
+            f"expected {expected!r}, found {actual!r}",
+        )
 
-    configured_selfmask = args.selfmask_domain.lower()
-    saved_selfmask = settings.get("SELFMASK_DOMAIN", "").lower()
-    result.check(bool(configured_selfmask) and configured_selfmask == saved_selfmask,
-                 "Selfmask domain agreement", f"configured {configured_selfmask!r}, found {saved_selfmask!r}")
-    configured_web = args.web_domain.lower()
-    saved_web = settings.get("WEB_DOMAIN", "").lower()
-    result.check(bool(configured_web) and configured_web == saved_web,
-                 "WEB domain agreement", f"configured {configured_web!r}, found {saved_web!r}")
-    remnawave = args.remnawave_sni_domains.split()
-    remnawave_lower = [item.lower() for item in remnawave]
-    result.check(len(remnawave_lower) == len(set(remnawave_lower)),
-                 "Remnawave SNI uniqueness", "contains duplicate hostnames" if len(remnawave_lower) != len(set(remnawave_lower)) else "unique")
-    result.check(bool(remnawave_lower), "Remnawave SNI allowlist",
-                 "list is empty" if not remnawave_lower else "contains at least one hostname")
-    result.check(configured_web not in remnawave_lower, "WEB SNI separation",
-                 "WEB_DOMAIN is outside REMNAWAVE_SNI_DOMAINS" if configured_web in remnawave_lower else "separate")
-    result.check(configured_selfmask not in remnawave_lower, "Selfmask SNI separation",
-                 "SELFMASK_DOMAIN is outside REMNAWAVE_SNI_DOMAINS" if configured_selfmask in remnawave_lower else "separate")
-    result.check(configured_web != configured_selfmask,
-                 "WEB / Selfmask separation", "WEB_DOMAIN and SELFMASK_DOMAIN are distinct")
+    configured_selfmask = normalized_domain(
+        args.selfmask_domain, "domains.env SELFMASK_DOMAIN", result
+    )
+    saved_selfmask = normalized_domain(
+        settings.get("SELFMASK_DOMAIN", ""), "MTProxyL SELFMASK_DOMAIN", result
+    )
+    result.check(
+        bool(configured_selfmask) and configured_selfmask == saved_selfmask,
+        "Selfmask domain agreement",
+        f"domains.env={configured_selfmask or '<invalid>'}; "
+        f"MTProxyL={saved_selfmask or '<invalid>'}",
+    )
 
-    sections = parse_sections(config_text)
-    result.check(REQUIRED_SECTIONS.issubset(sections), "MTProxyL HAProxy config structure",
-                 "required WEB, Selfmask, MTProto and public frontends are present")
-    # Remaining checks are intentionally conservative. The exact upstream
-    # WEB/Selfmask frontend names and bind scope are validated from config data.
-    selfmask_port = str(args.selfmask_port)
+    configured_web = normalized_domain(args.web_domain, "domains.env WEB_DOMAIN", result)
+    saved_web_raw = settings.get("WEB_DOMAIN", "").strip()
+    if not saved_web_raw and saved_selfmask:
+        saved_web_raw = f"web.{saved_selfmask}"
+    saved_web = normalized_domain(saved_web_raw, "MTProxyL effective WEB domain", result)
+    result.check(
+        bool(configured_web) and configured_web == saved_web,
+        "WEB domain agreement",
+        f"domains.env={configured_web or '<invalid>'}; "
+        f"MTProxyL={saved_web or '<invalid>'}",
+    )
+
+    remnawave_raw = split_domains(args.remnawave_sni_domains)
+    remnawave: set[str] = set()
+    for domain in remnawave_raw:
+        normalized = normalized_domain(domain, "REMNAWAVE_SNI_DOMAINS entry", result)
+        if normalized:
+            if normalized in remnawave:
+                result.check(False, "Remnawave SNI uniqueness", f"duplicate domain {domain}")
+            remnawave.add(normalized)
+    result.check(
+        bool(remnawave),
+        "Remnawave SNI allowlist",
+        "contains at least one hostname" if remnawave else "list is empty",
+    )
+
+    required_remnawave = {
+        label: value.strip().lower().rstrip(".")
+        for label, value in (
+            ("PANEL_DOMAIN", args.panel_domain),
+            ("SUBSCRIPTION_DOMAIN", args.subscription_domain),
+            ("SELFSTEAL_DOMAIN (Node)", args.selfsteal_domain),
+        )
+        if value.strip()
+    }
+    for label, domain in required_remnawave.items():
+        valid = bool(DOMAIN_RE.fullmatch(domain))
+        result.check(valid, f"{label} syntax", domain if valid else "invalid hostname")
+        if valid:
+            result.check(
+                domain in remnawave,
+                f"{label} routed to Xray",
+                f"{domain} {'is' if domain in remnawave else 'is not'} in REMNAWAVE_SNI_DOMAINS",
+            )
+
+    if configured_web:
+        result.check(
+            configured_web not in remnawave,
+            "WEB SNI separation",
+            "WEB_DOMAIN is outside REMNAWAVE_SNI_DOMAINS",
+        )
+    if configured_selfmask:
+        result.check(
+            configured_selfmask not in remnawave,
+            "Selfmask SNI separation",
+            "SELFMASK_DOMAIN is outside REMNAWAVE_SNI_DOMAINS",
+        )
+    result.check(
+        bool(configured_web and configured_selfmask and configured_web != configured_selfmask),
+        "WEB / Selfmask separation",
+        "WEB_DOMAIN and SELFMASK_DOMAIN are distinct",
+    )
+
     try:
-        if not 1 <= int(selfmask_port) <= 65535:
-            raise ValueError()
-    except ValueError:
-        result.check(False, "Selfmask bind port", f"must be a TCP port from 1 to 65535")
-        return result.finish()
+        if args.config.is_symlink() or not args.config.is_file():
+            raise OSError(f"not a regular non-symlink file: {args.config}")
+        config_text = args.config.read_text(encoding="utf-8")
+        sections = {
+            (match.group(1), match.group(2))
+            for line in config_text.splitlines()
+            if (match := SECTION_RE.match(line))
+        }
+        missing = sorted(REQUIRED_SECTIONS - sections)
+        missing_web_backend = not (
+            ("backend", "mtproxyl_web") in sections
+            or ("backend", "mtproxyl_web_backend") in sections
+        )
+        result.check(
+            not missing and not missing_web_backend,
+            "MTProxyL HAProxy config structure",
+            "required WEB, Selfmask, MTProto and public frontends are present"
+            if not missing and not missing_web_backend
+            else "missing sections: "
+            + ", ".join(f"{kind} {name}" for kind, name in missing + ([("backend", "mtproxyl_web|mtproxyl_web_backend")] if missing_web_backend else [])),
+        )
 
-    selfmask_section = re.search(r"frontends+mtproxyl_selfmask(.*?)(?=^S|Z)", config_text, re.M | re.S)
-    selfmask_binds = re.findall(r"^s*binds+(S+)", selfmask_section.group(1), re.M) if selfmask_section else []
-    bind_ok = len(selfmask_binds) == 1 and selfmask_binds[0] == f"127.0.0.1:{selfmask_port}"
-    result.check(bind_ok, "Selfmask loopback-only bind",
-                 "loopback-only" if bind_ok else "must bind exactly once to 127.0.0.1 on the configured Selfmask port")
-    public = re.search(r"frontends+mtproxyl_public(.*?)(?=^S|Z)", config_text, re.M | re.S)
-    public_body = public.group(1) if public else ""
-    web_route = re.search(r"use_backends+mtproxyl_web_tlss+ifs+{s*req.ssl_snis+-is+([^}]+)}", public_body)
-    web_route_ok = bool(web_route and configured_web in web_route.group(1).lower().split())
-    result.check(web_route_ok, "Public WEB SNI route",
-                 "routes the configured WEB domain" if web_route_ok else "configured WEB domain is not routed")
-    fallback = re.search(r"default_backends+mtproxyl_mtproto", public_body)
-    result.check(bool(fallback), "Public MTProto fallback",
-                 "unknown/non-WEB SNI falls through to mtproxyl_mtproto" if fallback else "default backend is not mtproxyl_mtproto")
-    web_tls_section = re.search(r"frontends+mtproxyl_web(.*?)(?=^S|Z)", config_text, re.M | re.S)
-    web_tls_body = web_tls_section.group(1) if web_tls_section else ""
-    web_bind = re.search(r"^s*binds+127.0.0.1:d+s+accept-proxy", web_tls_body, re.M)
-    result.check(bool(web_bind), "WEB TLS PROXY receiver",
-                 "shared WEB TLS frontend has one loopback bind and accepts PROXY protocol" if web_bind else "missing loopback accept-proxy bind")
-    web_backend = re.search(r"backends+mtproxyl_web_tls(.*?)(?=^S|Z)", config_text, re.M | re.S)
-    web_backend_body = web_backend.group(1) if web_backend else ""
-    web_send_proxy = re.search(r"^s*servers+S+s+S+s+.*send-proxy", web_backend_body, re.M)
-    result.check(bool(web_send_proxy), "WEB TLS PROXY sender",
-                 "public SNI frontend sends PROXY protocol to WEB TLS frontend" if web_send_proxy else "missing send-proxy on WEB TLS backend")
+        port_valid = args.selfmask_port.isdigit() and 1 <= int(args.selfmask_port) <= 65535
+        result.check(
+            port_valid,
+            "Selfmask bind port",
+            args.selfmask_port if port_valid else "must be a TCP port from 1 to 65535",
+        )
+        if port_valid:
+            saved_selfmask_port = settings.get("SELFMASK_NGINX_BACKEND_PORT", "8444").strip()
+            result.check(
+                saved_selfmask_port.isdigit() and int(saved_selfmask_port) == int(args.selfmask_port),
+                "Selfmask port agreement",
+                f"project SELFSTEAL_PORT={args.selfmask_port}; MTProxyL SELFMASK_NGINX_BACKEND_PORT={saved_selfmask_port or '<missing>'}",
+            )
+            lines = config_text.splitlines()
+            selfmask_frontend = extract_section(lines, "frontend", "mtproxyl_selfmask")
+            selfmask_binds = [
+                line for line in selfmask_frontend if re.match(r"^\s*bind\s+", line)
+            ]
+            expected_selfmask_bind = re.compile(
+                rf"^\s*bind\s+127\.0\.0\.1:{int(args.selfmask_port)}(?:\s|$)"
+            )
+            result.check(
+                len(selfmask_binds) == 1
+                and expected_selfmask_bind.search(selfmask_binds[0]),
+                "Selfmask loopback-only bind",
+                f"frontend mtproxyl_selfmask has exactly one bind on 127.0.0.1:{int(args.selfmask_port)}",
+            )
+
+            public_frontend = extract_section(lines, "frontend", "mtproxyl_public")
+            web_sni_route = any(
+                "use_backend mtproxyl_web_tls" in line
+                and "req.ssl_sni" in line
+                and configured_web
+                and configured_web in line.lower()
+                for line in public_frontend
+            )
+            result.check(
+                web_sni_route,
+                "Public WEB SNI route",
+                f"mtproxyl_public routes {configured_web or '<invalid>'} to mtproxyl_web_tls",
+            )
+            result.check(
+                any(re.match(r"^\s*default_backend\s+mtproxyl_mtproto\b", line)
+                    for line in public_frontend),
+                "Public MTProto fallback",
+                "unknown/non-WEB SNI falls through to mtproxyl_mtproto",
+            )
+
+            web_frontend = extract_section(lines, "frontend", "mtproxyl_web")
+            web_binds = [
+                line for line in web_frontend if re.match(r"^\s*bind\s+", line)
+            ]
+            web_bind = (
+                len(web_binds) == 1
+                and re.search(r"\bbind\s+127\.0\.0\.1:\d+\s+accept-proxy\b", web_binds[0])
+            )
+            result.check(
+                bool(web_bind),
+                "WEB TLS PROXY receiver",
+                "shared WEB TLS frontend has one loopback bind and accepts PROXY protocol",
+            )
+
+            web_tls_backend = extract_section(lines, "backend", "mtproxyl_web_tls")
+            web_tls_servers = [
+                line for line in web_tls_backend if re.match(r"^\s*server\s+web_tls\b", line)
+            ]
+            web_tls_send_proxy = (
+                len(web_tls_servers) == 1
+                and re.search(r"\bsend-proxy(?:-v2)?(?:\s|$)", web_tls_servers[0])
+            )
+            result.check(
+                web_tls_send_proxy,
+                "WEB TLS PROXY sender",
+                "public SNI frontend sends PROXY protocol to WEB TLS frontend",
+            )
+    except (OSError, UnicodeError) as exc:
+        result.check(False, "MTProxyL HAProxy config", str(exc))
+
     return result.finish()
 
 
