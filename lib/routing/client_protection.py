@@ -43,7 +43,7 @@ class ClientProtectionError(RuntimeError):
 
 def _operator_text(english: str, russian: str) -> str:
     """Select operator-facing CLI text without translating product identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 def _fingerprint(settings: dict[str, Any]) -> str:
@@ -534,7 +534,10 @@ def _print_json(value: Any) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Client Whitelist lifecycle against Remnawave subscription templates.",
+        "Управление жизненным циклом Client Whitelist для шаблонов подписок Remnawave.",
+    ))
     parser.add_argument("action", choices=("preview", "apply", "status", "disable-preview", "disable", "install-preview", "install-enable", "list-templates", "select-templates"))
     parser.add_argument("--expanded-list", default=str(DEFAULT_EXPANDED_LIST))
     parser.add_argument("--subscription-settings-state", default=str(DEFAULT_SUBSCRIPTION_SETTINGS_STATE))
