@@ -42,7 +42,7 @@ class _InteractiveBuffer(io.StringIO):
 
 _cancel_stdout = _InteractiveBuffer()
 _cancel_stderr = io.StringIO()
-with patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch("os.geteuid", return_value=0):
+with patch.dict(nft_guard_cli.os.environ, {"SD_LANGUAGE": "en"}), patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch("os.geteuid", return_value=0):
     cancel_code = nft_guard_cli.main(["apply"])
 assert cancel_code == 130
 assert "Cancelled before confirmation; no changes were applied." in _cancel_stderr.getvalue()
