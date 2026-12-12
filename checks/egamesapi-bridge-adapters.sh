@@ -89,7 +89,7 @@ on_exit() {
   if (( status != 0 && rollback_required == 1 )); then
     if ! restore_original_module; then
       printf '%s %s\n' "$(_ui 'CRITICAL: automatic rollback failed; restore the original module from' 'КРИТИЧЕСКАЯ ОШИБКА: автоматический откат не выполнен; восстановите исходный модуль вручную из')" "$original_module" >&2
-      printf '%s %s\n' "$(_ui 'The transaction snapshot is being retained at:' 'Транзакционная копия сохранена по пути:') "$original_module" >&2
+      printf '%s %s\n' "$(_ui 'The transaction snapshot is being retained at:' 'Транзакционная копия сохранена по пути:')" "$original_module" >&2
       exit 90
     fi
   fi
