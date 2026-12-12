@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid as uuidlib
@@ -924,5 +925,32 @@ finally:
         os.environ.pop("SD_LANGUAGE", None)
     else:
         os.environ["SD_LANGUAGE"] = _original_language
+
+# Direct API helper CLI help follows the selected language and accepts ru_RU.
+for locale, expected, forbidden in (
+    ("ru", "Управление обнаружением шаблонов Remnawave", "Manage Remnawave Client Whitelist API"),
+    ("ru_RU", "Управление обнаружением шаблонов Remnawave", "Manage Remnawave Client Whitelist API"),
+    ("en", "Manage Remnawave Client Whitelist API", "Управление обнаружением шаблонов"),
+):
+    env = os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "api.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+# A non-TTY template selection must also surface a localized refusal.
+env = os.environ.copy()
+env["SD_LANGUAGE"] = "ru_RU"
+selection = subprocess.run(
+    [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "api.py"), "select-templates"],
+    text=True, capture_output=True, check=False, env=env,
+)
+assert selection.returncode != 0
+assert "select-templates требует интерактивного терминала" in selection.stderr
+assert "requires an interactive TTY" not in selection.stderr
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
