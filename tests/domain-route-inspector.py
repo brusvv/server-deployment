@@ -84,8 +84,10 @@ try:
     with redirect_stdout(full_i18n_output):
         mod.render(full_i18n_report)
     full_i18n_text = full_i18n_output.getvalue()
+    # This fixture has no local config snapshot, so the full renderer
+    # must show the selected routing context without inventing an inbound inventory.
+    assert "Входящие Inbound:" not in full_i18n_text
     for expected in (
-        "Входящие Inbound:",
         "Тег Inbound: Steal",
         "IP источника: не задан",
         "Решение: DEFAULT_OUTBOUND — Явное правило маршрутизации Xray не совпало",
