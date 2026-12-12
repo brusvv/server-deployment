@@ -422,6 +422,8 @@ try:
     pm.os.environ["SD_LANGUAGE"] = "ru"
     assert pm._operator_text("Provider", "Источник") == "Источник"
     assert pm._operator_text("Custom GitHub repository", "Собственный репозиторий GitHub") == "Собственный репозиторий GitHub"
+    pm.os.environ["SD_LANGUAGE"] = "ru_RU"
+    assert pm._operator_text("Provider", "Источник") == "Источник"
     pm.os.environ["SD_LANGUAGE"] = "en"
     assert pm._operator_text("Provider", "Источник") == "Provider"
 
