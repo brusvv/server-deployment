@@ -16,6 +16,8 @@ grep -Fq 'Для запуска введите yes' "$ROOT/lib/remnawave-users.s
 grep -Fq 'Type yes to start' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'Remnawave related-data audit (read-only)' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'Аудит связанных данных Remnawave (только чтение)' "$ROOT/lib/remnawave-users.sh"
+# The test intentionally searches for a literal shell expression.
+# shellcheck disable=SC2016
 grep -Fq 'if [[ "${SD_LANGUAGE:-ru}" == ru* ]]' "$ROOT/modules/09-remnawave-user-migration.sh"
 
 echo "Remnawave users helper localization checks passed."
