@@ -107,4 +107,14 @@ no_color_output="$(
   exit 1
 }
 
+regional_message="$(
+  SD_ROOT="$ROOT" SD_LANGUAGE=ru_RU bash -c '
+    source "$SD_ROOT/lib/common.sh"
+    sd_msg "Shared message" "Общее сообщение"
+  '
+)"
+[[ "$regional_message" == "Общее сообщение" ]] || {
+  echo "Shared sd_msg did not recognize the ru_RU locale: $regional_message" >&2
+  exit 1
+}
 echo "Common logging mode, collision, prefix-color and no-color tests passed."
