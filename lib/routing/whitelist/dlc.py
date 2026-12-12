@@ -23,10 +23,19 @@ import sys
 import tempfile
 from typing import Any
 
+
+def _operator_text(english: str, russian: str) -> str:
+    """Select operator-facing text for RU/EN, including regional locale values."""
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
 try:
     import yaml
 except ImportError as exc:  # pragma: no cover - deployment packaging guard
-    raise SystemExit("PyYAML is required (Ubuntu package: python3-yaml)") from exc
+    raise SystemExit(_operator_text(
+        "PyYAML is required (Ubuntu package: python3-yaml)",
+        "Требуется PyYAML (пакет Ubuntu: python3-yaml)",
+    )) from exc
 
 _ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT / "lib") not in sys.path:
@@ -67,7 +76,7 @@ def _stale_generated_whitelist_message(reason: str) -> str:
         return template.replace("{path}", menu_path or "client-build")
 
     # Direct CLI use has no installer language dictionary; keep a useful fallback.
-    if os.environ.get("SD_LANGUAGE") == "ru":
+    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
         fallback = {
             "dlc_tags_sha256": (
                 "Сгенерированный Client Whitelist устарел: изменился набор выбранных тегов DLC. "
@@ -993,14 +1002,29 @@ def load_generated_expansion(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo-dir", required=True, help="local pinned DLC Git checkout")
-    parser.add_argument("--output", required=True, help="generated list path (outside the tracked source tree)")
-    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Pinned DLC expansion for Client Whitelist. Reads a verified local checkout and never calls Remnawave.",
+        "Расширение Client Whitelist по закреплённым категориям DLC. Использует проверенную локальную копию и не обращается к Remnawave.",
+    ))
+    parser.add_argument("--repo-dir", required=True, help=_operator_text(
+        "local pinned DLC Git checkout",
+        "локальная закреплённая копия DLC в Git",
+    ))
+    parser.add_argument("--output", required=True, help=_operator_text(
+        "generated list path (outside the tracked source tree)",
+        "путь к сгенерированному списку (вне отслеживаемого дерева исходников)",
+    ))
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help=_operator_text(
+        "source manifest path",
+        "путь к манифесту источника",
+    ))
     parser.add_argument(
         "--ru-zone",
         required=True,
-        help="validated IPv4 IPdeny ru.zone snapshot; all proxy CIDRs are checked against it",
+        help=_operator_text(
+            "validated IPv4 IPdeny ru.zone snapshot; all proxy CIDRs are checked against it",
+            "проверенный IPv4-снимок IPdeny ru.zone; все прокси-CIDR сверяются с ним",
+        ),
     )
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
@@ -1032,7 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"mode": "applied", **summary, "sha256": digest}, ensure_ascii=False, indent=2))
         return 0
     except (DLCExpansionError, RoutingDataError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 
