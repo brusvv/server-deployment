@@ -241,6 +241,16 @@ def test_component_removal() -> None:
             assert code == 0, (name, code, rendered)
             assert "[y/N]" in rendered, (name, rendered)
             assert ("УДАЛЕНИЕ КОМПОНЕНТОВ" in rendered) == (language == "ru"), (name, rendered)
+            expected_prompt = (
+                "Проверь список ресурсов. Продолжить удаление?"
+                if language == "ru" else "Review the detected resources and continue?"
+            )
+            assert expected_prompt in rendered, (name, rendered)
+            alternate_prompt = (
+                "Review the detected resources and continue?"
+                if language == "ru" else "Проверь список ресурсов. Продолжить удаление?"
+            )
+            assert alternate_prompt not in rendered, (name, rendered)
             command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
             rm_log_path = pathlib.Path(env["TEST_RM_LOG"])
             rm_log = rm_log_path.read_text(encoding="utf-8") if rm_log_path.exists() else ""
@@ -257,7 +267,12 @@ def test_component_removal() -> None:
                 assert outside.exists(), f"{name}: unrelated fixture path was removed"
                 assert command_log == "", (name, command_log)
                 assert rm_log == "", (name, rm_log)
-                assert ("удаление отменено" in rendered.lower() or "removal cancelled" in rendered.lower()), (name, rendered)
+                if language == "ru":
+                    assert "Удаление отменено" in rendered, (name, rendered)
+                    assert "Removal cancelled" not in rendered, (name, rendered)
+                else:
+                    assert "Removal cancelled" in rendered, (name, rendered)
+                    assert "Удаление отменено" not in rendered, (name, rendered)
 
 
 def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:

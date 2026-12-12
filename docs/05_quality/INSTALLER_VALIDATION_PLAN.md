@@ -330,3 +330,10 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 
 - Added Fast/static RU/EN/ru_RU tests for both the managed HAProxy candidate generator and SNI bootstrap candidate helper. Tests use temporary configs/paths only; they do not call systemd, mutate active config or reload HAProxy.
 - Retain the existing disposable-VM gate for real stage acceptance and rollback. Source-level localization and fixture tests are not runtime acceptance.
+
+
+### HAProxy helper and uninstall prompt regressions — 2026-12-12
+
+- Added fast RU/EN/ru_RU CLI checks for the HAProxy candidate generator and SNI bootstrap config helper, using temporary source/target paths only.
+- Tightened uninstall PTY assertions so the destructive component-removal prompt and cancellation text must match the selected language. Existing fake-command and temporary-path safety boundaries remain in place.
+- These checks do not replace clean disposable-VM install or uninstall acceptance.

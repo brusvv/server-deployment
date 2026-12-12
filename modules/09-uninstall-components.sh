@@ -89,7 +89,7 @@ other sites, uninstall Docker, or delete arbitrary system packages. WARP routes
 in a Remnawave Config Profile must be disabled separately before Panel removal.
 NOTICE
   printf "Remote VPS A cascade routes and WARP Config Profile entries are not modified by this local removal. Disable them separately before deleting the local Panel.\n"
-  confirm "Review the detected resources and continue?" || { info "Removal cancelled."; exit 0; }
+  confirm "$(_sd_msg "Review the detected resources and continue?" "Проверь список ресурсов. Продолжить удаление?")" || { info "$(_sd_msg "Removal cancelled." "Удаление отменено.")"; exit 0; }
   read -e -r -p "$(_ui_prompt_text "Type the exact word REMOVE to permanently destroy the listed application data: ")" answer </dev/tty
 fi
 [[ "$answer" == REMOVE ]] || { info "$(_sd_msg "Removal cancelled; confirmation phrase did not match." "Удаление отменено: подтверждающая фраза не совпала.")"; exit 0; }
