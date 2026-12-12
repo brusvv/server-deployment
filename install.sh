@@ -13,7 +13,10 @@ REPO_REF="${SD_GIT_REF:-main}"
 INSTALL_DIR="${SD_INSTALL_DIR:-/opt/server-deployment}"
 
 resolve_bootstrap_language() {
-  case "${SD_LANGUAGE:-}" in ru|en) return 0 ;; esac
+  case "${SD_LANGUAGE:-}" in
+    ru*) export SD_LANGUAGE="ru"; return 0 ;;
+    en*) export SD_LANGUAGE="en"; return 0 ;;
+  esac
   local user_home="${HOME:-/root}" config_home selected=""
   if [[ -n "${SUDO_USER:-}" ]]; then
     if command -v getent >/dev/null 2>&1; then
@@ -26,11 +29,14 @@ resolve_bootstrap_language() {
   if [[ -r "$config_home/server-deployment/selected_language" ]]; then
     IFS= read -r selected < "$config_home/server-deployment/selected_language" || true
   fi
-  case "$selected" in ru|en) export SD_LANGUAGE="$selected" ;; esac
+  case "$selected" in
+    ru*) export SD_LANGUAGE="ru" ;;
+    en*) export SD_LANGUAGE="en" ;;
+  esac
 }
 bootstrap_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then echo "$ru"; else echo "$en"; fi
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then echo "$ru"; else echo "$en"; fi
 }
 resolve_bootstrap_language
 
