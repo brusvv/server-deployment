@@ -107,6 +107,12 @@ run_check "$fixture" SD_LANGUAGE=ru >"$TMP/baseline-ru.out" 2>&1 || {
 }
 grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru.out"
 grep -Fq 'Закреплённый upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline-ru.out"
+run_check "$fixture" SD_LANGUAGE=ru_RU >"$TMP/baseline-ru-regional.out" 2>&1 || {
+  cat "$TMP/baseline-ru-regional.out" >&2
+  exit 1
+}
+grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru-regional.out"
+grep -Fq 'Закреплённый upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline-ru-regional.out"
 sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
 if run_check "$fixture" SD_LANGUAGE=ru >"$TMP/russian-error.out" 2>&1; then
   echo "Russian Selfmask/Panel SNI collision unexpectedly passed" >&2
