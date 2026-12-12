@@ -136,7 +136,10 @@ ROOT_DIR="$SCRIPT_DIR"
 export SD_ROOT="$ROOT_DIR"
 source "$SD_ROOT/lib/common.sh"
 resolve_saved_language() {
-  case "${SD_LANGUAGE:-}" in ru|en) return 0 ;; esac
+  case "${SD_LANGUAGE:-}" in
+    ru*) export SD_LANGUAGE=ru; return 0 ;;
+    en*) export SD_LANGUAGE=en; return 0 ;;
+  esac
   local user_home="${HOME:-/root}" config_home selected=""
   if [[ -n "${SUDO_USER:-}" ]]; then
     user_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
@@ -147,7 +150,10 @@ resolve_saved_language() {
   if [[ -r "$config_home/server-deployment/selected_language" ]]; then
     IFS= read -r selected < "$config_home/server-deployment/selected_language" || true
   fi
-  case "$selected" in ru|en) export SD_LANGUAGE="$selected" ;; esac
+  case "$selected" in
+    ru*) export SD_LANGUAGE=ru ;;
+    en*) export SD_LANGUAGE=en ;;
+  esac
 }
 resolve_saved_language
 source "$SD_ROOT/lib/config.sh"
