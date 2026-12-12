@@ -8,6 +8,7 @@ import ipaddress
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -513,5 +514,24 @@ finally:
         nft_guard_cli.os.environ.pop("SD_LANGUAGE", None)
     else:
         nft_guard_cli.os.environ["SD_LANGUAGE"] = _saved_language
+
+# Verify direct CLI help in Russian, including a regional locale, and English.
+for locale, expected, forbidden in (
+    ("ru", "Управление транзакционной защитой nftables RU Guard", "Manage the transactional host-wide"),
+    ("ru_RU", "Управление транзакционной защитой nftables RU Guard", "Manage the transactional host-wide"),
+    ("en", "Manage the transactional host-wide nftables RU Guard", "Управление транзакционной защитой"),
+):
+    env = nft_guard_cli.os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "nft_guard.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+nft_guard_cli.os.environ["SD_LANGUAGE"] = "ru_RU"
+assert nft_guard_cli._operator_text("Apply", "Применить") == "Применить"
 
 print("Transactional nftables RU Guard tests passed.")
