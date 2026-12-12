@@ -121,6 +121,8 @@ def _localize_detail(detail: str) -> str:
         return f"ожидалось {expected}, обнаружено {found}"
     if re.fullmatch(r"\d+ bind\(s\)", detail):
         return detail.replace(" bind(s)", " привязок")
+    if detail.startswith("not a regular non-symlink file:"):
+        return "файл отсутствует или является symlink: " + detail.split(":", 1)[1].strip()
     if detail.startswith("not a readable regular file:"):
         return "файл недоступен для чтения или не является обычным: " + detail.split(":", 1)[1].strip()
     if detail.startswith("not executable:"):
