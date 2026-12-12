@@ -9,7 +9,7 @@ readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
 readonly EGAMES_VERSION="3.8.4"
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   ui_title="Установка Remnawave"
   ui_source="Источник: eGamesAPI $EGAMES_VERSION."
   ui_pinned="Коммит установщика закреплён: $EGAMES_COMMIT."
@@ -78,14 +78,14 @@ read_domain() {
     while true; do
       read -r -p "$prompt " value </dev/tty || die "$(sd_msg "Could not read domain from the terminal." "Не удалось получить домен из терминала.")"
       [[ -n "$value" ]] && break
-      if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+      if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
         printf 'Домен обязателен.\n' >&2
       else
         printf 'A domain value is required.\n' >&2
       fi
     done
   else
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       printf 'Используется значение из config/domains.env: %s\n' "$prompt" >&2
     else
       printf 'Using configured value for %s\n' "$prompt" >&2
@@ -94,7 +94,7 @@ read_domain() {
   printf '%s' "$value"
 }
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   PANEL_DOMAIN="$(read_domain 'Домен панели Remnawave (например, panel.example.com):' "${PANEL_DOMAIN:-}")"
   SUBSCRIPTION_DOMAIN="$(read_domain 'Домен страницы подписок (например, sub.example.com):' "${SUBSCRIPTION_DOMAIN:-${SUB_DOMAIN:-}}")"
   SELFSTEAL_DOMAIN="$(read_domain 'Домен Node Selfsteal (например, node.example.com):' "${SELFSTEAL_DOMAIN:-}")"
