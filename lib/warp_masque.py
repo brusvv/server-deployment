@@ -118,7 +118,6 @@ _RU = {
     "Non-interactive run: WARP MASQUE remains disabled by default.": "Неинтерактивный запуск: WARP MASQUE по умолчанию остаётся выключенным.",
     "Could not decode terminal input; WARP/MASQUE was safely skipped. Configure later with ./manage.sh.": "Не удалось прочитать ввод терминала; WARP/MASQUE безопасно пропущен. Настроить позже можно через ./manage.sh.",
     "Skipped; configure later with ./manage.sh.": "Пропущено. Настроить позже можно через ./manage.sh.",
-    "Please answer y/yes or n/no (also accepts Russian layout: д/т).": "Ответьте y/yes или n/no (также поддерживается русская раскладка: д/т).",
     "Cancelled by Ctrl+C. Returning to the shell.": "Отменено сочетанием Ctrl+C. Возврат в терминал.",
     "Remnawave API URL [{value}]: ": "Адрес API Remnawave [{value}]: ",
     "Using local Remnawave Backend; trusted reverse-proxy headers enabled.": "Используется локальный Remnawave Backend; доверенные заголовки reverse proxy включены.",
