@@ -318,3 +318,9 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 - Regional locale values such as `ru_RU` are now covered by the focused tests.
 - These are mocked read-only checks. They do not enable WEB, change Telemt settings, reload HAProxy or alter public listeners.
 - Continue the exhaustive string audit for the remaining direct diagnostics and rare helper/rollback paths. Full localization is not yet accepted.
+
+
+### MTProxyL report-detail assertions — 2026-12-12
+
+- The WEB preflight regression now checks localized Telemt handover state, TCP socket count, Xray listener preservation, private listener reservation and the staged `PROXY_PORT` blocker. Technical identifiers and runtime values remain unchanged.
+- This is read-only mocked acceptance. It does not execute WEB enable, mutate Telemt settings, reload HAProxy or change listeners.

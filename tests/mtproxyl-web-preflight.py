@@ -235,6 +235,13 @@ def main() -> None:
         assert "Предварительная проверка MTProxyL WEB: ГОТОВО" in russian.stdout
         assert "Состояние активации WEB" in russian.stdout
         assert "Проверка конфликтов SNI" in russian.stdout
+        assert "Состояние Telemt" in russian.stdout
+        assert "Публичный порт Xray :443 сохранён" in russian.stdout
+        assert "Количество TCP-сокетов:" in russian.stdout
+        assert "Резервирование порта WEB_MTPROXY_PORT" in russian.stdout
+        assert "Временный SNI listener" in russian.stdout
+        assert "старый прямой listener Telemt" in russian.stdout
+        assert "порт 15443 свободен" in russian.stdout
         assert "[PASS]" in russian.stdout
         for label in (
             "MTProxyL version", "MTProxyL commit marker",

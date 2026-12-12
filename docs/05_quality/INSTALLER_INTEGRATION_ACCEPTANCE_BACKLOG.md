@@ -556,3 +556,10 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 - Extended the pinned MTProxyL WEB preflight's RU/EN output: report labels for topology, listeners, port reservations and systemd; operator-facing certificate, PROXY_PORT, DNS and ownership explanations; and all CLI help descriptions.
 - Added RU/EN checks for regional `ru_RU` locale handling, localized blockers and help output. Technical setting names, service names, paths, port numbers, source hashes and raw upstream command diagnostics remain literal where that is necessary for remediation.
 - The full repository localization audit remains open. Continue with direct command output and uncommon error/rollback branches in `checks/`, `lib/` and `scripts/`; raw vendor errors should retain the useful diagnostic while receiving a localized operator-facing explanation.
+
+
+### MTProxyL diagnostic follow-up — 2026-12-12
+
+- Completed a second pass over the MTProxyL WEB preflight report strings: added Russian explanations for the Telemt bootstrap/staged state, DNS agreement, listener ownership/count, private-port reservation, and config-bind checks. Removed duplicate fallback branches and duplicate mapping keys.
+- Extended the WEB preflight RU test to assert the localized listener and port-reservation output, while keeping process names, ports, addresses and protocol identifiers visible as technical evidence.
+- The readiness and WEB preflight tests now cover successful and blocked flows plus RU/EN help output and the regional `ru_RU` locale. The full audit across all CLI helpers and uncommon rollback failures remains open.

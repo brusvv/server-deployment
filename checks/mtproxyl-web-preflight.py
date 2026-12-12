@@ -119,6 +119,7 @@ def _localized_detail(detail: str) -> str:
         "HAProxy must not own public :443 before the Xray handover": "до переключения с Xray порт :443 не должен принадлежать HAProxy",
         "current custom config already contains :443; refusing pre-cutover WEB preparation": "текущая пользовательская конфигурация уже содержит :443; подготовка WEB до переключения запрещена",
         "unit references the configured binary and active config": "юнит ссылается на указанный бинарный файл и активную конфигурацию",
+        "domains must differ": "домены должны различаться",
     }
     direct = exact.get(detail)
     if direct:
@@ -142,8 +143,6 @@ def _localized_detail(detail: str) -> str:
         return "Количество TCP-сокетов: " + detail.split()[0]
     if detail.startswith("not a regular non-symlink file:"):
         return "ожидался обычный файл без symlink: " + detail.split(":", 1)[1].strip()
-    if detail.startswith("missing or symlinked:"):
-        return "отсутствуют или являются symlink: " + detail.split(":", 1)[1].strip()
     if detail.startswith("missing .branch marker; expected "):
         return "маркер .branch не найден; ожидался commit " + detail.split("expected ", 1)[1]
     if detail.startswith("cannot stat certificate/key:"):
@@ -157,12 +156,30 @@ def _localized_detail(detail: str) -> str:
         return f"для встроенной схемы shared WEB с HAProxy требуется PROXY_PORT=443; текущее значение — {current}. Не меняй его при работающем Telemt: команда upstream settings set перезапускает движок."
     if detail.startswith("active protections would be migrated by upstream settings set:"):
         return "при активных мерах защиты upstream settings set перенесёт настройки: " + detail.split(":", 1)[1].strip()
-    if detail.startswith("WEB_LISTEN_ADDR="):
-        return detail.replace("; expected loopback-only", "; ожидается привязка только к loopback")
     if detail.startswith("cannot verify nft-rules.conf:"):
         return "не удалось проверить nft-rules.conf: " + detail.split(":", 1)[1].strip()
-    if detail.startswith("no IPv4 A answer for "):
-        return "не получена IPv4 A-запись для " + detail[len("no IPv4 A answer for "):]
+    if detail.startswith("bootstrap layout still uses :"):
+        return detail.replace("bootstrap layout still uses", "bootstrap-конфигурация использует").replace("; stop Telemt before staging PROXY_PORT=443", "; останови Telemt перед подготовкой PROXY_PORT=443")
+    if detail.startswith("PROXY_PORT is staged to :"):
+        return detail.replace("PROXY_PORT is staged to", "PROXY_PORT подготовлен к значению").replace("; the old direct Telemt listener :", "; старый прямой listener Telemt :").replace(" must be stopped", " должен быть остановлен")
+    if detail.startswith("unexpected PROXY_PORT="):
+        return "неожиданное значение PROXY_PORT=" + detail[len("unexpected PROXY_PORT="):].replace("; expected bootstrap :", "; ожидался bootstrap-порт :").replace(" or staged :443", " или подготовленное значение :443")
+    if detail.startswith("project=") and "; MTProxyL effective=" in detail:
+        return "проект=" + detail[len("project="):].replace("; MTProxyL effective=", "; эффективное значение MTProxyL=")
+    if detail.startswith("project=") and "; MTProxyL=" in detail:
+        return "проект=" + detail[len("project="):].replace("; MTProxyL=", "; значение MTProxyL=")
+    if detail.startswith("DNS includes expected VPS IPv4 "):
+        return "DNS содержит ожидаемый IPv4-адрес VPS " + detail[len("DNS includes expected VPS IPv4 "):]
+    if detail.startswith("overlap: "):
+        return "пересечение: " + detail[len("overlap: "):]
+    if detail.startswith(":") and " is free for the future WEB/Telemt listener" in detail:
+        return "порт " + detail[1:].replace(" is free for the future WEB/Telemt listener", " свободен для будущего listener WEB/Telemt")
+    if detail.startswith("active HAProxy config contains :"):
+        return detail.replace("active HAProxy config contains", "активная конфигурация HAProxy содержит")
+    if detail.startswith("active HAProxy config does not contain configured bootstrap port :"):
+        return detail.replace("active HAProxy config does not contain configured bootstrap port", "активная конфигурация HAProxy не содержит настроенный bootstrap-порт")
+    if detail.startswith("cannot reconcile Telemt listener :"):
+        return detail.replace("cannot reconcile Telemt listener", "не удалось согласовать listener Telemt").replace(" with PROXY_PORT=", " с PROXY_PORT=")
     if detail.startswith("cannot prove WEB A record matches VPS;"):
         return "не удалось подтвердить совпадение WEB A-записи с VPS; передай --server-public-ip (" + detail.split("(",1)[1]
     if detail.startswith("old direct Telemt listener :"):
