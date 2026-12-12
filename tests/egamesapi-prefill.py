@@ -53,7 +53,7 @@ def main() -> None:
         )
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
-        assert 'if [[ "${SD_LANGUAGE:-}" == "en" || "${SD_LANGUAGE:-}" == "ru" ]]' in patched
+        assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru"; return 0 ;;' in patched
         assert 'set_language "$SD_LANGUAGE"' in patched
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
@@ -72,7 +72,7 @@ def main() -> None:
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
         wrapper = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
-        assert 'if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]' in wrapper
+        assert 'if [[ "${SD_LANGUAGE:-ru}" == ru* ]]' in wrapper
         assert "Домен панели Remnawave" in wrapper
         assert "Домен страницы подписок" in wrapper
         assert "Домен Node Selfsteal" in wrapper
@@ -97,6 +97,7 @@ def main() -> None:
     # Diagnostics respect the same SD_LANGUAGE selected by the installer.
     for language, expected in (
         ("ru", "Использование: egamesapi-prefill.py"),
+        ("ru_RU", "Использование: egamesapi-prefill.py"),
         ("en", "Usage: egamesapi-prefill.py"),
     ):
         env = dict(os.environ, SD_LANGUAGE=language)
