@@ -54,7 +54,7 @@ def main() -> None:
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
         assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru"; return 0 ;;' in patched
-        assert 'set_language "$SD_LANGUAGE"' in patched
+        assert 'set_language "ru"' in patched and 'set_language "en"' in patched
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
