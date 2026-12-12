@@ -18,7 +18,7 @@ if [[ -S "$NGINX_SOCKET" ]]; then
 else
  warn "$(sd_msg "Fallback socket not found; eGamesAPI may not be installed yet." "Fallback socket не найден. Возможно, eGamesAPI ещё не установлен.")"
 fi
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'EOF'
 HAProxy должен занять публичный TCP/443 только после контролируемого переключения.
 После передачи этого порта HAProxy старый публичный inbound Xray не должен
