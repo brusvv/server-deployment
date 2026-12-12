@@ -3,7 +3,7 @@
 
 _users_msg() {
     local en="$1" ru="$2"
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 
 _users_line() {
