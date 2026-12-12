@@ -12,7 +12,7 @@ require_root
 
 _sd_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 
 [[ -r /dev/tty && -w /dev/tty ]] || die "$(_sd_msg "Component removal requires an interactive terminal." "Удаление компонентов требует интерактивного терминала.")"
@@ -59,7 +59,7 @@ printf '\n%s\n' "$(_sd_msg "Detected managed services:" "Обнаруженны�
 if (("${#services[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${services[@]}"; fi
 printf '\n%s\n' "$(_sd_msg "Detected paths queued for removal:" "Пути, подготовленные к удалению:")"
 if (("${#paths[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${paths[@]}"; fi
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'NOTICE'
 
 ВНИМАНИЕ: это необратимое действие. Будут удалены контейнеры Remnawave,
