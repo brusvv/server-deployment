@@ -8,6 +8,8 @@ ru="$(SD_LANGUAGE=ru _users_msg "Target Panel URL" "URL целевой пане�
 en="$(SD_LANGUAGE=en _users_msg "Target Panel URL" "URL целевой панели")"
 [[ "$ru" == "URL целевой панели" ]]
 [[ "$en" == "Target Panel URL" ]]
+ru_regional="$(SD_LANGUAGE=ru_RU _users_msg "Target Panel URL" "URL целевой панели")"
+[[ "$ru_regional" == "URL целевой панели" ]]
 
 grep -Fq 'Target Panel URL (https://panel.example.com)' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'Для запуска введите yes' "$ROOT/lib/remnawave-users.sh"
