@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+import json
+import unittest
+
+from scripts.mtproxyl_release_discovery import API_URL, discover, DiscoveryError
+
+
+def release(tag, assets, **extra):
+    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets, **extra}
+
+
+def asset(name, digest, size=100):
+    return {"name": name, "digest": digest, "size": size,
+            "browser_download_url": "https://github.com/Liafanx/MTProxyL/releases/download/x/" + name}
+
+
+class ReleaseDiscoveryTests(unittest.TestCase):
+    def fetch_payload(self, payload):
+        seen = []
+        def fetch(url):
+            seen.append(url)
+            return json.dumps(payload).encode()
+        return fetch, seen
+
+    def test_only_exact_asset_name_is_selected_and_verified_pin_passes(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        item = release("v1.8.21", [
+            asset("mtproxyl-1.8.22.tar.gz", digest),
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+        ])
+        fetch, seen = self.fetch_payload([item])
+        result = discover(fetch)
+        self.assertEqual(seen, [API_URL])
+        self.assertEqual(result[0]["asset"], "mtproxyl-1.8.21.tar.gz")
+        self.assertEqual(result[0]["status"], "verified")
+
+    def test_release_with_neighbor_version_asset_is_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [asset("mtproxyl-1.8.22.tar.gz", digest)])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["asset"])
+
+    def test_unknown_version_is_visible_but_never_installable(self):
+        digest = "sha256:" + "a" * 64
+        fetch, _ = self.fetch_payload([release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["pinned_commit"])
+
+    def test_digest_mismatch_blocks_known_version(self):
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", "sha256:" + "0" * 64)
+        ])])
+        self.assertEqual(discover(fetch)[0]["status"], "blocked")
+
+    def test_duplicate_exact_assets_block_version(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+        ])])
+        self.assertEqual(discover(fetch)[0]["status"], "blocked")
+
+    def test_draft_prerelease_and_non_semver_are_ignored(self):
+        payload = [
+            release("v9.0.0", [], draft=True),
+            release("v9.0.1", [], prerelease=True),
+            release("nightly", []),
+        ]
+        fetch, _ = self.fetch_payload(payload)
+        self.assertEqual(discover(fetch), [])
+
+    def test_api_failure_is_not_an_empty_release_list(self):
+        def fail(_url):
+            raise OSError("offline")
+        with self.assertRaises(DiscoveryError):
+            discover(fail)
+
+    def test_non_array_response_is_rejected(self):
+        fetch, _ = self.fetch_payload({"message": "rate limited"})
+        with self.assertRaises(DiscoveryError):
+            discover(fetch)
+
+
+if __name__ == "__main__":
+    unittest.main()
