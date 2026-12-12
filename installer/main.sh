@@ -76,7 +76,7 @@ _installer_stage_header() {
   printf "%s" "$title"
   _menu_reset
   if [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
-    if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
+    if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then optional_label="НЕОБЯЗАТЕЛЬНО"; else optional_label="OPTIONAL"; fi
     printf '  '
     _menu_style '1;33'
     printf "[%s]" "$optional_label"
@@ -96,7 +96,7 @@ _installer_stage_result() {
     error) symbol='✗'; style='1;31' ;;
     *) symbol='·'; style='1;36' ;;
   esac
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     case "$kind" in
       success) message="Этап «$stage_label»: успешно." ;;
       skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
@@ -178,13 +178,13 @@ if [[ "$PROFILE_ID" != "remnawave-cascade-entry" ]]; then
 fi
 
 _menu_style '1;36'
-if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
   printf "◆ Запуск профиля: %s\n" "$PROFILE_TITLE"
 else
   printf "◆ Starting profile: %s\n" "$PROFILE_TITLE"
 fi
 _menu_reset
-if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
   printf "  До подтверждения система не изменялась.\n"
 else
   printf "  No system changes are made before confirmation.\n"
@@ -218,7 +218,7 @@ for stage in "${PROFILE_STAGES[@]}"; do
 done
 
 if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
     if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
@@ -230,7 +230,7 @@ if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
     printf "The profile is not fully deployed until these components are completed.\n"
   fi
 else
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил все объявленные этапы.\n" "$PROFILE_ID"
   else
     printf "\nProfile %s completed all declared stages.\n" "$PROFILE_ID"
