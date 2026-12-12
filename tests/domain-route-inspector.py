@@ -872,7 +872,7 @@ with patch.dict(os.environ):
         mod.render(full_color_report)
 full_tty_text = full_tty.getvalue()
 assert "Panel outbounds: \033[32mDIRECT\033[0m (freedom), \033[31mBLOCK\033[0m (blackhole)" in full_tty_text
-assert "Outbound    : \033[31mBLOCK\033[0m" in full_tty_text
+assert "Outbound: \033[31mBLOCK\033[0m" in full_tty_text
 assert "Balancer    : \033[32mDIRECT\033[0m" in full_tty_text
 
 # Interactive source IP input is optional, validates IPv4/IPv6, and normalizes it.
