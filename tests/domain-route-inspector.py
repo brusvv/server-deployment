@@ -516,7 +516,7 @@ quick_selector.assert_called_once_with(
     destination="spotify.com", quick=True, all_inbounds=False
 )
 assert "QUICK ROUTE CHECK" in quick_main_output.getvalue()
-assert "Outbound : warp-masque" in quick_main_output.getvalue()
+assert "Outbound: warp-masque" in quick_main_output.getvalue()
 assert any("Show the full diagnostic report?" in prompt for prompt in quick_prompts_main)
 assert not any("Client source IP" in prompt for prompt in quick_prompts_main)
 
