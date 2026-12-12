@@ -248,6 +248,8 @@ def main() -> None:
     try:
         manager.os.environ["SD_LANGUAGE"] = "ru"
         assert manager._operator_text("Status", "Состояние") == "Состояние"
+        manager.os.environ["SD_LANGUAGE"] = "ru_RU"
+        assert manager._operator_text("Status", "Состояние") == "Состояние"
         manager.os.environ["SD_LANGUAGE"] = "en"
         assert manager._operator_text("Status", "Состояние") == "Status"
         manager.os.environ.pop("NO_COLOR", None)
