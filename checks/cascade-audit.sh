@@ -7,13 +7,13 @@ set -Eeuo pipefail
 ROLE="${1:-}"
 case "$ROLE" in
   A|B) ;;
-  *) if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then echo "Использование: sudo bash checks/cascade-audit.sh A|B" >&2
+  *) if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then echo "Использование: sudo bash checks/cascade-audit.sh A|B" >&2
      else echo "Usage: sudo bash checks/cascade-audit.sh A|B" >&2; fi; exit 2 ;;
 esac
 
 _audit_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 _audit_line() { _audit_msg "$1" "$2"; printf '\n'; }
 section() { printf '\n===== %s =====\n' "$(_audit_msg "$1" "$2")"; }
@@ -36,7 +36,7 @@ df -h / 2>/dev/null || true
 section "Interfaces and routes" "Сетевые интерфейсы и маршруты"
 if have ip; then
   ip -br address 2>/dev/null || true
-  echo "-- routes --"
+  _audit_line "-- routes --" "-- маршруты --"
   ip route 2>/dev/null || true
   ip -6 route 2>/dev/null || true
 else
@@ -87,7 +87,7 @@ fi
 section "Cascade-specific reference ports" "Справочные порты каскадной схемы"
 case "$ROLE" in
   A)
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       cat <<'INFO'
 VPS A должна быть входной клиентской Node (Entry).
 Проверь фактические XHTTP listener и управляющий listener Node Remnawave.
@@ -106,7 +106,7 @@ INFO
     fi
     ;;
   B)
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       cat <<'INFO'
 VPS B должна размещать Panel и выходную Node (Exit).
 Справочные публичные WEB-порты: 80/tcp и 443/tcp (HAProxy).
@@ -139,7 +139,7 @@ INFO
     else
       _audit_line "WARN: remnawave-nginx container is not present" "WARN: контейнер remnawave-nginx отсутствует"
     fi
-    if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+    if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       cat <<'HEADERS'
 Проверка заголовков ответа подписки (вручную, Panel B):
 - Settings -> Subscription Settings -> Custom Response Headers
@@ -164,7 +164,7 @@ HEADERS
 esac
 
 section "Safety" "Безопасность"
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
     cat <<'INFO'
 Аудит выполняется только для чтения. Он не перезапускает службы, не меняет правила firewall,
 не читает секреты и переменные окружения контейнеров, не изменяет Xray/HAProxy.
