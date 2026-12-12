@@ -115,7 +115,7 @@ def main() -> None:
         ("ru_RU", b"yes\n", True),
         ("en", b"Y\n", True),
         ("ru", b"n\n", False),
-        ("ru_RU", b"д\n", False),
+        ("ru_RU", "д\n".encode("utf-8"), False),
         ("ru_RU", "да\n".encode("utf-8"), False),
         ("ru_RU", "нет\n".encode("utf-8"), False),
         ("en", b"\n", False),
