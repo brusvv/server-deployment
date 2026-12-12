@@ -235,6 +235,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
 def run():
     for language in ("en", "ru"):
         run_management_menu(language, b"0\n")
+    run_management_menu("ru_RU", b"0\n")
         run_management_menu(language, b"1\n0\n0\n")
         run_management_menu(language, b"2\n0\n0\n")
         run_management_menu(language, b"3\n0\n0\n")
