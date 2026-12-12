@@ -49,7 +49,7 @@ class NftGuardError(RuntimeError):
 
 def _operator_text(english: str, russian: str) -> str:
     """Select operator-facing CLI text while preserving nftables identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 @dataclass(frozen=True, slots=True)
@@ -733,7 +733,10 @@ def apply_nft_guard(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage the transactional host-wide nftables RU Guard.",
+        "Управление транзакционной защитой nftables RU Guard для всего хоста.",
+    ))
     parser.add_argument("action", choices=("preview", "apply"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument("--nft-bin", default=DEFAULT_NFT_BIN)
