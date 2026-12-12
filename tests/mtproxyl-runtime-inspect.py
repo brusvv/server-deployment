@@ -128,6 +128,15 @@ def main():
         original_settings = settings.read_text(encoding="utf-8")
         original_config = config.read_text(encoding="utf-8")
 
+        linked_settings = root / "settings-link.conf"
+        linked_settings.symlink_to(settings)
+        linked_command = command.copy()
+        linked_command[linked_command.index("--settings") + 1] = str(linked_settings)
+        linked_result = run(linked_command, language="ru")
+        assert linked_result.returncode == 1
+        assert "файл отсутствует или является symlink" in linked_result.stdout
+        assert "not a regular non-symlink file" not in linked_result.stdout
+
         good = run(command)
         assert good.returncode == 0, good.stdout + good.stderr
         assert "READY WITH WARNINGS" in good.stdout
