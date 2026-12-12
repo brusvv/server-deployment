@@ -9,6 +9,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "lib" / "haproxy_bootstrap_manager.py"
@@ -55,6 +56,12 @@ def test_status_localization() -> None:
         assert "HAProxy service: active" in en_text
         assert "NOTE: Sample operator detail" in en_text
         assert "Listener HAProxy: есть" not in en_text
+
+        os.environ["SD_LANGUAGE"] = "ru_RU"
+        regional = io.StringIO()
+        with contextlib.redirect_stdout(regional):
+            manager.print_status(status)
+        assert "Служба HAProxy: активна" in regional.getvalue()
     finally:
         if original is None:
             os.environ.pop("SD_LANGUAGE", None)
@@ -84,9 +91,30 @@ def test_argparse_help_localization() -> None:
     assert "show lifecycle status" in en.stdout, en.stdout
 
 
+def test_main_error_localization() -> None:
+    original = os.environ.get("SD_LANGUAGE")
+    script = str(MODULE_PATH)
+    try:
+        os.environ["SD_LANGUAGE"] = "ru_RU"
+        error_output = io.StringIO()
+        with patch.object(manager, "get_status", side_effect=ValueError("synthetic status failure")), \
+             patch.object(sys, "argv", [script, "status"]), \
+             contextlib.redirect_stderr(error_output):
+            code = manager.main()
+        assert code == 1
+        assert "ОШИБКА: synthetic status failure" in error_output.getvalue()
+        assert "Traceback" not in error_output.getvalue()
+    finally:
+        if original is None:
+            os.environ.pop("SD_LANGUAGE", None)
+        else:
+            os.environ["SD_LANGUAGE"] = original
+
+
 def main() -> None:
     test_status_localization()
     test_argparse_help_localization()
+    test_main_error_localization()
     print("SNI bootstrap manager localization checks passed.")
 
 

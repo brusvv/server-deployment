@@ -34,8 +34,9 @@ assert mod.normalize_target("2001:db8::1") == ("2001:db8::1", "ip")
 # confirmation remains ASCII-only, even in the Russian interface.
 _original_language = os.environ.get("SD_LANGUAGE")
 try:
-    os.environ["SD_LANGUAGE"] = "ru"
+    os.environ["SD_LANGUAGE"] = "ru_RU"
     assert mod._operator_text("Status", "Состояние") == "Состояние"
+    assert mod._report_text("Source IP was not supplied; source-address rules may produce a different result.") == "IP источника не задан; правила по адресу источника могут дать другой результат."
     quick_i18n = {
         "target": {"value": "example.com", "port": 443, "network": "tcp", "kind": "domain"},
         "panelSelection": {"node": "Local Node", "nodeUuid": "node-local", "configProfile": "Production"},
@@ -52,6 +53,58 @@ try:
     assert "Назначение:" in quick_i18n_text
     assert "Результат: СОВПАЛО" in quick_i18n_text
     assert "Core API : доступен" in quick_i18n_text
+
+    full_i18n_report = {
+        "target": {"value": "example.com", "kind": "domain", "network": "tcp", "port": 443},
+        "runtime": {"version": "Xray test", "process": True, "coreApi": "RESPONDED"},
+        "context": {"inboundTag": "Steal", "sourceIP": None, "user": None, "protocol": None, "attributes": {}},
+        "decision": {
+            "status": "DEFAULT_OUTBOUND",
+            "reason": "No explicit Xray routing rule matched (common.ErrNoClue). Normal Xray dispatch uses the default (first configured) outbound. TestRoute does not return that fallback outbound's tag.",
+            "fallback": {"firstOutboundCandidate": None},
+            "limitations": [
+                "InboundTag was not supplied; rules constrained to a particular inbound may produce a different result.",
+                "No TargetIPs were supplied. TestRoute does not resolve DNS; IP/CIDR/GeoIP-based rules are not represented.",
+                "Source IP was not supplied; source-address rules may produce a different result.",
+                "The RPC does not open a connection, test outbound reachability, or verify a cascade's next hop.",
+            ],
+        },
+        "dns": {
+            "A": ["192.0.2.10"], "AAAA": [],
+            "note": "System resolver does not expose DNS TTL. These A/AAAA answers are passed to TestRoute as TargetIPs; the Core may use a different DNS resolver or resolve a different address during real traffic.",
+        },
+        "checks": [{
+            "id": "XRAY_ROUTE_TEST", "status": "WARNING",
+            "message": "No explicit routing rule matched. Xray's normal dispatcher uses the default (first configured) outbound. Its tag is not exposed by TestRoute.",
+        }],
+    }
+    full_i18n_output = io.StringIO()
+    with redirect_stdout(full_i18n_output):
+        mod.render(full_i18n_report)
+    full_i18n_text = full_i18n_output.getvalue()
+    for expected in (
+        "Входящие Inbound:",
+        "Тег Inbound: Steal",
+        "IP источника: не задан",
+        "Решение: DEFAULT_OUTBOUND — Явное правило маршрутизации Xray не совпало",
+        "Контекст и ограничения проверки:",
+        "Ответы A/AAAA системного DNS-резолвера",
+        "Тег резервного outbound: TestRoute не возвращает его значение",
+        "Проверки:",
+    ):
+        assert expected in full_i18n_text, (expected, full_i18n_text)
+    for untranslated in (
+        "InboundTag was not supplied",
+        "No TargetIPs were supplied",
+        "Source IP was not supplied",
+        "The RPC does not open a connection",
+        "No explicit Xray routing rule matched",
+    ):
+        assert untranslated not in full_i18n_text, (untranslated, full_i18n_text)
+    # Localization is presentation-only; machine-readable result values stay unchanged.
+    assert full_i18n_report["decision"]["status"] == "DEFAULT_OUTBOUND"
+    assert full_i18n_report["decision"]["reason"].startswith("No explicit Xray routing rule matched")
+
     with patch("builtins.input", return_value="y"):
         assert mod._interactive_show_details() is True
     with patch("builtins.input", return_value="да"):

@@ -31,7 +31,7 @@ FLAG_KEYS = ("XRAY_SEND_PROXY", "XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED")
 
 def _operator_text(english: str, russian: str) -> str:
     """Resolve operator-facing strings without translating config keys or protocol names."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 def parse_env(text: str) -> dict[str, str]:
@@ -45,14 +45,20 @@ def parse_env(text: str) -> dict[str, str]:
         key = match.group(1)
         value = next((item for item in match.groups()[1:] if item is not None), "")
         if key in result:
-            raise ValueError(f"duplicate setting {key} at or before line {number}")
+            raise ValueError(_operator_text(
+                f"duplicate setting {key} at or before line {number}",
+                f"параметр {key} повторяется в строке {number} или выше"
+            ))
         result[key] = value
     return result
 
 
 def read_regular(path: pathlib.Path) -> str:
     if path.is_symlink() or not path.is_file():
-        raise ValueError(f"expected a regular non-symlink file: {path}")
+        raise ValueError(_operator_text(
+            f"expected a regular non-symlink file: {path}",
+            f"ожидался обычный файл без symlink: {path}"
+        ))
     return path.read_text(encoding="utf-8")
 
 
@@ -194,7 +200,10 @@ def update_flags(path: pathlib.Path, enabled: bool) -> pathlib.Path:
     missing = [key for key, count in counts.items() if count != 1]
     if missing:
         backup.unlink(missing_ok=True)
-        raise ValueError("services.env must contain exactly one line for: " + ", ".join(missing))
+        raise ValueError(_operator_text(
+            "services.env must contain exactly one line for: " + ", ".join(missing),
+            "в services.env должна быть ровно одна строка для параметров: " + ", ".join(missing)
+        ))
     atomic_write(path, "".join(output), reference=path)
     return backup
 
@@ -355,18 +364,22 @@ def main() -> int:
     sub.add_parser("disable", help=_operator_text("remove the managed SNI ingress and reset guard flags", "удалить управляемый SNI-вход и сбросить защитные флаги"))
     args = parser.parse_args()
 
-    if args.command == "status":
-        status = get_status(args.services_env, args.config, args.service)
-        if args.json:
-            print(json.dumps(status, ensure_ascii=False))
-        else:
-            print_status(status)
-        return 0
-    if args.command == "enable":
-        return enable(args)
-    if args.command == "disable":
-        return disable(args)
-    return 2
+    try:
+        if args.command == "status":
+            status = get_status(args.services_env, args.config, args.service)
+            if args.json:
+                print(json.dumps(status, ensure_ascii=False))
+            else:
+                print_status(status)
+            return 0
+        if args.command == "enable":
+            return enable(args)
+        if args.command == "disable":
+            return disable(args)
+        return 2
+    except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

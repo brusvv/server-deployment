@@ -427,7 +427,7 @@ def localized_output() -> None:
 
     fixture = Fixture()
     try:
-        fixture.output.write_text("preserve-existing\\n", encoding="utf-8")
+        fixture.output.write_text("preserve-existing\n", encoding="utf-8")
         original = fixture.output.read_bytes()
         result = fixture.run({"SD_LANGUAGE": "ru"})
         assert result.returncode == 1, result.stdout + result.stderr

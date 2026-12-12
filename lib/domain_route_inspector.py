@@ -53,7 +53,58 @@ class InspectorError(ValueError):
 
 def _operator_text(english: str, russian: str) -> str:
     """Localize CLI text while preserving product, protocol and API identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
+_REPORT_TEXT_RU = {
+    "InboundTag was not supplied; rules constrained to a particular inbound may produce a different result.": "InboundTag не задан; правила, ограниченные конкретным inbound, могут дать другой результат.",
+    "No TargetIPs were supplied. TestRoute does not resolve DNS; IP/CIDR/GeoIP-based rules are not represented.": "TargetIPs не заданы. TestRoute не выполняет DNS-разрешение; правила по IP, CIDR и GeoIP в этой проверке не учитываются.",
+    "User was not supplied; rules constrained to an inbound user may produce a different result.": "Пользователь не задан; правила, ограниченные пользователем inbound, могут дать другой результат.",
+    "Protocol was not supplied; protocol-based rules may produce a different result.": "Протокол не задан; правила, зависящие от протокола, могут дать другой результат.",
+    "Source IP was not supplied; source-address rules may produce a different result.": "IP источника не задан; правила по адресу источника могут дать другой результат.",
+    "No attributes were supplied; attrs-based sniffing rules may produce a different result.": "Атрибуты не заданы; правила, зависящие от attrs и sniffing, могут дать другой результат.",
+    "A live Core Route Test has not completed.": "Проверка маршрута через работающее ядро ещё не завершена.",
+    "Selected outbound returned by the running Xray RoutingService.TestRoute for the supplied RoutingContext. This is a route decision, not a connectivity test.": "Работающий Xray RoutingService.TestRoute вернул outbound для переданного RoutingContext. Это решение маршрутизации, а не проверка доступности соединения.",
+    "Xray TestRoute does not expose the matched ruleTag; matchedRuleTag is intentionally null.": "Xray TestRoute не возвращает matched ruleTag; поэтому matchedRuleTag намеренно остаётся null.",
+    "The RPC does not open a connection, test outbound reachability, or verify a cascade's next hop.": "RPC не открывает соединение, не проверяет доступность outbound и не подтверждает следующий узел каскада.",
+    "RoutingService.TestRoute confirms that no explicit rule matched but does not return the default outbound tag.": "RoutingService.TestRoute подтвердил, что явное правило не совпало, но не вернул тег outbound по умолчанию.",
+    "The first outbound candidate comes from the selected Remnawave Config Profile snapshot; it is not confirmed as the active runtime outbound order.": "Первый outbound-кандидат взят из снимка выбранного Config Profile Remnawave; его порядок не подтверждён в работающем ядре.",
+    "The first outbound candidate comes from the local config snapshot only; it is not confirmed as the active runtime outbound order.": "Первый outbound-кандидат взят только из локального снимка конфигурации; его порядок не подтверждён в работающем ядре.",
+    "No explicit Xray routing rule matched (common.ErrNoClue). Normal Xray dispatch uses the default (first configured) outbound. TestRoute does not return that fallback outbound's tag.": "Явное правило маршрутизации Xray не совпало (common.ErrNoClue). При обычной обработке Xray использует outbound по умолчанию — первый в конфигурации. TestRoute не возвращает его тег.",
+    "No explicit routing rule matched. Xray's normal dispatcher uses the default (first configured) outbound. Its tag is not exposed by TestRoute.": "Явное правило маршрутизации не совпало. Обычно Xray использует outbound по умолчанию — первый в конфигурации. TestRoute не возвращает его тег.",
+    "System DNS A/AAAA answers are included as TargetIPs when available. The Core may use a different DNS resolver; pass --target-ip to override them.": "Ответы A/AAAA системного DNS передаются в TargetIPs, если они доступны. Core может использовать другой DNS-резолвер; для переопределения передай --target-ip.",
+    "System resolver A/AAAA answers are passed to TestRoute as TargetIPs.": "Ответы A/AAAA системного DNS-резолвера передаются в TestRoute как TargetIPs.",
+    "System resolver does not expose DNS TTL. These A/AAAA answers are passed to TestRoute as TargetIPs; the Core may use a different DNS resolver or resolve a different address during real traffic.": "Системный DNS-резолвер не предоставляет TTL. Ответы A/AAAA передаются в TestRoute как TargetIPs; Core может использовать другой DNS-резолвер или получить другой адрес при реальном трафике.",
+    "No running remnanode container was discovered; Core Route Test is unavailable.": "Работающий контейнер remnanode не найден; проверка маршрута через Core недоступна.",
+    "Core Route Test response has no routing result": "Ответ Core Route Test не содержит результата маршрутизации.",
+}
+
+
+def _report_text(value: Any) -> str:
+    """Translate known operator explanations while preserving raw upstream errors."""
+    text = str(value or "")
+    if not os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru"):
+        return text
+    direct = _REPORT_TEXT_RU.get(text)
+    if direct is not None:
+        return direct
+    snapshot_prefix = "Read-only config snapshot parsed from "
+    if text.startswith(snapshot_prefix):
+        return "Снимок конфигурации, доступный только для чтения, разобран: " + text[len(snapshot_prefix):]
+    route_prefix = "RoutingService.TestRoute selected outbound "
+    if text.startswith(route_prefix) and text.endswith("; PublishResult=false."):
+        outbound = text[len(route_prefix):-len("; PublishResult=false.")]
+        return f"RoutingService.TestRoute выбрал outbound {outbound}; PublishResult=false."
+    if text.startswith("No persisted config file was found."):
+        return ("Сохранённый файл конфигурации не найден. Текущая RemnaNode может динамически формировать "
+                "эффективную конфигурацию Xray через API; фактическое решение будет проверено через RoutingService.TestRoute.")
+    if text.startswith("No known local Xray config path found."):
+        return "Известный локальный путь конфигурации Xray не найден. Задай SD_XRAY_CONFIG или передай --config."
+    if text.startswith("Core Route Test returned"):
+        return "Ответ Core Route Test: " + text
+    if "gRPC code:" in text or text.startswith("common:"):
+        return "Ответ Core: " + text
+    return text
 
 
 def normalize_target(raw: str) -> tuple[str, str]:
@@ -921,8 +972,8 @@ def render(report: dict[str, Any]) -> None:
     if snapshot:
         routing = snapshot["routing"]
         print(f"{_operator_text('Config', 'Конфигурация')}: {snapshot['configPath']}")
-        print(f"SHA-256     : {snapshot['sha256']}")
-        print(f"Inbounds    : {', '.join(routing['inbounds']) or _operator_text('(none detected)', '(не обнаружены)')}")
+        print(f"{_operator_text('SHA-256', 'SHA-256')}: {snapshot['sha256']}")
+        print(f"{_operator_text('Inbounds', 'Входящие Inbound')}: {', '.join(routing['inbounds']) or _operator_text('(none detected)', '(не обнаружены)')}")
         print(
             _operator_text("Outbounds", "Outbounds") + "   : "
             + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or _operator_text("(none)", "(нет)"))
@@ -931,14 +982,14 @@ def render(report: dict[str, Any]) -> None:
         print(f"{_operator_text('Strategy', 'Стратегия')}: {routing['domainStrategy']}")
     dns = report.get("dns")
     if dns:
-        print(f"DNS A       : {', '.join(dns['A']) or _operator_text('(none)', '(нет)')}")
-        print(f"DNS AAAA    : {', '.join(dns['AAAA']) or _operator_text('(none)', '(нет)')}")
-        print(f"{_operator_text('DNS note', 'Примечание DNS')}: {dns.get('note', '')}")
+        print(f"{_operator_text('DNS A', 'DNS A')}: {', '.join(dns['A']) or _operator_text('(none)', '(нет)')}")
+        print(f"{_operator_text('DNS AAAA', 'DNS AAAA')}: {', '.join(dns['AAAA']) or _operator_text('(none)', '(нет)')}")
+        print(f"{_operator_text('DNS note', 'Примечание DNS')}: {_report_text(dns.get('note', ''))}")
     decision = report["decision"]
-    print(f"{_operator_text('Decision', 'Решение')}: {decision['status']} — {decision['reason']}")
+    print(f"{_operator_text('Decision', 'Решение')}: {decision['status']} — {_report_text(decision['reason'])}")
     fallback = decision.get("fallback")
     if fallback:
-        print(_operator_text("Fallback    : first configured outbound (Xray default)", "Fallback    : первый настроенный outbound (по умолчанию Xray)"))
+        print(_operator_text("Fallback    : first configured outbound (Xray default)", "Резервный маршрут: первый настроенный outbound (по умолчанию Xray)"))
         candidate = fallback.get("firstOutboundCandidate")
         if candidate:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
@@ -949,7 +1000,7 @@ def render(report: dict[str, Any]) -> None:
                 )
             )
         else:
-            print(_operator_text("Fallback tag: not exposed by TestRoute", "Fallback tag: не возвращается TestRoute"))
+            print(_operator_text("Fallback tag: not exposed by TestRoute", "Тег резервного outbound: TestRoute не возвращает его значение"))
     elif decision.get("outboundTag"):
         print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision['outboundTag'])}")
     if decision.get("outboundGroupTags"):
@@ -958,18 +1009,18 @@ def render(report: dict[str, Any]) -> None:
             + ", ".join(_format_outbound_tag(tag) for tag in decision["outboundGroupTags"])
         )
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
-        print(_operator_text("Rule tag    : not exposed by Xray TestRoute", "Rule tag    : не возвращается Xray TestRoute"))
+        print(_operator_text("Rule tag    : not exposed by Xray TestRoute", "Тег правила: не возвращается Xray TestRoute"))
     context = report.get("context", {})
     if context.get("inboundTag"):
-        print(f"Inbound tag : {context['inboundTag']}")
+        print(f"{_operator_text('Inbound tag', 'Тег Inbound')}: {context['inboundTag']}")
     if context.get("user"):
         print(f"{_operator_text('User', 'Пользователь')}: {context['user']}")
     if context.get("protocol"):
         print(f"{_operator_text('Protocol', 'Протокол')}: {context['protocol']}")
     if context.get("sourceIP"):
-        print(f"Source IP   : {context['sourceIP']}")
+        print(f"{_operator_text('Source IP', 'IP источника')}: {context['sourceIP']}")
     else:
-        print(_operator_text("Source IP   : not supplied", "Source IP   : не задан"))
+        print(_operator_text("Source IP   : not supplied", "IP источника: не задан"))
     if context.get("attributes"):
         print(_operator_text("Attributes", "Атрибуты") + " : " + ", ".join(
             f"{key}={value}" for key, value in sorted(context["attributes"].items())
@@ -977,7 +1028,7 @@ def render(report: dict[str, Any]) -> None:
     if decision.get("limitations"):
         print(_operator_text("\nContext / coverage notes:", "\nКонтекст и ограничения проверки:"))
         for note in decision["limitations"]:
-            print(f"  - {note}")
+            print(f"  - {_report_text(note)}")
     print(_operator_text(
         "\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.",
         "\nРеальный трафик не отправлялся. TestRoute — локальный RPC в режиме чтения с PublishResult=false; конфигурация Panel, Xray и firewall не изменялась."
@@ -985,7 +1036,7 @@ def render(report: dict[str, Any]) -> None:
     if report.get("checks"):
         print(_operator_text("\nChecks:", "\nПроверки:"))
         for check in report["checks"]:
-            print(f"  [{check['status']}] {check['id']}: {check['message']}")
+            print(f"  [{check['status']}] {check['id']}: {_report_text(check['message'])}")
 
 
 
@@ -1051,7 +1102,7 @@ def render_quick(report: dict[str, Any]) -> None:
         print(_operator_text("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.", "Значение : Xray использует первый настроенный outbound; TestRoute не возвращает его тег."))
     else:
         print(_operator_text("\nResult   : NOT CONFIRMED", "\nРезультат: НЕ ПОДТВЕРЖДЕНО"))
-        print(f"{_operator_text('Reason', 'Причина')}: {decision.get('reason') or _operator_text('Core route test did not complete.', 'Проверка маршрута Core не завершилась.')}")
+        print(f"{_operator_text('Reason', 'Причина')}: {_report_text(decision.get('reason') or _operator_text('Core route test did not complete.', 'Проверка маршрута Core не завершилась.'))}")
 
     dns = report.get("dns") or {}
     if target.get("kind") == "domain":
@@ -1315,29 +1366,35 @@ def _interactive_show_details() -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", nargs="?", help="Hostname or IP to inspect")
-    parser.add_argument("--network", choices=("tcp", "udp"), default="tcp")
-    parser.add_argument("--port", type=int, default=443)
-    parser.add_argument("--config", help="Explicit Xray JSON config path (read-only)")
-    parser.add_argument("--inbound-tag", default="", help="Inbound tag to include in the Core routing context")
-    parser.add_argument("--target-ip", action="append", default=[], help="Resolved destination IP; repeat for multiple A/AAAA values")
-    parser.add_argument("--source-ip", help="Client source IP to include in the routing context")
-    parser.add_argument("--source-port", type=int, default=0, help="Client source port (0 = unspecified)")
-    parser.add_argument("--user", default="", help="Inbound user/email used by user-based routing rules")
-    parser.add_argument("--protocol", default="", help="Sniffed protocol used by protocol-based rules")
-    parser.add_argument("--attribute", action="append", default=[], help="Xray routing attribute key=value; repeat as needed")
-    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-    parser.add_argument("--no-panel-context", action="store_true", help="Do not fetch Panel selections in interactive mode")
-    parser.add_argument("--quick", action="store_true", help="Render a compact 3x-ui-style route test result")
-    parser.add_argument("--all-inbounds", action="store_true", help="With --quick, test every active Inbound separately")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Read-only Domain Route Inspector using RemnaNode's local Xray RoutingService.TestRoute.",
+        "Проверка маршрута только для чтения через локальный Xray RoutingService.TestRoute RemnaNode."
+    ))
+    parser.add_argument("destination", nargs="?", help=_operator_text("Hostname or IP to inspect", "Домен или IP для проверки"))
+    parser.add_argument("--network", choices=("tcp", "udp"), default="tcp",
+                        help=_operator_text("Network context: TCP or UDP", "Контекст сети: TCP или UDP"))
+    parser.add_argument("--port", type=int, default=443, help=_operator_text("Destination port", "Порт назначения"))
+    parser.add_argument("--config", help=_operator_text("Explicit Xray JSON config path (read-only)", "Явный путь к JSON-конфигурации Xray (только чтение)"))
+    parser.add_argument("--inbound-tag", default="", help=_operator_text("Inbound tag in the Core routing context", "Тег Inbound в контексте маршрутизации Core"))
+    parser.add_argument("--target-ip", action="append", default=[],
+                        help=_operator_text("Resolved destination IP; repeat for multiple A/AAAA values", "IP назначения; повтори параметр для нескольких ответов A/AAAA"))
+    parser.add_argument("--source-ip", help=_operator_text("Client source IP in the routing context", "IP источника клиента в контексте маршрутизации"))
+    parser.add_argument("--source-port", type=int, default=0, help=_operator_text("Client source port (0 = unspecified)", "Порт источника клиента (0 = не задан)"))
+    parser.add_argument("--user", default="", help=_operator_text("Inbound user/email for user-based routing rules", "Пользователь/email Inbound для правил маршрутизации по пользователю"))
+    parser.add_argument("--protocol", default="", help=_operator_text("Sniffed protocol for protocol-based rules", "Определённый протокол для правил маршрутизации по протоколу"))
+    parser.add_argument("--attribute", action="append", default=[],
+                        help=_operator_text("Xray routing attribute key=value; repeat as needed", "Атрибут маршрутизации Xray в формате key=value; параметр можно повторять"))
+    parser.add_argument("--json", action="store_true", help=_operator_text("Print machine-readable JSON", "Вывести JSON для автоматической обработки"))
+    parser.add_argument("--no-panel-context", action="store_true", help=_operator_text("Do not fetch Panel selections in interactive mode", "Не запрашивать выбор Node и Config Profile в Panel"))
+    parser.add_argument("--quick", action="store_true", help=_operator_text("Render a compact 3x-ui-style route test result", "Показать краткий результат проверки маршрута в стиле 3x-ui"))
+    parser.add_argument("--all-inbounds", action="store_true", help=_operator_text("With --quick, test every active Inbound separately", "С --quick проверять каждый активный Inbound отдельно"))
     args = parser.parse_args(argv)
     if args.all_inbounds and not args.quick:
-        parser.error("--all-inbounds requires --quick")
+        parser.error(_operator_text("--all-inbounds requires --quick", "--all-inbounds требует параметр --quick"))
     try:
         interactive = not args.destination
         if interactive and not sys.stdin.isatty():
-            raise InspectorError("Destination is required in non-interactive mode")
+            raise InspectorError(_operator_text("Destination is required in non-interactive mode", "В неинтерактивном режиме требуется указать домен или IP-адрес."))
         def collect_interactive_context():
             if interactive:
                 args.destination = input(_operator_text("Domain or IP [e.g. 2ip.ru]: ", "Домен или IP [например, 2ip.ru]: ")).strip()
@@ -1397,7 +1454,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for index, report in enumerate(reports, start=1):
                 if len(reports) > 1:
-                    print(f"\n========== INBOUND {index}/{len(reports)} ==========")
+                    print(_operator_text(f"\n========== INBOUND {index}/{len(reports)} ==========",
+                                         f"\n========== ВХОДЯЩИЙ {index}/{len(reports)} =========="))
                 if args.quick:
                     render_quick(report)
                 else:
@@ -1405,11 +1463,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.quick and interactive and _interactive_show_details():
                 for index, report in enumerate(reports, start=1):
                     if len(reports) > 1:
-                        print(f"\n========== DETAILS {index}/{len(reports)} ==========")
+                        print(_operator_text(f"\n========== DETAILS {index}/{len(reports)} ==========",
+                                             f"\n========== ПОДРОБНОСТИ {index}/{len(reports)} =========="))
                     render(report)
         return 0
     except (InspectorError, OSError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 2
 
 

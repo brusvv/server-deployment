@@ -538,3 +538,13 @@ The source/test updates are on branch `feature/mtproxyl-haproxy-nginx-inspector`
 ### Current evidence boundary
 
 CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Panel API scope enforcement, live HAProxy/PROXY negotiation, external port probe or client-traffic acceptance is claimed. No VPS, Panel profile, Host, firewall, service or public :443 changes were made by this update.
+
+
+### Follow-up audit — Route Inspector, bootstrap manager and CI concurrency (2026-12-12)
+
+- Extended the Domain Route Inspector's human-readable report localization: context limitations, route-decision explanations, DNS notes, report-check messages, Inbound/source labels, fallback labels, CLI help and error prefixes now use RU/EN output. Raw upstream/gRPC diagnostics and machine status/ID values are retained rather than rewritten.
+- Added full-report localization assertions using `SD_LANGUAGE=ru_RU`, in addition to the existing quick-report checks. The JSON/report dictionaries are not rewritten by the rendering layer.
+- Normalized the SNI bootstrap manager's locale detection to accept regional Russian locale values and added a guarded CLI error boundary, so expected file/configuration errors produce one localized diagnostic instead of an uncaught traceback.
+- Removed duplicate entries in the MTProxyL runtime inspector's Russian maps, fixed a fixture newline escape, and removed a duplicate `py_compile` argument from `tests/ci-fast.sh`.
+- Changed GitHub Actions concurrency from cancelling an in-progress run to leaving it running and queuing the newer run. The previous policy could cancel Fast/static while the suite was actively executing after every push. The next PR run will validate this behavior on the new HEAD.
+- The full source-string audit is still open. Remaining review targets include less common helper/rollback branches under `checks/`, subprocess/API exception presentation and direct helper `--help` output. Do not mark the entire repository localization audit complete based on these focused changes.

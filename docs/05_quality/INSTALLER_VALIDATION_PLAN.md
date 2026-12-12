@@ -302,3 +302,11 @@ Not independently confirmed: Panel Node heartbeat, Squad membership via API read
 ### Confirmed runtime facts
 
 The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listening under the same Xray process. The operator also confirmed `Steal-Haproxy` is in the same Internal Squads as `Steal`. Node heartbeat, external isolation, subscription/Host exposure and real client traffic are not independently verified.
+
+
+## Follow-up verification plan — 2026-12-12
+
+- Domain Route Inspector: verify both quick and full Russian terminal reports, including route explanations, DNS context, missing-context warnings, inbound/source labels and blocked Core diagnostics. Keep JSON values and status identifiers unchanged.
+- SNI bootstrap manager: verify `ru_RU` regional locale, safe localized handling of configuration/status errors and unchanged English help.
+- CI workflow: verify the new concurrency policy does not cancel the active PR run when a newer commit is queued. A PASS still requires both jobs on the same exact HEAD.
+- The exhaustive user-visible string audit remains open for rare rollback/helper branches and raw third-party diagnostics. Preserve raw upstream error detail where it is useful, but provide a localized operator-facing context.
