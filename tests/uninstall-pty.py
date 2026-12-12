@@ -242,14 +242,15 @@ def test_component_removal() -> None:
             assert code == 0, (name, code, rendered)
             assert "[y/N]" in rendered, (name, rendered)
             assert ("УДАЛЕНИЕ КОМПОНЕНТОВ" in rendered) == language.lower().startswith("ru"), (name, rendered)
+            is_russian = language.lower().startswith("ru")
             expected_prompt = (
                 "Проверь список ресурсов. Продолжить удаление?"
-                if language == "ru" else "Review the detected resources and continue?"
+                if is_russian else "Review the detected resources and continue?"
             )
             assert expected_prompt in rendered, (name, rendered)
             alternate_prompt = (
                 "Review the detected resources and continue?"
-                if language == "ru" else "Проверь список ресурсов. Продолжить удаление?"
+                if is_russian else "Проверь список ресурсов. Продолжить удаление?"
             )
             assert alternate_prompt not in rendered, (name, rendered)
             command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
