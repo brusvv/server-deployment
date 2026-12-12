@@ -797,7 +797,7 @@ matched_render_output = io.StringIO()
 with contextlib.redirect_stdout(matched_render_output):
     mod.render_quick(matched_quick)
 assert "Result   : MATCHED" in matched_render_output.getvalue()
-assert "Outbound : warp-masque" in matched_render_output.getvalue()
+assert mod._operator_text("Outbound: warp-masque", "Outbound: warp-masque") in matched_render_output.getvalue()
 assert "Balancer : proxy-auto → exit-eu" in matched_render_output.getvalue()
 
 
