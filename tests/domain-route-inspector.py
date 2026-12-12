@@ -639,9 +639,9 @@ assert any(item["id"] == "XRAY_ROUTE_TEST" and item["status"] == "WARNING" for i
 render_output = io.StringIO()
 with contextlib.redirect_stdout(render_output):
     mod.render(insufficient)
-assert "User        : admin" in render_output.getvalue()
-assert "Protocol    : tls" in render_output.getvalue()
-assert "Source IP   : not supplied" in render_output.getvalue()
+assert mod._operator_text("User: admin", "Пользователь: admin") in render_output.getvalue()
+assert mod._operator_text("Protocol: tls", "Протокол: tls") in render_output.getvalue()
+assert mod._operator_text("Source IP   : not supplied", "IP источника: не задан") in render_output.getvalue()
 assert "Fallback    : first configured outbound (Xray default)" in render_output.getvalue()
 assert "Fallback tag: not exposed by TestRoute" in render_output.getvalue()
 
