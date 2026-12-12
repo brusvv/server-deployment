@@ -343,3 +343,32 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 
 - Added RU/EN fallback diagnostics for otherwise-unmapped OS/filesystem/encoding exceptions from the HAProxy config and SNI bootstrap helper CLIs. Raw cause text is preserved after a localized operator explanation.
 - Fast/static regression now covers these generic exception paths using temporary missing/corrupt fixture files. No active config, service or firewall is modified.
+
+## Verification update — 2026-12-12 (PR #18 HEAD 2f44182)
+
+### CI
+
+- Current exact HEAD: `2f44182a40664fa345241fc6cb8f697327cc4c09`.
+- PR #18 is still open, Draft and mergeable.
+- Shell checks PR run [#48964364606](https://github.com/brusvv/server-deployment/actions/runs/48964364606): Fast/static and Integration/filesystem are running; final PASS is not yet established.
+- Remnawave user migration fixtures [#48964364556](https://github.com/brusvv/server-deployment/actions/runs/48964364556): PASS.
+- An earlier Fast/static run failed because the MTProxyL readiness checker referenced an undefined `_localized_label()`; the missing helper has been added without changing the existing validation logic. The exact current HEAD must still pass both principal jobs.
+
+### Source and tests in this update
+
+- Fixed RU label rendering in the MTProxyL readiness checker, including dynamic syntax labels, SNI membership, duplicate domains and loopback bind details.
+- Normalized Russian locale handling in the cascade and Remnawave container audit helpers, and translated the remaining route-section label.
+- Added localized operator context to unexpected MTProxyL WEB preflight and offline-renderer errors while retaining the original external diagnostic.
+- Localized the runtime-inspector error for missing/non-regular `settings.conf`.
+- Added targeted regression coverage for those paths and for `ru_RU`.
+- The English/Russian installer dictionaries still have 223 unique keys each, with no missing keys or duplicates.
+
+### Remaining acceptance
+
+1. Confirm both primary CI jobs pass on the same exact current HEAD.
+2. Finish the exhaustive string and exception-path audit across modules, installer, libraries and helper scripts.
+3. Re-run destructive PTY tests on a disposable VM and complete RU/EN fresh-VM lifecycle acceptance.
+4. Verify Node heartbeat, Squad membership by read-back, external isolation of :1443, and real temporary HAProxy/MTProxyL client traffic using PROXY protocol.
+5. Keep public Host and :443 unchanged until those checks pass and a separate cutover is approved.
+
+No VPS, Panel, firewall, service or public-port changes were made.
