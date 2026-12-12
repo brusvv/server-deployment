@@ -20,10 +20,10 @@ LANGUAGE_OLD = '''load_language() {
 LANGUAGE_NEW = '''load_language() {
     # Server Deployment passes its selected language explicitly. Keep the
     # upstream saved-language behavior when no supported value is supplied.
-    if [[ "${SD_LANGUAGE:-}" == "en" || "${SD_LANGUAGE:-}" == "ru" ]]; then
-        set_language "$SD_LANGUAGE"
-        return 0
-    fi
+    case "${SD_LANGUAGE:-}" in
+        en*) set_language "en"; return 0 ;;
+        ru*) set_language "ru"; return 0 ;;
+    esac
     if [ -f "$LANG_FILE" ]; then'''
 
 READING_OLD = '''reading() {
