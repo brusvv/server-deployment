@@ -8,6 +8,7 @@ import ipaddress
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -29,6 +30,7 @@ from routing.whitelist.dlc import (  # noqa: E402
     validate_ru_zone_overlap,
     write_expansion,
 )
+import routing.whitelist.dlc as dlc_module  # noqa: E402
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -353,5 +355,44 @@ with tempfile.TemporaryDirectory() as temp:
     outside.write_text("domain:escape.invalid\n", encoding="utf-8")
     (data / "symlink-tag").symlink_to(outside)
     raises(DLCExpansionError, expand_dlc_tags, ["symlink-tag"], data)
+
+# Direct DLC helper messages and CLI help must recognize regional Russian locales.
+_saved_env = {
+    key: dlc_module.os.environ.get(key)
+    for key in ("SD_LANGUAGE", "SD_CLIENT_WHITELIST_STALE_DLC_TAGS_TEMPLATE",
+                "SD_CLIENT_WHITELIST_STALE_RENDERER_TAGS_TEMPLATE",
+                "SD_CLIENT_WHITELIST_REBUILD_MENU_PATH")
+}
+try:
+    for key in _saved_env:
+        dlc_module.os.environ.pop(key, None)
+    dlc_module.os.environ["SD_LANGUAGE"] = "ru_RU"
+    regional_stale = dlc_module._stale_generated_whitelist_message("dlc_tags_sha256")
+    assert "Сгенерированный Client Whitelist устарел" in regional_stale
+    assert "Generated Client Whitelist is stale" not in regional_stale
+    dlc_module.os.environ["SD_LANGUAGE"] = "en"
+    english_stale = dlc_module._stale_generated_whitelist_message("dlc_tags_sha256")
+    assert "Generated Client Whitelist is stale" in english_stale
+finally:
+    for key, value in _saved_env.items():
+        if value is None:
+            dlc_module.os.environ.pop(key, None)
+        else:
+            dlc_module.os.environ[key] = value
+
+for language, expected, forbidden in (
+    ("ru", "Расширение Client Whitelist по закреплённым категориям DLC", "Pinned DLC expansion for Client Whitelist"),
+    ("ru_RU", "Расширение Client Whitelist по закреплённым категориям DLC", "Pinned DLC expansion for Client Whitelist"),
+    ("en", "Pinned DLC expansion for Client Whitelist", "Расширение Client Whitelist по закреплённым категориям DLC"),
+):
+    env = dlc_module.os.environ.copy()
+    env["SD_LANGUAGE"] = language
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "dlc.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
 
 print("Routing source-data parity, RU-zone preflight and pinned DLC tests passed.")
