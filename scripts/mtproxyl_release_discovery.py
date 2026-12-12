@@ -16,7 +16,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=30"
+API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 
@@ -102,6 +102,14 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             continue
         version = ".".join(map(str, parsed))
         if version in seen:
+            for previous in results:
+                if previous["version"] == version:
+                    previous["status"] = "blocked"
+                    previous["reason"] = "multiple stable release tags resolve to the same semantic version"
+                    previous["pinned_commit"] = None
+                    previous["pinned_installer_blob"] = None
+                    previous["digest"] = None
+                    break
             continue
         seen.add(version)
         asset = _asset_for(release, version)
