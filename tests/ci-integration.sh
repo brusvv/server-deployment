@@ -15,6 +15,7 @@ bash tests/proxy-stack-orchestration.sh
 echo "== HAProxy backend readiness =="
 bash tests/haproxy-backend-readiness.sh
 python3 tests/haproxy-stage-readiness.py
+python3 tests/haproxy-confirmation-ux.py
 python3 tests/haproxy-bootstrap-stage.py
 
 echo "== eGamesAPI integration adapters =="
