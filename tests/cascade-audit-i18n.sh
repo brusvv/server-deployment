@@ -51,9 +51,14 @@ printf "%s\n" "-P INPUT ACCEPT"'
 
 ru="$(PATH="$bin:$PATH" SD_LANGUAGE=ru bash "$SCRIPT" A)"
 en="$(PATH="$bin:$PATH" SD_LANGUAGE=en bash "$SCRIPT" A)"
+ru_locale="$(PATH="$bin:$PATH" SD_LANGUAGE=ru_RU bash "$SCRIPT" A)"
 
 [[ "$ru" == *"Метаданные аудита"* ]]
 [[ "$ru" == *"Сетевые интерфейсы и маршруты"* ]]
+[[ "$ru" == *"-- маршруты --"* ]]
+[[ "$ru_locale" == *"Метаданные аудита"* ]]
+[[ "$ru_locale" == *"-- маршруты --"* ]]
+[[ "$ru_locale" != *"Audit metadata"* ]]
 [[ "$ru" == *"Справочные порты каскадной схемы"* ]]
 [[ "$ru" == *"VPS A должна быть входной клиентской Node"* ]]
 [[ "$ru" == *"Безопасность"* ]]
