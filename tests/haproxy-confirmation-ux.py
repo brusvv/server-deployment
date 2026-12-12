@@ -50,28 +50,41 @@ def run_case(language: str, payload: bytes, accepted: bool) -> str:
     deadline = time.monotonic() + 5.0
     try:
         while time.monotonic() < deadline:
+            # Reap independently of PTY readability. A PTY master can remain
+            # readable/HUP after the child has printed DECLINED, so waiting
+            # only in the no-data branch can turn a completed case into a
+            # false timeout.
+            waited, child_status = os.waitpid(pid, os.WNOHANG)
+            if waited == pid:
+                status = child_status
+                # Drain any output already buffered by the PTY.
+                while select.select([fd], [], [], 0)[0]:
+                    try:
+                        chunk = os.read(fd, 8192)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                break
+
             remaining = max(0.0, deadline - time.monotonic())
             readable, _, _ = select.select([fd], [], [], min(0.1, remaining))
             if readable:
                 try:
                     chunk = os.read(fd, 8192)
                 except OSError:
-                    break
+                    # EIO can be reported during PTY shutdown just before
+                    # waitpid observes the child's exit. Keep polling.
+                    time.sleep(0.01)
+                    continue
                 if not chunk:
-                    break
+                    time.sleep(0.01)
+                    continue
                 output.extend(chunk)
                 if not sent and b"Apply changes? [y/N]" in output:
                     os.write(fd, payload)
                     sent = True
-                continue
-
-            waited, child_status = os.waitpid(pid, os.WNOHANG)
-            if waited == pid:
-                status = child_status
-                # Continue briefly only while there are buffered PTY bytes.
-                readable, _, _ = select.select([fd], [], [], 0)
-                if not readable:
-                    break
 
         if status is None:
             waited, child_status = os.waitpid(pid, os.WNOHANG)
