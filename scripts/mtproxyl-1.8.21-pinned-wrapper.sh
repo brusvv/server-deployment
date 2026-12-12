@@ -9,27 +9,31 @@ readonly UPSTREAM_VERSION="1.8.21"
 
 die() {
   local message="$1"
-  [[ "${SD_LANGUAGE:-en}" != "ru" ]] || message="$2"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
   printf '%s: %s\n' "$(ui_msg "ERROR" "ОШИБКА")" "$message" >&2
   exit 1
 }
 
 info() {
   local message="$1"
-  [[ "${SD_LANGUAGE:-en}" != "ru" ]] || message="$2"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
   printf '%s: %s\n' "$(ui_msg "INFO" "ИНФО")" "$message"
 }
 
 warn() {
   local message="$1"
-  [[ "${SD_LANGUAGE:-en}" != "ru" ]] || message="$2"
+  [[ "${SD_LANGUAGE:-en}" != ru* ]] || message="$2"
   printf '%s: %s\n' "$(ui_msg "WARNING" "ВНИМАНИЕ")" "$message" >&2
 }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SD_ROOT="${SD_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd -P)}"
 
-if [[ "${SD_LANGUAGE:-}" != "ru" && "${SD_LANGUAGE:-}" != "en" ]]; then
+case "${SD_LANGUAGE:-}" in
+  ru*) export SD_LANGUAGE=ru ;;
+  en*) export SD_LANGUAGE=en ;;
+  *)
+
   language_home="${HOME:-/root}"
   if [[ -n "${SUDO_USER:-}" ]] && command -v getent >/dev/null 2>&1; then
     language_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
@@ -40,11 +44,13 @@ if [[ "${SD_LANGUAGE:-}" != "ru" && "${SD_LANGUAGE:-}" != "en" ]]; then
   if [[ -r "$language_config/server-deployment/selected_language" ]]; then
     IFS= read -r saved_language < "$language_config/server-deployment/selected_language" || true
   fi
-  case "$saved_language" in ru|en) export SD_LANGUAGE="$saved_language" ;; *) export SD_LANGUAGE=en ;; esac
+  case "$saved_language" in ru*) export SD_LANGUAGE=ru ;; en*) export SD_LANGUAGE=en ;; *) export SD_LANGUAGE=en ;; esac
+  ;;
+esac
 fi
 ui_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 DOMAINS_FILE="${SD_DOMAINS_FILE:-$SD_ROOT/config/domains.env}"
 PORTS_FILE="$SD_ROOT/config/ports.env"
