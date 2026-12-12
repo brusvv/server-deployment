@@ -47,7 +47,6 @@ case "${SD_LANGUAGE:-}" in
   case "$saved_language" in ru*) export SD_LANGUAGE=ru ;; en*) export SD_LANGUAGE=en ;; *) export SD_LANGUAGE=en ;; esac
   ;;
 esac
-fi
 ui_msg() {
   local en="$1" ru="$2"
   if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
