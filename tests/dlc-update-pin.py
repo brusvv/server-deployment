@@ -2,9 +2,14 @@
 """Unit tests for reviewed DLC update proposals; no upstream network access."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import os
 from pathlib import Path
+import subprocess
 import sys
+from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,5 +82,40 @@ assert "DLC suffix changes" in report
 assert "old.example.net" in report and "new.example.net" in report
 assert "new.full.example.net" in report
 assert "does not" in report and "change nftables" in report
+
+# The scheduled updater CLI and no-change report follow RU/EN language selection.
+for language, expected, forbidden in (
+    ("ru", "Подготовить предложение обновления закреплённого источника", "Prepare a reviewed update proposal"),
+    ("ru_RU", "Подготовить предложение обновления закреплённого источника", "Prepare a reviewed update proposal"),
+    ("en", "Prepare a reviewed update proposal", "Подготовить предложение обновления закреплённого источника"),
+):
+    env = os.environ.copy()
+    env["SD_LANGUAGE"] = language
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "update-dlc-pin.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+current_manifest_path = ROOT / "config" / "routing" / "sources" / "client-whitelist.yaml"
+current_manifest = module.load_source_manifest(current_manifest_path, overrides_path=None)
+current_commit = current_manifest["dlc"]["commit"]
+for language, expected in (
+    ("ru_RU", "DLC уже актуален"),
+    ("en", "DLC is already current"),
+):
+    output = io.StringIO()
+    with patch.dict(module.os.environ, {"SD_LANGUAGE": language}):
+        module.os.environ.pop("GITHUB_OUTPUT", None)
+        with patch.object(module, "resolve_remote_head", return_value=current_commit):
+            with contextlib.redirect_stdout(output):
+                updated = module.propose_update(
+                    manifest_path=current_manifest_path,
+                    report_path=ROOT / "docs" / "unused-dlc-update-report.md",
+                )
+    assert updated is False
+    assert expected in output.getvalue(), output.getvalue()
 
 print("Reviewed DLC update proposal tests passed.")
