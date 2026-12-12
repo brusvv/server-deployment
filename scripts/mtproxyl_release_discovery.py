@@ -50,23 +50,40 @@ def _asset_for(release: dict[str, Any], version: str) -> dict[str, Any] | None:
     return matches[0]
 
 
+def _default_fetch(url: str) -> bytes:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "server-deployment-mtproxyl-release-check",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=12) as response:
+        if response.status != 200:
+            raise DiscoveryError(f"GitHub API returned HTTP {response.status}")
+        return response.read()
+
+
+def _pinned_tag_commit(version: str, fetch) -> str | None:
+    """Resolve lightweight or annotated Git tags to their immutable commit."""
+    try:
+        ref = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v{version}"))
+        obj = ref.get("object", {})
+        if obj.get("type") == "commit":
+            return obj.get("sha")
+        if obj.get("type") != "tag" or not obj.get("sha"):
+            return None
+        tag = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/tags/{obj['sha']}"))
+        target = tag.get("object", {})
+        return target.get("sha") if target.get("type") == "commit" else None
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError):
+        return None
+
+
 def discover(fetch=None) -> list[dict[str, Any]]:
     """Return releases with installability status; fail closed on API errors."""
-    if fetch is None:
-        def fetch(url: str) -> bytes:
-            request = urllib.request.Request(
-                url,
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                    "User-Agent": "server-deployment-mtproxyl-release-check",
-                },
-            )
-            with urllib.request.urlopen(request, timeout=12) as response:
-                if response.status != 200:
-                    raise DiscoveryError(f"GitHub API returned HTTP {response.status}")
-                return response.read()
-
+    fetch = fetch or _default_fetch
     try:
         payload = json.loads(fetch(API_URL))
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
@@ -91,8 +108,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
         pin = VERIFIED.get(version)
+        tag_commit = _pinned_tag_commit(version, fetch) if pin and asset and digest_match else None
         verified = bool(
-            pin and asset and digest_match
+            pin and tag_commit == pin["commit"] and asset and digest_match
             and digest_match.group(1) == pin["archive_sha256"]
             and asset.get("size", 0) > 0
             and isinstance(asset.get("browser_download_url"), str)
@@ -108,7 +126,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             "reason": None if verified else (
                 "version is not in the reviewed compatibility registry"
                 if not pin else
-                "exact release asset or trusted SHA-256 digest is missing/mismatched"
+                "release tag does not resolve to the pinned commit, or exact asset/digest is missing or mismatched"
             ),
             "pinned_commit": pin["commit"] if verified else None,
             "pinned_installer_blob": pin["installer_blob"] if verified else None,
