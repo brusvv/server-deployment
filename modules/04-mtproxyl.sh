@@ -60,7 +60,7 @@ fi
 bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
 
 assert_bootstrap_ports_safe
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<EOF
 Передача управления установщику MTProxyL. Перед запуском закрепи и проверь локальную копию установщика.
 Используй временный MTProto PROXY_PORT=${bootstrap_port}. На этом этапе WEB остаётся выключенным: закреплённый путь WEB в MTProxyL 1.8.21 требует публичный TCP/443.
