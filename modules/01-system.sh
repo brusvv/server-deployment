@@ -3,7 +3,7 @@ set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
 require_root
 
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   ui_title="Подготовка системы"
   ui_note="Будут установлены базовые сетевые и системные зависимости."
   ui_confirm="Установить обязательные пакеты и создать системные каталоги?"
