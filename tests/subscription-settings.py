@@ -10,7 +10,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch as mock_patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -342,7 +342,7 @@ original_menu = module.interactive_menu
 module.interactive_menu = lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt())
 interrupt_output = io.StringIO()
 try:
-    with patch.dict(module.os.environ, {"SD_LANGUAGE": "en"}):
+    with mock_patch.dict(module.os.environ, {"SD_LANGUAGE": "en"}):
         with contextlib.redirect_stderr(interrupt_output):
             assert module.main(["menu"]) == 130
 finally:
