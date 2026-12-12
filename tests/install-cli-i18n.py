@@ -14,7 +14,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def run(language: str) -> tuple[str, str]:
+def run(language: str, env_language: str | None = None) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="install-cli-i18n-") as raw:
         temp = pathlib.Path(raw)
         project = temp / "project"
@@ -36,6 +36,8 @@ def run(language: str) -> tuple[str, str]:
 
         env = os.environ.copy()
         env.pop("SD_LANGUAGE", None)
+        if env_language is not None:
+            env["SD_LANGUAGE"] = env_language
         env.pop("SUDO_USER", None)
         env["HOME"] = str(home)
         env.pop("XDG_CONFIG_HOME", None)
@@ -138,7 +140,7 @@ def run_bootstrap_error(language: str) -> str:
 
 
 def main() -> None:
-    ru, _ = run("ru")
+    ru, _ = run("ru", env_language="ru_RU")
     en, _ = run("en")
     for fragment in ("Настройка Shadowsocks Bridge", "Включить мост?", "Настройки Shadowsocks Bridge не изменились"):
         if fragment not in ru:
