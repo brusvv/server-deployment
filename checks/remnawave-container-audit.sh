@@ -2,7 +2,7 @@
 # Read-only post-install audit of the pinned eGamesAPI Panel + Node topology.
 set -Eeuo pipefail
 
-_audit_msg() { local en="$1" ru="$2"; if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi; }
+_audit_msg() { local en="$1" ru="$2"; if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi; }
 die() { printf '%s: %s\n' "$(_audit_msg "ERROR" "ОШИБКА")" "$(_audit_msg "$1" "$2")" >&2; exit 1; }
 info() { printf '%s: %s\n' "$(_audit_msg "INFO" "ИНФО")" "$(_audit_msg "$1" "$2")"; }
 
