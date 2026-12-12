@@ -18,7 +18,7 @@ empty list and never permission to fall back to latest.
 Run tests with:
 
 ```sh
-python3 -m unittest tests.test_mtproxyl_release_discovery -v
+python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 ```
 
 This helper is not yet wired into the production installer wrapper. That
