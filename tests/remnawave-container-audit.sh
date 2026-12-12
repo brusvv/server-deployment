@@ -83,6 +83,15 @@ ru_output="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru bash "$ROOT/checks/remnawave-c
 [[ "$ru_output" == *"Health status контейнера — healthy: remnawave"* ]]
 [[ "$ru_output" == *"Ссылки на образы и неизменяемые локальные ID/digest"* ]]
 
+# Regional Russian locale aliases use the same translated operator messages.
+ru_regional="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru_RU bash "$ROOT/checks/remnawave-container-audit.sh")"
+[[ "$ru_regional" == *"ИНФО: Все ожидаемые контейнеры eGamesAPI Panel + Node запущены"* ]]
+if ru_regional_missing="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru_RU FAKE_DOCKER_MISSING=remnawave-nginx bash "$ROOT/checks/remnawave-container-audit.sh" 2>&1)"; then
+  echo "Missing Nginx container unexpectedly passed in ru_RU mode" >&2
+  exit 1
+fi
+[[ "$ru_regional_missing" == *"ОШИБКА: Обязательный контейнер eGamesAPI не запущен: remnawave-nginx"* ]]
+
 if ru_missing="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru FAKE_DOCKER_MISSING=remnawave-nginx bash "$ROOT/checks/remnawave-container-audit.sh" 2>&1)"; then
   echo "Missing Nginx container unexpectedly passed in Russian mode" >&2
   exit 1
