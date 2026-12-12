@@ -80,7 +80,7 @@ class ServerGuardApplyCancelled(ServerGuardAPIError):
 
 def _operator_text(english: str, russian: str) -> str:
     """Select operator-facing CLI text without translating API/config identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 def _read_ascii_confirmation(prompt: str, expected: str) -> bool:
@@ -2014,28 +2014,31 @@ def apply_server_ru_guard(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Xray Server RU Guard, DNS preflight and Config Profile rollback.",
+        "Управление Xray Server RU Guard, предварительной DNS-проверкой и откатом Config Profile.",
+    ))
     parser.add_argument("action", choices=("allowlist-status", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
-    parser.add_argument("--profile-name", help="exact Remnawave Config Profile name (not required for allowlist-status)")
+    parser.add_argument("--profile-name", help=_operator_text("exact Remnawave Config Profile name (not required for allowlist-status)", "точное имя Config Profile Remnawave (не требуется для allowlist-status)"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument(
         "--ru-zone-ipv6",
         default=str(DEFAULT_IPV6_ZONE_FILE),
-        help="separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)",
+        help=_operator_text("separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)", "отдельный файл IPv6-префиксов RU-zone (обязателен, если у ALLOW apex есть ответы AAAA)"),
     )
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
-    parser.add_argument("--backup", help="exact saved Server Guard backup path or filename")
+    parser.add_argument("--backup", help=_operator_text("exact saved Server Guard backup path or filename", "точный путь или имя сохранённой резервной копии Server Guard"))
     parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
     parser.add_argument(
         "--require-vps-a",
         action="store_true",
-        help="require a validated upstream outbound to VPS-A (cascade topology only)",
+        help=_operator_text("require a validated upstream outbound to VPS-A (cascade topology only)", "требовать проверенный upstream outbound на VPS-A (только для каскадной схемы)"),
     )
     args = parser.parse_args(argv)
     if args.action != "allowlist-status" and not args.profile_name:
-        parser.error("--profile-name is required for this action")
+        parser.error(_operator_text("--profile-name is required for this action", "для этого действия требуется параметр --profile-name"))
     try:
         if args.action == "allowlist-status":
             result = inspect_manual_allowlist(
@@ -2051,7 +2054,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "select-vps-a":
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ServerGuardApplyCancelled("VPS-A outbound selection requires an interactive TTY")
+                raise ServerGuardApplyCancelled(_operator_text("VPS-A outbound selection requires an interactive TTY", "выбор outbound для VPS-A требует интерактивного терминала"))
             result = select_vps_a_outbound(
                 args.profile_name,
                 state_file=args.state_file,
