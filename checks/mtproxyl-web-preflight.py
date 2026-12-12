@@ -40,34 +40,59 @@ def _operator_text(english: str, russian: str) -> str:
 
 
 _LABELS_RU = {
-    "Configuration files": "Файлы конфигурации",
-    "MTProxyL source files": "Исходные файлы MTProxyL",
-    "MTProxyL version": "Версия MTProxyL",
-    "MTProxyL commit marker": "Маркер commit MTProxyL",
     "WEB activation state": "Состояние активации WEB",
     "PROXY_MODE": "Режим PROXY_MODE",
     "Telemt WEB bind scope": "Адрес привязки WEB в Telemt",
-    "WEB public port prerequisite": "Проверка публичного порта WEB",
-    "Current Telemt state": "Текущее состояние Telemt",
-    "MTProxyL protection state": "Состояние защиты MTProxyL",
-    "PROXY_PORT change side effects": "Последствия изменения PROXY_PORT",
-    "SNI collision check": "Проверка конфликтов SNI",
     "WEB public A record": "Публичная A-запись WEB",
-    "WEB DNS origin agreement": "Соответствие DNS origin WEB",
-    "WEB TLS certificate": "TLS-сертификат WEB",
-    "Socket inventory": "Список TCP-сокетов",
-    "Public Xray :443 preserved": "Публичный Xray :443 сохранён",
-    "No premature HAProxy :443 bind": "HAProxy не занял :443 преждевременно",
-    "Telemt listener handover state": "Состояние переключения listener Telemt",
-    "Temporary SNI listener": "Временный SNI listener",
-    "Active HAProxy config": "Активная конфигурация HAProxy",
     "Bootstrap SNI config bind": "Привязка bootstrap SNI в конфигурации",
-    "Active config public bind": "Публичная привязка текущей конфигурации",
     "HAProxy syntax": "Синтаксис HAProxy",
     "systemd unit": "Юнит systemd",
     "systemd ExecStart": "Команда ExecStart systemd",
     "Selfmask backend port": "Порт backend Selfmask",
+    "Configuration files": "Файлы конфигурации",
+    "MTProxyL source files": "Исходные файлы MTProxyL",
+    "MTProxyL version": "Версия MTProxyL",
+    "MTProxyL commit marker": "Маркер commit MTProxyL",
+    "Current Telemt state": "Состояние Telemt",
+    "MTProxyL protection state": "Состояние защиты MTProxyL",
+    "WEB / Selfmask SNI separation": "Разделение SNI WEB и Selfmask",
+    "Selfmask / WEB port separation": "Разделение портов Selfmask и WEB",
+    "WEB frontend topology": "Топология WEB frontend",
+    "Telemt listener handover state": "Состояние переключения listener Telemt",
+    "Temporary SNI listener": "Временный SNI listener",
+    "WEB TLS certificate": "TLS-сертификат WEB",
+    "SNI collision check": "Проверка конфликтов SNI",
+    "Socket inventory": "Список TCP-сокетов",
+    "Public Xray :443 preserved": "Публичный порт Xray :443 сохранён",
+    "No premature HAProxy :443 bind": "HAProxy не занял :443 преждевременно",
+    "Active HAProxy config": "Активная конфигурация HAProxy",
+    "Active config public bind": "Публичная привязка активной конфигурации",
+    "WEB DNS origin agreement": "Соответствие DNS WEB адресу VPS",
+    "Public WEB SNI route": "Публичный SNI-маршрут WEB",
+    "Public MTProto fallback": "Резервный маршрут MTProto",
+    "Selfmask loopback-only bind": "Привязка Selfmask только к loopback",
+    "Selfmask port agreement": "Соответствие порта Selfmask",
+    "Selfmask bind port": "Порт привязки Selfmask",
+    "PROXY_PORT change side effects": "Последствия изменения PROXY_PORT",
+    "WEB public port prerequisite": "Проверка публичного порта WEB",
 }
+
+
+def _localized_label(label: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return label
+    direct = _LABELS_RU.get(label)
+    if direct:
+        return direct
+    if label.startswith("MTProxyL source integrity "):
+        return "Целостность исходного файла MTProxyL " + label[len("MTProxyL source integrity "):]
+    if label.endswith(" reservation"):
+        return "Резервирование порта " + label[:-len(" reservation")]
+    if label.startswith("systemd "):
+        return "Параметр systemd " + label[len("systemd "):]
+    if label.endswith(" routed to Xray"):
+        return label[:-len(" routed to Xray")] + " направлен в Xray"
+    return label
 
 
 def _localized_detail(detail: str) -> str:
@@ -79,8 +104,86 @@ def _localized_detail(detail: str) -> str:
         "certificate and private key do not match": "сертификат и приватный ключ не совпадают",
         "WEB_DOMAIN and SELFMASK_DOMAIN must be distinct": "WEB_DOMAIN и SELFMASK_DOMAIN должны различаться",
         "unknown/non-WEB SNI falls through to mtproxyl_mtproto": "неизвестный или не-WEB SNI направляется в mtproxyl_mtproto",
+        "required source files exist": "все необходимые исходные файлы присутствуют",
+        "VERSION marker not found": "маркер VERSION не найден",
+        "WEB is explicitly disabled; pre-enable gate is applicable": "WEB явно отключён; применима предварительная проверка перед включением",
+        "PROXY_PORT=443 is staged in settings": "в настройках подготовлен PROXY_PORT=443",
+        "WEB_DNS_CHECK=false; CDN/proxy routing and HTTP-01 forwarding require operator verification": "WEB_DNS_CHECK=false; маршрутизацию CDN/proxy и передачу HTTP-01 нужно проверить вручную",
+        "matches reviewed upstream blob": "совпадает с проверенным upstream blob",
+        "WEB_FRONTEND=haproxy-nginx selects the separate external-HAProxy/Nginx topology": "WEB_FRONTEND=haproxy-nginx выбирает отдельную схему с внешним HAProxy и Nginx",
+        "native embedded HAProxy selected": "выбрана встроенная схема HAProxy",
+        "geoblock, SYN limiter and Zapret2 are inactive; port staging will not migrate their firewall rules": "geoblock, SYN limiter и Zapret2 выключены; подготовка порта не будет переносить их правила firewall",
+        "domains are distinct": "домены различаются",
+        "WEB and Selfmask are outside the Remnawave SNI set": "домены WEB и Selfmask не входят в набор SNI Remnawave",
+        "invalid WEB/Selfmask domains prevent certificate lookup": "некорректные домены WEB/Selfmask не позволяют проверить сертификат",
+        "HAProxy must not own public :443 before the Xray handover": "до переключения с Xray порт :443 не должен принадлежать HAProxy",
+        "current custom config already contains :443; refusing pre-cutover WEB preparation": "текущая пользовательская конфигурация уже содержит :443; подготовка WEB до переключения запрещена",
+        "unit references the configured binary and active config": "юнит ссылается на указанный бинарный файл и активную конфигурацию",
     }
-    return exact.get(detail, detail)
+    direct = exact.get(detail)
+    if direct:
+        return direct
+    if detail.startswith("expected ") and ", found " in detail:
+        expected, found = detail[len("expected "):].split(", found ", 1)
+        return f"ожидалось {expected}, обнаружено {found}"
+    if detail.startswith("missing sections:"):
+        return "отсутствуют секции: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("missing or symlinked:"):
+        return "отсутствуют или являются symlink: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("MTProxyL source "):
+        return "исходный файл MTProxyL " + detail[len("MTProxyL source "):]
+    if detail.startswith("WEB_LISTEN_ADDR="):
+        return detail.replace("; expected loopback-only", "; ожидается привязка только к loopback")
+    if detail.startswith("mtproxyl_public routes "):
+        return "mtproxyl_public направляет " + detail[len("mtproxyl_public routes "):]
+    if detail.startswith("no IPv4 A answer for "):
+        return "не получена IPv4 A-запись для " + detail[len("no IPv4 A answer for "):]
+    if re.fullmatch(r"\d+ TCP listener\(s\)", detail):
+        return "Количество TCP-сокетов: " + detail.split()[0]
+    if detail.startswith("not a regular non-symlink file:"):
+        return "ожидался обычный файл без symlink: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("missing or symlinked:"):
+        return "отсутствуют или являются symlink: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("missing .branch marker; expected "):
+        return "маркер .branch не найден; ожидался commit " + detail.split("expected ", 1)[1]
+    if detail.startswith("cannot stat certificate/key:"):
+        return "не удалось получить сведения о сертификате/ключе: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("private key permissions are too broad:"):
+        return "права приватного ключа слишком широкие: " + detail[len("private key permissions are too broad:"):].replace("expected no group/other access", "ожидаются права без доступа группы и остальных")
+    if detail.startswith("valid certificate covers "):
+        return "валидный сертификат покрывает " + detail[len("valid certificate covers "):]
+    if detail.startswith("native embedded-HAProxy shared WEB requires PROXY_PORT=443;"):
+        current = detail.split("current value is ", 1)[1].split(". Do not change", 1)[0] if "current value is " in detail else "unknown"
+        return f"для встроенной схемы shared WEB с HAProxy требуется PROXY_PORT=443; текущее значение — {current}. Не меняй его при работающем Telemt: команда upstream settings set перезапускает движок."
+    if detail.startswith("active protections would be migrated by upstream settings set:"):
+        return "при активных мерах защиты upstream settings set перенесёт настройки: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("WEB_LISTEN_ADDR="):
+        return detail.replace("; expected loopback-only", "; ожидается привязка только к loopback")
+    if detail.startswith("cannot verify nft-rules.conf:"):
+        return "не удалось проверить nft-rules.conf: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("no IPv4 A answer for "):
+        return "не получена IPv4 A-запись для " + detail[len("no IPv4 A answer for "):]
+    if detail.startswith("cannot prove WEB A record matches VPS;"):
+        return "не удалось подтвердить совпадение WEB A-записи с VPS; передай --server-public-ip (" + detail.split("(",1)[1]
+    if detail.startswith("old direct Telemt listener :"):
+        return detail.replace("old direct Telemt listener", "старый прямой listener Telemt").replace(" is stopped", " остановлен").replace(" is still owned by ", " всё ещё принадлежит ")
+    if detail.startswith("expected only Xray owner hint "):
+        return "ожидался только владелец Xray с признаком " + detail[len("expected only Xray owner hint "):]
+    if detail.startswith("expected :") and " owned by HAProxy; found " in detail:
+        return "ожидался listener " + detail[len("expected "):].replace(" owned by HAProxy; found ", " с владельцем HAProxy; обнаружено ")
+    if detail.startswith(":") and " owned by " in detail:
+        return "listener " + detail[1:].replace(" owned by ", " принадлежит ")
+    if detail.startswith("invalid/duplicate port or already occupied by "):
+        return "некорректный/повторяющийся порт или порт уже занят процессом " + detail[len("invalid/duplicate port or already occupied by "):]
+    if detail.startswith("Selfmask :") and " conflicts with a WEB private listener" in detail:
+        return detail.replace(" conflicts with a WEB private listener", " конфликтует с приватным listener WEB")
+    if detail.startswith("Selfmask :") and " is distinct from WEB private ports" in detail:
+        return detail.replace(" is distinct from WEB private ports", " не совпадает с приватными портами WEB")
+    if detail.startswith("expected both "):
+        return "ожидались оба пути: " + detail[len("expected both "):]
+    if detail.startswith("expected loaded") or detail.startswith("expected active") or detail.startswith("expected running"):
+        return "ожидалось: " + detail
+    return detail
 
 
 class Report:
@@ -90,7 +193,7 @@ class Report:
     def add(self, level: str, label: str, detail: str) -> None:
         self.counts[level] += 1
         if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-            label = _LABELS_RU.get(label, label)
+            label = _localized_label(label)
             detail = _localized_detail(detail)
         print(f"[{level}] {label}: {detail}")
 
@@ -251,23 +354,26 @@ def all_bind_ports(config_text: str) -> set[int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mtproxyl-dir", type=pathlib.Path, required=True)
-    parser.add_argument("--settings", type=pathlib.Path, required=True)
-    parser.add_argument("--domains", type=pathlib.Path, required=True)
-    parser.add_argument("--ports", type=pathlib.Path, required=True)
-    parser.add_argument("--services", type=pathlib.Path, required=True)
-    parser.add_argument("--haproxy-config", type=pathlib.Path, required=True)
-    parser.add_argument("--haproxy-binary", type=pathlib.Path, required=True)
-    parser.add_argument("--systemd-unit", default="mtproxyl-haproxy.service")
-    parser.add_argument("--ss-command", default="ss")
-    parser.add_argument("--systemctl-command", default="systemctl")
-    parser.add_argument("--getent-command", default="getent")
-    parser.add_argument("--openssl-command", default="openssl")
-    parser.add_argument("--git-command", default="git")
-    parser.add_argument("--server-public-ip", default="")
-    parser.add_argument("--letsencrypt-dir", type=pathlib.Path, default=pathlib.Path("/etc/letsencrypt/live"))
-    parser.add_argument("--nft-settings", type=pathlib.Path)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Read-only preflight for the pinned MTProxyL 1.8.21 WEB shared-mode transition.",
+        "Предварительная проверка перехода на общий WEB-режим MTProxyL 1.8.21 (только чтение)."
+    ))
+    parser.add_argument("--mtproxyl-dir", type=pathlib.Path, required=True, help=_operator_text("MTProxyL installation directory", "Каталог установки MTProxyL"))
+    parser.add_argument("--settings", type=pathlib.Path, required=True, help=_operator_text("MTProxyL settings.conf", "Файл settings.conf MTProxyL"))
+    parser.add_argument("--domains", type=pathlib.Path, required=True, help=_operator_text("Server Deployment domains.env", "Файл domains.env Server Deployment"))
+    parser.add_argument("--ports", type=pathlib.Path, required=True, help=_operator_text("Server Deployment ports.env", "Файл ports.env Server Deployment"))
+    parser.add_argument("--services", type=pathlib.Path, required=True, help=_operator_text("Server Deployment services.env", "Файл services.env Server Deployment"))
+    parser.add_argument("--haproxy-config", type=pathlib.Path, required=True, help=_operator_text("Active custom HAProxy config", "Активная пользовательская конфигурация HAProxy"))
+    parser.add_argument("--haproxy-binary", type=pathlib.Path, required=True, help=_operator_text("Installed HAProxy binary", "Установленный бинарный файл HAProxy"))
+    parser.add_argument("--systemd-unit", default="mtproxyl-haproxy.service", help=_operator_text("HAProxy systemd unit", "Юнит HAProxy в systemd"))
+    parser.add_argument("--ss-command", default="ss", help=_operator_text("ss executable", "Исполняемый файл ss"))
+    parser.add_argument("--systemctl-command", default="systemctl", help=_operator_text("systemctl executable", "Исполняемый файл systemctl"))
+    parser.add_argument("--getent-command", default="getent", help=_operator_text("getent executable", "Исполняемый файл getent"))
+    parser.add_argument("--openssl-command", default="openssl", help=_operator_text("OpenSSL executable", "Исполняемый файл OpenSSL"))
+    parser.add_argument("--git-command", default="git", help=_operator_text("Git executable", "Исполняемый файл Git"))
+    parser.add_argument("--server-public-ip", default="", help=_operator_text("Expected public IPv4 address", "Ожидаемый публичный IPv4-адрес"))
+    parser.add_argument("--letsencrypt-dir", type=pathlib.Path, default=pathlib.Path("/etc/letsencrypt/live"), help=_operator_text("Let's Encrypt live certificate directory", "Каталог действующих сертификатов Let's Encrypt"))
+    parser.add_argument("--nft-settings", type=pathlib.Path, help=_operator_text("MTProxyL nft-rules.conf path", "Путь к nft-rules.conf MTProxyL"))
     args = parser.parse_args()
 
     report = Report()

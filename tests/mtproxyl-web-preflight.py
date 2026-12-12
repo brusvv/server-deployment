@@ -208,6 +208,25 @@ def main() -> None:
             path: path.read_bytes()
             for path in (settings, domains, ports, services, nft_settings, config, cert, key)
         }
+        help_env = os.environ.copy()
+        help_env["SD_LANGUAGE"] = "ru_RU"
+        help_ru = subprocess.run(
+            [sys.executable, str(PREFLIGHT), "--help"],
+            text=True, capture_output=True, check=False, env=help_env,
+        )
+        assert help_ru.returncode == 0, help_ru.stderr
+        assert "Предварительная проверка перехода на общий WEB-режим" in help_ru.stdout
+        assert "Файл settings.conf MTProxyL" in help_ru.stdout
+
+        help_env["SD_LANGUAGE"] = "en"
+        help_en = subprocess.run(
+            [sys.executable, str(PREFLIGHT), "--help"],
+            text=True, capture_output=True, check=False, env=help_env,
+        )
+        assert help_en.returncode == 0, help_en.stderr
+        assert "Read-only preflight for the pinned MTProxyL" in help_en.stdout
+        assert "MTProxyL settings.conf" in help_en.stdout
+
         good = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert good.returncode == 0, good.stdout + good.stderr
 
@@ -237,6 +256,14 @@ def main() -> None:
         })
         assert old_port.returncode == 1
         assert "native embedded-HAProxy shared WEB requires PROXY_PORT=443" in old_port.stdout
+        old_port_ru = run(command, {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "TEST_TELEMT_AT_BOOTSTRAP": "1",
+            "SD_LANGUAGE": "ru_RU",
+        })
+        assert old_port_ru.returncode == 1
+        assert "для встроенной схемы shared WEB с HAProxy требуется PROXY_PORT=443" in old_port_ru.stdout
+        assert "native embedded-HAProxy shared WEB requires PROXY_PORT=443" not in old_port_ru.stdout
         settings.write_text(original_settings, encoding="utf-8")
 
         drifted_source = run(command, {

@@ -82,7 +82,7 @@ class Readiness:
 
     def check(self, ok: bool, label: str, detail: str) -> None:
         if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-            label = _LABELS_RU.get(label, label)
+            label = _localized_label(label)
             detail = _localized_detail(detail)
         line = f"[{'PASS' if ok else 'BLOCK'}] {label}: {detail}"
         print(line)
@@ -104,7 +104,10 @@ class Readiness:
 
 def read_settings(path: pathlib.Path) -> dict[str, str]:
     if path.is_symlink() or not path.is_file():
-        raise OSError(f"not a regular non-symlink file: {path}")
+        raise OSError(_operator_text(
+            f"not a regular non-symlink file: {path}",
+            f"ожидался обычный файл без symlink: {path}"
+        ))
     values: dict[str, str] = {}
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
@@ -149,16 +152,21 @@ def extract_section(lines: list[str], kind: str, name: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--settings", required=True, type=pathlib.Path)
-    parser.add_argument("--config", required=True, type=pathlib.Path)
-    parser.add_argument("--web-domain", required=True)
-    parser.add_argument("--selfmask-domain", required=True)
-    parser.add_argument("--selfmask-port", default="8444")
-    parser.add_argument("--remnawave-sni-domains", default="")
-    parser.add_argument("--panel-domain", default="")
-    parser.add_argument("--subscription-domain", default="")
-    parser.add_argument("--selfsteal-domain", default="")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Read-only readiness check for the MTProxyL WEB + Selfmask HAProxy layout.",
+        "Проверка готовности схемы MTProxyL WEB + Selfmask с HAProxy (только чтение)."
+    ))
+    parser.add_argument("--settings", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to MTProxyL settings.conf", "Путь к settings.conf MTProxyL"))
+    parser.add_argument("--config", required=True, type=pathlib.Path,
+                        help=_operator_text("Path to the active custom HAProxy config", "Путь к активной пользовательской конфигурации HAProxy"))
+    parser.add_argument("--web-domain", required=True, help=_operator_text("Configured WEB hostname", "Домен WEB из конфигурации проекта"))
+    parser.add_argument("--selfmask-domain", required=True, help=_operator_text("Configured Selfmask hostname", "Домен Selfmask из конфигурации проекта"))
+    parser.add_argument("--selfmask-port", default="8444", help=_operator_text("Loopback Selfmask backend port", "Порт backend Selfmask на loopback"))
+    parser.add_argument("--remnawave-sni-domains", default="", help=_operator_text("Space/comma-separated Remnawave SNI hostnames", "Список SNI-доменов Remnawave через пробел или запятую"))
+    parser.add_argument("--panel-domain", default="", help=_operator_text("Panel hostname", "Домен Panel"))
+    parser.add_argument("--subscription-domain", default="", help=_operator_text("Subscription hostname", "Домен подписок"))
+    parser.add_argument("--selfsteal-domain", default="", help=_operator_text("Node/SelfSteal hostname", "Домен Node/SelfSteal"))
     args = parser.parse_args()
 
     result = Readiness()

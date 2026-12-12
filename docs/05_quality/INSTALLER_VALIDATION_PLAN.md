@@ -310,3 +310,11 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 - SNI bootstrap manager: verify `ru_RU` regional locale, safe localized handling of configuration/status errors and unchanged English help.
 - CI workflow: verify the new concurrency policy does not cancel the active PR run when a newer commit is queued. A PASS still requires both jobs on the same exact HEAD.
 - The exhaustive user-visible string audit remains open for rare rollback/helper branches and raw third-party diagnostics. Preserve raw upstream error detail where it is useful, but provide a localized operator-facing context.
+
+
+## Additional MTProxyL diagnostic localization — 2026-12-12
+
+- Added RU/EN output and help checks for the MTProxyL WEB + Selfmask readiness inspector and the pinned WEB preflight, including a blocker test for the native shared-WEB `PROXY_PORT=443` prerequisite.
+- Regional locale values such as `ru_RU` are now covered by the focused tests.
+- These are mocked read-only checks. They do not enable WEB, change Telemt settings, reload HAProxy or alter public listeners.
+- Continue the exhaustive string audit for the remaining direct diagnostics and rare helper/rollback paths. Full localization is not yet accepted.

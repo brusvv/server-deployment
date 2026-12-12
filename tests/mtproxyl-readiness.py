@@ -87,6 +87,21 @@ def main() -> None:
         assert "Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО" in russian.stdout
         assert "Разделение WEB и Selfmask" in russian.stdout
         assert "[PASS]" in russian.stdout
+        help_env = os.environ.copy()
+        help_env["SD_LANGUAGE"] = "ru_RU"
+        help_ru = subprocess.run(
+            [sys.executable, str(CHECKER), "--help"],
+            text=True, capture_output=True, check=False, env=help_env,
+        )
+        assert help_ru.returncode == 0, help_ru.stderr
+        assert "Проверка готовности схемы MTProxyL WEB + Selfmask" in help_ru.stdout
+        assert "Путь к settings.conf MTProxyL" in help_ru.stdout
+
+        settings.write_text(SETTINGS.replace("FRONT_SERVER='haproxy'", "FRONT_SERVER='nginx'"), encoding="utf-8")
+        bad_setting_ru = run(settings, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert bad_setting_ru.returncode == 1
+        assert "ожидалось 'haproxy', обнаружено 'nginx'" in bad_setting_ru.stdout
+        settings.write_text(SETTINGS, encoding="utf-8")
 
         # The upstream WEB domain may be derived from the Selfmask domain,
         # but a saved explicit value must agree with domains.env.
@@ -166,6 +181,9 @@ def main() -> None:
         result = run(linked, config)
         assert result.returncode == 1
         assert "not a regular non-symlink file" in result.stdout
+        localized_link_error = run(linked, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert localized_link_error.returncode == 1
+        assert "ожидался обычный файл без symlink" in localized_link_error.stdout
 
     print("MTProxyL WEB + Selfmask readiness regressions passed.")
 

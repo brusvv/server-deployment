@@ -548,3 +548,11 @@ CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Pa
 - Removed duplicate entries in the MTProxyL runtime inspector's Russian maps, fixed a fixture newline escape, and removed a duplicate `py_compile` argument from `tests/ci-fast.sh`.
 - Changed GitHub Actions concurrency from cancelling an in-progress run to leaving it running and queuing the newer run. The previous policy could cancel Fast/static while the suite was actively executing after every push. The next PR run will validate this behavior on the new HEAD.
 - The full source-string audit is still open. Remaining review targets include less common helper/rollback branches under `checks/`, subprocess/API exception presentation and direct helper `--help` output. Do not mark the entire repository localization audit complete based on these focused changes.
+
+
+### Follow-up audit — MTProxyL readiness and WEB preflight diagnostics (2026-12-12)
+
+- Extended RU/EN output for the read-only MTProxyL WEB + Selfmask readiness command: summary labels, common expected/found messages, duplicate-domain and missing-section diagnostics, and `--help` descriptions.
+- Extended the pinned MTProxyL WEB preflight's RU/EN output: report labels for topology, listeners, port reservations and systemd; operator-facing certificate, PROXY_PORT, DNS and ownership explanations; and all CLI help descriptions.
+- Added RU/EN checks for regional `ru_RU` locale handling, localized blockers and help output. Technical setting names, service names, paths, port numbers, source hashes and raw upstream command diagnostics remain literal where that is necessary for remediation.
+- The full repository localization audit remains open. Continue with direct command output and uncommon error/rollback branches in `checks/`, `lib/` and `scripts/`; raw vendor errors should retain the useful diagnostic while receiving a localized operator-facing explanation.
