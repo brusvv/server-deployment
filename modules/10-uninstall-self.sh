@@ -5,7 +5,7 @@ export SD_ROOT="$ROOT_DIR"
 source "$ROOT_DIR/lib/common.sh"
 _sd_msg() {
   local en="$1" ru="$2"
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 require_root() { [[ "${EUID:-$(id -u)}" == 0 ]] || { printf '%s\n' "$(_sd_msg "Run as root (sudo)." "Запусти команду от root (через sudo).")" >&2; exit 1; }; }
 require_root
@@ -25,7 +25,7 @@ case "/$STATE_DIR/" in */../*) printf '%s\n' "$(_sd_msg "ERROR: STATE_DIR must n
 }
 [[ -r /dev/tty && -w /dev/tty ]] || { printf '%s\n' "$(_sd_msg "ERROR: interactive terminal required." "ОШИБКА: требуется интерактивный терминал.")" >&2; exit 1; }
 [[ -d "$ROOT_DIR/.git" && -f "$ROOT_DIR/install.sh" ]] || { printf '%s\n' "$(_sd_msg "ERROR: refusing to remove an unrecognized project directory: $ROOT_DIR" "ОШИБКА: отказ удалять каталог, не распознанный как каталог проекта: $ROOT_DIR")" >&2; exit 1; }
-if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then
+if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   printf '\nSERVER DEPLOYMENT — УДАЛЕНИЕ ФАЙЛОВ ПРОЕКТА\n'
   printf 'Каталог проекта: %s\n' "$ROOT_DIR"
   printf 'Журналы: /var/log/server-deployment\nСостояние: %s (включая WARP и общий API-токен Remnawave)\n' "$STATE_DIR"
@@ -42,7 +42,7 @@ else
 fi
 [[ "$answer" == DELETE ]] || { printf '%s\n' "$(_sd_msg "Cancelled." "Отменено.")"; exit 0; }
 [[ "$ROOT_DIR" == /opt/server-deployment ]] || {
-  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf 'Отказ автоматически удалять нестандартный каталог проекта. Удали его вручную: %s\n' "$ROOT_DIR" >&2
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf 'Отказ автоматически удалять нестандартный каталог проекта. Удали его вручную: %s\n' "$ROOT_DIR" >&2
   else printf 'Refusing to remove non-default project path automatically. Remove manually: %s\n' "$ROOT_DIR" >&2; fi
   exit 1
 }
