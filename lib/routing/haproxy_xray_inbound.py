@@ -56,7 +56,7 @@ class InboundError(RuntimeError):
 
 def _operator_text(english: str, russian: str) -> str:
     """Localize operator-facing CLI text while preserving technical identifiers."""
-    return russian if os.environ.get("SD_LANGUAGE", "ru") == "ru" else english
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
 # ANSI colors are used only for interactive terminal output. JSON output and
