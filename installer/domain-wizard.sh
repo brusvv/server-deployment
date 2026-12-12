@@ -2,7 +2,7 @@
 # Interactive domain configuration collected after profile confirmation.
 set -Eeuo pipefail
 
-_domain_wizard_is_ru() { [[ "${SD_LANGUAGE:-en}" == "ru" ]]; }
+_domain_wizard_is_ru() { [[ "${SD_LANGUAGE:-en}" == ru* ]]; }
 
 _domain_wizard_use_color() {
   [[ -r /dev/tty && -w /dev/tty && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]
