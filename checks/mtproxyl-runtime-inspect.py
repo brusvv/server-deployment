@@ -68,6 +68,24 @@ _LABELS_RU = {
     "PROXY_PORT agreement": "Согласование PROXY_PORT",
     "HTTPS cutover gate": "Проверка готовности переключения HTTPS",
     "Xray loopback target": "Loopback-адрес Xray",
+    "HAProxy config": "Конфигурация HAProxy",
+    "HAProxy binary": "Исполняемый файл HAProxy",
+    "systemd enabled state": "Состояние автозапуска systemd",
+    "systemd MainPID": "Основной PID systemd",
+    "systemd ExecStart": "Команда запуска systemd",
+    "systemd LoadState": "Состояние загрузки systemd",
+    "systemd ActiveState": "Состояние активности systemd",
+    "systemd SubState": "Подсостояние systemd",
+    "Public SNI frontend mode": "Режим публичного SNI frontend",
+    "TLS ClientHello inspection": "Проверка TLS ClientHello",
+    "MTProto fallback": "Резервный маршрут MTProto",
+    "WEB SNI route": "Маршрут WEB по SNI",
+    "HTTP/ACME route": "Маршрут HTTP/ACME",
+    "PROXY_PORT agreement": "Согласование PROXY_PORT",
+    "HTTPS cutover gate": "Проверка готовности переключения HTTPS",
+    "Xray PROXY sender": "Отправка PROXY в Xray",
+    "HAProxy syntax": "Проверка синтаксиса HAProxy",
+    "Socket inventory": "Список TCP-сокетов",
 }
 _DETAILS_RU = {
     "not a readable regular file": "файл недоступен для чтения или не является обычным файлом",
@@ -78,12 +96,61 @@ _DETAILS_RU = {
     "no matching TCP listener": "подходящий TCP listener не найден",
     "not probed: non-loopback destination": "проверка не выполнялась: адрес не loopback",
     "TCP connect succeeded": "TCP-соединение установлено",
+    "HAProxy owns the listener": "listener принадлежит HAProxy",
+    "listener exists; ss did not expose process ownership": "listener существует; ss не показал владельца процесса",
+    "no matching TCP listener": "подходящий TCP listener не найден",
+    "not probed: non-loopback destination": "проверка не выполнялась: адрес не loopback",
+    "PROXY_PORT is not recorded in MTProxyL settings": "PROXY_PORT не указан в настройках MTProxyL",
+    "backend sends PROXY v1": "backend отправляет заголовок PROXY v1",
+    "public frontend waits for a TLS ClientHello": "публичный frontend ожидает TLS ClientHello",
+    "default_backend mtproxyl_mtproto": "резервный backend — mtproxyl_mtproto",
+    "remnawave_sni ACL -> remnawave_xray": "ACL remnawave_sni направляет трафик в remnawave_xray",
+    "Remnawave route precedes WEB route": "маршрут Remnawave расположен перед маршрутом WEB",
+    "TCP connect failed": "не удалось установить TCP-соединение",
 }
 
 
+def _localize_label(label: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return label
+    direct = _LABELS_RU.get(label)
+    if direct:
+        return direct
+    if label.startswith("frontend "):
+        return "Frontend HAProxy " + label[len("frontend "):]
+    if label.startswith("backend TCP "):
+        return "TCP-проверка backend " + label[len("backend TCP "):]
+    if label.startswith("backend "):
+        return "Backend HAProxy " + label[len("backend "):]
+    if label.startswith("listener "):
+        return "Listener HAProxy " + label[len("listener "):]
+    return label
+
+
 def _localize_detail(detail: str) -> str:
-    if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-        return _DETAILS_RU.get(detail, detail)
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return detail
+    direct = _DETAILS_RU.get(detail)
+    if direct:
+        return direct
+    if detail.startswith("expected ") and ", found " in detail:
+        expected, found = detail[len("expected "):].split(", found ", 1)
+        return f"ожидалось {expected}, обнаружено {found}"
+    if re.fullmatch(r"\d+ bind\(s\)", detail):
+        return detail.replace(" bind(s)", " привязок")
+    if detail.startswith("not a readable regular file:"):
+        return "файл недоступен для чтения или не является обычным: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("not executable:"):
+        return "файл не имеет права на выполнение: " + detail.split(":", 1)[1].strip()
+    if detail.startswith("owned by ") and ", not HAProxy" in detail:
+        owner = detail[len("owned by "):].split(", not HAProxy", 1)[0]
+        return f"владелец — {owner}; это не HAProxy"
+    if detail.startswith("HAProxy uses "):
+        return detail.replace("HAProxy uses ", "HAProxy использует ", 1).replace(
+            "; target :", "; целевой порт :"
+        ).replace(". No change attempted.", ". Изменения не выполнялись.")
+    if detail.startswith("TCP connect failed:"):
+        return "не удалось установить TCP-соединение: " + detail.split(":", 1)[1].strip()
     return detail
 
 
@@ -93,7 +160,7 @@ class Report:
 
     def add(self, level: str, label: str, detail: str):
         self.counts[level] += 1
-        rendered_label = _LABELS_RU.get(label, label) if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else label
+        rendered_label = _localize_label(label)
         print(f"[{level}] {rendered_label}: {_localize_detail(detail)}")
 
     def finish(self) -> int:
@@ -605,13 +672,14 @@ def main() -> int:
     parser.add_argument("--allow-missing-xray", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.target_public_port <= 65535 or not 1 <= args.xray_port <= 65535:
-        print("[BLOCK] invalid port range")
+        print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
         return 1
     args.require_xray = not args.allow_missing_xray
     try:
         return inspect(args)
     except subprocess.TimeoutExpired as exc:
-        print(f"[BLOCK] command timeout: {exc.cmd}")
+        print(_operator_text(f"[BLOCK] command timeout: {exc.cmd}",
+                             f"[BLOCK] превышено время ожидания команды: {exc.cmd}"))
         return 1
 
 

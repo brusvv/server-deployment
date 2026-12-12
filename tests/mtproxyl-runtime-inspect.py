@@ -146,6 +146,15 @@ def main():
         assert "Маршрут Remnawave по SNI" in russian.stdout
         assert "ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ" in russian.stdout
         assert "[PASS]" in russian.stdout and "[BLOCK]" not in russian.stdout
+        assert "Проверка синтаксиса HAProxy" in russian.stdout
+        assert "Проверка готовности переключения HTTPS" in russian.stdout
+        assert "HAProxy использует" in russian.stdout
+        assert "TCP-соединение установлено" in russian.stdout
+        assert "READY WITH WARNINGS" not in russian.stdout
+
+        invalid_range = run(command + ["--target-public-port", "70000"], language="ru")
+        assert invalid_range.returncode == 1
+        assert "[BLOCK] некорректный диапазон портов" in invalid_range.stdout
 
         # The inspector is strictly read-only.
         for path, value in before.items():

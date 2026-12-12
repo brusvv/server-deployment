@@ -313,6 +313,7 @@ exit 0
         self.base_env = {
             "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
             "TOOL_LOG": str(self.tool_log),
+            "SD_LANGUAGE": "en",
         }
 
     def write_tool(self, name: str, body: str) -> None:
@@ -406,8 +407,40 @@ def happy_path() -> None:
         fixture.close()
 
 
+def localized_output() -> None:
+    fixture = Fixture()
+    try:
+        result = fixture.run({"SD_LANGUAGE": "ru"})
+        assert result.returncode == 0, result.stdout + result.stderr
+        for expected in (
+            "Исходный файл MTProxyL",
+            "Проверка синтаксиса HAProxy",
+            "Проверка отсутствия изменений",
+            "КАНДИДАТ ГОТОВ",
+            "Карта портов кандидата",
+        ):
+            assert expected in result.stdout, (expected, result.stdout)
+        assert "CANDIDATE READY" not in result.stdout
+        assert "Active config SHA-256" not in result.stdout
+    finally:
+        fixture.close()
+
+    fixture = Fixture()
+    try:
+        fixture.output.write_text("preserve-existing\\n", encoding="utf-8")
+        original = fixture.output.read_bytes()
+        result = fixture.run({"SD_LANGUAGE": "ru"})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "ОШИБКА:" in result.stderr
+        assert "Предпросмотр WEB не пройден" in result.stdout
+        assert fixture.output.read_bytes() == original
+    finally:
+        fixture.close()
+
+
 def main() -> None:
     happy_path()
+    localized_output()
 
     cases = [
         ({"TEST_SOURCE_DRIFT": "1"}, None, "source drift"),

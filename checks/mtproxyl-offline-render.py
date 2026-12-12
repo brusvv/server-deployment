@@ -59,13 +59,71 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+_LABELS_RU = {
+    "MTProxyL version/commit": "Версия и commit MTProxyL",
+    "Public bind address": "Адрес публичной привязки",
+    "WEB fingerprint seed": "Seed fingerprint WEB",
+    "Target mode/domains": "Режим и домены назначения",
+    "Endpoint map": "Карта конечных точек",
+    "Xray PROXY contract": "Контракт PROXY для Xray",
+    "Certificate SAN/expiry/key": "SAN, срок действия и ключ сертификата",
+    "Port ownership handoff": "Передача владения портами",
+    "HAProxy runtime identity": "Идентификатор работающей службы HAProxy",
+    "Pre-enable settings snapshot": "Снимок настроек до включения WEB",
+    "Active config ownership": "Проверка принадлежности активной конфигурации",
+    "Candidate topology": "Топология подготовленного кандидата",
+    "HAProxy syntax": "Проверка синтаксиса HAProxy",
+    "Read-only safety": "Проверка отсутствия изменений",
+}
+
+
+_DETAILS_RU = {
+    "matches reviewed Git blob": "совпадает с проверенным Git blob",
+    "saved seed": "используется сохранённый seed",
+    "deterministic render-only seed; settings remain untouched": "используется детерминированный seed только для рендеринга; настройки не изменяются",
+    "native shared WEB and Remnawave/Selfmask SNI sets are distinct": "наборы SNI для встроенного общего WEB, Remnawave и Selfmask не пересекаются",
+    "the dedicated 127.0.0.1:1443 inbound has explicit PROXY confirmation flags": "для выделенного inbound 127.0.0.1:1443 явно подтверждены оба параметра PROXY",
+    "Selfmask and WEB names are covered by current matching certificate pairs": "текущие пары сертификатов покрывают имена Selfmask и WEB",
+    "old direct Telemt port stopped; WEB TLS receiver remains free until candidate apply": "старый прямой порт Telemt остановлен; TLS-приёмник WEB останется свободным до применения кандидата",
+    "active config is byte-identical to the pre-WEB snapshot and its base matches pinned upstream": "активная конфигурация побайтно совпадает со снимком до WEB, а её базовая часть соответствует закреплённому upstream",
+    "Remnawave → Xray, WEB → PROXY-aware TLS, MTProto → private Telemt, Selfmask and bootstrap retained": "Remnawave → Xray, WEB → TLS с поддержкой PROXY, MTProto → приватный Telemt; Selfmask и bootstrap сохранены",
+    "the exact installed binary accepted the separate candidate": "точно установленный бинарный файл принял отдельную кандидатную конфигурацию",
+    "active config, settings, services, firewall and running units were not modified": "активная конфигурация, настройки, службы, firewall и работающие процессы не изменялись",
+}
+
+
+def _localize_label(label: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return label
+    if label.startswith("Upstream source "):
+        return "Исходный файл MTProxyL " + label[len("Upstream source "):]
+    return _LABELS_RU.get(label, label)
+
+
+def _localize_detail(detail: str) -> str:
+    if not os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
+        return detail
+    direct = _DETAILS_RU.get(detail)
+    if direct:
+        return direct
+    if detail.startswith("PROXY_BIND_IP="):
+        return "PROXY_BIND_IP=" + detail.split("=", 1)[1]
+    if detail.startswith("settings changed outside the supported WEB transition:"):
+        return "внепланово изменены настройки, не относящиеся к переходу WEB: " + detail.split(":", 1)[1].strip()
+    return detail
+
+
 class Report:
     def __init__(self) -> None:
         self.passed = 0
 
     def ok(self, label: str, detail: str) -> None:
         self.passed += 1
-        print(f"[PASS] {label}: {detail}")
+        print(f"[PASS] {_localize_label(label)}: {_localize_detail(detail)}")
 
 
 def read_values(path: pathlib.Path) -> dict[str, str]:
@@ -988,23 +1046,34 @@ def main() -> int:
                     pass
 
         report.ok("Read-only safety", "active config, settings, services, firewall and running units were not modified")
-        print(f"Active config SHA-256: {active_digest}")
-        print(f"Candidate SHA-256: {sha256(output.read_bytes())}")
+        print(_operator_text(f"Active config SHA-256: {active_digest}",
+                             f"SHA-256 активной конфигурации: {active_digest}"))
+        candidate_digest = sha256(output.read_bytes())
+        print(_operator_text(f"Candidate SHA-256: {candidate_digest}",
+                             f"SHA-256 кандидатной конфигурации: {candidate_digest}"))
         if args.show_diff:
             diff = difflib.unified_diff(
                 active_text.splitlines(keepends=True), output.read_text(encoding="utf-8").splitlines(keepends=True),
                 fromfile=str(active), tofile=str(output),
             )
-            print("--- Candidate diff ---")
+            print(_operator_text("--- Candidate diff ---", "--- Различия кандидатной конфигурации ---"))
             sys.stdout.writelines(diff)
-        print(f"Candidate port map: public :443; bootstrap :{state['bootstrap_listener']}; "
-              f"WEB TLS 127.0.0.1:{state['web_tls']}; Telemt MTProto 127.0.0.1:{state['mtproto']}; "
-              f"Telemt WEB HTTP 127.0.0.1:{state['web_http']}")
-        print(f"CANDIDATE READY ({report.passed} checks passed); no service reload or public-port handover was performed.")
+        port_map = (f"public :443; bootstrap :{state['bootstrap_listener']}; "
+                    f"WEB TLS 127.0.0.1:{state['web_tls']}; Telemt MTProto 127.0.0.1:{state['mtproto']}; "
+                    f"Telemt WEB HTTP 127.0.0.1:{state['web_http']}")
+        print(_operator_text(f"Candidate port map: {port_map}",
+                             f"Карта портов кандидата: {port_map}"))
+        print(_operator_text(
+            f"CANDIDATE READY ({report.passed} checks passed); no service reload or public-port handover was performed.",
+            f"КАНДИДАТ ГОТОВ ({report.passed} проверок пройдено); службы не перезапускались, публичный порт не переключался."
+        ))
         return 0
     except (OSError, UnicodeError, ValueError, PreflightError, subprocess.TimeoutExpired) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        print("MTProxyL offline renderer: BLOCKED; active configuration and services were not changed.")
+        print(_operator_text("ERROR:", "ОШИБКА:") + f" {exc}", file=sys.stderr)
+        print(_operator_text(
+            "MTProxyL offline renderer: BLOCKED; active configuration and services were not changed.",
+            "Предпросмотр WEB не пройден: активная конфигурация и службы не изменялись."
+        ))
         return 1
 
 

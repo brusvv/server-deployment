@@ -272,3 +272,33 @@ Remaining gates: complete the full user-visible string audit; add isolated destr
 ### Runtime facts that are confirmed vs not confirmed
 Confirmed by operator evidence: managed Config Profile apply reported ACTIVE; the operator enabled the inbound on the intended Node and Internal Squad(s); the supplied `ss` output showed `127.0.0.1:1443` and existing `*:443` listeners under the same Xray process.
 Not independently confirmed: Panel Node heartbeat, Squad membership via API read-back, external inaccessibility of 1443, absence from Host/subscription, and end-to-end client traffic. No public cutover has occurred.
+
+
+## Verification update — 2026-12-12
+
+### Exact CI checkpoint
+
+- PR #18 starting HEAD: `3fb407dfbe63953de957ff4022c79c3d0181892b`.
+- Run [#48897923994](https://github.com/brusvv/server-deployment/actions/runs/48897923994): Integration/filesystem — PASS; Fast/static — CANCELLED during its suite step, so overall CI is not green.
+- Run [#48897923966](https://github.com/brusvv/server-deployment/actions/runs/48897923966): Remnawave user migration fixtures — PASS.
+- The Integration log explicitly confirms the uninstall PTY suite passed, along with RU/EN install CLI PTY, MTProxyL runtime inspector, WEB read-only preflight and offline renderer regressions.
+
+### Localization progress
+
+- EN/RU installer dictionaries: 223 keys each, no missing keys or duplicates.
+- Localized the remaining direct operator-owned output in the MTProxyL runtime inspector and offline WEB renderer; expanded RU assertions for both normal and blocked/error paths.
+- Technical identifiers, API fields, ports, paths, hashes and raw third-party diagnostics are intentionally preserved.
+- Full source audit across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/` remains open; rare rollback and external-command failure branches still need review.
+
+### Remaining work and gates
+
+1. Run Fast/static and Integration/filesystem on the same final PR HEAD; both must PASS.
+2. Finish the exhaustive source-level localization scan and add focused RU/EN assertions for remaining direct CLI/helper paths.
+3. Repeat uninstall PTY safety checks on a clean disposable VM.
+4. Perform clean disposable-VM install/manage/update/backup/restore/uninstall in Russian and English.
+5. For SNI, independently verify Node heartbeat, Squad read-back, :1443 external inaccessibility, Host/subscription exposure and real traffic through HAProxy/MTProxyL + PROXY.
+6. Do not change the public Host or TCP/443 until those checks pass and a separate cutover is approved.
+
+### Confirmed runtime facts
+
+The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listening under the same Xray process. The operator also confirmed `Steal-Haproxy` is in the same Internal Squads as `Steal`. Node heartbeat, external isolation, subscription/Host exposure and real client traffic are not independently verified.

@@ -672,3 +672,12 @@ P5 (низкоуровневый preamble probe) — только диагнос
 - CI environment issue: the unrelated Microsoft APT source was isolated from ShellCheck installation. On run [#48841838592](https://github.com/brusvv/server-deployment/actions/runs/48841838592), Install ShellCheck passed and Integration/filesystem passed, but Fast/static was cancelled while its suite step was running. The cancellation is not a test failure and is not a pass. A retry was requested for that job; the later installer fixes are newer than that run and still require CI.
 - Current code head at this update: `386c4edd3b8b1b317f8f75114b0be0cb31f3e9b4`. No current-head CI result is recorded yet.
 - No VPS, Panel, Node, firewall, service or public :443 changes were performed. Runtime and disposable-VM acceptance remain pending.
+
+
+### Runtime checkpoint — operator evidence received 2026-12-11
+
+- PASS (operator-provided): `rw-core` listens on `127.0.0.1:1443` for `Steal-Haproxy`.
+- PASS (operator-provided): existing `*:443` listener remains active under the same `rw-core` process.
+- PASS (operator confirmation): `Steal-Haproxy` is included in the same Internal Squads as the existing `Steal`.
+- NOT_RUN: independent Node Online/heartbeat read-back, external reachability test for :1443, Host/subscription exposure check and end-to-end client traffic.
+- NOT_ENABLED: HAProxy PROXY-protocol sending and public :443 cutover remain disabled. Keep `XRAY_SEND_PROXY=0`; do not reassign the public Host or listener before the remaining acceptance gates.

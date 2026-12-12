@@ -500,3 +500,41 @@ This verifies automated repository checks only. The full string audit, isolated 
 
 #### Current evidence boundary
 The source/test updates are on branch `feature/mtproxyl-haproxy-nginx-inspector`, code HEAD `39ad54fd31f4d123f2c40f2eb26f7e8cd9fa5dfd`. Integration/filesystem passed. Fast/static was cancelled and has been re-run; its final status is pending. No clean-VM, live Panel API, external port exposure or end-to-end client traffic PASS is claimed.
+
+
+## Verification update — 2026-12-12 (current PR #18)
+
+### Exact starting checkpoint
+
+- PR branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Starting HEAD for this update: `3fb407dfbe63953de957ff4022c79c3d0181892b`.
+- PR #18 remains open, Draft and mergeable. No merge was performed.
+- Workflow run [#48897923994](https://github.com/brusvv/server-deployment/actions/runs/48897923994): Integration/filesystem — PASS (job `150382090368`); Fast/static — CANCELLED while `Run fast/static suite` was in progress. This is neither a test failure nor a PASS.
+- Migration fixture run [#48897923966](https://github.com/brusvv/server-deployment/actions/runs/48897923966) — PASS.
+- The Integration job log explicitly contains `Destructive uninstall PTY safety tests passed.`; it also records PASS for the install CLI RU/EN PTY checks, MTProxyL runtime inspector, WEB read-only preflight and offline WEB renderer.
+
+### Localization audit findings and changes in this batch
+
+- The language dictionaries remain structurally aligned: `installer/lang/en.sh` and `installer/lang/ru.sh` each contain 223 unique keys, with no missing counterpart keys.
+- The remaining direct diagnostic surfaces identified in `checks/mtproxyl-runtime-inspect.py` and `checks/mtproxyl-offline-render.py` are now being closed with localized report labels, operator-owned status messages and common failure prefixes. Technical values, protocol names, settings keys, paths, hashes and raw upstream command diagnostics remain literal where translation would reduce diagnostic value.
+- RU/EN regression coverage is added to the corresponding runtime-inspector and offline-renderer tests, including the invalid-port and blocked-render paths.
+- The source-string audit is still NOT complete. Continue through the remaining `checks/`, `lib/`, `scripts/`, module rollback branches and subprocess exception presentation; do not treat dictionary parity or targeted assertions as proof that all CLI messages are localized.
+
+### Destructive PTY acceptance
+
+- [x] Component removal and Server Deployment self-removal run in isolated PTYs with disposable filesystem fixtures and fake service/Docker commands.
+- [x] Integration log explicitly confirms `Destructive uninstall PTY safety tests passed.` on the starting checkpoint.
+- [ ] Repeat on a clean disposable VM before authorizing any real destructive operation.
+
+### SNI loopback inbound
+
+- [x] Operator-provided `ss` output showed Xray listening on `127.0.0.1:1443` and the existing public `*:443`, both owned by the same `rw-core` process.
+- [x] Operator confirmed `Steal-Haproxy` is enabled in the same Internal Squads as `Steal`.
+- [ ] Independently verify Node Online/heartbeat and read back Squad membership.
+- [ ] Verify :1443 is not reachable externally and is not published by Host/subscription.
+- [ ] Verify real client traffic through the temporary HAProxy/MTProxyL bootstrap and PROXY protocol.
+- [ ] Public :443 cutover remains blocked pending all previous gates and separate explicit approval.
+
+### Current evidence boundary
+
+CI is mocked/local regression evidence only. No disposable-VM lifecycle, live Panel API scope enforcement, live HAProxy/PROXY negotiation, external port probe or client-traffic acceptance is claimed. No VPS, Panel profile, Host, firewall, service or public :443 changes were made by this update.
