@@ -372,3 +372,32 @@ The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listenin
 5. Keep public Host and :443 unchanged until those checks pass and a separate cutover is approved.
 
 No VPS, Panel, firewall, service or public-port changes were made.
+
+## Verification update — 2026-12-12 (regional locale and HAProxy confirmation)
+
+### Current source and CI
+
+- Source checkpoint: `1855ce5ca44fe9a1f1fd0416edd8d0c7cfa62ef9`.
+- PR #18 remains open, Draft and mergeable.
+- Shell checks PR run [#48966820471](https://github.com/brusvv/server-deployment/actions/runs/48966820471) is queued; Fast/static and Integration/filesystem are not yet PASS on this checkpoint.
+- Remnawave migration fixtures [#48966820398](https://github.com/brusvv/server-deployment/actions/runs/48966820398) passed on this exact checkpoint.
+- Earlier Integration attempts explicitly passed the destructive uninstall PTY suite but stopped later on test-fixture defects. The current branch contains corrections for regional prompt expectations and management-menu PTY newline handling; revalidation is pending.
+
+### Changes in this update
+
+- Normalized Russian locale handling across installer bootstrap and saved-language paths, menu loading, modules, shared shell messages, Remnawave helpers, routing/protection CLI helpers, Xray inbound management, cascade/container/MTProxyL diagnostics and pinned MTProxyL wrapper.
+- eGamesAPI receives only its supported `ru` language key even when Server Deployment is launched with a regional value such as `ru_RU`.
+- HAProxy confirmation now displays `[y/N]` in every language and accepts only ASCII `y/yes`. Added isolated PTY regression coverage for acceptance/decline and Cyrillic-answer rejection.
+- Added/extended regional-locale tests in installation bootstrap, domain wizard, management menu, Remnawave/eGamesAPI helpers, Xray inbound, MTProxyL wrapper and uninstall paths.
+- The test manifest and Integration runner include the new HAProxy confirmation PTY test. Shell-only and PTY tests do not replace a disposable-VM install or live runtime acceptance.
+
+### Remaining gates
+
+1. Confirm Fast/static and Integration/filesystem both pass on the same exact current HEAD.
+2. Finish rare exception/rollback string audit and inspect the resulting logs for ANSI-free persistence.
+3. Complete RU/EN fresh disposable-VM lifecycle acceptance.
+4. Verify Node heartbeat, Squad membership by read-back, :1443 external isolation and Host/subscription exposure.
+5. Exercise temporary HAProxy/MTProxyL PROXY sender/receiver agreement and real client traffic only on the approved test path.
+6. Keep public Host and :443 unchanged until those checks pass and a separate cutover is authorized.
+
+No production VPS, Remnawave profile/Host, firewall, service or public port was changed.
