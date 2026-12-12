@@ -70,6 +70,18 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             return original(url)
         self.assertEqual(discover(wrong_tag)[0]["status"], "blocked")
 
+    def test_duplicate_semver_release_tags_are_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        payload = [
+            release("v1.8.21", [asset("mtproxyl-1.8.21.tar.gz", digest)]),
+            release("1.8.21", [asset("mtproxyl-1.8.21.tar.gz", digest)]),
+        ]
+        fetch, _ = self.fetch_payload(payload)
+        result = discover(fetch)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIn("multiple stable release tags", result[0]["reason"])
+
     def test_digest_mismatch_blocks_known_version(self):
         fetch, _ = self.fetch_payload([release("v1.8.21", [
             asset("mtproxyl-1.8.21.tar.gz", "sha256:" + "0" * 64)
