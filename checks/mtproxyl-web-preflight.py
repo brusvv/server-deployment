@@ -200,7 +200,7 @@ def _localized_detail(detail: str) -> str:
         return "ожидались оба пути: " + detail[len("expected both "):]
     if detail.startswith("expected loaded") or detail.startswith("expected active") or detail.startswith("expected running"):
         return "ожидалось: " + detail
-    return detail
+    return "исходное сообщение диагностики: " + detail
 
 
 class Report:
