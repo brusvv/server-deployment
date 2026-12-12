@@ -8,7 +8,7 @@ A GitHub Release is installable only when all of the following are true:
 - its tag is a stable three-part SemVer;
 - exactly one asset named `mtproxyl-X.Y.Z.tar.gz` exists in that release;
 - GitHub provides a SHA-256 digest matching the local reviewed registry;
-- the version has a reviewed immutable upstream commit and installer blob pin.
+- the release tag resolves (including annotated tags) to the reviewed immutable upstream commit;\n- the version has a reviewed installer blob pin.
 
 The initial registry intentionally contains only MTProxyL 1.8.21. Releases such
 as 1.8.24 are discoverable but remain blocked until source, topology, and
@@ -21,6 +21,6 @@ Run tests with:
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 ```
 
-This helper is not yet wired into the production installer wrapper. That
+GitHub tag references are resolved through the Git database API and compared with the pinned commit; `target_commitish` is not treated as an immutable commit identifier.\n\nThis helper is not yet wired into the production installer wrapper. That
 integration is a separate change and must preserve the wrapper's existing
 one-shot pinned bootstrap behavior.
