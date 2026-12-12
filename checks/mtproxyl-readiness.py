@@ -105,6 +105,9 @@ def _localized_detail(detail: str) -> str:
     if detail.startswith("domains.env=") and "; MTProxyL=" in detail:
         configured, saved = detail.split("; MTProxyL=", 1)
         return configured.replace("domains.env=", "domains.env: ") + "; значение MTProxyL: " + saved
+    if detail.startswith("expected ") and ", found " in detail:
+        expected, found = detail[len("expected "):].split(", found ", 1)
+        return f"ожидалось {expected}, обнаружено {found}"
     return detail
 
 
