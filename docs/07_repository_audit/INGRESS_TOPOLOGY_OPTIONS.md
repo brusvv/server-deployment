@@ -203,3 +203,7 @@ The contract and its regression tests are included in fast CI and the test manif
 ### Follow-up verification — 2026-12-13 (systemd probe failure semantics)
 
 Provider capability reporting now treats a failed per-unit `systemctl show` as incomplete process/unit discovery, not just a failed `systemctl list-units` call. The exact `systemd_unit_show_*` warning is retained in provider evidence, and `process_discovery` remains `UNKNOWN` when any candidate-unit inspection fails. This closes a false-PASS path where enumeration succeeded but the properties needed to identify the HAProxy executable, unit state and cgroup could not be read. Regression coverage is part of `test_ingress_provider_contract.py` and the existing fast CI invocation.
+
+### Follow-up verification — 2026-12-13 (invalid provider selection)
+
+The provider assessment contract now distinguishes an absent provider choice from a malformed or unreadable `INGRESS_PROVIDER` setting. A detected provider is reported as `INVALID_SELECTION` or `CONFIG_UNREADABLE` when the selection source is invalid/unreadable; it is no longer misleadingly labelled `DETECTED_NOT_SELECTED`. The contract exposes `selection_state` independently from `configured`, detection, ownership and adoption. Regression tests cover both invalid and unreadable sources. This remains assessment-only: no provider is adopted and no service is changed.
