@@ -1,0 +1,161 @@
+# Repository audit
+
+## 1. Audit metadata
+
+| Field | Value |
+|---|---|
+| Repository | `brusvv/server-deployment` |
+| Branch | `feature/mtproxyl-haproxy-nginx-inspector` |
+| Baseline commit | `dd1562b0e3a4a4121ee07144455f4f0c6aac407f` |
+| Snapshot date | 2026-12-13 |
+| Tracked paths | 262 |
+| Audit status | Initial inventory + critical-path source review; not yet exhaustive |
+| Production changes | None |
+
+This document intentionally separates verified source findings from areas still awaiting deeper inspection. The repository is too broad to claim a complete line-by-line audit from a directory inventory alone.
+
+## 2. Scope and inventory
+
+The recursive Git tree contained 262 tracked paths. Major areas:
+
+- `.github/workflows/`: CI and scheduled workflows.
+- `install.sh`, `installer/`: bootstrap, CLI, menu, profile selection and stage orchestration.
+- `profiles/`: Standard, Extended, Extended+, and Cascade role compositions.
+- `modules/`: host/system, Remnawave, MTProxyL, HAProxy, backup, routing, migration and uninstall stages.
+- `lib/`: common shell/configuration helpers, Python lifecycle managers, Remnawave API, HAProxy adapters, routing core and backup archive logic.
+- `checks/`: read-only audits and guarded integration checks.
+- `scripts/`: pinned MTProxyL wrapper, release discovery/compatibility and DLC pinning.
+- `config/`: environment contracts, service paths, ports, routing policies and source manifests.
+- `tests/`: shell/Python unit, integration, PTY, fixture and backup/restore tests.
+- `docs/`: architecture, platform runbooks, workstreams, acceptance plans and history.
+- `vendor/`: pinned third-party MTProxyL source snapshot.
+- `web/`: static web assets.
+
+The source inventory is broad and test-rich, but the existence of tests does not establish that all production paths are exercised. See the acceptance gaps in `docs/05_quality/TEST_CATALOG.md`.
+
+## 3. Evidence baseline
+
+### CI design
+
+`.github/workflows/ci.yml` defines two jobs:
+- `fast-static`: ShellCheck, Bash syntax, Python compilation, manifest validation and fast/local regressions.
+- `integration-regression`: PTY orchestration, mock integration, logging, hand-off, backup/restore and bootstrap tests.
+
+The scripts are explicit:
+- `tests/ci-fast.sh`
+- `tests/ci-integration.sh`
+
+Baseline run `49103113405` was still in progress when this document was prepared. Result is therefore **PENDING**, not PASS. The run must be revisited and each job conclusion inspected before using it as a stable baseline.
+
+### Existing architecture documentation
+
+The repository already has substantial design material:
+- `docs/02_architecture/INSTALLER_ARCHITECTURE.md`
+- `docs/02_architecture/CONFIGURATION_CONTRACT.md`
+- `docs/02_architecture/SOURCE_MODULE_INDEX.md`
+- `docs/05_quality/TEST_CATALOG.md`
+- `docs/05_quality/DEFECT_BACKLOG.md`
+
+The new audit must reconcile these documents rather than create competing definitions. In particular, `SOURCE_MODULE_INDEX.md` and the test catalog should become generated or mechanically checked where feasible.
+
+## 4. Confirmed findings
+
+### AUD-001 — Component uninstall continues after service stop/disable failure
+
+**Severity:** P0 / destructive lifecycle safety  
+**File:** `modules/09-uninstall-components.sh`  
+**Baseline:** `dd1562b0e3a4a4121ee07144455f4f0c6aac407f`
+
+The uninstall loop currently runs:
+
+```bash
+systemctl disable --now "$unit" || warn "Could not stop/disable $unit"
+...
+rm -f -- "$unit_path"
+...
+rm -rf -- "$p"
+```
+
+A failed stop/disable is downgraded to a warning, after which the unit file and configured component paths can still be removed. This can leave a running process whose executable/configuration has been deleted, or remove files while the service remains active.
+
+**Required behavior:** abort removal of the affected component if stop/disable fails; verify the unit is inactive; only then remove the unit file and owned paths. If a service cannot be inspected or stopped, preserve files and report a blocked state. Add a test where systemctl stop/disable fails and assert that no unit file or component path is deleted.
+
+### AUD-002 — Uninstall removes Docker volumes and all project images without proving exclusive ownership
+
+**Severity:** P0 / data-loss risk  
+**File:** `modules/09-uninstall-components.sh`
+
+The current path invokes `docker compose down --rmi all --volumes --remove-orphans`. It also removes multiple configured application directories and Server Deployment state. The warning text acknowledges that named volumes/database contents are destroyed and that image tags may be shared.
+
+The code does not establish an ownership manifest proving that every selected volume/image/resource is exclusively owned by this application before deleting it. A Compose project boundary is not sufficient proof that an image tag is not shared with another project.
+
+**Required behavior:** split uninstall into component-scoped operations; default to preserving data volumes; require explicit separately confirmed data destruction; inspect Docker labels/project ownership and image references before removing any shared object. Never use global Docker prune as an uninstall shortcut.
+
+### AUD-003 — Repository state is not represented by one authoritative lifecycle model
+
+**Severity:** P1 / architecture risk; requires wider validation  
+**Evidence:** `lib/haproxy_bootstrap_manager.py`, `config/services.env`, active HAProxy config and menu state handling in `installer/manage.sh`.
+
+The SNI bootstrap manager infers ACTIVE from a combination of listener presence, process identity, systemd active state and two operator-managed flags. Its status code itself documents a constrained set of evidence. Other menu areas have their own status logic and state vocabularies.
+
+This is not yet proof that every subsystem has inconsistent state. It is sufficient evidence that lifecycle/state modeling is distributed and must be audited for duplication and conflicting interpretations.
+
+**Required behavior:** define shared inspection evidence types and component state contracts. A state must distinguish observed facts from operator attestations and inferred state. Unknown/conflicting states must block destructive actions.
+
+### AUD-004 — Multiple HAProxy parsers/inspectors exist and need a shared contract review
+
+**Severity:** P1 / maintainability and correctness risk  
+**Evidence:** `lib/haproxy_config.py`, `lib/haproxy_bootstrap_config.py`, `checks/mtproxyl-offline-render.py`, `checks/mtproxyl-readiness.py`, `checks/mtproxyl-runtime-inspect.py`.
+
+The same domain (HAProxy configuration and runtime readiness) is represented by several modules. Some separation may be justified by different trust boundaries and execution contexts; this is not an instruction to collapse everything into one module. Audit parser behavior, tokenization, supported syntax, and test fixtures before deciding which primitives can safely be shared.
+
+### AUD-005 — Current CI suites are broad but do not establish live deployment acceptance
+
+**Severity:** P1 / validation gap  
+**Evidence:** `tests/ci-fast.sh`, `tests/ci-integration.sh`, `docs/05_quality/TEST_CATALOG.md`.
+
+The CI suites include many mocked/fixture/PTY checks. The test catalog itself lists missing disposable-VM, real MTProxyL/HAProxy, ACME, two-node cascade and live WARP acceptance scenarios. Therefore, CI success must not be presented as proof of production readiness.
+
+### AUD-006 — The repository has an existing defect backlog with fixes that are not necessarily closed
+
+**Severity:** P2 / process and traceability  
+**Evidence:** `docs/05_quality/DEFECT_BACKLOG.md`.
+
+The backlog contains items marked `FIX IMPLEMENTED — REGRESSION PENDING`. Such entries are not closed defects. Audit must reconcile their current status against current HEAD and test evidence, rather than assuming old status labels remain valid.
+
+## 5. High-risk areas requiring full source review
+
+1. Bootstrap and branch refresh: `install.sh`.
+2. Profile orchestration and failure propagation: `installer/main.sh`, `profiles/*`.
+3. Configuration parsing and precedence: `lib/config.sh`, `config/*.env*`.
+4. Backup archive create/list/restore and path safety: `lib/backup_archive.py`, `modules/07-backup.sh`.
+5. Remnawave API credentials, token creation, state storage and API side effects: `lib/remnawave_api.py`, `modules/11-remnawave-api.sh`.
+6. Remnawave/eGamesAPI install and patching: `modules/02-remnawave.sh`, checks and pinned upstream contract.
+7. MTProxyL external hand-off and release compatibility: `modules/04-mtproxyl.sh`, `scripts/*mtproxyl*`, `config/mtproxyl-compatibility.json`.
+8. HAProxy active config transaction, reload and rollback: `modules/05-haproxy.sh`, `lib/haproxy_config.py`, bootstrap manager.
+9. Routing policy, generation source and firewall changes: `lib/routing/*`, `modules/12-routing-protection.sh`.
+10. User migration, WARP/MASQUE, cascade bridge and uninstall.
+11. All menu paths and RU/EN parity.
+12. All test fixtures versus actual production contracts.
+
+## 6. Audit checklist
+
+For every executable file/function inspect:
+- inputs, validation, defaults and precedence;
+- root privilege assumptions;
+- filesystem ownership, symlink and path traversal behavior;
+- command construction and quoting;
+- exit status and exception propagation;
+- retries, timeouts and idempotency;
+- temporary files, traps and cleanup;
+- backup/rollback behavior;
+- concurrency/locking;
+- secret redaction and logging;
+- external version/API assumptions;
+- unit/integration/acceptance evidence.
+
+## 7. Current conclusion
+
+The repository has a substantial modular structure and an established regression suite, but it has accumulated lifecycle logic across Bash, Python, environment files, service managers, Docker Compose and active configuration files. The immediate priority is not cosmetic cleanup: it is destructive-operation safety, state/evidence consistency, backup/restore guarantees, and complete runtime acceptance.
+
+This is an initial audit snapshot, not a declaration that all 262 tracked paths have been reviewed. The next audit pass should inspect each high-risk area and update this document with exact findings and line ranges.
