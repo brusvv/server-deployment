@@ -75,7 +75,24 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         fetch, _ = self.fetch_payload([release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])])
         result = discover(fetch)
         self.assertEqual(result[0]["status"], "blocked")
-        self.assertIsNone(result[0]["pinned_commit"])
+        self.assertIsNone(result[0]["release_commit"])
+
+    def test_new_stable_release_is_available_without_registry_entry(self):
+        digest = "sha256:" + "a" * 64
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
+        def fetch(url):
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.24"):
+                response = {"object": {"sha": commit, "type": "commit"}}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "verified")
+        self.assertEqual(result[0]["release_commit"], commit)
+        self.assertEqual(result[0]["digest"], digest)
 
     def test_unprefixed_release_tag_is_resolved_as_itself(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
