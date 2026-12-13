@@ -136,7 +136,8 @@ else
     fi
     # Canonicalize the requested path to reject path tricks such as "..".
     # The wrapper separately verifies the immutable vendored upstream blob.
-    local requested_wrapper expected_wrapper
+    requested_wrapper=
+    expected_wrapper=
     requested_wrapper="$(realpath -e -- "$MTPROXYL_INSTALLER_LOCAL" 2>/dev/null)" || {
       warn "$(sd_msg "Pinned MTProxyL wrapper path cannot be resolved." "Не удалось разрешить путь закреплённого wrapper MTProxyL.")"
       exit 11
