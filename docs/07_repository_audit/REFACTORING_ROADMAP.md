@@ -45,7 +45,18 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** contracts have unit tests and at least two existing components use them without behavior changes.
 
-### Phase 3 — Read-only inspection layer
+### Phase 3 — Python library architecture refactor
+
+- Follow [Python library architecture refactor plan](PYTHON_LIBRARY_REFACTOR_PLAN.md).
+- Map Python imports, CLI entry points, state schemas, external callers and test coverage.
+- Extract pure models/transformations first; preserve existing import paths with compatibility facades.
+- Separate integration adapters, persistence, runtime inspectors, workflows and CLI presentation.
+- Prioritize Server Guard, Domain Route Inspector, Remnawave API and whitelist lifecycle modules.
+- Refactor in small batches with characterization and fault-injection tests; no simultaneous behavior changes.
+
+**Exit gate:** high-risk modules have explicit dependency boundaries, compatibility tests pass, no circular imports exist, and apply/rollback behavior is covered.
+
+### Phase 4 — Read-only inspection layer
 
 - Add shared systemd, socket, process, Docker, filesystem and API inspectors.
 - Separate observed evidence from operator attestation and derived state.
@@ -55,7 +66,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** existing menus can consume normalized state without changing their user-visible behavior.
 
-### Phase 4 — Transactional lifecycle layer
+### Phase 5 — Transactional lifecycle layer
 
 - Add resource-scoped locks.
 - Add durable journal and recovery discovery.
@@ -66,7 +77,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** crash recovery and rollback pass on disposable VM; concurrent operations are serialized safely.
 
-### Phase 5 — Domain provider and update workflows
+### Phase 6 — Domain provider and update workflows
 
 - Implement Remnawave update inspector, plan, backup, versioned migration provider and transaction.
 - Verify eGamesAPI/upstream update interface before implementation; do not assume the management script command is stable.
@@ -76,7 +87,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** update failure, partial container recreation, schema migration failure and health timeout are recoverable in disposable VM.
 
-### Phase 6 — Menu redesign
+### Phase 7 — Menu redesign
 
 - Add stable action registry and localized labels.
 - Add overview/state screen and domain-oriented management sections.
@@ -87,7 +98,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** every visible action dispatches to a tested workflow; no UI path directly performs unmanaged mutation.
 
-### Phase 7 — Measured optimization and cleanup
+### Phase 8 — Measured optimization and cleanup
 
 - Profile representative workflows and CI.
 - Consolidate duplicated parsers/helpers only where semantics are identical.
@@ -97,7 +108,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** reproducible improvement without safety or coverage regression.
 
-### Phase 8 — Runtime acceptance
+### Phase 9 — Runtime acceptance
 
 - Disposable Ubuntu install for Standard/Extended/Extended+.
 - Real MTProxyL + HAProxy topology and SNI/PROXY protocol acceptance.
