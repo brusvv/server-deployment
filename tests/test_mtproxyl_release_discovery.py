@@ -6,7 +6,9 @@ import unittest
 
 from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
 
-from scripts.mtproxyl_release_discovery import API_URL, discover, DiscoveryError, choose_verified_version
+from scripts.mtproxyl_release_discovery import (
+    API_URL, discover, DiscoveryError, choose_verified_version, find_verified_version,
+)
 
 
 def release(tag, assets, **extra):
@@ -229,6 +231,21 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             choose_verified_version(releases, "1")
         with self.assertRaises(ValueError):
             choose_verified_version(releases, "3")
+
+    def test_manual_version_accepts_only_verified_stable_release(self):
+        releases = [
+            {"version": "1.8.24", "status": "verified"},
+            {"version": "1.8.23", "status": "blocked"},
+            {"version": "1.8.22", "status": "verified"},
+        ]
+        self.assertEqual(find_verified_version(releases, "1.8.24"), "1.8.24")
+        self.assertEqual(find_verified_version(releases, "v1.8.22"), "1.8.22")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "1.8.23")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "9.9.9")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "latest")
 
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):
