@@ -597,7 +597,7 @@ manage_haproxy_bootstrap_menu() {
   local helper="$ROOT_DIR/lib/haproxy_bootstrap_manager.py"
   local -a manager_args=(--services-env "$ROOT_DIR/config/services.env" --config "$HAPROXY_CONFIG" --service "$HAPROXY_SERVICE")
   while true; do
-    data="$(python3 "$helper" "${manager_args[@]}" status --json 2>/dev/null)" || data=""
+    data="$(management_action haproxy.bootstrap.inspect --json 2>/dev/null)" || data=""
     state="$(manage_json_field "$data" state 2>/dev/null || true)"
     port="$(manage_json_field "$data" bootstrap_port 2>/dev/null || true)"
     send_proxy="$(manage_json_field "$data" xray_send_proxy 2>/dev/null || true)"
