@@ -193,21 +193,26 @@ def validate_ledger(document: Any) -> dict[str, Any]:
         if not isinstance(ownership, dict):
             raise OwnershipError(f"{path}.ownership must be an object")
         _keys(ownership, {"method", "operation_id", "workflow", "recorded_at", "attestation_id"}, set(), f"{path}.ownership")
-        if ownership["method"] not in OWNERSHIP_METHODS:
+        method = _text(ownership["method"], f"{path}.ownership.method", max_length=16)
+        if method not in OWNERSHIP_METHODS:
             raise OwnershipError(f"{path}.ownership.method is unsupported")
         _uuid(ownership["operation_id"], f"{path}.ownership.operation_id")
         _text(ownership["workflow"], f"{path}.ownership.workflow", pattern=_IDENTIFIER_RE, max_length=64)
         _timestamp(ownership["recorded_at"], f"{path}.ownership.recorded_at")
         attestation = ownership["attestation_id"]
-        if ownership["method"] == "ADOPTED":
+        if method == "ADOPTED":
             _uuid(attestation, f"{path}.ownership.attestation_id")
         elif attestation is not None:
             raise OwnershipError(f"{path}.ownership.attestation_id must be null for CREATED resources")
 
+        lifecycle = _text(record["lifecycle"], f"{path}.lifecycle", max_length=32)
+        if lifecycle not in LIFECYCLE_STATES:
+            raise OwnershipError(f"{path}.lifecycle is unsupported")
+
         evidence = record["evidence"]
         if not isinstance(evidence, list):
             raise OwnershipError(f"{path}.evidence must be an array")
-        if record["lifecycle"] != "PLANNED" and not evidence:
+        if lifecycle != "PLANNED" and not evidence:
             raise OwnershipError(f"{path}.evidence must not be empty for non-PLANNED resources")
         for evidence_index, item in enumerate(evidence):
             evidence_path = f"{path}.evidence[{evidence_index}]"
@@ -217,10 +222,6 @@ def validate_ledger(document: Any) -> dict[str, Any]:
             _text(item["kind"], f"{evidence_path}.kind", pattern=_IDENTIFIER_RE, max_length=64)
             _text(item["value"], f"{evidence_path}.value", max_length=1024)
             _timestamp(item["observed_at"], f"{evidence_path}.observed_at")
-
-        lifecycle = _text(record["lifecycle"], f"{path}.lifecycle", max_length=32)
-        if lifecycle not in LIFECYCLE_STATES:
-            raise OwnershipError(f"{path}.lifecycle is unsupported")
 
     _reject_secret_keys(document)
     return document
