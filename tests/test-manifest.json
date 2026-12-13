@@ -858,9 +858,11 @@
       "suite": "fast",
       "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
-        "python3"
+        "python3",
+        "bash",
+        "base64"
       ],
-      "notes": "Tests strict schema typing, unknown/duplicate keys, secret rejection, symlink/permission checks, atomic writes, default resolution, provider enum and safe base64 export. It does not yet test integration with live installer consumers or disposable-VM cutover."
+      "notes": "Tests strict schema typing, unknown/secret-like/duplicate keys, symlink and permission checks, atomic writes, default resolution, provider enum, legacy-key mapping parity and safe base64 Bash export. It does not yet test integration with live installer consumers or disposable-VM cutover."
     }
   ],
   "required_coverage": [
