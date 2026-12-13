@@ -9,15 +9,26 @@ _domain_wizard_use_color() {
 }
 
 _domain_wizard_prompt_color() {
-  local value="$1"
+  local value="$1" label choice suffix
   if _domain_wizard_use_color; then
-    # Readline markers keep ANSI sequences out of the prompt's visible width.
-    printf '\001\033[1;36m\002%s\001\033[0m\002' "$value"
+    # Keep ANSI sequences invisible to Readline and distinguish the field,
+    # its saved/default value, and the text the operator types.
+    if [[ "$value" == *" ["*"]:"* ]]; then
+      label="\${value%% \[*}"
+      suffix="\${value#*]}"
+      choice="\${value#"$label "}"
+      choice="\${choice#\[}"
+      choice="\${choice%%]*}"
+      printf '\001\033[1;36m\002%s' "$label"
+      printf '\001\033[1;33m\002 [%s]' "$choice"
+      printf '\001\033[37m\002%s\001\033[37m\002' "$suffix"
+    else
+      printf '\001\033[1;36m\002%s\001\033[37m\002' "$value"
+    fi
   else
     printf '%s' "$value"
   fi
 }
-
 _domain_wizard_warn() {
   if _domain_wizard_use_color; then
     if _domain_wizard_is_ru; then printf '\033[1;31m  ОШИБКА: %s\033[0m\n' "$*" >&2
@@ -256,7 +267,11 @@ installer_domain_wizard() {
   if _domain_wizard_is_ru; then
     if _domain_wizard_use_color; then printf '\n\033[1;36m  НАСТРОЙКА ДОМЕНОВ\033[0m\n'
     else printf '\n  НАСТРОЙКА ДОМЕНОВ\n'; fi
-    printf '  Укажи пять разных доменных имён. Нажми Enter, чтобы оставить сохранённое значение.\n\n'
+    if _domain_wizard_use_color; then
+      printf '\033[37m  Укажи пять разных доменных имён. Нажми Enter, чтобы оставить сохранённое значение.\033[0m\n\n'
+    else
+      printf '  Укажи пять разных доменных имён. Нажми Enter, чтобы оставить сохранённое значение.\n\n'
+    fi
     panel_label="Домен панели Remnawave"
     subscription_label="Домен страницы подписок"
     node_label="Домен узла Node / Selfsteal"
@@ -265,7 +280,11 @@ installer_domain_wizard() {
     extra_label="Дополнительные имена SNI для Xray через запятую (необязательно)"
   else
     printf '\n  DOMAIN CONFIGURATION\n'
-    printf '  Enter five distinct DNS hostnames. Press Enter to keep a saved value.\n\n'
+    if _domain_wizard_use_color; then
+      printf '\033[37m  Enter five distinct DNS hostnames. Press Enter to keep a saved value.\033[0m\n\n'
+    else
+      printf '  Enter five distinct DNS hostnames. Press Enter to keep a saved value.\n\n'
+    fi
     panel_label="Remnawave Panel domain"
     subscription_label="Subscription page domain"
     node_label="Node / Selfsteal domain"
