@@ -98,6 +98,40 @@ class ProviderContractTests(unittest.TestCase):
             self.assertEqual(managed["selection_state"], expected)
             self.assertEqual(managed["status"], expected)
 
+
+    def test_runtime_evidence_updates_only_managed_provider_capabilities(self):
+        runtime = {
+            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "status": "READY", "counts": {"PASS": 2, "WARN": 0, "BLOCK": 0},
+            "checks": [
+                {"level": "PASS", "label": "HAProxy syntax", "detail": "valid"},
+                {"level": "PASS", "label": "backend TCP xray 127.0.0.1:1443", "detail": "connected"},
+            ],
+        }
+        rows = assess_providers(
+            {"value": "MTPROXYL_MANAGED", "source": "/fixture/services.env"},
+            self.candidates, self.listeners, [], runtime,
+        )
+        managed, external = rows
+        self.assertTrue(managed["runtime_evidence_valid"])
+        self.assertEqual(managed["capabilities"]["configuration_validity"], "PASS")
+        self.assertEqual(managed["capabilities"]["backend_readiness"], "PASS")
+        self.assertEqual(managed["capabilities"]["proxy_protocol_compatibility"], "UNKNOWN")
+        self.assertEqual(managed["capabilities"]["traffic_acceptance"], "UNKNOWN")
+        self.assertFalse(external["runtime_evidence_valid"])
+        self.assertEqual(external["capabilities"]["configuration_validity"], "UNKNOWN")
+
+    def test_invalid_runtime_evidence_does_not_change_provider_capabilities(self):
+        rows = assess_providers(
+            {"value": "MTPROXYL_MANAGED", "source": "/fixture/services.env"},
+            self.candidates, self.listeners, [],
+            {"inspector": "wrong", "schema_version": 1},
+        )
+        self.assertFalse(rows[0]["runtime_evidence_valid"])
+        for key in ("configuration_validity", "backend_readiness",
+                    "proxy_protocol_compatibility", "traffic_acceptance"):
+            self.assertEqual(rows[0]["capabilities"][key], "UNKNOWN")
+
     def test_multiple_candidates_are_ambiguous_without_adoption(self):
         duplicate = self.candidates + [dict(self.candidates[0], unit="mtproxyl-alt.service")]
         rows = assess_providers(
