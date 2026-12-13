@@ -120,7 +120,7 @@ def _git_tag_commits(tags: list[str]) -> dict[str, str]:
 
 
 def _git_blob_sha(content: bytes) -> str:
-    header = f"blob {len(content)}\\0".encode()
+    header = f"blob {len(content)}\0".encode()
     return hashlib.sha1(header + content).hexdigest()
 
 
@@ -157,7 +157,7 @@ def _discover_from_feed(fetch) -> list[dict[str, Any]]:
         if commit:
             try:
                 checksum = fetch(asset_url + ".sha256").decode("utf-8", errors="strict")
-                match = re.fullmatch(r"\\s*([0-9a-f]{64})(?:\\s+\\*?[^\\r\\n]+)?\\s*", checksum)
+                match = re.fullmatch(r"\s*([0-9a-f]{64})(?:\s+\*?[^\r\n]+)?\s*", checksum)
                 if match:
                     digest = "sha256:" + match.group(1)
                 installer = fetch(f"{RAW_URL}/{commit}/install.sh")
