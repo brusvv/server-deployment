@@ -80,7 +80,13 @@ def roundtrip(port: int, label: str) -> None:
     with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
         client.settimeout(3)
         client.sendall(PING)
-        received = client.recv(len(PONG) + 8)
+        chunks = bytearray()
+        while len(chunks) < len(PONG):
+            part = client.recv(len(PONG) - len(chunks))
+            if not part:
+                break
+            chunks.extend(part)
+        received = bytes(chunks)
         if received != PONG:
             raise AssertionError(f"{label}: expected {PONG!r}, received {received!r}")
 
