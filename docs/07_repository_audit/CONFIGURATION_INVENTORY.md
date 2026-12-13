@@ -203,9 +203,7 @@ The following baseline decisions are captured in [CONFIGURATION_TARGET.md](CONFI
 - Remove `SD_DOMAINS_FILE`; retain `SD_REMNAWAVE_API_STATE_FILE` only as a credential-store path override.
 - Secrets remain outside the main settings document.
 
-One source-backed decision remains open before the ingress provider portion of the schema can be frozen:
-
-1. Verify the exact external-HAProxy package, config path, service-unit and ownership contract. External mode must remain unavailable until this provider is implemented and passes disposable-VM acceptance.
+Candidate external provider defaults are now defined in the target architecture: package `haproxy`, binary `/usr/sbin/haproxy`, config `/etc/haproxy/haproxy.cfg`, service `haproxy.service`. Runtime discovery must verify the actual unit ExecStart/config path and block implicit takeover of pre-existing non-default config. External mode remains unavailable until provider implementation and disposable-VM acceptance.
 
 The Shadowsocks bind/network/method settings are not carried forward because no production consumer exists; the current bridge contract actively consumes only enabled + port.
 
