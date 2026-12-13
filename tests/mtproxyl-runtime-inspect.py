@@ -148,6 +148,7 @@ def main():
         assert good.returncode == 0, good.stdout + good.stderr
         assert "READY WITH WARNINGS" in good.stdout
         assert "cgroup PID 501" in good.stdout
+        assert "shared endpoint already checked for mtproxyl_site" in good.stdout
 
         # A HAProxy-named listener outside the selected systemd unit is not
         # accepted as owned by MTProxyL, even when ExecStart matches.
