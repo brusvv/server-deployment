@@ -264,3 +264,78 @@ Use a **Ports-and-Adapters + explicit state machine** design, not a broad rewrit
 - No performance benchmark was run; performance ratings remain unmeasured.
 - The full repository inventory contains 307 paths. This snapshot deeply reviews the critical MTProxyL/HAProxy paths and CI evidence, but does not claim a line-by-line audit of every unrelated module.
 - All findings above are source/CI observations; real network behavior still requires disposable-VM acceptance.
+
+
+---
+
+## Дополнение: безопасное обновление установленной Remnawave Panel
+
+Исследован образец из [brusvv/server-manager-1, ветка fix/beta-1-install-update-safety](https://github.com/brusvv/server-manager-1/tree/fix/beta-1-install-update-safety), HEAD `f4d04fe7aaf150e2fe61b3ac8387b264d795cb5f`.
+
+### Что именно реализовано в источнике
+
+В `lib/panel/management.sh` функция `panel_update_installed()` проверяет наличие исполняемого management script, предупреждает о pre-v2.8.1 миграции, вызывает его штатный `backup`, затем выполняет локальную миграцию `/opt/remnawave/.env` и только после неё вызывает штатный `update`.
+
+`panel_migrate_env_for_remnawave_v2()` атомарно преобразует legacy env keys: переносит `JWT_AUTH_SECRET` в `APP_SECRET` только если новый ключ ещё отсутствует, удаляет дубликат legacy key при наличии APP_SECRET, а также удаляет перечисленные устаревшие ключи. Для пустого/no-op результата возвращает успех. Для ошибки миграции update не запускается.
+
+Источник содержит отдельную regression test `test_panel_update_installed_env_migration.sh`, которая проверяет реальную загрузку функции, порядок backup → migrate → update, no-op миграцию и запрет update при отсутствии .env. `test_install_update_safety.sh` относится к обновлению самого server-manager Git checkout (branch/origin/dirty-tree/fast-forward), а не к Remnawave Panel update.
+
+### Как это адаптировать в Server Deployment
+
+Не копировать legacy v2 .env миграции буквально: сначала определить фактические версии/схемы Remnawave, поддерживаемые eGamesAPI deployment и текущей веткой. Не предполагать, что их env keys совпадают с источником.
+
+Добавить отдельный Remnawave lifecycle action/menu entry, например `remnawave-update`, который:
+1. Проверяет, что целевой Compose project и management/update entrypoint действительно принадлежат ожидаемой установке.
+2. Получает фактический текущий state: Compose project path, services, image references/digests, running/stopped state, Panel health, Node state, eGamesAPI installer/management version, topology (co-located/remote), WEB owner (Nginx/Caddy/MTProxyL HAProxy) и наличие локальных изменений конфигурации.
+3. Делает preflight/preview без изменений: целевая версия, компоненты, schema/env migrations, ожидаемые рестарты, доступные диски, health endpoints, свободное место для backup, риск несовместимости API/Node.
+4. Создаёт и проверяет backup перед update. Backup должен включать поддерживаемые конфиги и секреты с корректными правами, а также согласованный PostgreSQL backup (не только копию env/compose). Отдельно фиксирует Docker image IDs/digests для rollback.
+5. Формирует manifest с checksum, timestamp, текущей/целевой версией, путями, DB backup, config/env snapshot, service/image inventory и migration plan.
+6. Применяет только совместимые и явно утверждённые миграции env/config; каждая миграция имеет versioned precondition, transform и postcondition. Миграции атомарны и повторяемы.
+7. Выполняет update через поддерживаемый upstream/eGamesAPI интерфейс, не полагаясь на внутреннюю команду без верификации версии и контракта.
+8. Проверяет результат: Panel health/API, DB schema readiness, subscription page, local/remote Node connectivity, Xray, Nginx/Caddy/HAProxy и API token validity. Не перезаписывает Config Profiles/Hosts и не меняет SNI/PROXY settings не относящиеся к обновлению.
+9. При ошибке останавливает workflow, сохраняет diagnostics и предлагает/выполняет только безопасный rollback согласно типу миграции. DB downgrade не считать безопасным автоматическим rollback: предпочтительнее восстановление согласованного snapshot в отдельный/изолированный target или явно подтверждённая restore transaction.
+
+### Критические отличия нашего проекта
+
+- Remnawave устанавливается через eGamesAPI, а не через собственный standalone management script из второго репозитория.
+- В Server Deployment существуют общая scoped API credential и provisioning eGamesAPI Admin JWT hand-off; update не должен переиздавать/отзывать общий token.
+- MTProxyL и embedded HAProxy могут быть активным ingress владельцем. Обновление Panel/Node не должно запускать installer, менять публичный :443, пересоздавать HAProxy конфиг или перезаписывать его managed SNI block.
+- Локальная Node может использовать отдельный inbound `127.0.0.1:1443` с PROXY receiver. После обновления нужно проверить реальный Node/Xray state, но не включать PROXY автоматически.
+- Nginx контейнер Remnawave, внешний/встроенный HAProxy и Selfmask/WEB имеют разные ownership boundaries. Update должен обнаружить и сохранить выбранную топологию.
+- Нельзя выполнять `docker compose down -v`, `docker system prune`, переустановку Panel или удаление volumes как часть обычного update.
+
+### Предлагаемый интерфейс и архитектура
+
+Menu: `Remnawave → Update`:
+- `Inspect current installation` (read-only)
+- `Preview update` (read-only)
+- `Backup and verify`
+- `Apply update` (typed confirmation + operation lock)
+- `Verify deployment`
+- `Restore from backup` (отдельная опасная процедура, требует preview/confirmation)
+
+Implementation boundaries:
+- `lib/remnawave/update_inspector.py`: read-only inventory/state.
+- `lib/remnawave/update_plan.py`: version compatibility + migration plan, pure.
+- `lib/remnawave/backup.py`: consistent DB/config/secret/image manifest.
+- `lib/remnawave/update_transaction.py`: lock, journal, apply, post-check, failure state.
+- thin Bash menu/orchestration wrapper only.
+- provider adapter for eGamesAPI/upstream updater, explicit supported contract/version; no ad-hoc docker pull/up scattered in menu code.
+
+Operation states: `INSPECTED → PLANNED → BACKED_UP → BACKUP_VERIFIED → APPLYING → VERIFYING → SUCCEEDED`; failure states `BLOCKED`, `FAILED_SAFE`, `ROLLBACK_REQUIRED`, `RESTORING`, `RESTORED`, `DEGRADED`.
+
+### Tests / acceptance criteria
+
+- Existing/absent Panel, missing Compose, wrong project path, changed configs, uncommitted config and unknown image tags.
+- Backup failure or checksum/restore test failure blocks update.
+- Disk-space, DB dump, permissions and secrets redaction.
+- Version-specific env migration: old→new, already migrated, duplicate old/new key, malformed env, atomic-write failure.
+- Update command failure, partial image pulls, one container unhealthy, DB migration failure, subscription page failure, Node disconnected, Xray listener lost.
+- Preserve compose topology, custom nginx.conf/Caddyfile, HAProxy custom config and managed SNI block byte-for-byte unless a separately reviewed migration explicitly owns them.
+- No changes to firewall, public listeners, Remnawave Config Profiles/Hosts or shared API token by default.
+- End-to-end disposable VPS test for backup→update→health checks and tested restore.
+- A Panel update is not production-ready until both app and DB recovery strategy are demonstrated.
+
+### Priority update
+
+This capability becomes **P1 after the current P0 CI/uninstall blockers**, but before broad inspector consolidation: a supported, repeatable Panel update path is an operational lifecycle requirement. It must be designed as a separate workflow and share the transaction/backup primitives with HAProxy lifecycle only where ownership/contracts are genuinely common.
