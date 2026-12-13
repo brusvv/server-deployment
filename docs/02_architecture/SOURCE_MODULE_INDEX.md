@@ -8,7 +8,6 @@
 | `manage.sh` | Stable management entrypoint: no args opens TUI; explicit args dispatch to read-only CLI |
 | `installer/management-cli.sh` | Non-interactive management command adapter; delegates to shared action IDs |
 | `installer/management-actions.sh` | Allow-listed action dispatcher shared by management TUI and CLI |
-| `lib/system_overview.py` | Bounded, read-only host overview snapshot; unimplemented subsystem providers remain explicitly UNKNOWN |
 | `config/management-actions.json` | Machine-readable stable action IDs, safety metadata, entrypoint mappings and result contracts for migrated actions |
 | `config/management-menu-actions.json` | Full inventory of current management TUI action callsites, safety classes and migration status |
 | `installer/manage.sh` | Interactive management TUI facade and current menu/action wiring |
