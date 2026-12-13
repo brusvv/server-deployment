@@ -63,8 +63,10 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'NOTICE'
 
 ВНИМАНИЕ: это необратимое действие. Будут удалены контейнеры Remnawave,
-Compose-сети, именованные тома и образы, используемые сервисами этого Compose-проекта.
-Данные базы, хранящиеся в томах, будут уничтожены. Образы других проектов не затрагиваются. Также будут удалены каталоги MTProxyL/HAProxy и состояние
+Compose-сети, именованные тома и образы, используемые сервисами этого
+Compose-проекта. Данные базы, хранящиеся в томах, будут уничтожены.
+Образы других проектов не затрагиваются. Также будут удалены каталоги
+MTProxyL/HAProxy и состояние
 Server Deployment (включая ключи регистрации WARP и общий API-токен Remnawave).
 Резервная копия файлов проекта НЕ содержит Docker volumes и базу данных.
 
@@ -79,7 +81,9 @@ else
 cat <<'NOTICE'
 
 WARNING: This is destructive. Remnawave containers, Compose networks and named
-volumes and images used by this Compose project are removed. Database contents stored in those volumes are destroyed. Images belonging to other projects are not targeted.
+volumes and images used by services in this Compose project are removed.
+Database contents stored in those volumes are destroyed. Images belonging to
+other projects are not targeted.
 Configured MTProxyL/HAProxy directories and Server Deployment state (including
 WARP registration keys and the shared Remnawave API token) are also removed.
 A project file backup does NOT contain Docker volumes/database.
