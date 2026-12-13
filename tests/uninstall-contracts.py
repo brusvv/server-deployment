@@ -12,8 +12,10 @@ assert manage.index("_menu_option '4.' \"$(_menu_t manage_network_services)\"") 
 assert "manage_uninstall_menu()" in manage
 assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
-assert 'docker compose down --volumes --remove-orphans' in components
-assert 'docker-compose down --volumes --remove-orphans' in components
+assert 'docker compose down --rmi all --volumes --remove-orphans' in components
+assert 'docker-compose down --rmi all --volumes --remove-orphans' in components
+assert 'Images belonging to other projects are not targeted.' in components
+assert 'Образы других проектов не затрагиваются.' in components
 assert 'Type the exact word REMOVE to permanently destroy' in components
 assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
 assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
