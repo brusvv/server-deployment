@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stable, allow-listed management action dispatch shared by TUI and CLI.
+# This is an application boundary, not a menu renderer.
+set -Eeuo pipefail
+
+management_action() {
+  local action_id="${1:-}"
+  (($# > 0)) && shift
+
+  case "$action_id" in
+    routing.status.inspect)
+      if (($# > 1)) || { (($# == 1)) && [[ "$1" != --json ]]; }; then
+        printf 'ERROR: routing.status.inspect accepts only optional --json.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" status
+      ;;
+    haproxy.bootstrap.inspect)
+      if (($# > 1)) || { (($# == 1)) && [[ "$1" != --json ]]; }; then
+        printf 'ERROR: haproxy.bootstrap.inspect accepts only optional --json.\n' >&2
+        return 2
+      fi
+      local -a args=(
+        --services-env "$ROOT_DIR/config/services.env"
+        --config "$HAPROXY_CONFIG"
+        --service "$HAPROXY_SERVICE"
+        status
+      )
+      if (($# == 1)); then args+=(--json); fi
+      python3 "$ROOT_DIR/lib/haproxy_bootstrap_manager.py" "${args[@]}"
+      ;;
+    mtproxyl.runtime.inspect)
+      (($# == 0)) || {
+        printf 'ERROR: mtproxyl.runtime.inspect does not accept arguments.\n' >&2
+        return 2
+      }
+      python3 "$ROOT_DIR/checks/mtproxyl-runtime-inspect.py" \
+        --settings "$MTPROXYL_SETTINGS" \
+        --config "$HAPROXY_CONFIG" \
+        --service "$HAPROXY_SERVICE" \
+        --binary "$HAPROXY_BIN" \
+        --target-public-port "${PUBLIC_HTTPS_PORT:-443}"
+      ;;
+    *)
+      printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
+      return 2
+      ;;
+  esac
+}
