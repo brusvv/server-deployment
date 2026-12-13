@@ -13,6 +13,7 @@ Server Deployment management CLI
 Usage:
   manage.sh --help
   manage.sh status --json
+  manage.sh preflight config
   manage.sh routing status --json
   manage.sh routing sources --json
   manage.sh routing updates status --json
@@ -21,6 +22,8 @@ Usage:
   manage.sh ingress providers inspect [--runtime-report PATH] [--json]
 
 Commands:
+  preflight config
+      Run the read-only installer configuration preflight (human-readable output).
   status --json
       Read-only host and deployment overview snapshot (JSON; partial v1).
   routing status --json
@@ -67,6 +70,11 @@ case "$1" in
     (($# == 1)) || fail_usage "--help does not accept additional arguments"
     usage
     exit 0
+    ;;
+  preflight)
+    [[ "${2:-}" == config && $# -eq 2 ]] || fail_usage "expected: preflight config"
+    source "$ROOT_DIR/installer/management-actions.sh"
+    management_action system.validate
     ;;
   status)
     [[ "${2:-}" == --json && $# -eq 2 ]] || fail_usage "expected: status --json"
