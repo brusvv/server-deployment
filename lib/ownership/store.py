@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import stat
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -196,6 +197,21 @@ class OwnershipLedgerStore:
                 yield directory_fd
             finally:
                 os.close(lock_fd)
+
+    def initialize(self) -> tuple[dict[str, Any], str]:
+        """Explicitly create a new empty ledger for a clean installation.
+
+        This is create-only. It never repairs or replaces an existing ledger,
+        and callers must not use it as recovery for a missing ledger on an
+        already-installed host.
+        """
+        document: dict[str, Any] = {
+            "schema_version": 1,
+            "installation_id": str(uuid.uuid4()),
+            "resources": [],
+        }
+        digest = self.save(document, expected_digest=None)
+        return document, digest
 
     def load(self) -> tuple[dict[str, Any], str]:
         """Return the validated document and its SHA-256 revision."""
