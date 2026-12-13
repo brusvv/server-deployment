@@ -20,6 +20,11 @@ import xml.etree.ElementTree as ET
 import hashlib
 from typing import Any
 
+try:
+    from .mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
+except ImportError:  # Direct script execution from the scripts directory.
+    from mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
+
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 FEED_URL = "https://github.com/Liafanx/MTProxyL/releases.atom"
@@ -272,6 +277,62 @@ def find_verified_version(releases: list[dict[str, Any]], version: str) -> str:
     return normalized
 
 
+
+def _reviewed_releases() -> list[dict[str, Any]]:
+    """Return only versions pinned in the local, source-reviewed compatibility registry."""
+    registry = load_registry()
+    releases = []
+    for version, entry in registry["versions"].items():
+        if entry.get("status") != "verified":
+            continue
+        releases.append({
+            "version": version,
+            "tag": f"v{version}",
+            "asset": f"mtproxyl-{version}.tar.gz",
+            "asset_size": None,
+            "digest": "sha256:" + entry["archive_sha256"],
+            "status": "verified",
+            "reason": None,
+            "release_commit": entry["commit"],
+            "installer_blob": entry["installer_blob"],
+        })
+    releases.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    return releases
+
+
+def _paint(value: str, style: str, enabled: bool) -> str:
+    return f"\\033[{style}m{value}\\033[0m" if enabled else value
+
+
+def _render_version_menu(releases: list[dict[str, Any]]) -> None:
+    color = sys.stderr.isatty() and not __import__("os").environ.get("NO_COLOR") and __import__("os").environ.get("TERM") != "dumb"
+    print("", file=sys.stderr)
+    print(_paint("◆ MTProxyL — проверенные версии", "1;36", color), file=sys.stderr)
+    print(_paint("────────────────────────────────────────────────────────", "2", color), file=sys.stderr)
+    for index, item in enumerate(releases, 1):
+        number = _paint(f"[{index}]", "1;36", color)
+        version = _paint(item["version"], "1;33", color)
+        status = _paint("✓ VERIFIED", "1;32", color)
+        print(f"  {number}  MTProxyL {version}  {status}", file=sys.stderr)
+    manual = _paint(f"[{len(releases) + 1}]", "1;36", color)
+    cancel = _paint("[0]", "1;36", color)
+    print(f"  {manual}  Ввести версию вручную", file=sys.stderr)
+    print(f"  {cancel}  Отмена", file=sys.stderr)
+    print("", file=sys.stderr)
+
+
+def _resolve_reviewed_version(version: str) -> dict[str, Any]:
+    try:
+        entry = verified_version(version, load_registry())
+    except CompatibilityRegistryError as exc:
+        raise ValueError(str(exc)) from exc
+    return {
+        "version": version,
+        "release_commit": entry["commit"],
+        "digest": "sha256:" + entry["archive_sha256"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -280,28 +341,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resolve-version", metavar="VERSION", help="print the selected release commit and archive SHA-256")
     args = parser.parse_args(argv)
     try:
-        releases = discover()
-    except DiscoveryError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
-    if args.resolve_version:
-        selected = next((item for item in releases if item["version"] == args.resolve_version), None)
-        # The menu and the install-time resolver are separate invocations. GitHub
-        # can return a REST payload without an asset digest after the menu was
-        # populated through the Atom fallback. Retry the same independent
-        # verification path here before rejecting a version already selected.
-        if selected is None or selected.get("status") != "verified":
-            try:
-                fallback = _discover_from_feed(_default_fetch)
-            except DiscoveryError:
-                fallback = []
-            fallback_selected = next(
-                (item for item in fallback if item["version"] == args.resolve_version),
-                None,
-            )
-            if fallback_selected and fallback_selected.get("status") == "verified":
-                selected = fallback_selected
-        if selected is None or selected.get("status") != "verified":
+        if args.resolve_version:
+        try:
+            selected = _resolve_reviewed_version(args.resolve_version)
+        except ValueError:
             print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable stable release", file=sys.stderr)
             return 2
         print(f'{selected["release_commit"]} {selected["digest"].removeprefix("sha256:")}')
@@ -310,27 +353,30 @@ def main(argv: list[str] | None = None) -> int:
         if not sys.stdin.isatty():
             print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
             return 2
-        verified = [item for item in releases if item["status"] == "verified"]
-        recent = verified[:5]
-        for index, item in enumerate(recent, 1):
-            print(f"  {index}. MTProxyL {item['version']}", file=sys.stderr)
+        try:
+            releases = _reviewed_releases()
+        except CompatibilityRegistryError as exc:
+            print(f"ERROR: cannot load reviewed MTProxyL compatibility registry: {exc}", file=sys.stderr)
+            return 2
+        recent = releases[:5]
+        _render_version_menu(recent)
         manual_choice = len(recent) + 1
-        print(f"  {manual_choice}. Enter release version manually", file=sys.stderr)
-        print("  0. Cancel", file=sys.stderr)
         while True:
             try:
-                choice = input("Select MTProxyL version: ").strip()
+                print("Выберите версию MTProxyL:", end=" ", file=sys.stderr, flush=True)
+                choice = input().strip()
                 if choice == "0":
                     return 10
                 if choice == str(manual_choice):
-                    version = input("Enter MTProxyL release version (X.Y.Z): ").strip()
+                    print("Введите версию X.Y.Z:", end=" ", file=sys.stderr, flush=True)
+                    version = input().strip()
                     selected = find_verified_version(releases, version)
                 else:
                     selected = choose_verified_version(recent, choice)
                 print(selected)
                 return 0
             except ValueError as exc:
-                print(f"Invalid selection: {exc}", file=sys.stderr)
+                print(f"Некорректный выбор: {exc}", file=sys.stderr)
     if args.installable_only:
         releases = [item for item in releases if item["status"] == "verified"]
     if args.json:
