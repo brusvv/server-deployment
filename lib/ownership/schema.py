@@ -29,6 +29,8 @@ class OwnershipError(ValueError):
 
 
 def _keys(value: dict[str, Any], required: set[str], optional: set[str], path: str) -> None:
+    if any(not isinstance(key, str) for key in value):
+        raise OwnershipError(f"{path} keys must be strings")
     missing = required - set(value)
     unknown = set(value) - required - optional
     if missing:
