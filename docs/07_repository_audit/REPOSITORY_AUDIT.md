@@ -206,3 +206,14 @@ This is a TOCTOU hardening gap, not evidence that an unprivileged remote attacke
 The active configuration path, binary, service unit, settings checks and SNI lifecycle manager are all tied to the MTProxyL installation (`/opt/mtproxyl/haproxy-custom.cfg`, `/opt/mtproxyl-haproxy/sbin/haproxy`, `mtproxyl-haproxy.service`). The HAProxy stage requires MTProxyL's `FRONT_SERVER=haproxy` and custom-config mode. This is a valid current topology, but there is no provider abstraction or evidence that a standalone HAProxy can operate with MTProxyL/Telemt as an independent backend.
 
 **Required behavior:** keep the existing MTProxyL-managed mode as the only supported mode until a disposable-VM study proves Telemt can run without the bundled HAProxy and defines WEB/Selfmask/ACME ownership. Design explicit provider ownership and a staged migration contract before exposing an external-HAProxy option. See `INGRESS_TOPOLOGY_OPTIONS.md`.
+
+
+### AUD-011 — Restored symlink targets can resolve through an existing symlink outside allowed roots
+
+**Severity:** P1 / restore integrity and filesystem boundary  
+**File:** `lib/backup_archive.py::validate_archive`  
+**Evidence:** symlink validation normalizes `dirname(member.name) + member.linkname` lexically and checks that normalized string is inside an allowed root. It rejects absolute targets, traversal outside roots, archive writes through archive-created symlink parents, and existing symlinks in destination parent components. However, it does not resolve/check the target against the existing filesystem's symlink chain.
+
+Example: if `/opt/remnawave/safe` already points to `/etc`, an archive symlink `opt/remnawave/link -> safe` passes the lexical allowed-root test, but the restored link resolves outside the configured backup root. This is a restored-link boundary escape; it is distinct from the extraction TOCTOU finding in AUD-009.
+
+**Required behavior:** resolve the prospective symlink target using a path-safe, no-follow walk against the destination filesystem, and reject any target whose resolution traverses an existing symlink or escapes the allowed root. If preserving symlinks is not essential, the safest initial policy is to reject symlink archive members entirely. Add a regression fixture with an existing in-root symlink that points outside and an archive link that targets it. Test dangling links and nested symlink chains explicitly.
