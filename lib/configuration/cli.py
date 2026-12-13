@@ -111,7 +111,7 @@ def export_env(settings: dict[str, Any]) -> str:
     records = []
     for key, path in EXPORTS.items():
         value = _render_value(key, _get_path(settings, path), settings)
-        encoded = base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii")
+        encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
         records.append(f"{key}\t{encoded}")
     redirect = _render_value("HTTP_REDIRECT_DOMAINS", None, settings)
     records.append("HTTP_REDIRECT_DOMAINS\t" + base64.urlsafe_b64encode(redirect.encode("utf-8")).decode("ascii"))
