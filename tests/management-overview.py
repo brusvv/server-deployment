@@ -29,6 +29,14 @@ class OverviewProviderTests(unittest.TestCase):
                 "state": "OFF", "bootstrap_port": 24444, "managed_block": False,
                 "listener_present": False, "service_active": False, "details": [],
             }, None
+        if "mtproxyl-runtime-inspect.py" in argv[1]:
+            return {
+                "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+                "status": "READY WITH WARNINGS",
+                "counts": {"PASS": 3, "WARN": 1, "BLOCK": 0},
+                "checks": [{"level": "PASS", "label": "fixture", "detail": "ok"} for _ in range(3)]
+                         + [{"level": "WARN", "label": "optional", "detail": "unknown"}],
+            }, None
         return {
             "ru_zone": {"status": "PASS"},
             "client_whitelist": {
@@ -93,11 +101,13 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(components["runtime.docker"]["observed_state"], "ACTIVE")
         self.assertEqual(components["remnawave.compose"]["health"], "HEALTHY")
         self.assertEqual(components["ingress.haproxy_bootstrap"]["observed_state"], "INACTIVE")
+        self.assertEqual(components["ingress.mtproxyl_runtime"]["health"], "UNKNOWN")
         self.assertEqual(components["ingress"]["health"], "UNKNOWN")
         self.assertEqual(components["protection"]["ownership_state"], "UNKNOWN")
         self.assertEqual(components["ownership.ledger"]["health"], "HEALTHY")
         self.assertEqual(components["ownership.ledger"]["ownership_state"], "UNKNOWN")
         self.assertEqual(snapshot["inspections"]["haproxy_bootstrap"]["state"], "OFF")
+        self.assertEqual(snapshot["inspections"]["mtproxyl_runtime"]["status"], "READY WITH WARNINGS")
         self.assertTrue(snapshot["inspections"]["protection_readiness"]["nftables_guard"]["table_owned"])
         self.assertEqual(snapshot["inspections"]["ownership_ledger"]["state"], "VALID")
         self.assertTrue(any("readiness_only" in warning for warning in components["protection"]["warnings"]))
@@ -167,6 +177,7 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(components["runtime.docker"]["health"], "UNKNOWN")
         self.assertEqual(components["remnawave.compose"]["health"], "UNKNOWN")
         self.assertEqual(components["ingress.haproxy_bootstrap"]["health"], "UNKNOWN")
+        self.assertEqual(components["ingress.mtproxyl_runtime"]["health"], "UNKNOWN")
         self.assertIsNone(snapshot["host"]["os"])
         self.assertIsNone(snapshot["host"]["uptime_seconds"])
         self.assertEqual(snapshot["status"], "UNKNOWN")
@@ -178,3 +189,25 @@ class OverviewProviderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MtproxylRuntimeProbeTests(unittest.TestCase):
+    def test_invalid_report_is_unknown(self):
+        component, summary = system_overview._mtproxyl_runtime_probe(
+            lambda _argv, timeout=4.0: ({"schema_version": 1, "inspector": "wrong"}, None)
+        )
+        self.assertEqual(component["health"], "UNKNOWN")
+        self.assertIsNone(summary)
+
+    def test_blocked_runtime_is_degraded_and_never_ownership_proof(self):
+        payload = {
+            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "status": "BLOCKED", "counts": {"PASS": 1, "WARN": 0, "BLOCK": 1},
+            "checks": [{"level": "PASS"}, {"level": "BLOCK"}],
+        }
+        component, summary = system_overview._mtproxyl_runtime_probe(
+            lambda _argv, timeout=4.0: (payload, None)
+        )
+        self.assertEqual(component["health"], "DEGRADED")
+        self.assertEqual(component["ownership_state"], "UNKNOWN")
+        self.assertEqual(summary["counts"]["BLOCK"], 1)
