@@ -162,8 +162,9 @@ listener_bootstrap="$(ss -H -lntp "( sport = :$bootstrap_port )" 2>/dev/null)" |
 
 listener_443="$(ss -H -lntp '( sport = :443 )' 2>/dev/null)" || die "$(ui_msg "Could not inspect TCP/443." "Не удалось проверить TCP/443.")" "Не удалось проверить TCP/443."
 [[ -n "$listener_443" && "$listener_443" == *rw-core* ]] || die "$(ui_msg "Expected current rw-core listener on public TCP/443; refusing to continue." "Ожидался текущий listener rw-core на публичном TCP/443. Продолжение запрещено.")" "Ожидался текущий listener rw-core на публичном TCP/443. Продолжение запрещено."
-listener_xray="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || die "$(ui_msg "Could not inspect Xray loopback port." "Не удалось проверить loopback-порт Xray.")" "Не удалось проверить loopback-порт Xray."
-[[ -n "$listener_xray" && "$listener_xray" == *127.0.0.1:$xray_port* && "$listener_xray" == *rw-core* ]] || die "$(ui_msg "Expected rw-core listener on 127.0.0.1:$xray_port; refusing to continue." "Ожидался listener rw-core на 127.0.0.1:$xray_port. Продолжение запрещено.")" "Ожидался listener rw-core на 127.0.0.1:$xray_port. Продолжение запрещено."
+# MTProxyL/Telemt installation does not depend on the dedicated Xray loopback inbound.
+# The SNI bootstrap stage performs the strict 127.0.0.1:1443 check before routing is enabled.
+
 
 if [[ -e /opt/mtproxyl/mtproxyl.sh || -e /opt/mtproxyl/settings.conf || -e /opt/mtproxyl-haproxy/sbin/haproxy ]]; then
   die "$(ui_msg "An MTProxyL installation already exists. This bootstrap wrapper is for a clean first install only." "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки.")" "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки."
@@ -186,7 +187,7 @@ getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "$(ui_msg "SELFMASK_DO
 info "$(ui_msg "MTProxyL upstream version: $UPSTREAM_VERSION" "Версия upstream MTProxyL: $UPSTREAM_VERSION")" "Версия upstream MTProxyL: $UPSTREAM_VERSION"
 if [[ -n "$UPSTREAM_COMMIT" ]]; then info "$(ui_msg "Resolved upstream commit: $UPSTREAM_COMMIT" "Разрешённый upstream commit: $UPSTREAM_COMMIT")" "Разрешённый upstream commit: $UPSTREAM_COMMIT"; fi
 info "$(ui_msg "Bootstrap TCP port: $bootstrap_port" "Временный TCP-порт bootstrap: $bootstrap_port")" "Временный TCP-порт bootstrap: $bootstrap_port"
-info "$(ui_msg "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port")" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port"
+info "$(ui_msg "Existing public Xray listener on :443 verified; loopback :$xray_port is checked later before SNI bootstrap." "Существующий публичный Xray listener :443 проверен; loopback :$xray_port будет проверен отдельно перед включением SNI bootstrap.")" "Существующий публичный Xray listener :443 проверен; loopback :$xray_port будет проверен отдельно перед включением SNI bootstrap."
 info "$(ui_msg "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase." "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443.")" "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443."
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
