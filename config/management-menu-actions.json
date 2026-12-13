@@ -155,7 +155,7 @@
       "domain": "routing",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
-      "cli_exposure": "not_exposed",
+      "cli_exposure": "exposed",
       "plan_required": false,
       "confirmation_required": false,
       "ownership_gate": "workflow_specific"
@@ -552,7 +552,7 @@
       "domain": "routing",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
-      "cli_exposure": "not_exposed",
+      "cli_exposure": "exposed",
       "plan_required": false,
       "confirmation_required": false,
       "ownership_gate": "workflow_specific"
@@ -585,7 +585,7 @@
       "domain": "ingress",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
-      "cli_exposure": "not_exposed",
+      "cli_exposure": "exposed",
       "plan_required": false,
       "confirmation_required": false,
       "ownership_gate": "workflow_specific"
@@ -654,7 +654,7 @@
       "domain": "ingress",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
-      "cli_exposure": "not_exposed",
+      "cli_exposure": "exposed",
       "plan_required": false,
       "confirmation_required": false,
       "ownership_gate": "workflow_specific"
