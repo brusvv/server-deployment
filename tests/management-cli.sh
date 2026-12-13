@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks"
+cp "$ROOT/manage.sh" "$TMP/manage.sh"
+cp "$ROOT/installer/management-cli.sh" "$TMP/installer/management-cli.sh"
+cp "$ROOT/lib/common.sh" "$TMP/lib/common.sh"
+cp "$ROOT/lib/config.sh" "$TMP/lib/config.sh"
+: > "$TMP/config/ports.env"
+cat > "$TMP/config/services.env" <<'ENV'
+MTPROXYL_SETTINGS="/fixture/mtproxyl/settings.conf"
+HAPROXY_CONFIG="/fixture/haproxy/haproxy.cfg"
+HAPROXY_BIN="/fixture/haproxy/haproxy"
+HAPROXY_SERVICE="fixture-haproxy.service"
+ENV
+
+cat > "$TMP/bin/python3" <<'PY'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SD_TEST_CAPTURE"
+printf '{"status":"ACTIVE","state":"ACTIVE"}\n'
+PY
+chmod +x "$TMP/bin/python3"
+export PATH="$TMP/bin:$PATH"
+export SD_TEST_CAPTURE="$TMP/captured-args"
+
+help="$("$TMP/manage.sh" --help)"
+grep -q "Server Deployment management CLI" <<<"$help"
+grep -q "routing status --json" <<<"$help"
+
+"$TMP/manage.sh" routing status --json > "$TMP/status.json"
+grep -q '"status":"ACTIVE"' "$TMP/status.json"
+grep -q "$TMP/lib/routing/protection_manager.py" "$SD_TEST_CAPTURE"
+grep -qx "status" <(tail -n 1 "$SD_TEST_CAPTURE")
+
+"$TMP/manage.sh" ingress haproxy-bootstrap status --json > "$TMP/haproxy.json"
+grep -q "$TMP/lib/haproxy_bootstrap_manager.py" "$SD_TEST_CAPTURE"
+grep -q -- "--services-env" "$SD_TEST_CAPTURE"
+grep -q -- "--config" "$SD_TEST_CAPTURE"
+grep -q -- "--service" "$SD_TEST_CAPTURE"
+grep -qx "status" <(grep -v '^--' "$SD_TEST_CAPTURE" | tail -n 1)
+grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
+
+"$TMP/manage.sh" ingress mtproxyl inspect > "$TMP/mtproxyl.txt"
+grep -q "$TMP/checks/mtproxyl-runtime-inspect.py" "$SD_TEST_CAPTURE"
+grep -q -- "--settings" "$SD_TEST_CAPTURE"
+grep -q -- "--target-public-port" "$SD_TEST_CAPTURE"
+
+set +e
+"$TMP/manage.sh" unknown > "$TMP/unknown.out" 2> "$TMP/unknown.err"
+unknown_status=$?
+"$TMP/manage.sh" > "$TMP/no-tty.out" 2> "$TMP/no-tty.err"
+no_tty_status=$?
+set -e
+[[ "$unknown_status" -eq 2 ]]
+grep -q "unknown command" "$TMP/unknown.err"
+[[ "$no_tty_status" -eq 2 ]]
+grep -q "requires a terminal" "$TMP/no-tty.err"
+
+echo "Management CLI routing tests passed."
