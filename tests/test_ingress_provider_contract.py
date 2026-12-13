@@ -84,6 +84,20 @@ class ProviderContractTests(unittest.TestCase):
             self.assertEqual(row["capabilities"]["process_discovery"], "UNKNOWN")
             self.assertTrue(any("systemd_unit_show_" in item for item in row["evidence"]))
 
+    def test_invalid_or_unreadable_selection_is_not_reported_as_not_selected(self):
+        for source, expected in (
+            ("invalid_value:AUTO", "INVALID_SELECTION"),
+            ("unreadable", "CONFIG_UNREADABLE"),
+        ):
+            rows = assess_providers(
+                {"value": "UNKNOWN", "source": source},
+                self.candidates, self.listeners, [],
+            )
+            managed = rows[0]
+            self.assertFalse(managed["configured"])
+            self.assertEqual(managed["selection_state"], expected)
+            self.assertEqual(managed["status"], expected)
+
     def test_multiple_candidates_are_ambiguous_without_adoption(self):
         duplicate = self.candidates + [dict(self.candidates[0], unit="mtproxyl-alt.service")]
         rows = assess_providers(
