@@ -8,6 +8,13 @@ management_action() {
   (($# > 0)) && shift
 
   case "$action_id" in
+    system.validate)
+      (($# == 0)) || {
+        printf 'ERROR: system.validate does not accept arguments.\\n' >&2
+        return 2
+      }
+      bash "$ROOT_DIR/install.sh" --check
+      ;;
     system.overview.inspect)
       { (($# == 1)) && [[ "$1" == --json ]]; } || {
         printf 'ERROR: system.overview.inspect requires --json.\n' >&2
