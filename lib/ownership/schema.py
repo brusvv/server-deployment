@@ -19,7 +19,7 @@ OWNERSHIP_METHODS = {"CREATED", "ADOPTED"}
 
 _IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _PROVIDER_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\\.service$")
+_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\.service$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SECRET_KEY_RE = re.compile(r"(?:token|password|passwd|secret|private.?key|credential)", re.I)
 
