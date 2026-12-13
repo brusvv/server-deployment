@@ -33,6 +33,8 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 response = {"object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
             elif url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
                 response = {"object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"):
+                response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
             else:
                 raise OSError("unexpected URL: " + url)
             return json.dumps(response).encode()
@@ -86,6 +88,8 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 response = payload
             elif url.endswith("/git/ref/tags/v1.8.24"):
                 response = {"object": {"sha": commit, "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=" + commit):
+                response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
             else:
                 raise OSError("unexpected URL: " + url)
             return json.dumps(response).encode()
