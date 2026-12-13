@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -124,6 +125,40 @@ def main() -> None:
         })
         assert custom["backup"]["source_directory"] == str(custom_backup)
         assert load_settings(settings_path)["backup"]["source_directory"] == str(custom_backup)
+
+    with tempfile.TemporaryDirectory(prefix="settings-adapter-") as tmp:
+        adapter_config = Path(tmp) / "settings.json"
+        save_settings(adapter_config, {
+            "schema_version": 1,
+            "cascade": {"shadowsocks_bridge": {"enabled": True, "port": 10001}},
+            "domains": {
+                "http_redirect": {"mode": "allowlist", "domains": ["panel.example.com", "sub.example.com"]},
+            },
+        })
+        env = os.environ.copy()
+        env["SD_ROOT"] = str(ROOT)
+        adapter = ROOT / "lib" / "configuration.sh"
+        command = (
+            'source "$1"; sd_configuration_load "$2"; '
+            'printf "%s|%s|%s|%s" "$PUBLIC_HTTP_PORT" "$SS_BRIDGE_ENABLED" '
+            '"$INGRESS_PROVIDER" "$HTTP_REDIRECT_DOMAINS"'
+        )
+        result = subprocess.run(
+            ["bash", "-c", command, "configuration-adapter-test", str(adapter), str(adapter_config)],
+            text=True, capture_output=True, check=False, env=env,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "80|1|MTPROXYL_MANAGED|panel.example.com,sub.example.com", result.stdout
+
+        invalid_config = Path(tmp) / "invalid.json"
+        write_secure(invalid_config, '{"schema_version":1,"bad":true}')
+        failed = subprocess.run(
+            ["bash", "-c", command, "configuration-adapter-test", str(adapter), str(invalid_config)],
+            text=True, capture_output=True, check=False, env=env,
+        )
+        assert failed.returncode != 0
+        assert failed.stdout == "", failed.stdout
+        assert "canonical settings could not be loaded" in failed.stderr
 
     records = {}
     for line in export_env(defaults).splitlines():
