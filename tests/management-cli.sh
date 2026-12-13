@@ -7,6 +7,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks"
 cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
+MENU_SOURCES=("$ROOT/installer/manage.sh" "$ROOT"/installer/management/menus/*.sh)
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
 cp "$ROOT/installer/management-cli.sh" "$TMP/installer/management-cli.sh"
 cp "$ROOT/installer/management-actions.sh" "$TMP/installer/management-actions.sh"
@@ -33,11 +34,11 @@ export SD_LANGUAGE=en
 # The interactive menu and CLI must use the same stable action IDs.
 grep -Fq "source \"\$ROOT_DIR/installer/management-actions.sh\"" "$ROOT/installer/manage.sh"
 grep -q 'management_action system.overview.inspect' "$ROOT/installer/manage.sh"
-grep -q 'management_action routing.status.inspect' "$ROOT/installer/manage.sh"
-grep -q 'management_action routing.sources.list' "$ROOT/installer/manage.sh"
-grep -q 'management_action routing.sourceupdates.inspect' "$ROOT/installer/manage.sh"
-grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/manage.sh"
-grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/manage.sh"
+grep -q 'management_action routing.status.inspect' "${MENU_SOURCES[@]}"
+grep -q 'management_action routing.sources.list' "${MENU_SOURCES[@]}"
+grep -q 'management_action routing.sourceupdates.inspect' "${MENU_SOURCES[@]}"
+grep -q 'management_action haproxy.bootstrap.inspect' "${MENU_SOURCES[@]}"
+grep -q 'management_action mtproxyl.runtime.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.sources.list' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.sourceupdates.inspect' "$ROOT/installer/management-cli.sh"
@@ -49,7 +50,7 @@ grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sourceupdates.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
-grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "$ROOT/installer/manage.sh"
+grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "${MENU_SOURCES[@]}"
 
 help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
