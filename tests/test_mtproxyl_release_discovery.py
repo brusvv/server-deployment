@@ -51,9 +51,10 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(stdout.getvalue().strip(), commit + " " + "b" * 64)
 
-    def test_resolve_version_rejects_versions_absent_from_reviewed_registry(self):
+    def test_resolve_version_rejects_versions_absent_from_discovery(self):
         stdout = io.StringIO()
-        with redirect_stdout(stdout):
+        with patch.object(release_discovery, "discover", return_value=[]), \
+             redirect_stdout(stdout):
             result = release_discovery.main(["--resolve-version", "9.9.9"])
         self.assertEqual(result, 2)
 
