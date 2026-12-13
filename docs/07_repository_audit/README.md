@@ -30,7 +30,7 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 - 262 tracked file paths were present in the recursive Git tree at the baseline.
 - Repository areas include Bash installer/modules, Python libraries, profiles, checks, configuration, docs, tests, vendor snapshots and web assets.
 - CI is split into `fast-static` and `integration-regression`.
-- At the time this snapshot was written, workflow run `49103113405` for the baseline commit was still in progress. Do not mark the baseline CI as green until the run completes and both jobs are inspected.
+- Workflow run [49103113405](https://github.com/brusvv/server-deployment/actions/runs/49103113405) for the baseline commit completed successfully: both Fast/static and Integration/filesystem jobs passed. This is CI evidence for baseline `dd1562b`, not for later documentation commits or live VPS acceptance.
 - A confirmed high-risk uninstall path is recorded in the repository audit. This is a source-review finding; it has not been executed against a live server.
 
 ## Suggested reading order
