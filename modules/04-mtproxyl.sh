@@ -70,7 +70,7 @@ EOF
 else
 cat <<EOF
 MTProxyL bootstrap hand-off. Pin and review the local installer before execution.
-Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the pinned MTProxyL 1.8.21 WEB path requires public TCP/443.
+Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the reviewed MTProxyL shared-WEB topology requires public TCP/443.
 MTProxyL installs the Telemt engine and embedded HAProxy/Selfmask holder. Server Deployment then enables MTProxyL's native custom-config mode and adds only the temporary SNI listener on TCP/24444.
 The existing Xray public :443 is not moved or modified.
 EOF
