@@ -97,6 +97,15 @@ grep -qx -- "--quick" <(sed -n '2p' "$SD_TEST_CAPTURE")
 grep -qx -- "--all-inbounds" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] quick route inspection passed"
 
+set +e
+"$TMP/manage.sh" routing inspect --unknown > "$TMP/route-invalid.out" 2> "$TMP/route-invalid.err"
+route_invalid_status=$?
+set -e
+[[ "$route_invalid_status" -eq 2 ]]
+grep -q "routing inspect" "$TMP/route-invalid.err"
+echo "[management-cli] quick route argument validation passed"
+
+
 echo "[management-cli] routing status passed"
 
 "$TMP/manage.sh" routing sources --json > "$TMP/sources.json"
