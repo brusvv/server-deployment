@@ -120,10 +120,19 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             finally:
                 MODULE.run = original
 
-            self.assertEqual(result["listeners"][0]["ownership_state"], "CONFLICT")
-            self.assertEqual(result["listeners"][0]["owner_units"],
-                             ["haproxy.service", "mtproxyl-haproxy.service"])
+            self.assertEqual(
+                {row["ownership_state"] for row in result["listeners"]},
+                {"VERIFIED_SYSTEMD_CGROUP"},
+            )
+            self.assertEqual(
+                {unit for row in result["listeners"] for unit in row["owner_units"]},
+                {"haproxy.service", "mtproxyl-haproxy.service"},
+            )
             self.assertEqual(result["conflicts"][0]["port"], 443)
+            self.assertEqual(
+                result["conflicts"][0]["reason"],
+                "multiple_or_unverified_listener_owners",
+            )
 
     def test_discovery_maps_listener_pid_to_unit_cgroup(self):
         with tempfile.TemporaryDirectory() as temp:
