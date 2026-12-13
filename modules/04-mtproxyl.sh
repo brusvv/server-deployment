@@ -44,7 +44,7 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   warn "$(sd_msg "MTPROXYL_INSTALLER_LOCAL is not set; optional proxy-stack installer preflight was skipped." "MTPROXYL_INSTALLER_LOCAL не задан. Предварительная проверка необязательного этапа прокси пропущена.")"
   exit 10
  fi
- [[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "Only the repository's pinned MTProxyL 1.8.21 wrapper is accepted." "Допускается только закреплённый wrapper MTProxyL 1.8.21 из репозитория.")"
+ [[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted." "Допускается только проверенный bootstrap-wrapper MTProxyL из репозитория.")"
  [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Pinned wrapper must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
  bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Pinned MTProxyL wrapper failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
  bash "$MTPROXYL_INSTALLER_LOCAL" --check
@@ -55,7 +55,7 @@ bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
 if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  warn "$(sd_msg "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off." "Чтобы включить этот необязательный этап, задай MTPROXYL_INSTALLER_LOCAL.")"; exit 10
 fi
-[[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "Only the repository's pinned MTProxyL 1.8.21 wrapper is accepted." "Допускается только закреплённый wrapper MTProxyL 1.8.21 из репозитория.")"
+[[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted." "Допускается только проверенный bootstrap-wrapper MTProxyL из репозитория.")"
 [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]]
 bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Pinned MTProxyL wrapper failed Bash syntax validation." "Закреплённый wrapper MTProxyL не прошёл проверку синтаксиса Bash.")"
 
@@ -84,7 +84,7 @@ if confirm "$(sd_msg "Run reviewed local MTProxyL installer?" "Запустит�
   [[ "$status" == 10 ]] && exit 10
   die "$(sd_msg "MTProxyL release discovery or version selection failed." "Не удалось получить релизы MTProxyL или выбрать версию.")"
  }
- [[ "$selected_version" == "1.8.21" ]] || die "$(sd_msg "No installer wrapper is available for selected MTProxyL version $selected_version." "Для выбранной версии MTProxyL $selected_version нет проверенного wrapper.")"
+ # The wrapper resolves the selected stable release commit and archive digest dynamically.
  export MTPROXYL_VERSION="$selected_version"
  info "$(sd_msg "MTProxyL installer output is sent directly to the terminal and is not written to the run log." "Вывод установщика MTProxyL направляется напрямую в терминал и не записывается в журнал запуска.")"
  if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
