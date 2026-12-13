@@ -14,11 +14,11 @@ _domain_wizard_prompt_color() {
     # Keep ANSI sequences invisible to Readline and distinguish the field,
     # its saved/default value, and the text the operator types.
     if [[ "$value" == *" ["*"]:"* ]]; then
-      label="\${value%% \[*}"
-      suffix="\${value#*]}"
-      choice="\${value#"$label "}"
-      choice="\${choice#\[}"
-      choice="\${choice%%]*}"
+      label="${value%% \[*}"
+      suffix="${value#*]}"
+      choice="${value#"$label "}"
+      choice="${choice#\[}"
+      choice="${choice%%]*}"
       printf '\001\033[1;36m\002%s' "$label"
       printf '\001\033[1;33m\002 [%s]' "$choice"
       printf '\001\033[37m\002%s\001\033[37m\002' "$suffix"
