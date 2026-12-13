@@ -29,6 +29,7 @@ EVIDENCE_LEVELS = {
     "mocked_docker_and_filesystem",
     "unit",
     "local_git_fixture",
+    "real_haproxy_wire_protocol",
 }
 
 
