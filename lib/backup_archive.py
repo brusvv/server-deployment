@@ -8,6 +8,15 @@ import tarfile
 from pathlib import Path
 
 
+# Resource ceilings protect privileged validation from archive bombs and
+# pathological metadata. Keep these limits aligned with supported backup sizes.
+MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
+MAX_MEMBER_COUNT = 20_000
+MAX_TOTAL_FILE_BYTES = 4 * 1024 * 1024 * 1024
+MAX_SINGLE_FILE_BYTES = 1024 * 1024 * 1024
+MAX_MEMBER_PATH_BYTES = 4096
+
+
 def _operator_text(english: str, russian: str, **values: object) -> str:
     template = russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
     return template.format(**values)
@@ -63,6 +72,21 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
     if archive_path.is_symlink() or not archive_path.is_file():
         raise ArchiveValidationError(_operator_text("Backup archive must be a regular, non-symlink file.", "Архив резервной копии должен быть обычным файлом, не являющимся symlink."))
 
+    try:
+        archive_size = archive_path.stat().st_size
+    except OSError as exc:
+        raise ArchiveValidationError(_operator_text(
+            "Cannot inspect backup archive size: {error}",
+            "Не удалось проверить размер архива резервной копии: {error}",
+            error=exc,
+        )) from exc
+    if archive_size > MAX_ARCHIVE_BYTES:
+        raise ArchiveValidationError(_operator_text(
+            "Backup archive exceeds the compressed size limit ({size} > {limit} bytes).",
+            "Архив превышает ограничение сжатого размера ({size} > {limit} байт).",
+            size=archive_size, limit=MAX_ARCHIVE_BYTES,
+        ))
+
     roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
     roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
     if not roots:
@@ -74,7 +98,38 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
         raise ArchiveValidationError(_operator_text("Cannot read backup archive: {error}", "Не удалось прочитать архив резервной копии: {error}", error=exc)) from exc
 
     with tf:
-        members = tf.getmembers()
+        members: list[tarfile.TarInfo] = []
+        total_file_bytes = 0
+        for member in tf:
+            if len(members) >= MAX_MEMBER_COUNT:
+                raise ArchiveValidationError(_operator_text(
+                    "Backup archive exceeds the member count limit ({limit}).",
+                    "Архив превышает ограничение количества записей ({limit}).",
+                    limit=MAX_MEMBER_COUNT,
+                ))
+            path_bytes = len(member.name.encode("utf-8", errors="surrogatepass"))
+            if path_bytes > MAX_MEMBER_PATH_BYTES:
+                raise ArchiveValidationError(_operator_text(
+                    "Archive member path exceeds the length limit ({size} > {limit} bytes).",
+                    "Путь записи архива превышает ограничение длины ({size} > {limit} байт).",
+                    size=path_bytes, limit=MAX_MEMBER_PATH_BYTES,
+                ))
+            if member.isfile():
+                if member.size > MAX_SINGLE_FILE_BYTES:
+                    raise ArchiveValidationError(_operator_text(
+                        "Archive member exceeds the per-file size limit: {name}",
+                        "Запись архива превышает ограничение размера файла: {name}",
+                        name=member.name,
+                    ))
+                total_file_bytes += member.size
+                if total_file_bytes > MAX_TOTAL_FILE_BYTES:
+                    raise ArchiveValidationError(_operator_text(
+                        "Backup archive exceeds the total uncompressed file size limit ({limit} bytes).",
+                        "Архив превышает ограничение общего распакованного размера файлов ({limit} байт).",
+                        limit=MAX_TOTAL_FILE_BYTES,
+                    ))
+            members.append(member)
+
         if not members:
             raise ArchiveValidationError(_operator_text("Backup archive is empty.", "Архив резервной копии пуст."))
 
