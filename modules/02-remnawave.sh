@@ -159,7 +159,7 @@ if [[ -f "$compose_file" ]] && grep -Fq 'PUBLIC KEY FROM REMNAWAVE-PANEL' "$comp
   printf '%s\\n' "$(sd_msg "Open Remnawave → Nodes → Management, create the local Node, and copy its Secret Key. Paste the complete key below as one line; input is hidden." "Открой Remnawave → Nodes → Management, создай локальную Node и скопируй её Secret Key. Вставь полный ключ ниже одной строкой; ввод скрыт.")"
   local_secret=""
   IFS= read -r -s -p "$(sd_msg "Node SECRET_KEY: " "SECRET_KEY Node: ")" local_secret </dev/tty || die "$(sd_msg "Could not read Node SECRET_KEY." "Не удалось прочитать SECRET_KEY Node.")"
-  printf '\\n'
+  printf '\n'
   [[ -n "$local_secret" ]] || die "$(sd_msg "Node SECRET_KEY cannot be empty." "SECRET_KEY Node не может быть пустым.")"
   printf '%s' "$local_secret" | python3 "$SD_ROOT/lib/remnanode-secret.py" "$compose_file" ||
     die "$(sd_msg "The supplied Node SECRET_KEY is invalid; Compose was not restarted." "Переданный SECRET_KEY Node некорректен; Compose не перезапускался.")"
