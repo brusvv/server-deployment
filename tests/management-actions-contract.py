@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Contract tests for the machine-readable management action registry."""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+REGISTRY = ROOT / "config" / "management-actions.json"
+
+
+def main() -> None:
+    data = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    assert data.get("schema_version") == 1
+    actions = data.get("actions")
+    assert isinstance(actions, list) and actions
+
+    dispatcher = (ROOT / "installer" / "management-actions.sh").read_text(encoding="utf-8")
+    cli = (ROOT / "installer" / "management-cli.sh").read_text(encoding="utf-8")
+    tui = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+    en = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
+    ru = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
+
+    ids: set[str] = set()
+    for action in actions:
+        action_id = action.get("id")
+        assert isinstance(action_id, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+", action_id)
+        assert action_id not in ids, f"duplicate action ID: {action_id}"
+        ids.add(action_id)
+
+        assert action.get("safety_class") == "read_only", action_id
+        assert action.get("mutates_host") is False, action_id
+        assert action.get("requires_tty") is False, action_id
+        assert set(action.get("entrypoints", [])) == {"cli", "tui"}, action_id
+        assert action.get("ownership_gate") == "not_applicable_read_only", action_id
+
+        adapter = action.get("adapter", {})
+        adapter_path = adapter.get("path")
+        assert isinstance(adapter_path, str) and (ROOT / adapter_path).is_file(), action_id
+        assert adapter.get("type") == "python_cli", action_id
+        assert isinstance(adapter.get("argv"), list) and all(isinstance(arg, str) for arg in adapter["argv"])
+
+        cli_contract = action.get("cli", {})
+        cli_argv = cli_contract.get("argv")
+        assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
+        assert len(cli_argv) == len(set(cli_argv)), action_id
+
+        tui_contract = action.get("tui", {})
+        screen = tui_contract.get("screen")
+        translation_key = tui_contract.get("translation_key")
+        assert isinstance(screen, str) and re.search(rf"^{re.escape(screen)}\(\) \{{", tui, re.M), action_id
+        assert isinstance(translation_key, str) and translation_key in en and translation_key in ru, action_id
+
+        assert re.search(rf"^    {re.escape(action_id)}\)", dispatcher, re.M), action_id
+        assert re.search(rf"management_action {re.escape(action_id)}", cli), action_id
+        assert re.search(rf"management_action {re.escape(action_id)}", tui), action_id
+
+        result = action.get("result", {})
+        assert result.get("success_exit_codes") == [0], action_id
+        assert result.get("failure_exit_codes") == [1], action_id
+        assert result.get("usage_exit_code") == 2, action_id
+
+    registered = ids
+    for source_name, source in (("CLI", cli), ("TUI", tui)):
+        referenced = set(re.findall(r"management_action ([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+)", source))
+        unknown = referenced - registered
+        assert not unknown, f"{source_name} references unregistered actions: {sorted(unknown)}"
+
+    print(f"Management action registry contract passed: {len(actions)} actions.")
+
+
+if __name__ == "__main__":
+    main()
