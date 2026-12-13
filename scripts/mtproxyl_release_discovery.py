@@ -13,21 +13,17 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 from typing import Any
+
+from mtproxyl_compatibility import CompatibilityRegistryError, load_registry
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 
-# Reviewed baseline only. Do not add a version until source/topology tests pass.
-VERIFIED = {
-    "1.8.21": {
-        "commit": "10b789b29a079be295a3bf850660832716a8bb83",
-        "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
-        "archive_sha256": "9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3",
-    },
-}
+# Compatibility decisions are maintained in one strict, versioned registry.
+REGISTRY = load_registry()
+VERIFIED = {version: entry for version, entry in REGISTRY["versions"].items() if entry["status"] == "verified"}
 
 
 class DiscoveryError(RuntimeError):
@@ -88,6 +84,8 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         payload = json.loads(fetch(API_URL))
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
+    except CompatibilityRegistryError as exc:
+        raise DiscoveryError(f"invalid local compatibility registry: {exc}") from exc
     if not isinstance(payload, list):
         raise DiscoveryError("GitHub Releases response is not a JSON array")
 
