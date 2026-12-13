@@ -49,6 +49,8 @@ def main() -> None:
     expect_error(lambda: validate_settings({"schema_version": 1, "legacy": {}}), "unknown key")
     expect_error(lambda: validate_settings({"schema_version": 1, "services": {"api_token": "do-not-store"}}), "secret-like")
     expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"panel": "Panel.Example.com"}}), "lowercase ASCII")
+    expect_error(lambda: validate_settings({"schema_version": 1, "services": {"remnawave_dir": "/opt/../etc"}}), "parent traversal")
+    expect_error(lambda: validate_settings({"schema_version": 1, "warp_masque": {"panel_api_url": "https://panel.example.com:99999"}}), "malformed")
     expect_error(lambda: validate_settings({"schema_version": 1, "services": {"xray_proxy_protocol": {"send_proxy": True}}}), "receiver acceptance")
     expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"http_redirect": {"mode": "allowlist"}}}), "requires at least one domain")
     expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"http_redirect": {"mode": "all", "domains": ["example.com"]}}}), "only valid in allowlist")
