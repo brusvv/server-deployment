@@ -150,6 +150,26 @@ else
 fi
 
 have docker || die "$(sd_msg "eGamesAPI returned without making the Docker CLI available." "После завершения eGamesAPI команда Docker CLI недоступна.")"
+
+# eGamesAPI 3.8.4 writes a literal placeholder for the bundled Node SECRET_KEY.
+# The Panel generates the real JSON key only after an operator creates the Node.
+compose_file="/opt/remnawave/docker-compose.yml"
+if [[ -f "$compose_file" ]] && grep -Fq 'PUBLIC KEY FROM REMNAWAVE-PANEL' "$compose_file"; then
+  _ui_note warning "$(sd_msg "The bundled Node still has eGamesAPI's placeholder SECRET_KEY." "В Node остался шаблонный SECRET_KEY от eGamesAPI.")"
+  printf '%s\\n' "$(sd_msg "Open Remnawave → Nodes → Management, create the local Node, and copy its Secret Key. Paste the complete key below as one line; input is hidden." "Открой Remnawave → Nodes → Management, создай локальную Node и скопируй её Secret Key. Вставь полный ключ ниже одной строкой; ввод скрыт.")"
+  local_secret=""
+  IFS= read -r -s -p "$(sd_msg "Node SECRET_KEY: " "SECRET_KEY Node: ")" local_secret </dev/tty || die "$(sd_msg "Could not read Node SECRET_KEY." "Не удалось прочитать SECRET_KEY Node.")"
+  printf '\\n'
+  [[ -n "$local_secret" ]] || die "$(sd_msg "Node SECRET_KEY cannot be empty." "SECRET_KEY Node не может быть пустым.")"
+  printf '%s' "$local_secret" | python3 "$SD_ROOT/lib/remnanode-secret.py" "$compose_file" ||
+    die "$(sd_msg "The supplied Node SECRET_KEY is invalid; Compose was not restarted." "Переданный SECRET_KEY Node некорректен; Compose не перезапускался.")"
+  unset local_secret
+  (cd /opt/remnawave && docker compose config >/dev/null) ||
+    die "$(sd_msg "Generated Compose configuration is invalid." "Сгенерированная конфигурация Compose некорректна.")"
+  (cd /opt/remnawave && docker compose up -d --force-recreate remnanode) ||
+    die "$(sd_msg "Could not recreate Remnawave Node with its generated key." "Не удалось пересоздать Remnawave Node с выданным ключом.")"
+fi
+
 bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 
 # Harden the generated Nginx response before declaring the eGamesAPI stage complete.
