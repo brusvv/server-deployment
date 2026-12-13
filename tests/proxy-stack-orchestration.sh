@@ -118,6 +118,8 @@ run_unreviewed_installer_case() {
   repo="$tmp/repo"
   make_common "$repo"
   mkdir -p "$repo/scripts"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+  chmod 0700 "$repo/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
   printf '#!/usr/bin/env bash\necho unreviewed\n' > "$tmp/unreviewed.sh"
   chmod 0700 "$tmp/unreviewed.sh"
   set +e
