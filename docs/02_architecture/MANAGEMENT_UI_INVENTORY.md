@@ -71,11 +71,7 @@ Every actionable option must map to a stable ID. Initial target namespace:
 | Lifecycle | `uninstall.inspect`, `uninstall.plan`, `uninstall.apply` | `manage.sh uninstall ...` |
 | Manager | `manager.update.inspect`, `manager.update.plan`, `manager.update.apply` | `manage.sh update ...` |
 
-Initial implemented IDs (the command adapter is not yet a full Action Registry): `routing.status.inspect`, `haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. They map to the three read-only CLI routes documented below.
-
-These IDs and CLI spellings are proposed, not implemented. Before exposing
-mutating commands, connect them to existing safe workflows, ownership
-evidence, confirmation, operation journaling, verification and tests.
+Initial implemented read-only IDs: `system.overview.inspect`, `routing.status.inspect`, `routing.sources.list`, `haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. They share the allow-listed dispatcher across the documented CLI/TUI entrypoints. This remains an initial slice, not a complete Action Registry migration. Before exposing mutating commands, connect them to safe workflows, ownership evidence, confirmation, operation journaling, verification and tests.
 
 ## Cross-cutting UI contract
 
