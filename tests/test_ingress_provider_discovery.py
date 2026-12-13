@@ -66,7 +66,7 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             proc = root / "proc" / "4321"
             proc.mkdir(parents=True)
             (proc / "cgroup").write_text(
-                "0::/system.slice/haproxy.service\n", encoding="utf-8"
+                "0::/system.slice/edge-router.service\n", encoding="utf-8"
             )
             services = root / "services.env"
             services.write_text("# provider intentionally not selected\n", encoding="utf-8")
@@ -75,12 +75,12 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             def fake_run(argv, timeout):
                 calls.append(argv)
                 if argv[1] == "list-units":
-                    return "haproxy.service loaded active running HAProxy\n", None
+                    return "edge-router.service loaded active running Edge router\n", None
                 if argv[1] == "show":
                     return (
                         "LoadState=loaded\nActiveState=active\nSubState=running\n"
                         "MainPID=4321\nExecStart={ path=/usr/sbin/haproxy ; }\n"
-                        "ControlGroup=/system.slice/haproxy.service\n",
+                        "ControlGroup=/system.slice/edge-router.service\n",
                         None,
                     )
                 if argv[0] == "ss":
@@ -105,7 +105,7 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
                              "EXTERNAL_HAPROXY_CANDIDATE")
             self.assertEqual(result["listeners"][0]["ownership_state"],
                              "VERIFIED_SYSTEMD_CGROUP")
-            self.assertEqual(result["listeners"][0]["owner_units"], ["haproxy.service"])
+            self.assertEqual(result["listeners"][0]["owner_units"], ["edge-router.service"])
             self.assertFalse(result["conflicts"])
             self.assertTrue(result["safety"]["read_only"])
             self.assertFalse(result["safety"]["provider_selection_inferred"])
