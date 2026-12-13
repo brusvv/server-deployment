@@ -986,6 +986,20 @@
         "python3"
       ],
       "notes": "Validates MTProxyL runtime inspector schema v2, timestamp freshness, config path/SHA-256 binding, count/status consistency and conservative capability mapping. Stale, mismatched or unverified reports leave all runtime capabilities UNKNOWN. PROXY negotiation and client traffic remain UNKNOWN."
+    },
+    {
+      "id": "haproxy-xray-proxy-protocol-wire",
+      "path": "tests/haproxy-xray-proxy-protocol-wire.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "real_xray_proxy_protocol_receiver",
+      "requires": [
+        "python3",
+        "haproxy",
+        "xray"
+      ],
+      "notes": "Runs the latest official Xray release after verifying its published SHA2-256 archive digest, with real HAProxy send-proxy/send-proxy-v2 frontends and an isolated Xray dokodemo-door receiver forwarding to a local TCP echo fixture. Proves Xray PROXY v1/v2 parsing and forwarding plus rejection of direct payload without a preamble. Does not prove VLESS/REALITY, fallback, Nginx client-IP preservation or production Node acceptance."
     }
   ],
   "required_coverage": [
