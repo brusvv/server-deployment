@@ -148,10 +148,10 @@ For Uninstall specifically, an unknown resource is never stopped as a preliminar
 
 At the time this contract is introduced:
 
-- `modules/09-uninstall-components.sh` still discovers systemd units by name pattern and adds configured paths based on existence.
-- Compose shutdown is based on files found under the configured Remnawave directory.
-- No durable ownership ledger is currently wired into those destructive paths.
-- Therefore, the current component-removal implementation does **not** satisfy this contract and must not be described as ownership-safe.
+- `modules/09-uninstall-components.sh` still performs read-only discovery by systemd name pattern and configured path existence so it can explain what would have been affected.
+- It now exits before confirmation, service stop, Compose shutdown, unit-file removal or path deletion because no durable ownership ledger is wired into those paths.
+- The legacy destructive implementation remains below the fail-closed guard as dormant code; it is not reachable through the current component-removal entrypoint.
+- The guard is a temporary safety mitigation, not an ownership implementation. Component removal is unavailable until ledger validation and resource creation/adoption recording are implemented.
 - The safe implementation sequence is to add ledger primitives, instrument resource creation/adoption points, add read-only inventory and conflict reporting, then authorize narrowly scoped removal.
 
 Until that work is complete, preserve resources whose ownership cannot be proven. Do not add a blanket compatibility restriction that prevents inspection of unverified MTProxyL installations; compatibility and ownership remain separate dimensions.
