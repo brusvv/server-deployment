@@ -2,6 +2,11 @@
 
 Project archives are managed by `modules/07-backup.sh`.
 
+
+## Archive validation resource ceilings
+
+Before any privileged restore path can be considered, archive validation enforces these ceilings: 1 GiB compressed archive size, 20,000 members, 1 GiB per regular file, 4 GiB total uncompressed regular-file size, and 4,096 UTF-8 bytes per member path. These limits reduce archive-bomb and pathological-metadata risk; they do not make extraction safe by themselves. Restore remains disabled until private staging, no-follow filesystem operations, durable journaling, rollback, and fault-injection coverage are complete.
+
 ## Configuration
 - `BACKUP_DIR` — output for new project archives and pre-restore safety copies.
 - `BACKUP_SOURCE_DIR` — directory scanned by list; defaults to `BACKUP_DIR`.
