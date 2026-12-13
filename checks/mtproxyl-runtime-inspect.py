@@ -259,7 +259,8 @@ def frontend_binds(sections, name: str):
 def backend_server_entry(sections, name: str, server_name: str) -> tuple[Endpoint, str]:
     rows = one_section(sections, "backend", name)
     matches = []
-    for raw in rows:        match = SERVER.match(raw)
+    for raw in rows:
+        match = SERVER.match(raw)
         if match and match.group(1) == server_name:
             matches.append((endpoint(match.group(2) + ":" + match.group(3)), match.group(4).strip()))
     if len(matches) != 1:
@@ -518,7 +519,8 @@ def inspect(args) -> int:
             precedence_ok = remnawave_route_index < web_route_indexes[0]
             report.add("PASS" if precedence_ok else "BLOCK", "SNI route precedence",
                        "Remnawave route precedes WEB route" if precedence_ok
-                       else "Remnawave route must precede WEB route")        try:
+                       else "Remnawave route must precede WEB route")
+        try:
             backends["remnawave_xray"], xray_options = backend_server_entry(
                 sections, "remnawave_xray", "remnawave"
             )
@@ -786,7 +788,8 @@ def main() -> int:
         else:
             print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
         return 1
-    args.require_xray = not args.allow_missing_xray    try:
+    args.require_xray = not args.allow_missing_xray
+    try:
         return inspect(args)
     except subprocess.TimeoutExpired as exc:
         if args.json:
