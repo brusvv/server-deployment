@@ -12,7 +12,14 @@ import ipaddress
 import pathlib
 import re
 import subprocess
+import sys
 from typing import Any
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from lib.ingress.provider_contract import assess_providers
 
 SCHEMA_VERSION = 1
 PROPERTY_NAMES = ("LoadState", "ActiveState", "SubState", "MainPID", "ExecStart", "ControlGroup")
@@ -305,6 +312,7 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         "status": status,
         "selected_provider": selected,
         "selection_evaluation": evaluate_selection(selected, providers),
+        "providers": assess_providers(selected, providers, listeners, warnings),
         "provider_candidates": providers,
         "listeners": listeners,
         "conflicts": conflicts,
