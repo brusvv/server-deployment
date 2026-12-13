@@ -259,6 +259,7 @@ run_installed_case "custom config active bootstrap off check-only" true OFF 0 "n
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
 run_partial_footprint_case
+run_deferred_sni_case
 run_resume_start_case
 
 run_unreviewed_installer_case
