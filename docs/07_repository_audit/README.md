@@ -1,0 +1,38 @@
+# Repository-wide audit and refactoring
+
+**Scope:** `brusvv/server-deployment`  
+**Working branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Baseline inspected:** `dd1562b0e3a4a4121ee07144455f4f0c6aac407f` (2026-12-13)  
+**Status:** Initial repository inventory and critical-path review completed; full file-by-file audit is still in progress.
+
+This folder is the canonical home for the repository-wide audit. The existing focused MTProxyL/HAProxy/NGINX audit remains in `docs/05_quality/FEATURE_MTPROXYL_HAPROXY_NGINX_INSPECTOR_AUDIT_PLAN.md` and should be treated as a subsystem workstream, not a replacement for this audit.
+
+## Documents
+
+1. [Repository audit](REPOSITORY_AUDIT.md) — scope, baseline, confirmed findings, evidence and coverage gaps.
+2. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
+3. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
+4. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
+
+## Rules
+
+- Findings must cite a path, function/line range, exact commit and evidence level.
+- Distinguish **confirmed defect**, **architectural risk**, **hypothesis to validate**, and **accepted trade-off**.
+- A green CI run is evidence only for the commands in that run; it is not live VPS acceptance.
+- Do not claim runtime performance improvements without a before/after measurement.
+- Do not change production VPS state during repository audit/refactoring.
+- Before code changes, preserve a baseline and add/identify regression tests.
+- Each refactor batch must be small, reviewable, independently testable and revertible.
+- Destructive operations must fail closed if stop, backup, ownership or verification checks fail.
+
+## Initial snapshot
+
+- 262 tracked file paths were present in the recursive Git tree at the baseline.
+- Repository areas include Bash installer/modules, Python libraries, profiles, checks, configuration, docs, tests, vendor snapshots and web assets.
+- CI is split into `fast-static` and `integration-regression`.
+- At the time this snapshot was written, workflow run `49103113405` for the baseline commit was still in progress. Do not mark the baseline CI as green until the run completes and both jobs are inspected.
+- A confirmed high-risk uninstall path is recorded in the repository audit. This is a source-review finding; it has not been executed against a live server.
+
+## Suggested reading order
+
+Start with the repository audit, then architecture review, optimization plan and roadmap. Do not implement the menu redesign or Remnawave update workflow before the foundational lifecycle/state/ownership design is accepted.
