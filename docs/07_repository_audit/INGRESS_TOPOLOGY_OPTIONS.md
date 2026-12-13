@@ -1,7 +1,7 @@
 # Ingress topology selection: external HAProxy vs MTProxyL-managed HAProxy
 
 **Status:** architecture proposal; read-only provider discovery slice implemented; provider selection/lifecycle not implemented.  
-**Reviewed branch HEAD:** `c28491ef53416d27351b2f528d51a99a6843d37a`  
+**Reviewed branch HEAD:** `249d628afe212fdde4baa3b181b9f1c0c35c5ae3`  
 **Scope:** same VPS ingress for Remnawave/Xray, Telemt/MTProxyL, WEB/Selfmask and optional ACME.
 
 ## 1. Decision to support
@@ -185,3 +185,17 @@ Provider selection evaluation now distinguishes three materially different condi
 - `CONFIG_UNREADABLE`: the settings file cannot be read safely.
 
 All three remain non-adopting states. No provider is selected by inference, and no service/configuration is modified. Unit coverage exercises the invalid and unreadable cases. This is still a discovery/evaluation contract only; it does not implement provider lifecycle or make external HAProxy a supported install mode.
+
+
+## Provider contract implementation — 2026-12-13
+
+The discovery report now includes a provider-neutral `providers` collection built by `lib/ingress/provider_contract.py`. It exposes two read-only adapters:
+
+- `MtproxylManagedIngressProvider`
+- `ExternalHaproxyProvider`
+
+Each assessment keeps separate `configured`, `detected`, and `ownership` fields, plus explicit `capabilities`, supporting `evidence`, `status`, candidate unit IDs and `adoption=NOT_PERFORMED`.
+
+The capability vocabulary is deliberately conservative. Process/listener discovery and systemd cgroup ownership can be marked from the corresponding probe evidence. Configuration validity, backend readiness, PROXY Protocol compatibility and traffic acceptance remain `UNKNOWN`; finding an active HAProxy process or listener is not sufficient proof of those properties.
+
+The contract and its regression tests are included in fast CI and the test manifest. This is still an assessment interface, not a render/validate/apply lifecycle. External HAProxy remains an unsupported deployment mode pending the backend-only MTProxyL/Telemt and WEB/ACME acceptance gates above.
