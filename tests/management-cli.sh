@@ -59,6 +59,6 @@ set -e
 [[ "$unknown_status" -eq 2 ]]
 grep -q "unknown command" "$TMP/unknown.err"
 [[ "$no_tty_status" -eq 2 ]]
-grep -q "requires a terminal" "$TMP/no-tty.err"
+grep -q "requires an interactive terminal" "$TMP/no-tty.err"
 
 echo "Management CLI routing tests passed."
