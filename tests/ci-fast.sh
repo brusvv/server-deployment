@@ -58,6 +58,7 @@ python3 -m py_compile \
   scripts/update-dlc-pin.py \
   scripts/mtproxyl_release_discovery.py \
   scripts/mtproxyl_compatibility.py \
+  checks/mtproxyl-runtime-inspect.py \
   checks/mtproxyl-web-preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
