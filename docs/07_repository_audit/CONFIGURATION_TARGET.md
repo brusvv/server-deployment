@@ -85,7 +85,7 @@ The adapter must preserve spaces, quotes, dollar signs, backticks, semicolons, n
 
 ## 6. Consumer migration inventory
 
-The detailed source-of-truth inventory is maintained in [CONFIGURATION_INVENTORY.md](CONFIGURATION_INVENTORY.md). It records all 62 keys from the current four env-file families, sample values and code defaults, semantic target types, runtime overrides, reader/writer paths and test fixtures.
+The detailed source-of-truth inventory is maintained in [CONFIGURATION_INVENTORY.md](CONFIGURATION_INVENTORY.md). It records all 61 keys from the current four env-file families, sample values and code defaults, semantic target types, runtime overrides, reader/writer paths and test fixtures.
 
 The repository-wide Bash/Python source scan found additional bypasses and consumers beyond the initial list:
 - `modules/09-remnawave-user-migration.sh` and `modules/10-uninstall-self.sh` directly source `services.env`, bypassing the common loader.
