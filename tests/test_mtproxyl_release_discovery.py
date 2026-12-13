@@ -44,7 +44,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             if url == release_discovery.FEED_URL:
                 return feed
             if url.endswith("/mtproxyl-1.8.24.tar.gz.sha256"):
-                return (("a" * 64) + "  mtproxyl-1.8.24.tar.gz\\n").encode()
+                return (("a" * 64) + "  mtproxyl-1.8.24.tar.gz\n").encode()
             if url.endswith(f"/{commit}/install.sh"):
                 return b"reviewed installer"
             raise OSError("unexpected URL: " + url)
