@@ -60,7 +60,7 @@ Therefore these upstream modes are useful implementation references, but they do
 Replace hardcoded assumptions with an explicit topology contract. Suggested keys (names are provisional):
 
 ```dotenv
-INGRESS_MODE="MTPROXYL_MANAGED" # or EXTERNAL_HAPROXY
+INGRESS_PROVIDER="MTPROXYL_MANAGED" # or EXTERNAL_HAPROXY
 
 # Used only by MTPROXYL_MANAGED
 MTPROXYL_HAPROXY_CONFIG="/opt/mtproxyl/haproxy-custom.cfg"
