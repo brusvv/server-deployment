@@ -693,17 +693,28 @@ def inspect(args) -> int:
     # Do not probe arbitrary remote backends; only loopback backend addresses are contacted.
     # TCP reachability is a transport check, not proof of PROXY-protocol negotiation
     # or actual VLESS/REALITY, WEB/MTProto client acceptance.
+    probed_endpoints: dict[tuple[str, int], tuple[str, bool, str]] = {}
     for name, target in backends.items():
         label = f"backend TCP {name} {target.host}:{target.port}"
         if not loopback(target.host):
             report.add("WARN", label, "not probed: non-loopback destination")
             continue
+        endpoint_key = (target.host.strip("[]").lower(), target.port)
+        previous = probed_endpoints.get(endpoint_key)
+        if previous is not None:
+            previous_name, previous_ok, previous_detail = previous
+            report.add("PASS" if previous_ok else "BLOCK", label,
+                       f"shared endpoint already checked for {previous_name}: {previous_detail}")
+            continue
         try:
             with socket.create_connection((target.host, target.port), timeout=args.timeout):
                 pass
+            probed_endpoints[endpoint_key] = (name, True, "TCP connect succeeded")
             report.add("PASS", label, "TCP connect succeeded")
         except OSError as exc:
-            report.add("BLOCK", label, f"TCP connect failed: {exc}")
+            detail = f"TCP connect failed: {exc}"
+            probed_endpoints[endpoint_key] = (name, False, detail)
+            report.add("BLOCK", label, detail)
 
     return report.finish()
 
