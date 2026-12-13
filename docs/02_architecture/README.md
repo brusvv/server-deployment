@@ -7,3 +7,5 @@
 - [ROUTING_PROTECTION_ARCHITECTURE.md](ROUTING_PROTECTION_ARCHITECTURE.md) — Client Whitelist, Server RU Guard, nftables RU Guard, Router Export, Routing Profiles и вариант Extended+.
 
 Архитектурные документы описывают фактическое устройство ветки-основания. Предложения по будущей архитектуре должны быть явно помечены как план.
+
+- [Resource Ownership Contract](RESOURCE_OWNERSHIP_CONTRACT.md) — ownership evidence, adoption, and fail-closed mutation rules.
