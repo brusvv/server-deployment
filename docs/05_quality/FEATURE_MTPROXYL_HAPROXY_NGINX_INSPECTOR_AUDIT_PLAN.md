@@ -568,3 +568,138 @@ the receiving process and does not establish client traffic acceptance.
 the actual selected receiver and P8 client test are exercised. See
 [PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md](PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md),
 section 9.
+
+
+---
+
+# Refactoring roadmap refresh — 2026-12-14
+
+This section supersedes stale execution ordering in earlier snapshots where they conflict with the current branch and clean-VPS acceptance. Historical findings remain useful, but must be revalidated against the current HEAD before code changes.
+
+## Current execution context
+
+- Work branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR #18 remains Draft; do not merge as part of this work.
+- Clean VPS acceptance is tracked in [VPS_CLEAN_INSTALL_ACCEPTANCE_HANDOFF.md](VPS_CLEAN_INSTALL_ACCEPTANCE_HANDOFF.md).
+- Operator confirmed a clean Ubuntu 24? host baseline only to the extent shown in the supplied snapshot: kernel `6.8.0-111-generic`, x86_64. Do not infer the userspace release from the kernel.
+- The checkout was reported at `5d86e1f`, but the diagnostic path `/root/server-deployment/lib/config.sh` conflicts with the earlier clone destination `/opt/server-deployment`. Reconcile the actual checkout path before issuing path-dependent instructions.
+- `install.sh --check` stopped at the required `WEB_DOMAIN` setting. No installation or VPS mutation has been performed.
+- The current domain wizard requires five distinct hostnames (Panel, Subscription, Node/Selfsteal, MTProxyL Selfmask, WEB); optional Xray SNI extras and HTTP redirect policy are separate.
+
+## Refactoring principles
+
+1. Do not start a broad rewrite. Make small changes backed by a confirmed finding and a regression test.
+2. Keep Bash responsible for entrypoints, terminal interaction and ordered OS-level orchestration. Move complex parsing, policy, path safety, evidence normalization and transaction coordination into focused Python modules.
+3. Keep discovery/inspectors read-only, renderers pure, and lifecycle actions explicitly mutating and ownership-scoped.
+4. Keep desired configuration, observed runtime facts and verified acceptance as separate state dimensions.
+5. Never infer provider selection, ownership, receiver compatibility or client traffic from a nearby signal.
+6. No fixed MTProxyL release pin. Retain release discovery and install-time integrity verification; do not impose verified-installation-only eligibility.
+7. No public :80/:443 cutover, WEB enablement, firewall protection enablement or SNI lifecycle action during the clean-install baseline phase.
+8. CI PASS is necessary but does not replace disposable-VM or client acceptance.
+
+## Ordered workstreams
+
+### R0 — Establish a reproducible baseline (current)
+
+- [ ] Reconcile VPS checkout path using `pwd -P` and `git rev-parse --show-toplevel`; record branch, full HEAD and clean/dirty status.
+- [ ] Pull the latest intended branch commit using fast-forward only; do not overwrite local changes.
+- [ ] Collect the five distinct operator-owned hostnames and HTTP redirect choice; write root-only `config/domains.env` locally, never commit it.
+- [ ] Re-run `sudo ./install.sh --check`; record each check separately (OS, domains, ports).
+- [ ] Inspect selected installation profile and stage graph before any mutating run.
+- [ ] Obtain explicit operator approval before the first `--run` / interactive installation.
+- [ ] Verify installed MTProxyL binary, release metadata, settings, service/container, process, listeners and provider state independently. Distinguish installed/configured/started/ready/traffic-accepted.
+
+Acceptance: preflight passes on the exact checkout; no unexpected listener or service exists before install; after approved install, every expected MTProxyL artifact is evidenced rather than inferred from installer exit status.
+
+### R1 — P0 safety defects and ownership (first code-refactoring batch)
+
+Revalidate these known audit findings against current HEAD, then fix one at a time:
+
+1. **Uninstall stop failure:** a service that cannot be stopped must retain its unit, executable, config and data. Return a partial/non-zero result; do not continue deleting dependent resources.
+2. **Uninstall scope:** split Server Deployment, MTProxyL/Telemt, HAProxy integration, WARP and Remnawave cleanup into independent ownership-scoped operations. Docker volumes/images may be removed only when ownership and lack of external references are established.
+3. **Path safety:** canonicalize deletion targets; reject root/system/parent/overlapping paths, unsafe symlinks and unexpected mount points. Validate immediately before deletion, not only at initial preview.
+4. **Failure atomicity:** every destructive operation must have explicit preconditions, retained-resource reporting and deterministic recovery behavior.
+5. **Regression coverage:** use disposable filesystem roots and fake systemd/Docker commands. Never test destructive behavior on the live VPS.
+
+### R2 — Installer and release lifecycle correctness
+
+- [ ] Re-audit the current MTProxyL release resolver and confirm fallback behavior with CLI-level tests (including incomplete REST metadata and Atom fallback).
+- [ ] Keep one explicit injectable fetch dependency through all discovery fallback paths; do not convert unexpected programming exceptions into empty release results.
+- [ ] Verify release selection, source verification, download integrity, extraction, installation and service activation as distinct stages.
+- [ ] Ensure a failed install cannot leave a stale "installed" state or a partially replaced executable without a recoverable backup.
+- [ ] Align compatibility registry, WEB preflight and offline renderer so one selected release has one policy decision. Remove stale hardcoded baseline-only assumptions or explicitly gate them before installation.
+- [ ] Test rerun/idempotency and interrupted install recovery on disposable VMs.
+
+### R3 — Ingress state, provider and PROXY evidence correctness
+
+- [ ] Keep provider discovery read-only and selection explicit. Discovery candidates are not ownership/adoption authorization.
+- [ ] Improve SNI lifecycle status so config markers, systemd identity, process/cgroup ownership, listener ownership, candidate syntax, backend readiness, Xray receiver attestation and end-to-end traffic are separate fields.
+- [ ] Treat operator confirmation flags as attestations, never as runtime observations.
+- [ ] Add an exclusive lifecycle lock and durable operation journal spanning config replacement, flags, reload, verification and rollback.
+- [ ] Ensure interrupted operations enter a recoverable DEGRADED/INCOMPLETE state; never infer ACTIVE from markers or flags alone.
+- [ ] Preserve the current evidence boundary: HAProxy sender wire test and HAProxy→Xray PROXY receiver test do not establish VLESS/REALITY, MTProxyL production receiver, source-IP preservation or client traffic acceptance.
+- [ ] Runtime report freshness/config fingerprint binding remains limited to the exact MTProxyL-managed config; external HAProxy evidence remains UNKNOWN unless separately inspected.
+
+### R4 — Shared parsing and inspection primitives
+
+Extract small, independently testable modules only where duplicate behavior is confirmed:
+
+- strict key/value settings parser with duplicate-key and malformed-line detection;
+- HAProxy section, bind and server endpoint model;
+- domain and port validators;
+- systemd unit/ExecStart identity parser;
+- process/cgroup and socket ownership resolver;
+- common immutable per-invocation inspection snapshot with raw evidence, timestamp, command exit status and normalized facts.
+
+Do not create a monolithic inspector or generic manager. Keep topology-specific policy in separate adapters/workflows. Revalidate volatile facts immediately before any mutation.
+
+### R5 — Lifecycle transaction framework
+
+- [ ] Define a transaction contract: operation ID, lock, precondition snapshot, original config hash, candidate hash, backup path, owner/mode, journal state and last completed step.
+- [ ] Implement stage → validate → backup → atomic replace → reload → health verify → commit.
+- [ ] On failure, rollback only resources owned by the operation and verify rollback; if rollback fails, report DEGRADED with retained evidence.
+- [ ] Add crash/interruption injection after every journal transition.
+- [ ] Keep enable and disable symmetric and idempotent.
+
+### R6 — Quality, maintainability and performance
+
+- [ ] Complete repository/module/dependency/call graph and side-effect matrix.
+- [ ] Track file/function-level complexity and duplication with evidence; prioritize high-risk paths, not file length alone.
+- [ ] Add consistent test runner output with per-test START/PASS/FAIL and duration, while preserving exit codes and avoiding interactive prompts in CI.
+- [ ] Keep fast/static and integration/filesystem CI green on the same exact HEAD.
+- [ ] Profile installer and inspector runtime before optimizing. Do not add caches without bounded freshness/invalidation rules.
+- [ ] Finish RU/EN terminal output and rollback-path audit; keep persisted logs ANSI-free.
+
+### R7 — Disposable-VPS acceptance
+
+- [ ] Clean install in supported language(s), then inspect actual binaries, services, processes and listeners.
+- [ ] Rerun/idempotency, upgrade, backup/restore and component-scoped uninstall.
+- [ ] Verify MTProto client traffic independently of process/listener status.
+- [ ] Verify HAProxy→Xray PROXY v1/v2 and actual source-IP preservation through the selected production-equivalent route.
+- [ ] Separately verify VLESS/REALITY handshake, WEB/Selfmask, ACME and fallback behavior.
+- [ ] Inject port conflict, invalid config, reload failure, process crash and interrupted cutover; prove rollback.
+- [ ] Public SNI/443 cutover is a separate approval gate and is not part of initial clean-install acceptance.
+
+## Current priority queue
+
+| Priority | Work item | Current state |
+|---|---|---|
+| P0 | Reconcile VPS checkout path and branch HEAD | BLOCKED — operator output needed |
+| P0 | Supply five distinct domains and pass preflight | BLOCKED — values not supplied |
+| P0 | Clean install MTProxyL and verify actual artifacts | NOT_RUN |
+| P0 | Revalidate uninstall ownership/stop-failure findings | OPEN — current HEAD re-audit required |
+| P1 | Revalidate release fallback and compatibility policy | OPEN — current HEAD re-audit required |
+| P1 | Transactional SNI lifecycle lock/journal | PLANNED |
+| P1 | Common parsing and inspection evidence model | PLANNED |
+| P2 | Complexity/performance profiling and CI diagnostics | PLANNED |
+| P3 | Full disposable-VPS protocol/client acceptance | NOT_RUN |
+
+## Agent handoff rules
+
+At the start of each continuation:
+1. Read this roadmap and `VPS_CLEAN_INSTALL_ACCEPTANCE_HANDOFF.md`.
+2. Read current PR #18 metadata and branch HEAD; never rely on a historical SHA in this document as current.
+3. Check current worktree before editing or pulling.
+4. Revalidate a finding against current source before implementing it.
+5. Make one bounded change with a regression test and update this roadmap with commit/test evidence.
+6. Do not mutate the VPS without explicit approval for that exact action.
