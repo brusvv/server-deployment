@@ -74,6 +74,7 @@ def get_status(
     config: pathlib.Path = pathlib.Path(CONFIG),
     service: str = SERVICE,
     runner: Callable[[list[str]], subprocess.CompletedProcess[str]] = run_capture,
+    proc_root: pathlib.Path = pathlib.Path("/proc"),
 ) -> dict[str, object]:
     details: list[str] = []
     values: dict[str, str] = {}
@@ -97,7 +98,7 @@ def get_status(
             details.append(_operator_text("Managed HAProxy markers are incomplete or duplicated.", "Маркеры управляемого блока HAProxy отсутствуют, дублируются или расположены неверно."))
         unit = runner([
             "systemctl", "show", service, "--no-page",
-            "-p", "ActiveState", "-p", "MainPID", "-p", "ExecStart",
+            "-p", "ActiveState", "-p", "MainPID", "-p", "ExecStart", "-p", "ControlGroup",
         ])
         if unit.returncode != 0:
             details.append(_operator_text("Could not inspect the configured HAProxy systemd unit.",
@@ -122,6 +123,7 @@ def get_status(
                 "The selected systemd unit does not prove a running HAProxy process using the configured file.",
                 "Выбранный systemd unit не подтверждает работающий процесс HAProxy с указанным конфигом."
             ))
+        unit_cgroup = unit_properties.get("ControlGroup", "")
         ss = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
         if ss.returncode not in (0, 1):
             details.append(_operator_text("Could not inspect the bootstrap listener with ss.", "Не удалось проверить bootstrap listener с помощью ss."))
@@ -135,12 +137,41 @@ def get_status(
     accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
     listener_present = bool(listener_output)
     listener_is_haproxy = "haproxy" in listener_output.lower()
+    listener_pids = sorted({int(pid) for pid in re.findall(r"\\bpid=(\\d+)\\b", listener_output)})
+    listener_unit_verified = False
+    if listener_present and listener_is_haproxy and unit_cgroup.startswith("/") and unit_cgroup != "/" and listener_pids:
+        membership_ok = True
+        for listener_pid in listener_pids:
+            try:
+                memberships = {
+                    fields[2].rstrip("/") or "/"
+                    for line in (proc_root / str(listener_pid) / "cgroup").read_text(encoding="utf-8").splitlines()
+                    if len(fields := line.split(":", 2)) == 3 and fields[2].startswith("/")
+                }
+            except (OSError, UnicodeError):
+                memberships = set()
+            pid_matches = any(
+                path == unit_cgroup.rstrip("/") or path.startswith(unit_cgroup.rstrip("/") + "/")
+                for path in memberships
+            )
+            if not pid_matches:
+                membership_ok = False
+                details.append(_operator_text(
+                    f"Listener PID {listener_pid} is not proven to belong to systemd ControlGroup {unit_cgroup}.",
+                    f"Не подтверждена принадлежность PID listener {listener_pid} к systemd ControlGroup {unit_cgroup}."
+                ))
+        listener_unit_verified = membership_ok
+    elif listener_present:
+        details.append(_operator_text(
+            "Listener PID and systemd ControlGroup evidence is incomplete.",
+            "Недостаточно данных PID listener и systemd ControlGroup."
+        ))
     if not inspection_ok:
         state = "UNKNOWN"
     elif not marker_valid and marker_present:
         state = "UNKNOWN"
     elif marker_present and marker_valid:
-        if listener_present and listener_is_haproxy and service_active and unit_identity_verified and send_proxy == "1" and accept_confirmed == "1":
+        if listener_present and listener_is_haproxy and service_active and unit_identity_verified and listener_unit_verified and send_proxy == "1" and accept_confirmed == "1":
             state = "ACTIVE"
         else:
             state = "DEGRADED"
@@ -166,6 +197,7 @@ def get_status(
         "listener_is_haproxy": listener_is_haproxy,
         "service_active": service_active,
         "unit_identity_verified": locals().get("unit_identity_verified", False),
+        "listener_unit_verified": listener_unit_verified,
         "xray_send_proxy": send_proxy,
         "xray_accept_proxy_protocol_confirmed": accept_confirmed,
         "listener": listener_output,
