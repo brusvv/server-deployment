@@ -24,6 +24,8 @@ python3 -m py_compile \
   lib/configuration/loader.py \
   lib/configuration/writer.py \
   lib/configuration/cli.py \
+  lib/ownership/__init__.py \
+  lib/ownership/schema.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
