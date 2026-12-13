@@ -15,6 +15,13 @@ management_action() {
       }
       python3 "$ROOT_DIR/lib/system_overview.py" --json
       ;;
+    routing.sources.list)
+      { (($# == 0)) || { (($# == 1)) && [[ "$1" == --json ]]; }; } || {
+        printf 'ERROR: routing.sources.list accepts only optional --json.\n' >&2
+        return 2
+      }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-show
+      ;;
     routing.status.inspect)
       if (($# > 1)) || { (($# == 1)) && [[ "$1" != --json ]]; }; then
         printf 'ERROR: routing.status.inspect accepts only optional --json.\n' >&2
