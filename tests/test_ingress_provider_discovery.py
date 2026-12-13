@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for provider-neutral ingress discovery."""
-import json
 from __future__ import annotations
+import json
 
 import importlib.util
 import pathlib
