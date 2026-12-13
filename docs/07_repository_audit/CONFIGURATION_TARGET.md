@@ -1,0 +1,149 @@
+# Target configuration architecture
+
+**Status:** implementation target proposed from source audit  
+**Applies to:** installer settings currently stored in `config/*.env`  
+**Does not apply to:** routing policies/source manifests, MTProxyL compatibility registry, runtime state, credentials or program code.
+
+## 1. Decision
+
+Use one strict JSON document at `config/settings.json` as the only source of truth for installer and runtime settings.
+
+Reasons:
+- Python's standard-library `json` parser gives one unambiguous grammar without adding a dependency.
+- JSON preserves strings, booleans, integers, arrays and objects as typed values; ports must not be silently coerced from malformed strings.
+- A single document avoids cross-file precedence and partial-update ambiguity between ports, services, domains and WARP/MASQUE settings.
+- A single writer can perform validated, atomic replacement.
+- Bash will consume values through a data adapter. It will never `source`, `eval` or execute generated configuration.
+
+No legacy format, migration reader, dual-write mode or backward-compatibility shim will be implemented. The operator will reinstall cleanly and create a fresh `settings.json`.
+
+## 2. Scope boundaries
+
+| Existing input | Target treatment |
+|---|---|
+| `config/ports.env` | Move all installer/network/bridge settings into `settings.json` |
+| `config/services.env` | Move paths, service/unit names, process hints and backup directories into `settings.json` |
+| `config/domains.env` | Move domains, SNI lists and redirect policy into `settings.json` |
+| `config/warp-masque.env` | Move optional WARP/MASQUE overrides into `settings.json` |
+| `config/routing/**/*.yaml` | Keep as routing subsystem policy/source data; retain its own schema validation |
+| `config/mtproxyl-compatibility.json` | Keep as compatibility/certification registry; not installer settings |
+| Runtime state under `STATE_DIR` | Keep outside version-controlled configuration |
+| API tokens, passwords, private keys, MTProxy secrets | Keep in dedicated protected credential stores; never put them in `settings.json` |
+
+The exact key inventory and types must be finalized from every reader, writer, default and test before implementation. The current example files establish the initial inventory, not the complete schema.
+
+## 3. Document shape
+
+Use named sections to make ownership explicit:
+
+```json
+{
+  "schema_version": 1,
+  "network": {},
+  "services": {},
+  "domains": {},
+  "backup": {},
+  "cascade": {},
+  "warp_masque": {}
+}
+```
+
+The example above is structural only; it is not a complete deployable configuration. Each section will have an explicit allowlist, required/optional status, type, default and validator. Unknown keys and missing required keys are errors. Optional features may have explicit disabled defaults.
+
+Use JSON values with native types:
+- ports: integers in the valid range;
+- feature toggles: booleans, not `"0"`/`"1"` strings;
+- domain lists: arrays of normalized hostnames;
+- network names: constrained string or array according to the consumer contract;
+- paths and hostnames: strings with field-specific validation.
+
+Do not store derived values that can be computed deterministically. Do not silently replace invalid/missing values with defaults when that could change a listener, route or service owner.
+
+## 4. Shared Python interface
+
+Create a small configuration package with separate responsibilities:
+
+- `lib/configuration/schema.py`: canonical keys, types, defaults, required/optional policy and validators.
+- `lib/configuration/loader.py`: safe file open, JSON parse, schema validation and immutable normalized settings object.
+- `lib/configuration/writer.py`: validated update and atomic replace (temporary file in same directory, fsync, restrictive permissions, os.replace, parent-directory fsync).
+- `lib/configuration/cli.py`: narrow read/validate/write interface for Bash and interactive shell workflows.
+
+Avoid a generic framework or plugin system. No configuration module should import menu code or perform service/API side effects.
+
+## 5. Safe Bash boundary
+
+Bash must not evaluate configuration text. It will call the CLI in a fixed, documented mode.
+
+Preferred adapter contract:
+- `validate`: validate the complete file and return nonzero on any error.
+- `export`: emit only schema-allowlisted keys in a transport-safe encoding (base64 per value or NUL-delimited key/value records); never emit shell syntax.
+- Bash assigns values using `printf -v` only after checking key names against the schema allowlist. It must not pass data to `eval`, `source`, arithmetic expansion or command construction.
+- Preserve Python exit status. Do not hide a failed producer behind process substitution whose exit status is lost.
+- Do not print secret values in diagnostics. Settings schema should reject secret-bearing keys; secrets use their dedicated stores.
+
+The adapter must preserve spaces, quotes, dollar signs, backticks, semicolons, newlines where a field permits them, and Unicode without executing them. NUL is not a valid JSON string character and is the only excluded transport byte.
+
+## 6. Consumer migration inventory
+
+The source audit has already identified these consumers to consolidate:
+
+| Consumer | Current behavior | Target |
+|---|---|---|
+| `lib/config.sh::load_config` | Bash-sources ports/services/domains in sequence | Load validated normalized document via CLI |
+| `scripts/mtproxyl-bootstrap-wrapper.sh` | Independently sources env files | Use same adapter; no second parser |
+| `modules/10-uninstall-self.sh` | Loads project service paths through shared config | Same adapter; fail closed on invalid config |
+| `installer/domain-wizard.sh` | Greps first assignment and writes env text | Read/update domains through shared loader/writer |
+| `lib/haproxy_bootstrap_manager.py` | Own env parser | Shared loader |
+| `lib/haproxy_bootstrap_config.py` | Own env parser | Shared loader |
+| `checks/mtproxyl-offline-render.py` | Own env parser | Shared loader |
+| `checks/mtproxyl-web-preflight.py` | Own env parser | Shared loader |
+| `checks/mtproxyl-readiness.py` | Own env parser | Shared loader |
+| `lib/warp_masque.py::load_settings` | Separate permissive env parser | Shared loader |
+| Other shell/Python scripts, tests and docs | Still being inventoried | Must be found before deleting old files |
+
+Do not treat this list as exhaustive until a repository-wide search of reads, writes, direct path construction and test fixtures is complete.
+
+## 7. Validation and failure policy
+
+- Reject malformed JSON, duplicate object keys, unknown keys, missing required values and wrong JSON types.
+- Reject symlinked settings file and unsafe file ownership/permissions according to installer execution policy.
+- Validate all settings before any service, firewall, filesystem, Remnawave API or MTProxyL mutation.
+- Report filename, JSON path/key and concise reason; never echo secret-like values.
+- Validate domains, ports, IPs, paths, service names, process hints, URL schemes and enum values with field-specific validators.
+- A bad setting is an error, not a reason to silently fall back to a default listener or port.
+- Writer must preserve unrelated settings, validate the full resulting document and use atomic replacement.
+- Concurrent writes must be serialized (lock) or fail with a clear conflict; no last-writer-wins races.
+
+## 8. Required tests
+
+1. Schema tests for every key: default, required/optional, valid boundary, invalid type and invalid value.
+2. Strict JSON tests including duplicate keys, unknown keys, malformed input, Unicode and escaped characters.
+3. Symlink, permissions, ownership and non-regular-file rejection.
+4. Writer tests: atomic replace, interruption before replace, permission preservation, parent fsync, concurrent update conflict.
+5. Bash adapter tests proving hostile-looking values are assigned literally and never executed; producer failures must propagate.
+6. Parity tests proving Bash, Python checks, installer, management menu and WARP/MASQUE see the same normalized values.
+7. Domain wizard tests for read, update, cancellation and no write on validation failure.
+8. Clean-install end-to-end fixture from absent config through generated settings and first management invocation.
+9. Negative tests proving invalid configuration blocks every mutation path.
+
+## 9. Implementation order
+
+1. Finish repository-wide inventory of config reads/writes/defaults and key usage.
+2. Freeze the schema/key inventory and section ownership.
+3. Implement loader, schema, writer and CLI with unit tests only.
+4. Add Bash adapter and prove literal-value safety.
+5. Convert Python readers and checks.
+6. Convert domain wizard and all writers.
+7. Convert wrappers, modules, management paths and tests.
+8. Remove old env files/readers and update docs/install fixtures in the same final cut.
+9. Run fast/static and integration suites; then clean-install on a disposable Ubuntu VM.
+10. Perform runtime acceptance for each supported profile. No production VPS changes during this work.
+
+## 10. Explicit non-goals
+
+- No migration from existing `.env` installations.
+- No backward-compatible parser or dual-format support.
+- No automatic import of old settings.
+- No secrets in the main settings document.
+- No generic configuration templating language.
+- No change to routing policy formats or MTProxyL certification semantics.
