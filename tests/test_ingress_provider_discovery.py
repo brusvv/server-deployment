@@ -106,6 +106,8 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             self.assertEqual(result["listeners"][0]["ownership_state"],
                              "VERIFIED_SYSTEMD_CGROUP")
             self.assertEqual(result["listeners"][0]["owner_units"], ["edge-router.service"])
+            self.assertEqual(result["listeners"][0]["provider_candidates"],
+                             ["EXTERNAL_HAPROXY_CANDIDATE"])
             self.assertFalse(result["conflicts"])
             self.assertTrue(result["safety"]["read_only"])
             self.assertFalse(result["safety"]["provider_selection_inferred"])
