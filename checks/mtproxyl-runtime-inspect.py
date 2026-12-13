@@ -75,6 +75,7 @@ _LABELS_RU = {
     "PROXY_PORT agreement": "Согласование PROXY_PORT",
     "HTTPS cutover gate": "Проверка готовности переключения HTTPS",
     "Xray PROXY sender": "Отправка PROXY в Xray",
+    "PROXY Protocol negotiation": "Согласование PROXY Protocol",
     "HAProxy syntax": "Проверка синтаксиса HAProxy",
     "Socket inventory": "Список TCP-сокетов",
 }
@@ -89,6 +90,7 @@ _DETAILS_RU = {
     "not probed: non-loopback destination": "проверка не выполнялась: адрес не loopback",
     "PROXY_PORT is not recorded in MTProxyL settings": "PROXY_PORT не указан в настройках MTProxyL",
     "backend sends PROXY v1": "backend отправляет заголовок PROXY v1",
+    "configuration directives are inspected; no PROXY preamble handshake or end-to-end client traffic is performed": "проверены только директивы конфигурации; рукопожатие PROXY и сквозной клиентский трафик не проверяются",
     "public frontend waits for a TLS ClientHello": "публичный frontend ожидает TLS ClientHello",
     "default_backend mtproxyl_mtproto": "резервный backend — mtproxyl_mtproto",
     "remnawave_sni ACL -> remnawave_xray": "ACL remnawave_sni направляет трафик в remnawave_xray",
@@ -257,8 +259,7 @@ def frontend_binds(sections, name: str):
 def backend_server_entry(sections, name: str, server_name: str) -> tuple[Endpoint, str]:
     rows = one_section(sections, "backend", name)
     matches = []
-    for raw in rows:
-        match = SERVER.match(raw)
+    for raw in rows:        match = SERVER.match(raw)
         if match and match.group(1) == server_name:
             matches.append((endpoint(match.group(2) + ":" + match.group(3)), match.group(4).strip()))
     if len(matches) != 1:
@@ -517,8 +518,7 @@ def inspect(args) -> int:
             precedence_ok = remnawave_route_index < web_route_indexes[0]
             report.add("PASS" if precedence_ok else "BLOCK", "SNI route precedence",
                        "Remnawave route precedes WEB route" if precedence_ok
-                       else "Remnawave route must precede WEB route")
-        try:
+                       else "Remnawave route must precede WEB route")        try:
             backends["remnawave_xray"], xray_options = backend_server_entry(
                 sections, "remnawave_xray", "remnawave"
             )
@@ -745,6 +745,15 @@ def inspect(args) -> int:
             probed_endpoints[endpoint_key] = (name, False, detail)
             report.add("BLOCK", label, detail)
 
+    # Static send-proxy/accept-proxy directives do not prove that the
+    # receiving process parses the PROXY preamble or accepts real application
+    # traffic. Keep this explicit warning in every runtime report.
+    report.add(
+        "WARN",
+        "PROXY Protocol negotiation",
+        "configuration directives are inspected; no PROXY preamble handshake or end-to-end client traffic is performed",
+    )
+
     return report.finish()
 
 def main() -> int:
@@ -777,8 +786,7 @@ def main() -> int:
         else:
             print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
         return 1
-    args.require_xray = not args.allow_missing_xray
-    try:
+    args.require_xray = not args.allow_missing_xray    try:
         return inspect(args)
     except subprocess.TimeoutExpired as exc:
         if args.json:
