@@ -103,6 +103,12 @@ grep -q "$TMP/checks/mtproxyl-runtime-inspect.py" "$SD_TEST_CAPTURE"
 grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] mtproxyl JSON inspect passed"
 
+"$TMP/manage.sh" ingress providers inspect --json > "$TMP/providers.json"
+grep -q "$TMP/checks/ingress-provider-discover.py" "$SD_TEST_CAPTURE"
+grep -q -- "--services-env" "$SD_TEST_CAPTURE"
+grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] ingress provider discovery passed"
+
 set +e
 "$TMP/manage.sh" unknown > "$TMP/unknown.out" 2> "$TMP/unknown.err"
 unknown_status=$?
