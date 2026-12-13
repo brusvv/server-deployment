@@ -3,7 +3,7 @@
 # It never sources settings and never evaluates generated shell code.
 
 sd_configuration_load() {
-  local config_file="${SD_ROOT:?SD_ROOT is not set}/config/settings.json"
+  local config_file="${1:-${SD_ROOT:?SD_ROOT is not set}/config/settings.json}"
   local output key encoded value
 
   output="$(python3 "$SD_ROOT/lib/configuration/cli.py" export-env --config "$config_file")" || {
