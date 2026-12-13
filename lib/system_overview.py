@@ -224,6 +224,59 @@ def _haproxy_bootstrap_probe(runner=_run_json_command) -> tuple[dict[str, Any], 
     }
 
 
+def _mtproxyl_runtime_probe(runner=_run_json_command) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Compose the MTProxyL native shared-WEB runtime inspector without asserting provider ownership."""
+    settings = os.environ.get("MTPROXYL_SETTINGS", "/opt/mtproxyl/settings.conf")
+    config = os.environ.get("HAPROXY_CONFIG", "/opt/mtproxyl/haproxy-custom.cfg")
+    service = os.environ.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
+    binary = os.environ.get("HAPROXY_BIN", "/opt/mtproxyl-haproxy/sbin/haproxy")
+    public_port = os.environ.get("PUBLIC_HTTPS_PORT", "443")
+    if not public_port.isdigit() or not 1 <= int(public_port) <= 65535:
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          ["mtproxyl_runtime_invalid_public_port"]), None
+    payload, error = runner([
+        sys.executable, str(ROOT / "checks" / "mtproxyl-runtime-inspect.py"),
+        "--settings", settings, "--config", config, "--service", service,
+        "--binary", binary, "--target-public-port", public_port, "--json",
+    ], timeout=INSPECTOR_TIMEOUT_SECONDS)
+    if error:
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          [f"mtproxyl_runtime_inspector_{error}"]), None
+    if payload.get("schema_version") != 1 or payload.get("inspector") != "mtproxyl.runtime.inspect":
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          ["mtproxyl_runtime_inspector_contract_mismatch"]), None
+    counts = payload.get("counts")
+    checks = payload.get("checks")
+    if not isinstance(counts, dict) or not isinstance(checks, list):
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          ["mtproxyl_runtime_inspector_payload_invalid"]), None
+    try:
+        passed = int(counts.get("PASS", 0))
+        warned = int(counts.get("WARN", 0))
+        blocked = int(counts.get("BLOCK", 0))
+        if min(passed, warned, blocked) < 0 or passed + warned + blocked != len(checks):
+            raise ValueError("inconsistent counts")
+    except (TypeError, ValueError):
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          ["mtproxyl_runtime_inspector_counts_invalid"]), None
+    state = str(payload.get("status", "UNKNOWN")).upper()
+    if state not in {"READY", "READY WITH WARNINGS", "BLOCKED"}:
+        return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
+                          ["mtproxyl_runtime_inspector_status_invalid"]), None
+    observed = "ACTIVE" if state != "BLOCKED" else "DEGRADED"
+    health = "HEALTHY" if state == "READY" else ("DEGRADED" if state == "BLOCKED" else "UNKNOWN")
+    evidence = [f"runtime_inspector:{state}", f"checks_pass:{passed}",
+                f"checks_warn:{warned}", f"checks_block:{blocked}"]
+    warnings = ["runtime_inspector_is_specific_to_mtproxyl_native_shared_web_topology"]
+    if warned:
+        warnings.append(f"mtproxyl_runtime_warnings:{warned}")
+    if blocked:
+        warnings.append(f"mtproxyl_runtime_blocked_checks:{blocked}")
+    summary = {"status": state, "counts": {"PASS": passed, "WARN": warned, "BLOCK": blocked},
+               "checks": checks}
+    return _component("ingress.mtproxyl_runtime", observed, health, evidence, warnings), summary
+
+
 def _protection_readiness_probe(runner=_run_json_command) -> tuple[dict[str, Any] | None, str | None]:
     payload, error = runner([
         sys.executable, str(ROOT / "lib" / "routing" / "protection_manager.py"), "status",
@@ -288,6 +341,7 @@ def build_snapshot(
         )
     )
     bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe(inspector_runner)
+    mtproxyl_component, mtproxyl_summary = _mtproxyl_runtime_probe(inspector_runner)
     protection_payload, protection_error = _protection_readiness_probe(inspector_runner)
     ownership_component, ownership_summary = ownership_probe()
 
@@ -352,12 +406,13 @@ def build_snapshot(
         ),
         remnawave_component,
         bootstrap_component,
+        mtproxyl_component,
         _component(
             "ingress",
             "UNKNOWN",
             "UNKNOWN",
             [],
-            ["overall_ingress_topology_not_yet_aggregated; bootstrap_is_only_one_ingress_mode"],
+            ["overall_ingress_topology_not_yet_aggregated; bootstrap_and_mtproxyl_runtime_are_separate_modes"],
         ),
         _component(
             "protection",
@@ -402,6 +457,7 @@ def build_snapshot(
         "inspections": {
             "remnawave_compose": remnawave_summary,
             "haproxy_bootstrap": bootstrap_summary,
+            "mtproxyl_runtime": mtproxyl_summary,
             "protection_readiness": protection_summary,
             "ownership_ledger": ownership_summary,
         },
