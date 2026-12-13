@@ -50,7 +50,8 @@ management_action() {
         --binary "$HAPROXY_BIN" \
         --target-public-port "${PUBLIC_HTTPS_PORT:-443}" \
         "${args[@]}"
-      ;;    *)
+      ;;
+    *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2
       ;;
