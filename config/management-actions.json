@@ -90,6 +90,51 @@
       }
     },
     {
+      "id": "routing.sources.list",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "sources"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_sources_show",
+        "purpose": "Read-only active routing domain-source provider and selection summary"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "sources-show"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "haproxy.bootstrap.inspect",
       "domain": "ingress.haproxy",
       "kind": "inspect",
