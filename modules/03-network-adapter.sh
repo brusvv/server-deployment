@@ -21,7 +21,7 @@ fi
 print_guidance() {
  local line style
  while IFS= read -r line || [[ -n "$line" ]]; do
-  if [[ -z "$line" ]]; then printf '\\n'; continue; fi
+  if [[ -z "$line" ]]; then printf '\n'; continue; fi
   style=""
   case "$line" in
    "HAProxy "*|"В выбранном Config Profile"*|"После добавления inbound"*|"Затем открой"*|"Все существующие публичные Host"*|"Пока оставь"*|"Финальное переключение"*|"Не включай acceptProxyProtocol"*|"На этапе ручной подготовки"*|"Этот этап не изменяет"*) style="1;36" ;;
@@ -29,7 +29,7 @@ print_guidance() {
    "Не "*|"не меняй "*|"не включай "*|"не переназначай "*|"НЕ "*) style="1;33" ;;
   esac
   if [[ -n "$style" ]]; then
-   _ui_color "$style" "$line"; printf '\\n'
+   _ui_color "$style" "$line"; printf '\n'
   else
    printf '%s\\n' "$line"
   fi
