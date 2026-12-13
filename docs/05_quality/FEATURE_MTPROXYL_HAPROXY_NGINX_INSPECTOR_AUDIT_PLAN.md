@@ -485,3 +485,16 @@ Menu quality requirements:
 7. Add PTY integration tests proving EOF and non-TTY never start a mutating action and that every nested menu returns to its parent correctly.
 
 Acceptance tests for Remnawave update must include: no backup artifact / invalid checksum / incomplete DB dump; insufficient disk space; malformed or unknown .env schema; migration precondition/postcondition failure; pull failure; partial container recreation; API/DB/Node health timeout; unexpected image digest; concurrent update lock; process crash/restart recovery; and proof that protected ingress/SNI/PROXY/API-token configuration did not change.
+
+
+---
+
+## Follow-up verification — 2026-12-13
+
+### SNI bootstrap lifecycle status: systemd identity gate tightened
+
+The SNI bootstrap manager previously treated an active unit plus any HAProxy-named process listening on the bootstrap port as sufficient runtime evidence. It now also queries the selected unit's `ActiveState`, `MainPID`, and `ExecStart`, and requires a valid MainPID plus an ExecStart referencing the exact configured HAProxy config before returning `ACTIVE`.
+
+Regression coverage now includes a foreign HAProxy unit/config on the same bootstrap port. That state must remain `DEGRADED`, even when the listener process name is `haproxy`.
+
+**Residual limitation:** this is stronger unit/config identity evidence, but it does not yet prove that every PID reported by `ss` belongs to the selected unit's cgroup. The manager's `ACTIVE` label is therefore scoped to the staged bootstrap lifecycle check, not end-to-end ingress ownership or traffic acceptance. The broader runtime inspector remains the stronger MTProxyL topology check. Do not use this status alone to authorize public :443 cutover or provider adoption.
