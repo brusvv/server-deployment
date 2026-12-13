@@ -117,6 +117,9 @@ def _merge_and_typecheck(value: Any, default: Any, path: str) -> Any:
     if isinstance(default, dict):
         if not isinstance(value, dict):
             raise ConfigurationError(f"{path} must be an object")
+        secret_keys = [key for key in value if isinstance(key, str) and _SECRET_KEY_RE.search(key)]
+        if secret_keys:
+            raise ConfigurationError(f"{path}.{secret_keys[0]} is secret-like; secrets must use a dedicated store")
         unknown = set(value) - set(default)
         if unknown:
             raise ConfigurationError(f"{path} contains unknown key(s): {', '.join(sorted(unknown))}")
