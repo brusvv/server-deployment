@@ -149,9 +149,10 @@ For Uninstall specifically, an unknown resource is never stopped as a preliminar
 The first side-effect-free ownership schema slice is now implemented:
 
 - `lib/ownership/schema.py` validates ledger schema v1, canonical installation/resource/operation IDs, closed resource types, resource-specific identity fields, creation/adoption provenance, UTC timestamps, evidence shape, lifecycle values, duplicate IDs/identities and secret-like field names.
-- `tests/ownership-schema.py` covers the pure schema contract. It is included in the fast CI suite and test manifest.
-- Schema validation is deliberately not treated as ownership proof. It does not inspect systemd, Docker, filesystem objects or remote APIs.
-- No durable ledger reader/writer, lock, journal, installation identity bootstrap, resource creation hooks or adoption workflow exists yet.
+- `lib/ownership/store.py` provides root-owner-by-default persistence: component-by-component no-follow directory traversal, protected parent/final directory checks, no-follow regular-file and lock handling, hard-link rejection, strict JSON parsing, an 8 MiB ceiling, exclusive flock, create-only initialization, SHA-256 compare-and-swap updates, temporary-file fsync, atomic replace and directory fsync.
+- The store never creates or repairs its directory, never initializes a missing ledger implicitly, and refuses corrupt or unsupported existing data. The test-only owner UID seam is not exposed by the CLI.
+- `tests/ownership-schema.py` and `tests/ownership-store.py` cover schema and filesystem persistence behavior. Both are included in fast CI and the test manifest.
+- Schema and storage validation are deliberately not treated as ownership proof. They do not inspect systemd, Docker, filesystem resource identities or remote APIs.
 - `modules/09-uninstall-components.sh` performs read-only discovery and exits before confirmation or mutation. Its former destructive implementation has been removed. Component removal remains unavailable.
 
 Next implementation sequence: secure root-only ledger persistence with no-follow directory/file handling and atomic writes; read-only resource inspectors; creation/adoption recording; then a plan-only uninstall workflow. Destructive removal must remain disabled until those pieces and fault-injection tests are complete.
