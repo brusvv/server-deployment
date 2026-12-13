@@ -244,6 +244,10 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             self.assertEqual(loaded, updated)
             self.assertNotEqual(new_revision, revision)
 
+    def test_relative_ledger_directory_is_rejected(self) -> None:
+        with self.assertRaises(LedgerStoreError):
+            OwnershipLedgerStore("relative/ownership", _owner_uid=os.geteuid())
+
     def test_invalid_document_is_rejected_before_filesystem_access(self) -> None:
         store = OwnershipLedgerStore("/definitely/missing/ownership/path")
         with self.assertRaises(OwnershipError):
