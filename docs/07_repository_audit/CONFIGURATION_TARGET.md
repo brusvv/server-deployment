@@ -103,7 +103,25 @@ All project-settings readers and writers must use the shared loader/writer after
 
 No legacy reader, env parser, dual-format support or generated shell config may remain after the clean-install cutover. The complete file-by-file mapping and current test fixture list are in the inventory document.
 
-## 7. Validation and failure policy
+## 7. Schema v1 decisions to carry into implementation
+
+The following decisions are now the baseline for the clean-install schema:
+
+1. **Sections:** `ingress`, `network`, `services`, `domains`, `backup`, `cascade`, and `warp_masque`, plus `schema_version`. Provider-specific HAProxy paths/settings belong under `ingress`; listener addresses and ports belong under `network`; backup destinations belong under `backup`.
+2. **Ingress provider:** required explicit enum `MTPROXYL_MANAGED` or `EXTERNAL_HAPROXY`. The clean-install wizard defaults to the currently supported `MTPROXYL_MANAGED` choice but must display both choices. No `AUTO`, implicit ownership transfer or silent fallback. External mode remains blocked until its provider implementation and disposable-VM acceptance are complete.
+3. **Domains:** no fake/example hostname defaults. Domain values are required by the selected profile/features. The `remnawave-cascade-entry` profile may omit the domains section; WEB/Selfmask activation requires its corresponding domains and SNI set.
+4. **Typed defaults:** ports are JSON integers; toggles are booleans; process hints and optional listener targets are nullable; empty example hostnames are not operational defaults. `XRAY_LISTENER_REQUIRED` defaults to true in the new schema (the current shell fallback of false is unsafe and differs from the committed example). `SS_BRIDGE_ENABLED` defaults false. WARP/MASQUE remains opt-in and its current non-secret code defaults are retained unless explicitly overridden.
+5. **Backup:** `BACKUP_SOURCE_DIR` defaults to `BACKUP_DIR` when omitted; keep the two values independently configurable.
+6. **Lists and policies:** `REMNAWAVE_SNI_DOMAINS` becomes an ordered unique array. `SS_BRIDGE_NETWORK` becomes a normalized array of supported transport enums. HTTP redirect becomes a tagged policy: `disabled`, `all`, or `allowlist` with a non-empty hostname array.
+7. **Port conflicts:** validate collisions by protocol + bind address + port and by active profile. Do not globally reject the same numeric port across TCP and UDP; the Shadowsocks bridge intentionally uses one port for both protocols. Explicit same-socket sharing must be modeled, not inferred.
+8. **Xray PROXY contract:** expose one managed lifecycle setting, not two independent menu toggles. Internally retain both sender intent and receiver-confirmation evidence; enabling sender behavior is invalid unless the dedicated Xray inbound acceptance has been confirmed.
+9. **Environment overrides:** remove `SD_DOMAINS_FILE` from the clean-install contract so it cannot redirect a subsystem to a second settings document. Keep `SD_REMNAWAVE_API_STATE_FILE` as a narrow path override to the separate credential/state store, not as a settings key. Execution context variables such as `SD_LANGUAGE` and `SD_DRY_RUN` remain process controls.
+10. **Secrets:** reject token/password/private-key/MTProxy-secret fields from the main document. Keep them in their dedicated stores with independent permission checks.
+11. **Provider-specific values:** the current MTProxyL paths remain under the managed provider. External HAProxy requires its own explicit config/binary/unit settings and ownership rules; do not reuse MTProxyL-managed paths as implicit defaults for it.
+
+Still requiring source-backed confirmation before freezing validators: the complete supported Shadowsocks method enum, and the exact external-HAProxy package/config/service ownership contract. These do not block implementing the generic strict JSON parser, but they must be settled before the final schema and provider can be enabled.
+
+## 8. Validation and failure policy
 
 - Reject malformed JSON, duplicate object keys, unknown keys, missing required values and wrong JSON types.
 - Reject symlinked settings file and unsafe file ownership/permissions according to installer execution policy.
@@ -114,7 +132,7 @@ No legacy reader, env parser, dual-format support or generated shell config may 
 - Writer must preserve unrelated settings, validate the full resulting document and use atomic replacement.
 - Concurrent writes must be serialized (lock) or fail with a clear conflict; no last-writer-wins races.
 
-## 8. Required tests
+## 9. Required tests
 
 1. Schema tests for every key: default, required/optional, valid boundary, invalid type and invalid value.
 2. Strict JSON tests including duplicate keys, unknown keys, malformed input, Unicode and escaped characters.
@@ -126,7 +144,7 @@ No legacy reader, env parser, dual-format support or generated shell config may 
 8. Clean-install end-to-end fixture from absent config through generated settings and first management invocation.
 9. Negative tests proving invalid configuration blocks every mutation path.
 
-## 9. Implementation order
+## 10. Implementation order
 
 1. Resolve the remaining schema decisions in CONFIGURATION_INVENTORY.md, including per-profile requiredness and environment override policy.
 2. Freeze the typed key inventory, section ownership, defaults and validators.
@@ -139,7 +157,7 @@ No legacy reader, env parser, dual-format support or generated shell config may 
 9. Run fast/static and integration suites; then clean-install on a disposable Ubuntu VM.
 10. Perform runtime acceptance for each supported profile. No production VPS changes during this work.
 
-## 10. Explicit non-goals
+## 11. Explicit non-goals
 
 - No migration from existing `.env` installations.
 - No backward-compatible parser or dual-format support.
