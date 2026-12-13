@@ -447,6 +447,7 @@ def main() -> int:
                 matches, detail = False, str(exc)
             report.add("PASS" if matches else "BLOCK", f"MTProxyL source integrity {relative}",
                        "matches reviewed upstream blob" if matches else detail)
+    for key, expected in (
         ("FRONT_SERVER", "haproxy"),
         ("NGINX_CUSTOM_ENABLED", "true"),
         ("SELFMASK_ENABLED", "true"),
