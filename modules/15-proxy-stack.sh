@@ -128,7 +128,7 @@ elif mtproxyl_footprint_exists; then
   warn "$(sd_msg "Inspect MTProxyL paths and services manually, then use the SNI ingress menu to resume once the installation is consistent." "Проверь пути и службы MTProxyL вручную. Когда установка будет приведена в согласованное состояние, продолжи через меню SNI-входа.")"
   exit 11
 else
-  # The wrapper is deliberately a clean-install-only pinned installer.
+  # The wrapper is deliberately a clean-install-only reviewed bootstrap wrapper.
   if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
     readonly REVIEWED_MTPROXYL_WRAPPER="$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh"
     if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
@@ -240,7 +240,7 @@ else
   esac
 fi
 
-# The pinned MTProxyL installer normally starts its selected engine. Calling
+# The MTProxyL installer normally starts its selected engine. Calling
 # the native start command is idempotent and also repairs an installed-but-
 # stopped Telemt service before the SNI preflight checks its backend listener.
 if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
