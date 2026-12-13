@@ -20,6 +20,7 @@ from typing import Any
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 BOOTSTRAP_INSTALLER_BLOB = "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
 
 class DiscoveryError(RuntimeError):
@@ -123,7 +124,8 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         installer_blob = _installer_blob_sha(tag_commit, fetch) if tag_commit else None
         asset_size = asset.get("size") if asset else None
         is_verified = bool(
-            tag_commit and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
+            isinstance(tag_commit, str) and SHA1_RE.fullmatch(tag_commit)
+            and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
             and isinstance(asset_size, int) and not isinstance(asset_size, bool)
             and asset_size > 0
             and asset.get("browser_download_url")
