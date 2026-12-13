@@ -320,6 +320,53 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             find_verified_version(releases, "latest")
 
+    def test_resolve_version_accepts_new_discovered_release_outside_registry(self):
+        commit = "a" * 40
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": commit,
+            "digest": "sha256:" + "b" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "1.8.25"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + "b" * 64)
+
+    def test_choose_uses_dynamic_discovery_for_new_stable_releases(self):
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": "a" * 40,
+            "digest": "sha256:" + "b" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), \
+             patch.object(release_discovery.sys.stdin, "isatty", return_value=True), \
+             patch("builtins.input", side_effect=["1"]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--choose"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), "1.8.25")
+
+    def test_choose_manual_version_can_select_new_discovered_release(self):
+        records = [
+            {"version": "1.8.25", "status": "verified",
+             "release_commit": "a" * 40, "digest": "sha256:" + "b" * 64},
+            {"version": "1.8.24", "status": "verified",
+             "release_commit": "c" * 40, "digest": "sha256:" + "d" * 64},
+        ]
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=records), \
+             patch.object(release_discovery.sys.stdin, "isatty", return_value=True), \
+             patch("builtins.input", side_effect=["2", "1.8.25"]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--choose"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), "1.8.25")
+
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):
             raise OSError("offline")
