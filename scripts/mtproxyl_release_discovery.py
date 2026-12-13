@@ -337,18 +337,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
-    parser.add_argument("--choose", action="store_true", help="interactively select a stable release with verified GitHub metadata")
+    parser.add_argument("--choose", action="store_true", help="select a source-reviewed compatible release")
     parser.add_argument("--resolve-version", metavar="VERSION", help="print the selected release commit and archive SHA-256")
     args = parser.parse_args(argv)
-    try:
-        if args.resolve_version:
+
+    if args.resolve_version:
         try:
             selected = _resolve_reviewed_version(args.resolve_version)
-        except ValueError:
+        except (ValueError, CompatibilityRegistryError):
             print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable stable release", file=sys.stderr)
             return 2
         print(f'{selected["release_commit"]} {selected["digest"].removeprefix("sha256:")}')
         return 0
+
     if args.choose:
         if not sys.stdin.isatty():
             print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
@@ -377,6 +378,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             except ValueError as exc:
                 print(f"Некорректный выбор: {exc}", file=sys.stderr)
+
+    try:
+        releases = discover()
+    except DiscoveryError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if args.installable_only:
         releases = [item for item in releases if item["status"] == "verified"]
     if args.json:
@@ -386,7 +393,6 @@ def main(argv: list[str] | None = None) -> int:
             suffix = "INSTALLABLE" if item["status"] == "verified" else "BLOCKED"
             print(f'{item["version"]}: {suffix}' + (f' ({item["reason"]})' if item["reason"] else ""))
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
