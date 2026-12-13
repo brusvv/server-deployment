@@ -10,6 +10,7 @@ make_fixture() {
   mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin"
   cp "$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" "$dir/scripts/"
   cp "$ROOT/vendor/mtproxyl/1.8.21/install.sh" "$dir/vendor/mtproxyl/1.8.21/"
+  cp "$ROOT/config/mtproxyl-compatibility.json" "$dir/config/"
   cat > "$dir/config/ports.env" <<'EOF'
 PUBLIC_HTTP_PORT="80"
 PUBLIC_HTTPS_PORT="443"
