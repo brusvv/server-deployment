@@ -57,7 +57,7 @@ def main() -> int:
     lines = original.splitlines()
     matches = [
         i for i, line in enumerate(lines)
-        if re.match(r"^\\s*-\\s*SECRET_KEY\\s*=", line)
+        if re.match(r"^\s*-\s*SECRET_KEY\s*=", line)
     ]
     if len(matches) != 1:
         print(f"Expected exactly one SECRET_KEY environment entry; found {len(matches)}.", file=sys.stderr)
@@ -70,7 +70,7 @@ def main() -> int:
 
     # Preserve the exact Base64 string returned by Remnawave. JSON quoting
     # also produces a YAML-safe double-quoted scalar for the Compose list item.
-    lines[index] = re.match(r"^(\\s*-\\s*)", lines[index]).group(1) + json.dumps(
+    lines[index] = re.match(r"^(\s*-\s*)", lines[index]).group(1) + json.dumps(
         "SECRET_KEY=" + secret, ensure_ascii=False
     )
     updated = "\\n".join(lines) + ("\\n" if original.endswith("\\n") else "")
