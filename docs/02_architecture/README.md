@@ -9,3 +9,5 @@
 Архитектурные документы описывают фактическое устройство ветки-основания. Предложения по будущей архитектуре должны быть явно помечены как план.
 
 - [Resource Ownership Contract](RESOURCE_OWNERSHIP_CONTRACT.md) — ownership evidence, adoption, and fail-closed mutation rules.
+- [CLI and Management UX Architecture](CLI_AND_MANAGEMENT_UX.md) — installer/management split, shared actions, TUI/CLI contracts and safety gates.
+- [Management UI Inventory](MANAGEMENT_UI_INVENTORY.md) — current management menu map and target action/CLI mapping.
