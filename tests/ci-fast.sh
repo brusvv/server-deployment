@@ -98,6 +98,7 @@ bash tests/cascade-audit-i18n.sh
 bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
+python3 tests/ownership-schema.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
