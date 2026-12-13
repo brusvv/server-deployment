@@ -9,6 +9,7 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 
 ## Documents
 
+0. [Target architecture](TARGET_ARCHITECTURE.md) — целевые слои, ownership, state/evidence, workflows, provider boundaries, структура каталогов и gates реализации.
 1. [Repository audit](REPOSITORY_AUDIT.md) — scope, baseline, confirmed findings, evidence and coverage gaps.
 2. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
 3. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
