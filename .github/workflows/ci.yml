@@ -65,5 +65,21 @@ jobs:
         with:
           python-version: "3.x"
 
+      - name: Install HAProxy for PROXY wire acceptance
+        run: |
+          apt_sources=()
+          [[ -f /etc/apt/sources.list ]] && apt_sources+=(/etc/apt/sources.list)
+          for source in /etc/apt/sources.list.d/*; do
+            [[ -f "$source" ]] && apt_sources+=("$source")
+          done
+          for source in "${apt_sources[@]}"; do
+            if grep -q 'packages.microsoft.com' "$source"; then
+              echo "::notice::Disabling unrelated Microsoft APT source: $source"
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install --yes haproxy
+
       - name: Run integration/local regression suite
         run: bash tests/ci-integration.sh
