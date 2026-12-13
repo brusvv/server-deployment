@@ -264,6 +264,11 @@ case "$state" in
     exit 0
     ;;
   OFF)
+    if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+      warn "$(sd_msg "MTProxyL is ready and its custom HAProxy config is active, but the SNI bootstrap is not enabled yet." "MTProxyL готов, пользовательская конфигурация HAProxy активна, но SNI bootstrap ещё не включён.")"
+      warn "$(sd_msg "A normal interactive run will check the dedicated Xray loopback inbound before asking for READY." "При обычном интерактивном запуске перед запросом READY будет проверен выделенный loopback inbound Xray.")"
+      exit 0
+    fi
     # MTProxyL/Telemt can be installed before the dedicated Xray inbound exists.
     # Defer only the SNI route until the expected loopback listener is present.
     xray_host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
@@ -284,12 +289,6 @@ case "$state" in
     exit 11
     ;;
 esac
-
-if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-  warn "$(sd_msg "MTProxyL is ready and its custom HAProxy config is active, but the SNI bootstrap is not enabled yet." "MTProxyL готов, пользовательская конфигурация HAProxy активна, но SNI bootstrap ещё не включён.")"
-  warn "$(sd_msg "A normal interactive run will ask for READY, set the PROXY-protocol guard flags and apply the temporary listener." "При обычном интерактивном запуске установщик запросит READY, установит защитные флаги PROXY protocol и включит временный listener.")"
-  exit 0
-fi
 
 # This single manager owns the READY attestation, two guard flags, read-only
 # HAProxy preflight, apply, post-check and rollback. No separate HAProxy button.
