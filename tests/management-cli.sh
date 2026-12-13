@@ -32,8 +32,8 @@ export SD_TEST_CAPTURE="$TMP/captured-args"
 export SD_TEST_PREFLIGHT_CAPTURE="$TMP/preflight-args"
 cat > "$TMP/install.sh" <<'SH'
 #!/usr/bin/env bash
-printf '%s\\n' "$@" > "$SD_TEST_PREFLIGHT_CAPTURE"
-printf 'preflight fixture passed\\n'
+printf '%s\n' "$@" > "$SD_TEST_PREFLIGHT_CAPTURE"
+printf 'preflight fixture passed\n'
 SH
 chmod +x "$TMP/install.sh"
 export SD_LANGUAGE=en
