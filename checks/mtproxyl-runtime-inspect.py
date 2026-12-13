@@ -677,14 +677,32 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="emit structured JSON report")
     args = parser.parse_args()
     if not 1 <= args.target_public_port <= 65535 or not 1 <= args.xray_port <= 65535:
-        print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
+        if args.json:
+            print(json.dumps({
+                "schema_version": 1,
+                "inspector": "mtproxyl.runtime.inspect",
+                "status": "BLOCKED",
+                "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
+                "checks": [{"level": "BLOCK", "label": "port range", "detail": "invalid port range"}],
+            }, separators=(",", ":")))
+        else:
+            print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
         return 1
     args.require_xray = not args.allow_missing_xray
     try:
         return inspect(args)
     except subprocess.TimeoutExpired as exc:
-        print(_operator_text(f"[BLOCK] command timeout: {exc.cmd}",
-                             f"[BLOCK] превышено время ожидания команды: {exc.cmd}"))
+        if args.json:
+            print(json.dumps({
+                "schema_version": 1,
+                "inspector": "mtproxyl.runtime.inspect",
+                "status": "BLOCKED",
+                "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
+                "checks": [{"level": "BLOCK", "label": "command timeout", "detail": str(exc.cmd)}],
+            }, ensure_ascii=False, separators=(",", ":")))
+        else:
+            print(_operator_text(f"[BLOCK] command timeout: {exc.cmd}",
+                                 f"[BLOCK] превышено время ожидания команды: {exc.cmd}"))
         return 1
 
 
