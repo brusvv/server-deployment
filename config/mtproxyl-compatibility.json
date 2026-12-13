@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "upstream": "Liafanx/MTProxyL",
+  "versions": {
+    "1.8.21": {
+      "status": "verified",
+      "commit": "10b789b29a079be295a3bf850660832716a8bb83",
+      "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+      "archive_sha256": "9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3",
+      "web_source_blobs": {
+        "mtproxyl.sh": "a254dd5c74080972840b55e6b8b17e6f707eeadb",
+        "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
+        "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
+        "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+        "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
+        "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e"
+      },
+      "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap",
+      "review_note": "Baseline only. WEB source pins and topology were reviewed for MTProxyL 1.8.21."
+    }
+  }
+}
