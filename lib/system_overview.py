@@ -273,16 +273,24 @@ def _mtproxyl_runtime_probe(runner=_run_json_report) -> tuple[dict[str, Any], di
         return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
                           ["mtproxyl_runtime_inspector_payload_invalid"]), None
     try:
-        passed = int(counts.get("PASS", 0))
-        warned = int(counts.get("WARN", 0))
-        blocked = int(counts.get("BLOCK", 0))
-        if min(passed, warned, blocked) < 0 or passed + warned + blocked != len(checks):
-            raise ValueError("inconsistent counts")
+        raw_counts = [counts.get(level, 0) for level in ("PASS", "WARN", "BLOCK")]
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+               for value in raw_counts):
+            raise ValueError("invalid count values")
+        passed, warned, blocked = raw_counts
+        observed_counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
+        for check in checks:
+            if not isinstance(check, dict) or check.get("level") not in observed_counts:
+                raise ValueError("invalid check record")
+            observed_counts[check["level"]] += 1
+        if observed_counts != counts or passed + warned + blocked != len(checks):
+            raise ValueError("counts do not match check records")
     except (TypeError, ValueError):
         return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
                           ["mtproxyl_runtime_inspector_counts_invalid"]), None
     state = str(payload.get("status", "UNKNOWN")).upper()
-    if state not in {"READY", "READY WITH WARNINGS", "BLOCKED"}:
+    expected_state = "BLOCKED" if blocked else ("READY WITH WARNINGS" if warned else "READY")
+    if state not in {"READY", "READY WITH WARNINGS", "BLOCKED"} or state != expected_state:
         return _component("ingress.mtproxyl_runtime", "UNKNOWN", "UNKNOWN", [],
                           ["mtproxyl_runtime_inspector_status_invalid"]), None
     observed = "ACTIVE" if state != "BLOCKED" else "DEGRADED"
