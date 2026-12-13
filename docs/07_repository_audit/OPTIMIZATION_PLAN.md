@@ -95,3 +95,5 @@ Benchmark on a disposable environment with fixed CPU/network/storage and pinned 
 - **Backup restore:** move from validation-then-extract-to-root toward staged extraction and a path-safe apply layer. Do not optimize restore by parallel extraction; safety and recoverability take precedence.
 - **HAProxy providers:** separate shared route intent from provider-specific rendering/lifecycle. Preserve MTProxyL-managed behavior first; do not build external mode until standalone Telemt backend capability is proven.
 - **Ingress discovery:** inspect all HAProxy instances and actual :80/:443 owners rather than trusting configured service paths alone. Reuse an immutable per-operation snapshot, but revalidate immediately before cutover.
+
+- **Restore symlink policy:** lexical path containment is insufficient when a restored symlink can resolve through an existing in-root symlink to an outside location. Prefer rejecting archive symlinks in the first hardening iteration; if compatibility requires them, implement a no-follow target walk and regression tests for nested/dangling links.
