@@ -39,7 +39,7 @@
 |---|---|
 | `lib/common.sh` | Logging, confirmation, backup helper |
 | `lib/config.sh` | Legacy env loading and validation; target is the canonical JSON adapter |\n| `lib/configuration/` | Strict settings schema, secure loader, atomic writer and safe Bash export CLI |
-| `lib/ownership/` | Strict ownership ledger schema and root-owned atomic store; resource inspection, operation journal and adoption remain pending |\n| `lib/configuration.sh` | Non-evaluating Bash adapter for canonical JSON settings |
+| `lib/ownership/` | Strict ownership ledger schema, root-owned atomic store and explicit initializer; resource inspection, operation journal and adoption remain pending |\n| `lib/configuration.sh` | Non-evaluating Bash adapter for canonical JSON settings |
 | `lib/backup_archive.py` | Проверка безопасности tar archive перед privileged restore |
 | `lib/haproxy_config.py` | Обработка HAProxy конфигурации |
 | `lib/warp_masque.py` | WARP/MASQUE logic |\n| `lib/haproxy_bootstrap_config.py`, `lib/haproxy_bootstrap_manager.py` | HAProxy SNI bootstrap config and lifecycle manager |\n| `lib/routing/protection_manager.py`, `lib/routing/source_auto_update.py`, `lib/routing/source_provider.py` | Routing protection orchestration and source lifecycle |
