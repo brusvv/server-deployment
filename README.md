@@ -184,6 +184,18 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
+The root `manage.sh` also provides a small non-interactive, read-only CLI. It does not require a TTY:
+
+```bash
+sudo ./manage.sh --help
+sudo ./manage.sh routing status --json
+sudo ./manage.sh ingress haproxy-bootstrap status
+sudo ./manage.sh ingress haproxy-bootstrap status --json
+sudo ./manage.sh ingress mtproxyl inspect
+```
+
+These initial commands reuse the existing component inspectors. Mutating operations are intentionally not exposed through the shared CLI yet; use the component workflows and their own confirmations. Calling `manage.sh` without arguments continues to open the interactive menu.
+
 The menu exposes guarded operations: create/list/restore project backups, configure shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and manage installed components. The **Routing & Protection** submenu provides status and previews for Client Whitelist, Xray Server RU Guard and nftables RU Guard, pinned DLC preparation, local whitelist-artifact generation, local source editing, and source auto-update controls. Auto-update refreshes only local source pins and generated files; it does not update Panel templates, Config Profiles or nftables. Large source diffs require explicit approval. The menu also exposes a guarded rollback of the latest local source promotion; it does not revert live Panel or firewall state. Client Whitelist uses a separate least-privilege API token; it does not broaden the Config Profile token. Live APPLY remains in the component CLIs and requires separate typed confirmation. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
