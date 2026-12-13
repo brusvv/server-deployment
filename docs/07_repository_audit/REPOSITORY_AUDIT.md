@@ -217,3 +217,15 @@ The active configuration path, binary, service unit, settings checks and SNI lif
 Example: if `/opt/remnawave/safe` already points to `/etc`, an archive symlink `opt/remnawave/link -> safe` passes the lexical allowed-root test, but the restored link resolves outside the configured backup root. This is a restored-link boundary escape; it is distinct from the extraction TOCTOU finding in AUD-009.
 
 **Required behavior:** resolve the prospective symlink target using a path-safe, no-follow walk against the destination filesystem, and reject any target whose resolution traverses an existing symlink or escapes the allowed root. If preserving symlinks is not essential, the safest initial policy is to reject symlink archive members entirely. Add a regression fixture with an existing in-root symlink that points outside and an archive link that targets it. Test dangling links and nested symlink chains explicitly.
+
+
+### AUD-012 — MTProxyL release certification is also used as an admission allowlist
+
+**Severity:** P1 / extensibility and adoption workflow  
+**Files:** `scripts/mtproxyl_compatibility.py`, `scripts/mtproxyl_release_discovery.py`, `scripts/mtproxyl-bootstrap-wrapper.sh`, `modules/04-mtproxyl.sh`.
+
+The interactive selector is populated by `_reviewed_releases()`, which returns only entries marked `verified` in `config/mtproxyl-compatibility.json`. Manual version entry is also resolved through the same verified-only list. `--resolve-version` uses `verified_version()` and therefore rejects versions absent from the registry. Separately, the bootstrap wrapper refuses to run when it detects an existing MTProxyL installation and is designed only for a clean first install. The module also accepts only the repository wrapper, not arbitrary local installers.
+
+This conflates artifact integrity, source review, topology compatibility, installation provenance and runtime health. It prevents read-only adoption/inspection of existing installations that are not in the registry, even when their actual capabilities could be inspected independently. At the same time, a registry entry marked verified does not by itself prove that the installed runtime is healthy or that its live topology matches the expected one.
+
+**Required behavior:** make the compatibility registry a certification signal, not the admission gate for discovery and read-only adoption. Introduce installation provenance (`MANAGED_PINNED`, `EXTERNAL_DETECTED`, `CUSTOM_OR_FORK`, `UNKNOWN`) separately from capability confidence (`CERTIFIED`, `OBSERVED_COMPATIBLE`, `PARTIAL`, `UNVERIFIED`, `INCOMPATIBLE`, `CONFLICT`). Allow unknown/custom/existing installations into read-only inventory and backup/report workflows. Keep privileged execution integrity checks mandatory: no installer execution without a trusted expected digest, no public listener cutover without capability acceptance, and no update/uninstall without verified ownership. See `MTPROXYL_INSTALLATION_ADMISSION.md`.
