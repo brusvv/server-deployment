@@ -14,7 +14,8 @@ REGISTRY = ROOT / "config" / "management-actions.json"
 
 def main() -> None:
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
-    menu_source = MENU.read_text(encoding="utf-8")
+    menu_files = [MENU, *sorted((ROOT / "installer" / "management" / "menus").glob("*.sh"))]
+    menu_source = "\\n".join(path.read_text(encoding="utf-8") for path in menu_files)
     registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
 
     assert catalog.get("schema_version") == 1
