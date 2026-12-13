@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
         # verification path here before rejecting a version already selected.
         if selected is None or selected.get("status") != "verified":
             try:
-                fallback = _discover_from_feed(fetch)
+                fallback = _discover_from_feed(_default_fetch)
             except DiscoveryError:
                 fallback = []
             fallback_selected = next(
