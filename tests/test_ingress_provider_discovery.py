@@ -129,6 +129,7 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
                 {"haproxy.service", "mtproxyl-haproxy.service"},
             )
             self.assertEqual(result["conflicts"][0]["port"], 443)
+            self.assertEqual(result["status"], "CONFLICTS_DETECTED")
             self.assertEqual(
                 result["conflicts"][0]["reason"],
                 "multiple_or_unverified_listener_owners",
