@@ -120,3 +120,27 @@ evidence, confirmation, operation journaling, verification and tests.
 6. Management CLI and TUI resolve to the same action ID.
 7. Every exposed CLI command has help, usage and exit-code tests.
 8. JSON stdout is a single valid document; progress and warnings are stderr.
+
+## Initial CLI implementation status
+
+Root `manage.sh` has two modes:
+
+- no arguments: preserve the existing interactive management TUI;
+- explicit arguments: dispatch to `installer/management-cli.sh`.
+
+Implemented read-only routes:
+
+| Command | Action target | Backend |
+|---|---|---|
+| `manage.sh routing status --json` | `routing.status.inspect` | `lib/routing/protection_manager.py status` |
+| `manage.sh ingress haproxy-bootstrap status [--json]` | `haproxy.bootstrap.inspect` | `lib/haproxy_bootstrap_manager.py status` |
+| `manage.sh ingress mtproxyl inspect` | `mtproxyl.runtime.inspect` | `checks/mtproxyl-runtime-inspect.py` |
+
+`manage.sh --help` documents only the implemented routes. Mutating CLI actions
+are intentionally not exposed yet. The initial route test uses a disposable
+checkout and a fake `python3` executable; it does not touch host services.
+
+Important correction: `installer/manage.sh` is the interactive TUI, while
+root `manage.sh` is the stable operator entrypoint and now dispatches explicit
+arguments to the non-interactive CLI adapter. `installer/main.sh` remains the
+top-level install/manage selector.
