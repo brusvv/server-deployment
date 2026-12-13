@@ -334,7 +334,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=[record]), \
-             patch.object(release_discovery.sys, "stdin", _TTYInput("1\\n")), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("1\n")), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
@@ -349,7 +349,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         ]
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=records), \
-             patch.object(release_discovery.sys, "stdin", _TTYInput("3\\n1.8.25\\n")), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("3\n1.8.25\n")), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
