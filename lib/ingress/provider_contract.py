@@ -42,6 +42,8 @@ class IngressProvider:
             status = "NOT_DETECTED"
         elif not active:
             status = "INACTIVE_CANDIDATE"
+        elif not configured:
+            status = "DETECTED_NOT_SELECTED"
         else:
             status = "CANDIDATE_PRESENT_NOT_ADOPTED"
 
