@@ -8,6 +8,13 @@ management_action() {
   (($# > 0)) && shift
 
   case "$action_id" in
+    system.overview.inspect)
+      (($# == 1 && "$1" == --json)) || {
+        printf 'ERROR: system.overview.inspect requires --json.\n' >&2
+        return 2
+      }
+      python3 "$ROOT_DIR/lib/system_overview.py" --json
+      ;;
     routing.status.inspect)
       if (($# > 1)) || { (($# == 1)) && [[ "$1" != --json ]]; }; then
         printf 'ERROR: routing.status.inspect accepts only optional --json.\n' >&2
