@@ -177,3 +177,19 @@ Menu text must never be the dispatch identifier. The UI displays actions permitt
 6. How non-interactive CLI invocation maps to confirmation policy and `SD_ASSUME_YES`.
 
 Resolve these with a small ADR before broad implementation.
+
+
+## 7. Canonical target architecture
+
+The detailed target model and implementation gates are now maintained in [TARGET_ARCHITECTURE.md](TARGET_ARCHITECTURE.md). That document is canonical for future-state design; this review remains the concise assessment of the current layering and risks.
+
+The previously open decisions are resolved at the architectural level as follows:
+
+1. **Action registry:** stable action IDs and typed definitions; menu labels are presentation only. Start with a small Python registry, not generated metadata.
+2. **Operation journal:** durable per-operation records with explicit fsync and recovery states. The storage backend must be selected by a dedicated transaction ADR after crash-consistency tests; do not prematurely bind the whole application to SQLite or JSONL.
+3. **Runtime state:** root-only state and journals under `/var/lib/server-deployment`; repository checkout contains defaults/policies, not mutable operational state.
+4. **Ownership:** explicit ownership ledger and adoption workflow. Resource discovery is not ownership proof.
+5. **Provider adapters:** narrow provider-specific interfaces over shared lifecycle contracts; do not force all providers into one lowest-common-denominator parser.
+6. **Non-interactive confirmation:** explicit structured approval for mutating workflows; environment flags alone must not silently bypass high-impact confirmation.
+
+These are target decisions, not a claim that the current code already enforces them.
