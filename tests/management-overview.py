@@ -199,6 +199,19 @@ class MtproxylRuntimeProbeTests(unittest.TestCase):
         self.assertEqual(component["health"], "UNKNOWN")
         self.assertIsNone(summary)
 
+
+    def test_inconsistent_check_levels_are_rejected(self):
+        payload = {
+            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "status": "READY", "counts": {"PASS": 1, "WARN": 0, "BLOCK": 0},
+            "checks": [{"level": "BLOCK", "label": "fixture", "detail": "blocked"}],
+        }
+        component, summary = system_overview._mtproxyl_runtime_probe(
+            lambda _argv, timeout=4.0: (payload, None)
+        )
+        self.assertEqual(component["health"], "UNKNOWN")
+        self.assertIsNone(summary)
+
     def test_blocked_runtime_is_degraded_and_never_ownership_proof(self):
         payload = {
             "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
