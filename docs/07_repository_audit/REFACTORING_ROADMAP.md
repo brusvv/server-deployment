@@ -175,3 +175,16 @@ Before external mode implementation:
 5. Add staged high-port validation, :443 cutover, rollback, reboot, upgrade and uninstall acceptance.
 
 Detailed contract and gates: [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md).
+
+
+## 7. MTProxyL admission and adoption workstream
+
+The operator wants to remove the verified-only admission restriction. Separate discovery/adoption from certification and privileged mutation:
+
+1. Inventory existing/custom installations read-only, without requiring registry membership.
+2. Keep the compatibility registry as a certification source, not a discovery allowlist.
+3. Build capability-level inspection for Telemt, HAProxy, WEB, Selfmask, ACME and PROXY Protocol.
+4. Permit isolated experimental install only with mandatory archive integrity checks.
+5. Keep public cutover, update and uninstall behind capability and ownership gates.
+
+Detailed policy and operation matrix: [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md).
