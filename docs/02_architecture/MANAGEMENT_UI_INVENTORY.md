@@ -55,9 +55,9 @@ Every actionable option must map to a stable ID. Initial target namespace:
 
 | Domain | Action IDs (target names) | CLI family |
 |---|---|---|
-| System | `system.status`, `system.inspect`, `system.doctor`, `system.ports.inspect`, `system.services.inspect` | `manage.sh status/inspect/doctor` |
+| System | `system.status`, `system.inspect`, `system.doctor`, `system.ports.inspect`, `system.services.inspect` | Planned: `manage.sh status/inspect/doctor` |
 | Remnawave | `remnawave.api.configure`, `remnawave.api.inspect`, `remnawave.node.inspect`, `remnawave.profile.inspect` | `manage.sh remnawave ...` |
-| Ingress | `ingress.inspect`, `ingress.provider.inspect`, `ingress.provider.select` | `manage.sh ingress ...` |
+| Ingress | `ingress.inspect`, `ingress.provider.inspect`, `ingress.provider.select` | Planned: `manage.sh ingress ...` |
 | MTProxyL | `mtproxyl.inspect`, `mtproxyl.readiness.inspect`, `mtproxyl.runtime.open` | `manage.sh mtproxyl ...` |
 | HAProxy | `haproxy.inspect`, `haproxy.preview`, `haproxy.apply`, `haproxy.bootstrap.inspect`, `haproxy.bootstrap.apply` | `manage.sh ingress haproxy ...` |
 | Xray | `xray.loopback.inspect`, `xray.proxy_protocol.inspect`, `xray.server_guard.preview`, `xray.server_guard.apply` | `manage.sh ingress xray ...` / `manage.sh protection xray ...` |
@@ -70,6 +70,8 @@ Every actionable option must map to a stable ID. Initial target namespace:
 | Migration | `migration.users.plan`, `migration.users.run`, `migration.users.audit` | `manage.sh migration ...` |
 | Lifecycle | `uninstall.inspect`, `uninstall.plan`, `uninstall.apply` | `manage.sh uninstall ...` |
 | Manager | `manager.update.inspect`, `manager.update.plan`, `manager.update.apply` | `manage.sh update ...` |
+
+Initial implemented IDs (the command adapter is not yet a full Action Registry): `routing.status.inspect`, `haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. They map to the three read-only CLI routes documented below.
 
 These IDs and CLI spellings are proposed, not implemented. Before exposing
 mutating commands, connect them to existing safe workflows, ownership
