@@ -322,19 +322,32 @@ def _render_version_menu(releases: list[dict[str, Any]]) -> None:
     print("", file=sys.stderr)
 
 
-def _resolve_reviewed_version(version: str) -> dict[str, Any]:
-    try:
-        entry = verified_version(version, load_registry())
-    except CompatibilityRegistryError as exc:
-        raise ValueError(str(exc)) from exc
+def _resolve_discovered_version(version: str, fetch=None) -> dict[str, Any]:
+    """Resolve any dynamically discovered stable release with verified metadata.
+
+    The compatibility registry remains a separate topology/WEB policy input;
+    it is not an installation-version allowlist.
+    """
+    releases = discover(fetch)
+    normalized = find_verified_version(releases, version)
+    matches = [item for item in releases if item.get("version") == normalized]
+    if len(matches) != 1:
+        raise ValueError(f"MTProxyL {normalized} did not resolve to exactly one release")
+    selected = matches[0]
+    commit = selected.get("release_commit")
+    digest = selected.get("digest")
+    if not isinstance(commit, str) or not SHA1_RE.fullmatch(commit):
+        raise ValueError(f"MTProxyL {normalized} has no verified immutable commit")
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise ValueError(f"MTProxyL {normalized} has no verified archive digest")
     return {
-        "version": version,
-        "release_commit": entry["commit"],
-        "digest": "sha256:" + entry["archive_sha256"],
+        "version": normalized,
+        "release_commit": commit,
+        "digest": digest,
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, fetch=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
@@ -344,9 +357,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.resolve_version:
         try:
-            selected = _resolve_reviewed_version(args.resolve_version)
-        except (ValueError, CompatibilityRegistryError):
-            print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable stable release", file=sys.stderr)
+            selected = _resolve_discovered_version(args.resolve_version, fetch)
+        except (ValueError, DiscoveryError):
+            print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable discovered stable release", file=sys.stderr)
             return 2
         print(f'{selected["release_commit"]} {selected["digest"].removeprefix("sha256:")}')
         return 0
@@ -356,11 +369,15 @@ def main(argv: list[str] | None = None) -> int:
             print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
             return 2
         try:
-            releases = _reviewed_releases()
-        except CompatibilityRegistryError as exc:
-            print(f"ERROR: cannot load reviewed MTProxyL compatibility registry: {exc}", file=sys.stderr)
+            releases = discover(fetch)
+        except DiscoveryError as exc:
+            print(f"ERROR: cannot discover MTProxyL stable releases: {exc}", file=sys.stderr)
             return 2
-        recent = releases[:5]
+        available = [item for item in releases if item.get("status") == "verified"]
+        if not available:
+            print("ERROR: no stable MTProxyL release passed immutable metadata verification", file=sys.stderr)
+            return 2
+        recent = available[:5]
         _render_version_menu(recent)
         manual_choice = len(recent) + 1
         while True:
@@ -381,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Некорректный выбор: {exc}", file=sys.stderr)
 
     try:
-        releases = discover()
+        releases = discover(fetch)
     except DiscoveryError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
