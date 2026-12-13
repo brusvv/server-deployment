@@ -51,7 +51,10 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "$(sd_msg "Read-only MTProxyL bootstrap preflight complete; no installer or service was started." "Предварительная проверка MTProxyL bootstrap завершена. Установщик и службы не запускались.")"
  exit 0
 fi
-bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
+# Keep the bootstrap port deterministic when the optional setting is absent.
+MTPROXYL_BOOTSTRAP_PORT="${MTPROXYL_BOOTSTRAP_PORT:-24443}"
+export MTPROXYL_BOOTSTRAP_PORT
+bootstrap_port="$MTPROXYL_BOOTSTRAP_PORT"
 if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  warn "$(sd_msg "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off." "Чтобы включить этот необязательный этап, задай MTPROXYL_INSTALLER_LOCAL.")"; exit 10
 fi

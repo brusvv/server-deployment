@@ -6,7 +6,9 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
 make_common() {
   local repo="$1"
-  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl"
+  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl" "$repo/scripts"
+  printf '#!/usr/bin/env bash\\nexit 0\\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
+  chmod 0700 "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   cat > "$repo/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
