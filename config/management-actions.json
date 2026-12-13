@@ -135,7 +135,7 @@
       }
     },
     {
-      "id": "routing.source_updates.inspect",
+      "id": "routing.sourceupdates.inspect",
       "domain": "routing",
       "kind": "inspect",
       "safety_class": "read_only",
