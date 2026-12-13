@@ -478,168 +478,178 @@ See also: [Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AN
 
 ## 17. UI/UX and command-path audit refresh — 2026-12-14
 
-This is an implementation audit, not a declaration that the target architecture
-above is complete. The current branch was re-read after the earlier target
-document was written.
+This checkpoint is based on source review at branch HEAD
+`f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`. It refreshes the measured
+baseline below; it does not mark the UI/CLI refactor complete.
 
 ### 17.1 Measured current baseline
 
-- `installer/manage.sh`: 793 lines and 28 function definitions. It still
-  combines navigation, state acquisition, presentation and direct operation
-  invocation.
-- `installer/menu.sh`: 199 lines and 14 functions. It contains useful shared
-  presentation/input primitives, but the management TUI still implements most
-  navigation loops itself.
-- `installer/management-cli.sh`: 154 lines. The command grammar is a manually
-  maintained nested `case` tree.
-- `installer/management-actions.sh`: 74 lines. The allow-listed dispatcher
-  currently implements six read-only action IDs.
-- `config/management-actions.json`: six action contracts.
-- `config/management-menu-actions.json`: 60 catalog labels / 58 action IDs.
-  55 labels remain `legacy_direct`; 36 of those labels are marked mutating.
-- The current CLI exposes six read-only routes. Mutating management operations
-  are intentionally absent from the CLI.
-- Both language dictionaries contain 230 keys; all keys referenced by the
-  current management TUI resolve in RU and EN.
-- Existing management TUI tests cover many navigation paths in both languages,
-  but do not yet establish a complete EOF, Ctrl+C, invalid-input and action
-  failure contract.
+- `installer/manage.sh`: 173 lines and six functions. It is now a thin
+  management entrypoint/navigation module rather than the earlier large
+  screen monolith. It still owns the home menu, overview rendering, shared
+  run/pause helpers and some state presentation.
+- Task-area screens are extracted into four files:
+  `installer/management/menus/system.sh` (106 lines),
+  `routing.sh` (390),
+  `network.sh` (106), and `integrations.sh` (56).
+- `installer/management-cli.sh`: 173 lines. It still contains a manually
+  maintained nested `case` command router.
+- `installer/management-actions.sh`: 90 lines. It is an allow-listed Bash
+  `case` dispatcher, not yet a registry-driven application engine.
+- `config/management-actions.json`: eight stable action definitions. All
+  eight are currently read-only.
+- `config/management-menu-actions.json`: 60 catalog entries representing
+  57 distinct action IDs. Eight entries are marked
+  `shared_dispatcher`; 52 remain `legacy_direct`. These counts describe the
+  catalog, not every possible navigation option, state probe or external
+  tool launch.
+- Root `manage.sh` preserves the split: no arguments open TUI; explicit
+  arguments enter the non-interactive CLI.
+- The current home menu has nine numbered entries (1–8 task areas and 9
+  Overview), plus 0 Back. The prompt range now advertises 1–9/0; the earlier
+  range mismatch is no longer present at this source checkpoint.
+- The CLI currently exposes read-only command families for preflight,
+  overview, routing inspection/status/sources/updates, SNI bootstrap status,
+  MTProxyL runtime inspection and provider discovery. The
+  `ingress providers inspect` route invokes
+  `checks/ingress-provider-discover.py` directly; it is not yet a registered
+  action handled by `management_action`.
+- `tests/management-menu-catalog.py` validates the catalog against
+  `manage_run` callsites. It is intentionally a partial callsite catalog,
+  not a complete graph of navigation, visibility predicates, state probes,
+  nested external menus or all subprocess invocations.
 
-The menu catalog is currently a **partial callsite catalog**, not a complete
-inventory of every reachable action. Its test extracts labels from
-`manage_run "$(_menu_t key)"` callsites. It does not discover all state probes,
-direct subprocess calls, nested external menus or navigation-only options.
-Do not use its 60-entry count as the total number of UI operations.
+CI evidence for the exact source baseline is recorded in
+[the branch checkpoint](../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md):
+Fast/static, Integration/filesystem and migration API fixture jobs passed.
+This does not establish live VPS acceptance.
 
-### 17.2 Confirmed UI/CLI defects and architectural gaps
+### 17.2 Confirmed remaining gaps
 
-1. **Navigation metadata is duplicated.** Menu options, numeric case branches,
-   prompt ranges, translation keys and action-catalog records are maintained
-   separately. This permits drift. One visible example was the management
-   home menu showing nine options while its prompt advertised `1–8`.
-2. **The management TUI is a monolith.** The 28 functions span backup,
-   diagnostics, uninstall, routing, protection, ingress, network services,
-   external panels and overview. Domain navigation and operation invocation
-   are interleaved.
-3. **Most calls bypass the shared dispatcher.** TUI functions directly invoke
-   Python scripts, shell modules and external commands. The six-action
-   dispatcher is not yet the common execution boundary for the menu.
-4. **The two registries can drift.** The action registry is runtime-adjacent
-   metadata for a small subset; the menu catalog separately describes a
-   larger set of labels. The command parser, dispatcher and menu still contain
-   hand-maintained mappings.
-5. **Input semantics are not uniform.** `installer_menu_read` reads from
-   `/dev/tty` and returns failure for EOF, but callers decide independently
-   whether that means Back, Exit or cancellation. Ctrl+C is not yet tested as
-   a stable UI outcome across nested menus and wizards.
-6. **Action result handling is presentation-oriented.** `manage_run` prints a
-   description and generic success/failure text, then pauses. It does not
-   produce a reusable structured result for callers, a consistent error code
-   mapping, or a progress/result object shared with CLI.
-7. **CLI parity is intentionally incomplete.** Only read-only routes are
-   exposed. The command grammar and argument validation are handwritten and
-   are not generated from the action metadata. This is acceptable as a safety
-   boundary for now, but not the finished CLI architecture.
-8. **Installer and management input paths differ.** Language selection,
-   profile selection, domain wizard and nested management prompts have
-   separate input flows. A validated input model shared by TTY, argv and
-   configuration sources is still a target, not an implemented contract.
+1. **The UI extraction is partial, not an action migration.** Screen functions
+   have been separated into task-area files, but many still invoke Python
+   scripts, shell modules or external commands directly.
+2. **The action registry is not the sole dispatch source.** The JSON action
+   registry contains eight read-only definitions; the menu-action catalog
+   separately tracks 60 entries; the Bash dispatcher and CLI parser still
+   maintain their own mappings.
+3. **Most catalogued operations remain legacy paths.** 52 of 60 catalog
+   entries are marked `legacy_direct`. The current TUI and CLI therefore do
+   not yet share one application workflow for most operations.
+4. **Provider discovery has a direct CLI route.** It is read-only, but it
+   bypasses the common action registry/dispatcher and has no corresponding
+   menu action ID.
+5. **Input handling is not yet one cross-application contract.** The latest
+   branch adds a targeted EOF regression for the language-selection
+   interaction. A complete matrix for nested-menu EOF, Ctrl+C, invalid input,
+   action cancellation, non-TTY use and wizard hand-off is still required.
+6. **Action result handling remains presentation-oriented.** The TUI
+   `manage_run` helper prints generic success/failure text and pauses; it
+   does not expose a reusable structured result with stable reason codes,
+   progress and recovery status.
+7. **CLI parity is intentionally incomplete.** Mutating CLI operations remain
+   unavailable. Parser definitions and argument checks are handwritten,
+   rather than generated from or exhaustively validated against one typed
+   action schema.
+8. **State presentation is still partly screen-owned.** Domain state,
+   visibility rules and operational readiness must move into shared
+   inspectors/policies; screens should render normalized snapshots.
 
 ### 17.3 Required refactoring workstreams
 
 **UI-1 — Complete inventory and navigation contract**
 - Enumerate every visible option, state-dependent option, navigation node,
-  direct subprocess call and external menu handoff.
-- Give each executable operation one stable action ID; navigation nodes must
-  be typed separately from executable actions.
+  direct subprocess call and external menu hand-off.
+- Give every executable operation one stable action ID; type navigation
+  nodes separately from actions.
 - Define menu metadata once: parent, order, RU/EN message key, visibility
   predicate, action ID, safety class and required capability.
-- Generate or validate rendered option ranges from the actual visible options;
-  do not hand-maintain prompt ranges.
+- Derive visible option ranges from rendered options instead of maintaining
+  prompt ranges independently.
 
 **UI-2 — Shared input and interaction primitives**
-- Define one result model for input: `VALUE`, `BACK`, `CANCEL`, `EOF`,
+- Define input outcomes: `VALUE`, `BACK`, `CANCEL`, `EOF`,
   `INTERRUPTED`, `INVALID`.
 - Provide shared select, yes/no, typed confirmation, masked input and
   validated text input functions.
 - Keep prompt rendering separate from input acquisition.
-- Make EOF and Ctrl+C deterministic at every nesting level. Never turn EOF
-  into an accidental affirmative answer or an unreported successful exit.
+- Make EOF and Ctrl+C deterministic at every nesting level. EOF must never
+  become an affirmative answer or an unreported successful exit.
 - Preserve plain-text behavior for `TERM=dumb`, `NO_COLOR` and redirected
-  output. Do not write interactive prompts to stdout in machine mode.
+  output. Interactive prompts must not pollute machine-readable stdout.
 
 **UI-3 — One action execution boundary**
 - Expand the allow-listed dispatcher to all safe read-only actions first.
-- Add a typed argument contract and stable error codes to every action.
-- Make the TUI and CLI thin adapters that call the same action/workflow.
-- Use structured results (`completed`, `failed`, `cancelled`, `skipped`,
-  `partial`, `recovery_required`) rather than parsing terminal output.
-- Keep stdout reserved for machine-readable output in JSON mode; diagnostics
-  and progress belong on stderr.
-- Mutating actions remain unavailable in CLI until their plan, approval,
-  ownership, revalidation, journal and recovery contracts are implemented.
+- Add typed arguments, stable error/reason codes and structured results.
+- Make TUI and CLI thin adapters over the same application workflow.
+- Represent `completed`, `failed`, `cancelled`, `skipped`, `partial`
+  and `recovery_required` explicitly.
+- Keep JSON stdout pure; progress and diagnostics go to stderr.
+- Mutating CLI actions remain unavailable until plan, approval, ownership,
+  revalidation, journal and recovery contracts are implemented.
 
-**UI-4 — Management TUI decomposition**
-- Retain `installer/manage.sh` as a compatibility entrypoint/facade.
-- Extract task-area screens into small modules (overview/system, routing and
-  protection, ingress/network, backups/migration, external integrations).
-- Move repeated navigation rendering and state presentation into shared UI
-  helpers.
-- Do not mechanically split files without first establishing the menu/action
-  contract and adding source-loading tests.
+**UI-4 — Finish TUI decomposition**
+- Retain `installer/manage.sh` as a compatibility facade/home-menu owner.
+- Keep task-area screens small and focused; move domain status calculations
+  and operation decisions out of screen files.
+- Extract common navigation, state rendering and result presentation.
+- Do not mechanically split files without behavior characterization and
+  source-loading tests.
 
 **UI-5 — Command grammar and CLI parity**
-- Document canonical command IDs, aliases, argument types, required flags,
+- Document canonical action IDs, aliases, argument types, required flags,
   output formats and exit codes.
-- Build parser/dispatch mapping from the action registry or validate the
-  mapping exhaustively against it.
-- Add `--help` coverage at root and nested command levels.
-- Add JSON schema/version tests and verify stdout contains exactly one JSON
-  document even when an action fails.
-- Keep interactive mode on no arguments; non-TTY no-argument invocation must
-  fail with a useful usage hint and stable non-zero exit code.
+- Generate or exhaustively validate parser/dispatch mappings against the
+  action registry.
+- Add root and nested `--help` coverage.
+- Verify JSON stdout contains exactly one document on success and failure.
+- Keep no-argument interactive mode; non-TTY no-argument invocation must
+  return a stable non-zero usage error.
 
 **UI-6 — Installer wizard consistency**
-- Reuse the same input/validation primitives for profile and domain wizards.
-- Separate collect → validate → preview → confirm → save from stage execution.
-- Preserve existing stage ordering and required/optional exit semantics.
-- Add argv/config input only through explicit, validated interfaces; do not
-  silently read secrets from shell arguments or log them.
+- Reuse shared input and validation primitives for profile and domain
+  wizards.
+- Separate collect → validate → preview → confirm → save from stage
+  execution.
+- Preserve stage ordering and required/optional failure semantics.
+- Do not expose secrets in argv or logs.
 
 ### 17.4 Acceptance gates
 
-The UI/CLI refactor is not complete until all of these are true:
+The UI/CLI refactor is complete only when:
 
-- Every visible executable menu item maps to exactly one registered action ID.
+- Every visible executable menu item maps to exactly one registered action.
 - Every navigation item maps to a known screen/node; no dangling translation
   key, dead option or stale prompt range remains.
-- Every action has a safety classification, typed input contract, capability
+- Every action has safety classification, typed inputs, capability
   requirements, result/error contract and supported entrypoints.
-- TUI and CLI invoke the same application action for shared functionality.
-- All safe read-only actions have documented CLI equivalents or an explicit
-  documented reason why they remain TUI-only.
-- No mutating CLI command bypasses plan/approval/ownership/revalidation/recovery.
-- RU/EN dictionaries are complete for all visible UI and error messages.
-- TTY tests cover normal navigation, invalid input, EOF, Ctrl+C, nested Back,
-  action success, action failure and long-running action interruption.
-- Non-TTY tests cover help, valid commands, invalid commands, missing
-  arguments, JSON stdout purity and exit-code mapping.
-- TUI rendering can be tested independently from system actions using
-  deterministic fixtures.
-- ShellCheck, syntax checks, fast/static tests and integration tests pass.
+- TUI and CLI use the same application action for shared functionality.
+- All safe read-only actions have CLI equivalents or a documented reason
+  for remaining TUI-only.
+- No mutating CLI command bypasses plan/approval/ownership/revalidation/
+  recovery.
+- RU/EN dictionaries cover all visible UI and error messages.
+- PTY tests cover navigation, invalid input, EOF, Ctrl+C, nested Back,
+  action success/failure and interruption.
+- Non-TTY tests cover help, valid/invalid commands, missing arguments,
+  JSON stdout purity and exit-code mapping.
+- TUI rendering is testable independently of system actions.
+- ShellCheck, syntax checks, fast/static and integration suites pass.
 
 ### 17.5 Execution order
 
-1. Complete inventory and menu/action graph; do not add more one-off menu items.
-2. Fix visible navigation inconsistencies and define input outcomes.
-3. Expand shared dispatcher for read-only actions and establish result/error
-   contracts.
-4. Migrate read-only TUI callsites and expose matching CLI routes.
-5. Decompose the TUI by task area without changing behavior.
+1. Complete the menu/action/navigation graph, including direct subprocess
+   calls and external tool hand-offs.
+2. Close P0 lifecycle and ownership dependencies before exposing additional
+   mutating actions.
+3. Finalize action/result/input contracts and expand shared read-only
+   dispatch.
+4. Migrate read-only TUI callsites and expose equivalent CLI routes.
+5. Finish TUI decomposition without changing behavior.
 6. Introduce typed plans and approval flow for mutating workflows.
-7. Add CLI mutation routes only after the relevant workflow passes its safety
-   gate.
-8. Unify installer wizard input/validation and complete RU/EN/TTY acceptance.
+7. Add mutating CLI routes only after each workflow passes its safety gate.
+8. Unify installer wizard input and validation, then complete RU/EN/TTY
+   acceptance.
 
-A completed CI run for a narrow bug fix is evidence only for that fix; it is
-not evidence that the broader UI/UX/CLI refactor is complete.
+A green CI run for a narrow change is evidence only for the commands in that
+run; it does not establish completion of the broader UI/UX/CLI refactor.

@@ -1,5 +1,9 @@
 # Refactoring roadmap
 
+**Latest reviewed source baseline:** `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d` (2026-12-14).  
+**Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
+**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
+
 ## 1. Execution policy
 
 Work only on the feature branch. Do not modify production VPSs. Keep each batch small and reversible. Re-run relevant tests and both CI jobs after every batch. Do not start a later phase while a P0 safety defect in its dependency chain remains open.
@@ -11,7 +15,7 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 - [x] Record exact branch HEAD and recursive file inventory.
 - [x] Map current CI jobs and test scripts.
 - [x] Identify first confirmed destructive uninstall findings.
-- [ ] Inspect all 262 tracked paths by functional area.
+- [ ] Complete the file-by-file audit of the 313 tracked file blobs at source baseline `f61fa08`; update the count only when a new source baseline is recorded.
 - [ ] Reconcile defect backlog statuses against current HEAD.
 - [ ] Capture completed CI run and inspect both job logs.
 - [ ] Produce call/dependency maps for installer, Remnawave, MTProxyL/HAProxy, routing, backup, migration and uninstall.
@@ -21,14 +25,16 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 ### Phase 1 — P0 safety stabilization
 
-1. Make uninstall abort on service stop/disable failure.
-2. Split component uninstall from full data destruction.
-3. Add Docker ownership checks for project containers, networks, volumes and image references.
-4. Ensure backup verification gates destructive operations.
-5. Verify error propagation for subprocesses and external installer hand-offs.
-6. Add tests for stop failure, partial Docker failure, shared image, shared volume, missing Compose and symlink/path edge cases.
+Current mitigation is intentionally fail-closed, not a finished uninstall/restore implementation.
 
-**Exit gate:** destructive tests prove no files/resources are removed after a failed precondition.
+1. Keep component removal blocked: `modules/09-uninstall-components.sh` performs read-only inventory and exits before confirmation or mutation. Do not re-enable legacy removal.
+2. Implement durable ownership records, resource-creation records and explicit adoption before any component stop, Compose teardown or filesystem deletion is restored.
+3. Keep Docker volumes, shared images, networks and orphan resources preserved unless exclusive ownership can be proven resource by resource.
+4. Keep restore disabled: archive validation exists, but staged no-follow apply, durable journaling, rollback and recovery are not implemented.
+5. Complete archive resource limits and path/symlink race analysis before a restore implementation is enabled.
+6. Preserve subprocess failure propagation and test every destructive boundary with stop failure, partial Docker failure, shared resources, missing Compose, symlinks and interrupted execution.
+
+**Exit gate:** component removal and restore remain unavailable until their ownership/transaction contracts and fault-injection tests pass on a disposable VM. A fail-closed command is a safety mitigation, not evidence that the feature is complete.
 
 ### Phase 2 — Contracts and shared primitives
 
@@ -36,12 +42,12 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 - Configuration foundation added on the feature branch: typed schema v1, secure JSON reader, atomic writer, validation/export CLI and non-evaluating Bash adapter. It is not yet wired into runtime consumers; legacy env files remain active until the all-consumer cutover.
 - [x] Complete the tracked Bash/Python configuration key, reader, writer, override and test-fixture inventory; exclude four orphaned settings from the target schema.
 - [ ] Freeze provider-specific schema details after external HAProxy ownership and backend-only Telemt prerequisites are verified.
-- Define component/action IDs and lifecycle state vocabulary.
-- Define structured inspection results.
-- Define ownership records.
-- Define workflow/transaction result contracts and exit codes.
+- Initial action metadata exists in `config/management-actions.json` (eight read-only actions); complete typed argument/result, capability and error contracts.
+- Reconcile `management-actions.json`, `management-menu-actions.json`, the Bash dispatcher and CLI parser so they cannot drift.
+- Define component/resource/capability IDs and lifecycle state vocabulary.
+- Define structured inspection/evidence results, ownership records and workflow/transaction result contracts.
 - Define safe atomic file replacement and backup interfaces.
-- Document external provider/version contracts.
+- Document external provider and MTProxyL capability/version contracts.
 
 **Exit gate:** contracts have unit tests and at least two existing components use them without behavior changes.
 
@@ -58,9 +64,12 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 ### Phase 4 — Read-only inspection layer
 
-- Add shared systemd, socket, process, Docker, filesystem and API inspectors.
-- Separate observed evidence from operator attestation and derived state.
-- Reuse one immutable snapshot per operation.
+Read-only inspectors already exist for several areas, including ingress provider discovery, MTProxyL runtime inspection, domain routing and routing protection. The gap is their incomplete normalization and reuse.
+
+- Define a shared immutable inventory/evidence contract and collectors for systemd, sockets, processes, Docker, filesystem and APIs.
+- Adapt existing inspectors rather than creating duplicate collectors.
+- Separate observed evidence from operator attestation and policy-derived state.
+- Reuse one immutable snapshot per operation and revalidate volatile facts before apply.
 - Keep inspect/preview genuinely read-only.
 - Add fixtures for missing tools, permissions, timeouts, contradictory evidence and partial output.
 
@@ -87,14 +96,17 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 **Exit gate:** update failure, partial container recreation, schema migration failure and health timeout are recoverable in disposable VM.
 
-### Phase 7 — Menu redesign
+### Phase 7 — Menu and CLI convergence
 
-- Add stable action registry and localized labels.
-- Add overview/state screen and domain-oriented management sections.
-- Build menus from normalized state and action prerequisites.
-- Separate update, backup/restore, ingress, routing/security and diagnostics.
-- Make unknown/conflicting/recovery-required states block unsafe operations.
-- Add RU/EN menu snapshots and PTY navigation/cancel/EOF/non-TTY tests.
+The first screen extraction has already happened: `installer/manage.sh` is now a 173-line entrypoint/home-menu module and task-area screens live under `installer/management/menus/`. This is not yet a presentation-only UI.
+
+- Complete the action registry contract and eliminate parallel hand-maintained mappings.
+- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 52 still marked `legacy_direct`.
+- Move domain-state calculation and visibility policy out of screen files into normalized inspectors/policies.
+- Keep the overview as a consumer of shared snapshots, not a separate source of state.
+- Separate update, backup/recovery, ingress, routing/security and diagnostics by operator task.
+- Make unknown/conflicting/recovery-required states block unsafe actions.
+- Add RU/EN menu snapshots and PTY navigation/cancel/EOF/Ctrl+C/non-TTY tests.
 
 **Exit gate:** every visible action dispatches to a tested workflow; no UI path directly performs unmanaged mutation.
 
@@ -174,7 +186,7 @@ Continue Phase 0 with the remaining high-risk areas in this order:
 8. migration, WARP/MASQUE and cascade;
 9. test manifest, docs drift and stale defect backlog.
 
-Do not implement menu changes yet.
+Do not broaden the menu redesign or expose mutating CLI actions before P0 lifecycle and action/workflow contracts are satisfied. Behavior-preserving fixes and focused screen extraction may continue, but they must not introduce new direct action paths or alter operational behavior.
 
 
 ## 6. Additional ingress topology workstream
@@ -206,4 +218,9 @@ Detailed policy and operation matrix: [MTProxyL installation admission](MTPROXYL
 
 ## 8. P0 lifecycle safety implementation gate
 
-The detailed implementation sequence is in [P0_LIFECYCLE_SAFETY_PLAN.md](P0_LIFECYCLE_SAFETY_PLAN.md). Current source review confirms AUD-001 and AUD-002 remain present on the audit baseline, and restore findings AUD-007, AUD-009 and AUD-011 remain open. Do not start broad runtime configuration cutover or destructive menu work before the relevant P0 lifecycle gates are satisfied.
+The detailed sequence is in [P0_LIFECYCLE_SAFETY_PLAN.md](P0_LIFECYCLE_SAFETY_PLAN.md).
+
+- AUD-001/AUD-002 were confirmed on the historical audit baseline. On the current source baseline, component removal is disabled before confirmation and has no destructive side effects. This mitigates the risk but does not implement ownership-aware removal.
+- AUD-007/AUD-009/AUD-011 remain open as a transactional restore problem. Archive validation is present; restore is disabled and performs no destination writes.
+- Latest exact-HEAD CI evidence is recorded in [the branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md). CI success does not replace disposable-VM lifecycle acceptance.
+- Do not enable uninstall/restore, broad runtime configuration cutover or destructive menu actions until the relevant P0 gates pass.

@@ -211,8 +211,32 @@ The provider assessment contract now distinguishes an absent provider choice fro
 
 ### Follow-up verification — 2026-12-13 (runtime evidence adapter)
 
-A strict evidence adapter now accepts only schema-v1 reports whose identity is exactly `mtproxyl.runtime.inspect`. It validates check levels, required text fields, recomputed PASS/WARN/BLOCK counts and the aggregate status before exposing any capability result. Invalid, incomplete, mismatched or internally inconsistent reports leave runtime-derived capabilities `UNKNOWN`.
+A strict evidence adapter now accepts only schema-v2 reports whose identity is exactly `mtproxyl.runtime.inspect`. It validates check levels, required text fields, recomputed PASS/WARN/BLOCK counts and the aggregate status before exposing any capability result. Invalid, incomplete, mismatched or internally inconsistent reports leave runtime-derived capabilities `UNKNOWN`.
 
 The provider contract accepts an optional runtime report. Only `MTPROXYL_MANAGED` consumes it; the external HAProxy assessment is never populated from an MTProxyL-specific inspector. The adapter maps a unique `HAProxy syntax` check to configuration validity and maps the inspector's `backend TCP ...` checks conservatively: any failed probe is BLOCK, any unprobed/non-loopback backend leaves readiness UNKNOWN, and PASS requires at least one backend probe with all probes passing.
 
 This evidence does **not** prove PROXY Protocol negotiation or client traffic acceptance; both capabilities remain `UNKNOWN`. The adapter is currently an explicit optional input to the provider contract and is not automatically executed by provider discovery. It performs no service, config, listener or firewall mutation. Unit regressions are registered in the test manifest and fast CI.
+
+
+### Current-source verification — 2026-12-14 (source baseline `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`)
+
+The current implementation uses `EXPECTED_SCHEMA_VERSION = 2` in
+`lib/ingress/runtime_evidence.py`; the previous schema-v1 wording above has
+been corrected. The runtime evidence adapter validates the inspector
+identity, schema version, required fields, recomputed PASS/WARN/BLOCK counts,
+aggregate status, timestamp freshness and the active HAProxy configuration
+binding (absolute path plus SHA-256). Reports older than 15 minutes, reports
+with an invalid/future timestamp, or reports whose config binding does not
+match are not applicable; capabilities remain `UNKNOWN`.
+
+Only the MTProxyL-managed provider consumes this runtime report. A passing
+syntax check and loopback backend probe do not prove PROXY Protocol
+negotiation or real client traffic acceptance. Those capabilities remain
+`UNKNOWN` until separate end-to-end evidence exists.
+
+At this source checkpoint, provider discovery and assessment are implemented
+and tested, but provider adoption, standalone External HAProxy installation,
+configuration rendering, apply, public-port cutover and rollback are not
+implemented as a supported workflow. Nginx is not a selectable ingress
+provider. Do not expose either External HAProxy or Nginx as an installable
+provider on the strength of discovery alone.

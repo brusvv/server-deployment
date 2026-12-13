@@ -1,146 +1,151 @@
 # Management UI Inventory and Action Mapping
 
-> Verified against `feature/mtproxyl-haproxy-nginx-inspector` at baseline
-> `449ca9769d0dc95d19cceb50ede58ad45c2c9b7b`. This is a source inventory,
-> not an assertion that every action already has a standalone CLI command.
+> Source inventory verified at branch checkpoint
+> `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d` (2026-12-14).
+> This document records current source paths and implemented routes; it does
+> not claim that every menu action has a shared CLI implementation.
 
 ## Purpose
 
-Keep a machine-checkable inventory of management menu nodes and their
-corresponding stable action IDs / command IDs. Menu numbers and translated
-labels are presentation only. An action must not exist only as an untracked
-`case` branch in a large menu function.
+Keep a current, source-backed map of management navigation and executable
+actions. Menu numbers and translated labels are presentation only. Stable
+action IDs are the dispatch contract; navigation nodes are not executable
+actions.
 
 ## Current top-level management navigation
 
-| Menu order | Current key | Current function | Target area |
-|---:|---|---|---|
-| 1 | backups | `manage_backups_menu` | Backups |
-| 2 | diagnostics | `manage_diagnostics_menu` | Diagnostics |
-| 3 | routing | `manage_routing_menu` | Ingress, routing and protection |
-| 4 | network-services | `manage_network_services_menu` | WARP, bridge, MTProxyL, HAProxy |
-| 5 | data-transfer | `manage_data_transfer_menu` | Migration and user audit |
-| 6 | api | direct action | Remnawave API setup |
-| 7 | external-panels | `manage_external_panels_menu` | External management tools |
-| 8 | uninstall | `manage_uninstall_menu` | Lifecycle / uninstall |
+Source: `installer/manage.sh::manage_menu`.
 
-## Existing screen inventory
+| Order | Menu item | Entry |
+|---:|---|---|
+| 1 | Backups | `manage_backups_menu` in `installer/management/menus/system.sh` |
+| 2 | Diagnostics | `manage_diagnostics_menu` in `installer/management/menus/system.sh` |
+| 3 | Routing | `manage_routing_menu` in `installer/management/menus/routing.sh` |
+| 4 | Network services | `manage_network_services_menu` in `installer/management/menus/network.sh` |
+| 5 | Data transfer | `manage_data_transfer_menu` in `installer/management/menus/network.sh` |
+| 6 | Remnawave API setup | Direct call to `lib/remnawave_api.py configure` |
+| 7 | External panels | `manage_external_panels_menu` in `installer/management/menus/integrations.sh` |
+| 8 | Uninstall | `manage_uninstall_menu` in `installer/management/menus/system.sh` |
+| 9 | Overview | `manage_overview_screen` in `installer/manage.sh` |
+| 0 | Back / exit | Navigation only |
 
-| Screen key | Current function | Responsibility |
+The current prompt advertises `1–9/0`; the previous 1–8 range mismatch is
+not present at this checkpoint.
+
+## Extracted screen modules
+
+| File | Main functions | Responsibility |
 |---|---|---|
-| `overview` | `manage_menu` | status snapshot |
-| `backups` | `manage_backups_menu` | backup create/list |
-| `diagnostics` | `manage_diagnostics_menu` | server audit and validation |
-| `uninstall` | `manage_uninstall_menu` | uninstall component/self |
-| `quick-checks` | `manage_quick_checks_menu` | route quick checks |
-| `routing-generation-source` | `manage_generation_source_menu` | generation source selection |
-| `routing-source-settings` | `manage_domain_source_settings_menu` | provider and source configuration |
-| `domain-sources` | `manage_domain_sources_menu` | source preparation/preview/update |
-| `client-whitelist` | `manage_client_whitelist_menu` | status/preview/enable/disable/reconcile |
-| `client-subscriptions` | `manage_client_subscriptions_menu` | client rules/templates |
-| `xray-server-guard` | `manage_xray_server_guard_menu` | preview/apply/config profile |
-| `nftables-guard` | `manage_nftables_guard_menu` | preview/apply host firewall |
-| `server-protection` | `manage_server_protection_menu` | Xray and nftables guards |
-| `source-updates` | `manage_source_updates_menu` | schedule/report/approve/rollback |
-| `route-diagnostics` | `manage_route_diagnostics_menu` | domain route, quick checks, API |
-| `routing` | `manage_routing_menu` | all routing and protection features |
-| `data-transfer` | `manage_data_transfer_menu` | users migration/audit |
-| `haproxy-bootstrap` | `manage_haproxy_bootstrap_menu` | SNI bootstrap inspect/apply |
-| `network-services` | `manage_network_services_menu` | WARP, bridge, MTProxyL, HAProxy |
-| `external-panels` | `manage_external_panels_menu` | eGamesAPI and MTProxyL CLIs |
+| `installer/manage.sh` | `manage_menu`, `manage_overview_screen`, shared run/pause/status helpers | Home navigation and overview |
+| `installer/management/menus/system.sh` | `manage_backups_menu`, `manage_audit`, `manage_diagnostics_menu`, `manage_uninstall_menu`, `manage_quick_checks_menu` | Backup, diagnostics, uninstall, quick checks |
+| `installer/management/menus/routing.sh` | generation source, domain source, client whitelist, subscription settings, Server Guard, nftables Guard, source updates, route diagnostics, routing menu | Routing and protection |
+| `installer/management/menus/network.sh` | `manage_data_transfer_menu`, `manage_haproxy_bootstrap_menu`, `manage_network_services_menu` | Migration, SNI bootstrap, network services |
+| `installer/management/menus/integrations.sh` | `manage_external_panels_menu` and external launch helper | eGamesAPI and MTProxyL external tools |
 
-## Required action mapping
+The screen extraction is implemented. It does not mean screen files are
+presentation-only: many handlers still make direct Python, Bash and external
+CLI calls, and some screens still derive component state themselves.
 
-Every actionable option must map to a stable ID. Initial target namespace:
+## Implemented action registry
 
-| Domain | Action IDs (target names) | CLI family |
+The canonical initial metadata file is
+`config/management-actions.json`. At this checkpoint it contains eight
+unique read-only action definitions:
+
+| Action ID | CLI form | Backend |
 |---|---|---|
-| System | `system.status`, `system.inspect`, `system.doctor`, `system.ports.inspect`, `system.services.inspect` | Planned: `manage.sh status/inspect/doctor` |
-| Remnawave | `remnawave.api.configure`, `remnawave.api.inspect`, `remnawave.node.inspect`, `remnawave.profile.inspect` | `manage.sh remnawave ...` |
-| Ingress | `ingress.inspect`, `ingress.provider.inspect`, `ingress.provider.select` | Planned: `manage.sh ingress ...` |
-| MTProxyL | `mtproxyl.inspect`, `mtproxyl.readiness.inspect`, `mtproxyl.runtime.open` | `manage.sh mtproxyl ...` |
-| HAProxy | `haproxy.inspect`, `haproxy.preview`, `haproxy.apply`, `haproxy.bootstrap.inspect`, `haproxy.bootstrap.apply` | `manage.sh ingress haproxy ...` |
-| Xray | `xray.loopback.inspect`, `xray.proxy_protocol.inspect`, `xray.server_guard.preview`, `xray.server_guard.apply` | `manage.sh ingress xray ...` / `manage.sh protection xray ...` |
-| WEB / Selfmask | `web_routes.inspect`, `web_routes.preview`, `web_routes.apply` | `manage.sh ingress web ...` |
-| Client whitelist | `client_whitelist.status`, `client_whitelist.preview`, `client_whitelist.enable`, `client_whitelist.disable.preview`, `client_whitelist.disable`, `client_whitelist.reconcile` | `manage.sh protection client-whitelist ...` |
-| nftables | `nft_guard.preview`, `nft_guard.apply`, `nft_guard.status` | `manage.sh protection nftables ...` |
-| Routing sources | `routing.sources.inspect`, `routing.sources.configure`, `routing.sources.preview`, `routing.sources.update`, `routing.sources.rollback` | `manage.sh routing sources ...` |
-| Scheduled updates | `routing.updates.status`, `routing.updates.configure`, `routing.updates.run`, `routing.updates.approve`, `routing.updates.rollback` | `manage.sh routing updates ...` |
-| Backups | `backup.create`, `backup.list`, `backup.validate`, `backup.restore.plan`, `backup.restore.apply` | `manage.sh backup ...` |
-| Migration | `migration.users.plan`, `migration.users.run`, `migration.users.audit` | `manage.sh migration ...` |
-| Lifecycle | `uninstall.inspect`, `uninstall.plan`, `uninstall.apply` | `manage.sh uninstall ...` |
-| Manager | `manager.update.inspect`, `manager.update.plan`, `manager.update.apply` | `manage.sh update ...` |
+| `system.validate` | `manage.sh preflight config` | `install.sh --check` |
+| `system.overview.inspect` | `manage.sh status --json` | `lib/system_overview.py --json` |
+| `routing.status.inspect` | `manage.sh routing status --json` | `lib/routing/protection_manager.py status` |
+| `routing.sources.list` | `manage.sh routing sources --json` | `lib/routing/protection_manager.py sources-show` |
+| `routing.sourceupdates.inspect` | `manage.sh routing updates status --json` | `lib/routing/source_auto_update.py status` |
+| `haproxy.bootstrap.inspect` | `manage.sh ingress haproxy-bootstrap status [--json]` | `lib/haproxy_bootstrap_manager.py status` |
+| `mtproxyl.runtime.inspect` | `manage.sh ingress mtproxyl inspect [--json]` | `checks/mtproxyl-runtime-inspect.py` |
+| `routing.domain.inspect.quick` | `manage.sh routing inspect [--all-inbounds]` | `lib/domain_route_inspector.py --quick` |
 
-Initial implemented read-only IDs: `system.overview.inspect`, `routing.status.inspect`, `routing.sources.list`, `routing.sourceupdates.inspect`, `haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. They share the allow-listed dispatcher across the documented CLI/TUI entrypoints. This remains an initial slice, not a complete Action Registry migration. Before exposing mutating commands, connect them to safe workflows, ownership evidence, confirmation, operation journaling, verification and tests.
+The registry is dispatched by the allow-listed
+`installer/management-actions.sh` function. The dispatcher is still a
+hand-maintained Bash `case` statement; the JSON metadata is not yet an
+executable typed registry.
 
-## Cross-cutting UI contract
+## Additional CLI route outside the action registry
 
-- `manage_run` (or its successor) is the single operation runner used by
-  menu actions and CLI actions; renderers do not invoke modules directly.
-- Menu navigation nodes and action nodes are distinct types.
-- Every action has read-only/mutating/destructive/long-running classification.
-- Every mutating action declares preconditions, ownership requirements,
-  approval level and expected effects.
-- No blanket `|| true` may erase operation failure; the screen controller
-  handles return status and displays the structured result.
-- Pause/Enter-to-continue is a presentation policy, not hidden inside the
-  operation implementation.
-- RU/EN message keys are required for every visible action/result/error.
-- A status view uses shared inspector snapshots, not menu-specific probes.
-- Ingress view presents frontend/provider ownership separately from the
-  MTProxyL engine choice.
-- MTProxyL read-only inspection remains available for unverified installs;
-  mutation is gated independently by capabilities and ownership evidence.
+`manage.sh ingress providers inspect [--runtime-report PATH] [--json]`
+directly invokes `checks/ingress-provider-discover.py` from
+`installer/management-cli.sh`. It is read-only, but it currently bypasses
+`management_action` and has no matching registered action ID. Add it to the
+registry before treating provider discovery as part of the shared application
+boundary.
 
-## Current implementation hazards to characterize
+## Menu action catalog coverage
 
-- `installer/manage.sh` is 763 lines and contains many screen functions.
-- There are conditional/feature-dependent menus that render different
-  choices based on state; their option IDs must remain unique independent
-  of displayed numbers.
-- Some screen functions are one-line dispatchers to other functions.
-- External management CLIs are launched from menu handlers; separate their
-  launch action from menu rendering.
-- Some handlers intentionally exit the management process (e.g. self
-  uninstall); model this as an explicit terminal action result, not a
-  generic menu callback side effect.
-- Existing tests are partly source-contract assertions and partly PTY tests;
-  preserve both until the new command/action contracts have executable
-  coverage.
+At the checkpoint, `config/management-menu-actions.json` contains:
 
-## CI contract tests to add
+- 60 catalog entries;
+- 57 distinct `action_id` values;
+- 8 entries marked `shared_dispatcher`;
+- 52 entries marked `legacy_direct`.
 
-1. Unique menu keys, action IDs and CLI route names.
-2. Every actionable menu item maps to a known action or external-tool action.
-3. Every action appears in the RU and EN catalogs, or is explicitly internal.
-4. Every mutating action declares precondition, approval and ownership gates.
-5. Menu numbering is not used as a dispatcher identifier.
-6. Management CLI and TUI resolve to the same action ID.
-7. Every exposed CLI command has help, usage and exit-code tests.
-8. JSON stdout is a single valid document; progress and warnings are stderr.
+These are menu action labels extracted from the catalog, not the total number
+of navigation nodes or executable operations. Some action IDs are referenced
+by multiple labels. The catalog does not fully inventory state probes,
+visibility predicates, navigation-only options or all external-tool launches.
 
-## Initial CLI implementation status
+`tests/management-menu-catalog.py` checks the catalog against
+`manage_run` callsites. `tests/management-actions-contract.py` checks the
+implemented action metadata, dispatcher IDs and TUI/CLI references. Neither
+test proves that every subprocess call in every screen is routed through the
+dispatcher.
 
-Root `manage.sh` has two modes:
+## Current implementation hazards
 
-- no arguments: preserve the existing interactive management TUI;
-- explicit arguments: dispatch to `installer/management-cli.sh`.
+1. 52 catalogued menu entries still use direct legacy handlers.
+2. The CLI parser, JSON action metadata, menu catalog and Bash dispatcher are
+   maintained separately and can drift.
+3. `manage_run` provides generic terminal output rather than a structured
+   operation result.
+4. Several screen files perform state probes and choose actions locally.
+5. External panel launchers and the provider-discovery CLI route are not
+   represented by the same action contract.
+6. Mutating CLI commands remain intentionally unavailable until planning,
+   approval, ownership, revalidation, journaling, verification and recovery
+   are enforced by the underlying workflow.
 
-Implemented read-only routes. The CLI adapter and the matching TUI menu entries both dispatch through the allow-listed `installer/management-actions.sh` function using the same stable IDs:
+## Target contract
 
-| Command | Action target | Backend |
-|---|---|---|
-| `manage.sh routing status --json` | `routing.status.inspect` | `lib/routing/protection_manager.py status` |
-| `manage.sh ingress haproxy-bootstrap status [--json]` | `haproxy.bootstrap.inspect` | `lib/haproxy_bootstrap_manager.py status` |
-| `manage.sh ingress mtproxyl inspect` | `mtproxyl.runtime.inspect` | `checks/mtproxyl-runtime-inspect.py` |
+- Navigation nodes and executable actions are distinct types.
+- Every executable action has one stable ID, typed arguments, safety class,
+  capability/precondition requirements, result/error contract and entrypoint
+  policy.
+- TUI and CLI are presentation/input adapters over the same application
+  action.
+- Screens render normalized state; they do not implement domain policy.
+- The workflow rechecks all preconditions. Hidden or disabled menu options
+  are not a security boundary.
+- No mutating action is exposed through CLI before its safety and recovery
+  gates pass.
+- RU/EN labels are presentation metadata and never dispatch keys.
+- JSON stdout contains one machine-readable document; progress and diagnostics
+  use stderr.
 
-`manage.sh --help` documents only the implemented routes. The shared dispatcher is backed by `config/management-actions.json`; CI verifies metadata, dispatcher IDs and TUI/CLI callsite parity. It is an initial typed metadata contract, not yet the complete ActionDefinition schema. Mutating CLI actions
-are intentionally not exposed yet. The initial route test uses a disposable
-checkout and a fake `python3` executable; it does not touch host services.
+## CI contract tests
 
-Important correction: `installer/manage.sh` is the interactive TUI, while
-root `manage.sh` is the stable operator entrypoint and now dispatches explicit
-arguments to the non-interactive CLI adapter. `installer/main.sh` remains the
-top-level install/manage selector.
+1. Unique navigation keys, action IDs and CLI command IDs.
+2. Every visible navigation node resolves to a known screen.
+3. Every executable action maps to one action contract or an explicitly
+   documented external-tool contract.
+4. Every action has RU and EN labels, or an explicit internal-only marker.
+5. Mutating actions declare plan, approval and ownership gates.
+6. TUI and CLI resolve shared operations to the same action ID.
+7. Exposed CLI commands have argument, help, output and exit-code tests.
+8. JSON stdout is a single valid document.
+9. PTY tests cover normal navigation, invalid input, nested Back, EOF,
+   Ctrl+C and action failure.
+10. No new direct action callsite is added without an inventory update.
 
-The canonical initial action metadata is stored in `config/management-actions.json`; the allow-listed implementation is `installer/management-actions.sh`. `tests/management-actions-contract.py` checks that every registered action is implemented and exposed consistently.
+## Related documents
+
+- [CLI, Installer and Management UX Architecture](CLI_AND_MANAGEMENT_UX.md)
+- [Resource Ownership Contract](RESOURCE_OWNERSHIP_CONTRACT.md)
+- [Target Architecture](../07_repository_audit/TARGET_ARCHITECTURE.md)
+- [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md)

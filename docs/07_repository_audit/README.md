@@ -9,19 +9,30 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 
 ## Documents
 
-0. [Target architecture](TARGET_ARCHITECTURE.md) — целевые слои, ownership, state/evidence, workflows, provider boundaries, структура каталогов и gates реализации.
-1. [Repository audit](REPOSITORY_AUDIT.md) — scope, baseline, confirmed findings, evidence and coverage gaps.
-2. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
-3. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
-4. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
-5. [Python library architecture refactor](PYTHON_LIBRARY_REFACTOR_PLAN.md) — target package boundaries and extraction proposals for high-risk Python modules.
-6. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
-7. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
-8. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
-9. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
-10. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
-11. [CLI and Management UX Architecture](../02_architecture/CLI_AND_MANAGEMENT_UX.md) — installer/management UX, common action contracts, CLI and TUI design.
-12. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
+0. [Current branch checkpoint — 2026-12-14](BRANCH_CHECKPOINT_2026-12-14.md) — exact source HEAD, current implementation facts, CI evidence, documentation ownership and continuation handoff.
+1. [Target architecture](TARGET_ARCHITECTURE.md) — целевые слои, ownership, state/evidence, workflows, provider boundaries, структура каталогов и gates реализации.
+2. [Repository audit](REPOSITORY_AUDIT.md) — scope, baseline, confirmed findings, evidence and coverage gaps.
+3. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
+4. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
+5. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
+6. [Python library architecture refactor](PYTHON_LIBRARY_REFACTOR_PLAN.md) — target package boundaries and extraction proposals for high-risk Python modules.
+7. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
+8. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
+9. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
+10. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
+11. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
+12. [CLI and Management UX Architecture](../02_architecture/CLI_AND_MANAGEMENT_UX.md) — installer/management UX, common action contracts, CLI and TUI design.
+13. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
+
+## Current checkpoint
+
+The initial repository audit below remains anchored to its historical baseline
+`dd1562b` and must not be read as a current source snapshot. The latest
+selected source review is recorded in
+[BRANCH_CHECKPOINT_2026-12-14.md](BRANCH_CHECKPOINT_2026-12-14.md):
+HEAD `f61fa08`, 313 tracked file blobs, 87 documentation files, and passing
+Fast/static plus Integration/filesystem CI jobs at that exact source HEAD.
+Later documentation-only commits are not covered by those CI runs.
 
 ## Rules
 

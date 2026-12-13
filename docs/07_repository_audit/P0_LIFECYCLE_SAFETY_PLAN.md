@@ -3,7 +3,7 @@
 **Baseline:** `c5c0fc580fc78c82b4b6386fec4ef601cd96fabb`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Implementation checkpoint:** `f497961d7df2d8b6f65149fabaa7bdada04f5572`  
-**Status:** Batch A implemented; Batch B implemented with CI evidence; unsafe restore application disabled pending Batch C. No production VPS validation has been performed.
+**Status at source checkpoint `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`:** Batch A is implemented as read-only fail-closed discovery; Batch B archive validation is implemented; Batch C staged transactional restore is not implemented. Component removal and restore remain disabled. No production VPS validation has been performed.
 
 ## Findings and current disposition
 
@@ -19,9 +19,9 @@ The separate self-removal action is unchanged.
 
 ### AUD-002 — Docker cleanup must not destroy resources without exclusive ownership proof
 
-**Status: destructive behavior removed from the default uninstall path; full ownership-aware cleanup deferred.**
+**Status: component cleanup is disabled before any side effect; full ownership-aware cleanup deferred.**
 
-The default path uses conservative `docker compose down` and does not pass `--rmi`, `--volumes` or `--remove-orphans`. No optional destructive resource cleanup is implemented in this batch.
+At the current source checkpoint, `modules/09-uninstall-components.sh` inventories Compose files, service units and paths, labels the paths as not authorized for removal, then exits before confirmation or mutation. It does not execute `docker compose down`, stop systemd units or delete files. No optional Docker cleanup is implemented. Do not describe the current behavior as a conservative Compose teardown: it is read-only and fail-closed.
 
 ### AUD-007 / AUD-009 / AUD-011 — Backup/restore must resist malicious archives and partial application
 
@@ -112,6 +112,10 @@ These results establish CI coverage only. They do not establish transactional re
 - No menu redesign.
 - No production VPS changes.
 
-## Restore-disable safety patch (pending CI)
+## Restore-disable safety patch — current source status
 
-The active restore path was changed to validate the archive and then stop with an explicit temporary-disable message. It no longer copies the archive into the backup directory, creates a pre-restore backup, or extracts into the live filesystem. The integration test now asserts that restore fails and the destination marker remains unchanged. This patch is pending CI on the exact new HEAD; do not treat it as green until both Shell checks jobs pass.
+The active restore path validates the archive and then stops with an explicit temporary-disable message. It does not copy the archive into the backup directory, create a pre-restore backup or extract into the live filesystem. The integration regression asserts that restore fails and the destination marker remains unchanged.
+
+For source HEAD `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`, the latest Fast/static and Integration/filesystem jobs passed in [run 49181267754](https://github.com/brusvv/server-deployment/actions/runs/49181267754); a second pair passed in [run 49181264061](https://github.com/brusvv/server-deployment/actions/runs/49181264061). This confirms the branch CI suites at that source HEAD, not transactional restore correctness or live runtime acceptance.
+
+Restore remains disabled until Batch C provides staged no-follow apply, durable journaling, rollback and recovery tests on a disposable VM. The component remover likewise remains disabled until ownership can be proven.
