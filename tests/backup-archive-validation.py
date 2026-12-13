@@ -32,6 +32,9 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
                 info.type = tarfile.LNKTYPE
                 info.linkname = payload.decode()
                 archive.addfile(info)
+            elif kind == "fifo":
+                info.type = tarfile.FIFOTYPE
+                archive.addfile(info)
             else:
                 if kind == "suid_file":
                     info.mode = 0o4755
@@ -92,6 +95,7 @@ def main() -> None:
             ("etc/cron.d/pwned", b"x", "file"),
             ("opt/remnawave/link", b"../../etc", "symlink"),
             ("opt/remnawave/hardlink", b"opt/remnawave/docker-compose.yml", "hardlink"),
+            ("opt/remnawave/fifo", b"", "fifo"),
         ]
         for index, entry in enumerate(malicious):
             archive = folder / f"bad-{index}.tar.gz"
@@ -151,6 +155,40 @@ def main() -> None:
         destination_link_archive = folder / "destination-link.tar.gz"
         make_archive(destination_link_archive, [("opt/remnawave/config.yml", b"replacement", "file")])
         expect_rejected(destination_link_archive, ["/opt/remnawave"], filesystem_root)
+
+
+        # Symlinks are rejected even when their lexical target appears in an allowed root.
+        for index, target in enumerate((".", "missing-target", "nested/../target")):
+            archive = folder / f"symlink-{index}.tar.gz"
+            make_archive(archive, [("opt/remnawave/link", target.encode(), "symlink")])
+            expect_rejected(archive, ["/opt/remnawave"])
+
+        # A regular archive member cannot be an ancestor of another member.
+        collision = folder / "file-directory-collision.tar.gz"
+        make_archive(collision, [
+            ("opt/remnawave/node", b"file", "file"),
+            ("opt/remnawave/node/child", b"payload", "file"),
+        ])
+        expect_rejected(collision, ["/opt/remnawave"])
+
+        # The restore root itself must not be a symlink.
+        root_link_target = folder / "real-restore-root"
+        root_link_target.mkdir()
+        root_link = folder / "restore-root-link"
+        root_link.symlink_to(root_link_target, target_is_directory=True)
+        root_link_archive = folder / "restore-root-link.tar.gz"
+        make_archive(root_link_archive, [("opt/remnawave/file", b"x", "file")])
+        expect_rejected(root_link_archive, ["/opt/remnawave"], root_link)
+
+        # Existing nested symlink chains are rejected before extraction.
+        chain_root = folder / "chain-filesystem"
+        chain_target = folder / "chain-target"
+        chain_root.mkdir()
+        chain_target.mkdir()
+        (chain_root / "first").symlink_to(chain_target, target_is_directory=True)
+        chain_archive = folder / "nested-symlink-chain.tar.gz"
+        make_archive(chain_archive, [("first/second/payload", b"x", "file")])
+        expect_rejected(chain_archive, ["/first"], chain_root)
 
         # A symlink in a destination parent component must also be rejected.
         parent_root = folder / "parent-filesystem"
