@@ -40,7 +40,13 @@ Use named sections to make ownership explicit:
 {
   "schema_version": 1,
   "ingress": {
-    "provider": "MTPROXYL_MANAGED"
+    "provider": "MTPROXYL_MANAGED",
+    "external_haproxy": {
+      "package": "haproxy",
+      "binary_path": "/usr/sbin/haproxy",
+      "config_path": "/etc/haproxy/haproxy.cfg",
+      "service_unit": "haproxy.service"
+    }
   },
   "network": {},
   "services": {},
@@ -117,9 +123,9 @@ The following decisions are now the baseline for the clean-install schema:
 8. **Xray PROXY contract:** expose one managed lifecycle setting, not two independent menu toggles. Internally retain both sender intent and receiver-confirmation evidence; enabling sender behavior is invalid unless the dedicated Xray inbound acceptance has been confirmed.
 9. **Environment overrides:** remove `SD_DOMAINS_FILE` from the clean-install contract so it cannot redirect a subsystem to a second settings document. Keep `SD_REMNAWAVE_API_STATE_FILE` as a narrow path override to the separate credential/state store, not as a settings key. Execution context variables such as `SD_LANGUAGE` and `SD_DRY_RUN` remain process controls.
 10. **Secrets:** reject token/password/private-key/MTProxy-secret fields from the main document. Keep them in their dedicated stores with independent permission checks.
-11. **Provider-specific values:** the current MTProxyL paths remain under the managed provider. External HAProxy requires its own explicit config/binary/unit settings and ownership rules; do not reuse MTProxyL-managed paths as implicit defaults for it.
+11. **Provider-specific values:** the current MTProxyL paths remain under the managed provider. External HAProxy uses a distinct optional object with candidate distro defaults (package `haproxy`, binary `/usr/sbin/haproxy`, config `/etc/haproxy/haproxy.cfg`, unit `haproxy.service`). The provider must inspect the actual unit ExecStart and config path before apply; non-default/pre-existing config blocks automatic takeover and requires explicit adoption. Do not reuse MTProxyL-managed paths.
 
-Still requiring source-backed confirmation before freezing provider-specific validators: the exact external-HAProxy package/config/service ownership contract. The legacy Shadowsocks bind/network/method keys have no production consumer and are excluded from schema v1, so no cipher enum is needed for the initial bridge contract. This open provider decision does not block implementing the generic strict JSON parser, but it must be settled before external ingress can be enabled.
+Source review has established a candidate external provider contract: package `haproxy`, binary `/usr/sbin/haproxy`, config `/etc/haproxy/haproxy.cfg`, unit `haproxy.service`. Runtime discovery must verify the installed package, actual unit ExecStart and config path before every apply; non-default/pre-existing config blocks automatic takeover and requires explicit adoption. External ingress remains disabled until disposable-VM acceptance. The legacy Shadowsocks bind/network/method keys have no production consumer and are excluded from schema v1.
 
 ## 8. Validation and failure policy
 
