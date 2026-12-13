@@ -136,9 +136,36 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
     else:
         units = parse_units(units_output)
 
+    ss_output, ss_error = run([args.ss, "-H", "-lntp"], args.timeout)
+    if ss_error:
+        warnings.append(f"listener_discovery_{ss_error}")
+        listeners = []
+    else:
+        listeners = parse_listeners(ss_output or "")
+
+    proc_root = pathlib.Path(args.proc_root)
+    pid_memberships_by_listener = []
+    discovered_units = set(units)
+    for listener in listeners:
+        pid_memberships = {}
+        for pid in listener["pids"]:
+            try:
+                memberships = sorted(cgroup_memberships(
+                    (proc_root / str(pid) / "cgroup").read_text(encoding="utf-8")
+                ))
+            except (OSError, UnicodeError):
+                memberships = []
+            pid_memberships[str(pid)] = memberships
+            if "haproxy" in listener["processes"]:
+                for membership in memberships:
+                    for part in membership.split("/"):
+                        if part.endswith(".service"):
+                            discovered_units.add(part)
+        pid_memberships_by_listener.append(pid_memberships)
+
     providers = []
     unit_records = []
-    for unit in units:
+    for unit in sorted(discovered_units):
         output, error = run(
             [args.systemctl, "show", unit, "--no-page"] +
             [arg for name in PROPERTY_NAMES for arg in ("-p", name)],
@@ -163,25 +190,9 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         providers.append(record)
         unit_records.append((unit, record))
 
-    ss_output, ss_error = run([args.ss, "-H", "-lntp"], args.timeout)
-    if ss_error:
-        warnings.append(f"listener_discovery_{ss_error}")
-        listeners = []
-    else:
-        listeners = parse_listeners(ss_output or "")
-
-    proc_root = pathlib.Path(args.proc_root)
-    for listener in listeners:
-        pid_memberships = {}
-        for pid in listener["pids"]:
-            try:
-                pid_memberships[str(pid)] = sorted(cgroup_memberships(
-                    (proc_root / str(pid) / "cgroup").read_text(encoding="utf-8")
-                ))
-            except (OSError, UnicodeError):
-                pid_memberships[str(pid)] = []
+    for listener, pid_memberships in zip(listeners, pid_memberships_by_listener):
         matched_units = []
-        for pid, memberships in pid_memberships.items():
+        for memberships in pid_memberships.values():
             for unit, record in unit_records:
                 cgroup = record["control_group"].rstrip("/")
                 if cgroup and any(path == cgroup or path.startswith(cgroup + "/")
@@ -192,7 +203,7 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         listener["owner_units"] = matched_units
         if not listener["pids"] or any(not paths for paths in pid_memberships.values()):
             listener["ownership_state"] = "UNKNOWN"
-        elif len(matched_units) == 1 and len(pid_memberships) and all(
+        elif len(matched_units) == 1 and all(
             any(path == next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "")
                 or path.startswith(next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "") + "/")
                 for path in paths)
@@ -211,7 +222,7 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             by_port.setdefault(listener["port"], []).append(listener)
     for port, records in sorted(by_port.items()):
         owners = sorted({unit for row in records for unit in row["owner_units"]})
-        if len(owners) > 1 or any(row["ownership_state"] in {"CONFLICT", "UNMATCHED"} for row in records):
+        if len(owners) > 1 or any(row["ownership_state"] in {"CONFLICT", "UNMATCHED", "UNKNOWN"} for row in records):
             conflicts.append({"port": port, "owner_units": owners, "reason": "multiple_or_unverified_listener_owners"})
 
     selected = read_selected_provider(pathlib.Path(args.services_env))
