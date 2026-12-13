@@ -404,3 +404,40 @@ install_from_archive "$TEST_TMP" "$TEST_SUM"
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TelemtLatestResolverPatchTests(unittest.TestCase):
+    def test_latest_resolver_uses_atom_then_git_tags_without_rest_api(self):
+        from scripts.mtproxyl_pinned_installer import patch_binengine
+        source = """binengine_latest_version() {
+    local _tag
+    _tag=$(curl -fsS --max-time 15 "https://api.github.com/repos/${TELEMT_GITHUB}/releases/latest" 2>/dev/null)
+    [ -n "$_tag" ] && { echo "$_tag"; return 0; }
+    curl -fsS --max-time 15 "https://api.github.com/repos/${TELEMT_GITHUB}/releases?per_page=1"
+}
+
+binengine_installed() { :; }
+"""
+        patched = patch_binengine(source)
+        self.assertIn("releases.atom", patched)
+        self.assertIn("git ls-remote --tags", patched)
+        self.assertNotIn("api.github.com/repos/${TELEMT_GITHUB}/releases/latest", patched)
+
+    def test_latest_resolver_patch_rejects_missing_or_ambiguous_function(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_binengine
+        with self.assertRaises(InstallerPatchError):
+            patch_binengine("binengine_installed() { :; }")
+        duplicate = "binengine_latest_version() { :; }\\n" * 2
+        with self.assertRaises(InstallerPatchError):
+            patch_binengine(duplicate)
+
+    def test_bootstrap_patch_injects_runtime_hook_once(self):
+        from scripts.mtproxyl_pinned_installer import (
+            ENGINE_HOOK_ANCHOR, InstallerPatchError, patch_bootstrap_installer
+        )
+        from scripts.mtproxyl_pinned_installer import ANCHOR
+        source = ANCHOR + "\\n" + ENGINE_HOOK_ANCHOR + "_files"
+        result = patch_bootstrap_installer(source, "a" * 64)
+        self.assertIn("MTPROXYL_BINENGINE_PATCHER", result)
+        with self.assertRaises(InstallerPatchError):
+            patch_bootstrap_installer(source + ENGINE_HOOK_ANCHOR, "a" * 64)
