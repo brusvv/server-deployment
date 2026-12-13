@@ -15,7 +15,8 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 4. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
 5. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
 6. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
-7. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary, consumer inventory and acceptance tests.
+7. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
+8. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
 
 ## Rules
 
