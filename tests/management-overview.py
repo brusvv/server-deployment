@@ -12,6 +12,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import system_overview  # noqa: E402
+from ownership.store import LedgerNotFoundError, LedgerStoreError  # noqa: E402
 
 
 class OverviewProviderTests(unittest.TestCase):
@@ -38,6 +39,16 @@ class OverviewProviderTests(unittest.TestCase):
             "server_xray_guard": {"source": "PASS", "panel_api_token": {"status": "PRESENT"}},
             "nftables_guard": {"status": "PASS", "table_exists": True, "table_owned": True},
         }, None
+
+    def _valid_ownership(self):
+        return (
+            system_overview._component(
+                "ownership.ledger", "ACTIVE", "HEALTHY",
+                ["validated_resource_records:0"],
+                ["ledger_validity_does_not_attest_live_resource_state"],
+            ),
+            {"state": "VALID", "resource_count": 0},
+        )
 
     def test_snapshot_composes_structured_probes_but_keeps_global_unknown(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -66,6 +77,7 @@ class OverviewProviderTests(unittest.TestCase):
                 systemd_runtime_path=systemd,
                 command_runner=runner,
                 inspector_runner=self._inspectors,
+                ownership_probe=self._valid_ownership,
                 now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
             )
 
@@ -83,9 +95,12 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(components["ingress.haproxy_bootstrap"]["observed_state"], "INACTIVE")
         self.assertEqual(components["ingress"]["health"], "UNKNOWN")
         self.assertEqual(components["protection"]["ownership_state"], "UNKNOWN")
-        self.assertTrue(any("readiness_only" in warning for warning in components["protection"]["warnings"]))
+        self.assertEqual(components["ownership.ledger"]["health"], "HEALTHY")
+        self.assertEqual(components["ownership.ledger"]["ownership_state"], "UNKNOWN")
         self.assertEqual(snapshot["inspections"]["haproxy_bootstrap"]["state"], "OFF")
         self.assertTrue(snapshot["inspections"]["protection_readiness"]["nftables_guard"]["table_owned"])
+        self.assertEqual(snapshot["inspections"]["ownership_ledger"]["state"], "VALID")
+        self.assertTrue(any("readiness_only" in warning for warning in components["protection"]["warnings"]))
         self.assertTrue(any("partial" in warning for warning in snapshot["warnings"]))
 
     def test_partial_remnawave_topology_is_degraded_not_healthy(self):
@@ -96,6 +111,29 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(summary["detected"], 1)
         self.assertEqual(len(summary["missing"]), 5)
 
+    def test_missing_ownership_ledger_is_not_created_or_adopted(self):
+        class MissingStore:
+            def load(self):
+                raise LedgerNotFoundError("missing")
+
+        component, summary = system_overview._ownership_ledger_probe(lambda: MissingStore())
+        self.assertEqual(component["observed_state"], "MISSING")
+        self.assertEqual(component["health"], "UNKNOWN")
+        self.assertEqual(component["ownership_state"], "UNKNOWN")
+        self.assertEqual(summary["state"], "MISSING")
+        self.assertTrue(any("no_automatic_initialization" in item for item in component["warnings"]))
+
+    def test_untrusted_ownership_ledger_is_degraded_but_not_adopted(self):
+        class UnsafeStore:
+            def load(self):
+                raise LedgerStoreError("unsafe trust boundary")
+
+        component, summary = system_overview._ownership_ledger_probe(lambda: UnsafeStore())
+        self.assertEqual(component["observed_state"], "UNKNOWN")
+        self.assertEqual(component["health"], "DEGRADED")
+        self.assertEqual(component["ownership_state"], "UNKNOWN")
+        self.assertEqual(summary["state"], "UNAVAILABLE")
+
     def test_command_timeout_is_not_reported_as_healthy_or_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -105,6 +143,10 @@ class OverviewProviderTests(unittest.TestCase):
                 systemd_runtime_path=root / "missing-systemd",
                 command_runner=lambda _argv: (None, "timeout"),
                 inspector_runner=lambda _argv, timeout=4.0: (None, "timeout"),
+                ownership_probe=lambda: (
+                    system_overview._component("ownership.ledger", "UNKNOWN", "UNKNOWN", [], ["probe timeout"]),
+                    {"state": "UNKNOWN"},
+                ),
                 now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
             )
         components = {item["component_id"]: item for item in snapshot["components"]}
