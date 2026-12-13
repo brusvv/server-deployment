@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Pinned MTProxyL 1.8.21 bootstrap for Remnawave -> MTProxyL HAProxy.
+# Dynamic stable-release MTProxyL bootstrap for Remnawave -> MTProxyL HAProxy.
 # This is intentionally a one-shot installer wrapper. It does not alter UFW.
 set -Eeuo pipefail
 
-readonly UPSTREAM_COMMIT="10b789b29a079be295a3bf850660832716a8bb83"
 readonly UPSTREAM_BLOB_SHA="c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
-readonly UPSTREAM_VERSION="1.8.21"
+SELECTED_VERSION="${MTPROXYL_VERSION:-}"
+if [[ "${1:-install}" == "--check" && -z "$SELECTED_VERSION" ]]; then SELECTED_VERSION="1.8.21"; fi
+[[ "${1:-install}" == "--check" || -n "$SELECTED_VERSION" ]] || { printf "MTPROXYL_VERSION must be set by the release selector.\\n" >&2; exit 1; }
+UPSTREAM_VERSION="$SELECTED_VERSION"
+UPSTREAM_COMMIT=""
+PINNED_ARCHIVE_SHA256=""
 
 die() {
   local message="$1"
@@ -54,7 +58,8 @@ ui_msg() {
 DOMAINS_FILE="${SD_DOMAINS_FILE:-$SD_ROOT/config/domains.env}"
 PORTS_FILE="$SD_ROOT/config/ports.env"
 SERVICES_FILE="$SD_ROOT/config/services.env"
-UPSTREAM_INSTALLER="$SD_ROOT/vendor/mtproxyl/$UPSTREAM_VERSION/install.sh"
+# The install.sh blob is identical across upstream releases 1.8.21–1.8.24.
+UPSTREAM_INSTALLER="$SD_ROOT/vendor/mtproxyl/1.8.21/install.sh"
 
 MODE="${1:-install}"
 case "$MODE" in
@@ -69,11 +74,12 @@ shift || true
 [[ -f "$PORTS_FILE" && ! -L "$PORTS_FILE" ]] || die "$(ui_msg "Missing regular config file: $PORTS_FILE" "Не найден обычный файл конфигурации: $PORTS_FILE")" "Не найден обычный файл конфигурации: $PORTS_FILE"
 [[ -f "$SERVICES_FILE" && ! -L "$SERVICES_FILE" ]] || die "$(ui_msg "Missing regular config file: $SERVICES_FILE" "Не найден обычный файл конфигурации: $SERVICES_FILE")" "Не найден обычный файл конфигурации: $SERVICES_FILE"
 [[ -f "$DOMAINS_FILE" && ! -L "$DOMAINS_FILE" ]] || die "$(ui_msg "Missing regular config file: $DOMAINS_FILE" "Не найден обычный файл конфигурации: $DOMAINS_FILE")" "Не найден обычный файл конфигурации: $DOMAINS_FILE"
-[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "$(ui_msg "Pinned MTProxyL installer is missing or is a symlink: $UPSTREAM_INSTALLER" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER")" "Закреплённый установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER"
+[[ -f "$UPSTREAM_INSTALLER" && ! -L "$UPSTREAM_INSTALLER" ]] || die "$(ui_msg "Reviewed MTProxyL bootstrap installer is missing or is a symlink: $UPSTREAM_INSTALLER" "Проверенный bootstrap-установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER")" "Проверенный bootstrap-установщик MTProxyL отсутствует или является символической ссылкой: $UPSTREAM_INSTALLER"
 
 command -v ss >/dev/null 2>&1 || die "$(ui_msg "ss (iproute2) is required." "Требуется ss (iproute2).")" "Требуется ss (iproute2)."
 command -v git >/dev/null 2>&1 || die "$(ui_msg "git is required to verify the vendored upstream file." "Для проверки встроенного файла upstream требуется git.")" "Для проверки встроенного файла upstream требуется git."
 command -v getent >/dev/null 2>&1 || die "$(ui_msg "getent is required for DNS preflight." "Для предварительной проверки DNS требуется getent.")" "Для предварительной проверки DNS требуется getent."
+command -v python3 >/dev/null 2>&1 || die "$(ui_msg "python3 is required for MTProxyL release verification." "Для проверки релиза MTProxyL требуется python3.")" "Для проверки релиза MTProxyL требуется python3."
 
 # These are trusted local project configuration files, also sourced by Server Deployment.
 set -a
@@ -163,22 +169,28 @@ if [[ -e /opt/mtproxyl/mtproxyl.sh || -e /opt/mtproxyl/settings.conf || -e /opt/
   die "$(ui_msg "An MTProxyL installation already exists. This bootstrap wrapper is for a clean first install only." "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки.")" "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки."
 fi
 
-actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(ui_msg "Could not hash the vendored installer." "Не удалось вычислить хеш встроенного установщика.")" "Не удалось вычислить хеш встроенного установщика."
-[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "Vendored MTProxyL installer hash mismatch; restore the pinned file from Git." "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git.")" "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git."
-bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "Pinned upstream installer failed bash -n." "Закреплённый upstream-установщик не прошёл проверку bash -n.")" "Закреплённый upstream-установщик не прошёл проверку bash -n."
+actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(ui_msg "Could not hash the reviewed bootstrap installer." "Не удалось вычислить хеш проверенного bootstrap-установщика.")" "Не удалось вычислить хеш проверенного bootstrap-установщика."
+[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "MTProxyL bootstrap installer hash mismatch; restore the reviewed file from Git." "Хеш bootstrap-установщика MTProxyL не совпадает. Восстанови проверенный файл из Git.")" "Хеш bootstrap-установщика MTProxyL не совпадает. Восстанови проверенный файл из Git."
+bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "MTProxyL bootstrap installer failed bash -n." "Bootstrap-установщик MTProxyL не прошёл проверку bash -n.")" "Bootstrap-установщик MTProxyL не прошёл проверку bash -n."
+
+if [[ "$MODE" != "--check" ]]; then
+  release_pin="$(python3 "$SD_ROOT/scripts/mtproxyl_release_discovery.py" --resolve-version "$SELECTED_VERSION")" || die "$(ui_msg "Could not verify selected MTProxyL release metadata." "Не удалось проверить метаданные выбранного релиза MTProxyL.")" "Не удалось проверить метаданные выбранного релиза MTProxyL."
+  read -r UPSTREAM_COMMIT PINNED_ARCHIVE_SHA256 <<< "$release_pin"
+  [[ "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ && "$PINNED_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "$(ui_msg "Selected release metadata is malformed." "Метаданные выбранного релиза имеют неверный формат.")" "Метаданные выбранного релиза имеют неверный формат."
+fi
 
 getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "$(ui_msg "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS." "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS.")" "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS."
 # WEB is intentionally disabled during bootstrap. Its DNS and :443 path are
 # checked by the later WEB/cutover preflight, not by this temporary MTProto leg.
 
 info "$(ui_msg "MTProxyL upstream version: $UPSTREAM_VERSION" "Версия upstream MTProxyL: $UPSTREAM_VERSION")" "Версия upstream MTProxyL: $UPSTREAM_VERSION"
-info "$(ui_msg "Pinned upstream commit: $UPSTREAM_COMMIT" "Закреплённый upstream commit: $UPSTREAM_COMMIT")" "Закреплённый upstream commit: $UPSTREAM_COMMIT"
+if [[ -n "$UPSTREAM_COMMIT" ]]; then info "$(ui_msg "Resolved upstream commit: $UPSTREAM_COMMIT" "Разрешённый upstream commit: $UPSTREAM_COMMIT")" "Разрешённый upstream commit: $UPSTREAM_COMMIT"; fi
 info "$(ui_msg "Bootstrap TCP port: $bootstrap_port" "Временный TCP-порт bootstrap: $bootstrap_port")" "Временный TCP-порт bootstrap: $bootstrap_port"
 info "$(ui_msg "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port")" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port"
 info "$(ui_msg "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase." "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443.")" "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443."
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-  warn "$(ui_msg "UFW is active. Pinned Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443." "UFW активен. Закреплённый сценарий Selfmask Let's Encrypt добавляет правила ALLOW для TCP/80 и TCP/443.")" "UFW активен. Закреплённый сценарий Selfmask Let's Encrypt добавляет правила ALLOW для TCP/80 и TCP/443."
+  warn "$(ui_msg "UFW is active. MTProxyL Selfmask Let's Encrypt path adds ALLOW rules for TCP/80 and TCP/443." "UFW активен. Сценарий Selfmask Let's Encrypt MTProxyL добавляет правила ALLOW для TCP/80 и TCP/443.")" "UFW активен. Сценарий Selfmask Let's Encrypt MTProxyL добавляет правила ALLOW для TCP/80 и TCP/443."
   warn "$(ui_msg "This wrapper does not change UFW. TCP/$bootstrap_port will remain blocked until a separate operator-approved rule is added." "Этот wrapper не изменяет UFW. TCP/$bootstrap_port останется заблокированным, пока оператор отдельно не добавит разрешающее правило.")" "Этот wrapper не изменяет UFW. TCP/$bootstrap_port останется заблокированным, пока оператор отдельно не добавит разрешающее правило."
 fi
 
@@ -190,8 +202,16 @@ fi
 [[ -t 0 && -t 1 ]] || die "$(ui_msg "Interactive controlling TTY required. Run through the Server Deployment MTProxyL stage." "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment.")" "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment."
 export MTPROXYL_BRANCH="$UPSTREAM_COMMIT"
 
-info "$(ui_msg "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
-exec bash "$UPSTREAM_INSTALLER" -- \
+info "$(ui_msg "Starting MTProxyL $SELECTED_VERSION bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск bootstrap MTProxyL $SELECTED_VERSION (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск bootstrap MTProxyL $SELECTED_VERSION (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
+PATCHED_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/mtproxyl-${SELECTED_VERSION}-verified.XXXXXX")" || die "$(ui_msg "Could not create a temporary MTProxyL installer copy." "Не удалось создать временную копию установщика MTProxyL.")" "Не удалось создать временную копию установщика MTProxyL."
+trap 'rm -f -- "${PATCHED_INSTALLER:-}"' EXIT
+python3 "$SD_ROOT/scripts/mtproxyl_pinned_installer.py" \
+  --source "$UPSTREAM_INSTALLER" \
+  --destination "$PATCHED_INSTALLER" \
+  --expected-sha256 "$PINNED_ARCHIVE_SHA256" || die "$(ui_msg "Could not add the immutable archive digest check to the pinned installer." "Не удалось добавить проверку закреплённой суммы архива в установщик.")" "Не удалось добавить проверку закреплённой суммы архива в установщик."
+chmod 0700 "$PATCHED_INSTALLER"
+export MTPROXYL_EXPECTED_ARCHIVE_SHA256="$PINNED_ARCHIVE_SHA256"
+bash "$PATCHED_INSTALLER" -- \
   --mode manager \
   --engine binary \
   --proxy-mode mtproto \

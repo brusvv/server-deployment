@@ -225,7 +225,7 @@ def main() -> None:
             text=True, capture_output=True, check=False, env=help_env,
         )
         assert help_en.returncode == 0, help_en.stderr
-        assert "Read-only preflight for the pinned MTProxyL" in help_en.stdout
+        assert "Read-only preflight for a registry-verified MTProxyL" in help_en.stdout
         assert "MTProxyL settings.conf" in help_en.stdout
 
         good = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
@@ -283,6 +283,16 @@ def main() -> None:
         assert "для встроенной схемы shared WEB с HAProxy требуется PROXY_PORT=443" in old_port_ru.stdout
         assert "native embedded-HAProxy shared WEB requires PROXY_PORT=443" not in old_port_ru.stdout
         settings.write_text(original_settings, encoding="utf-8")
+
+        # Unknown versions must fail closed even when their source marker and branch are internally consistent.
+        cli_path = mtproxyl / "mtproxyl.sh"
+        original_cli = cli_path.read_text(encoding="utf-8")
+        cli_path.write_text(original_cli.replace('VERSION="1.8.21"', 'VERSION="1.8.25"'), encoding="utf-8")
+        blocked_version = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        assert blocked_version.returncode == 1
+        assert "MTProxyL compatibility registry" in blocked_version.stdout
+        assert "not Verified by the compatibility registry" in blocked_version.stdout
+        cli_path.write_text(original_cli, encoding="utf-8")
 
         drifted_source = run(command, {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",

@@ -4,7 +4,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 fixture="$tmp/fixture"
-mkdir -p "$fixture/lib"
+mkdir -p "$fixture/lib" "$fixture/scripts"
 cp "$ROOT/modules/04-mtproxyl.sh" "$fixture/mtproxyl.sh"
 cat > "$fixture/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -45,7 +45,7 @@ esac
 EOF
 chmod 0700 "$fixture/bin/ss"
 
-valid="$tmp/valid-installer.sh"
+valid="$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
 invalid="$tmp/invalid-installer.sh"
@@ -72,7 +72,7 @@ set -e
 
 # Existing Xray on :443 is expected during bootstrap and must not block the hand-off.
 occupied_marker="$tmp/occupied-installer-ran"
-occupied_installer="$tmp/occupied-installer.sh"
+occupied_installer="$valid"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
@@ -119,7 +119,8 @@ grep -q "MTProxyL bootstrap port 24443 is already occupied" "$tmp/bootstrap-busy
 # Check-only delegates to the reviewed wrapper's --check mode and must not run install.
 marker="$tmp/wrapper-check-called"
 installer_marker="$tmp/installer-ran"
-check_installer="$tmp/check-installer.sh"
+check_installer="$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
+mkdir -p "$fixture/scripts"
 cat > "$check_installer" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--check" ]]; then
@@ -135,5 +136,28 @@ WRAPPER_CHECK_MARKER="$marker" INSTALLER_MARKER="$installer_marker" \
 [[ -f "$marker" ]] || { echo "Pinned wrapper --check was not invoked in check-only mode" >&2; cat "$tmp/check.out" >&2; exit 1; }
 grep -Fq -- '--check' "$marker" || { echo "Wrapper was not called with --check" >&2; exit 1; }
 [[ ! -e "$installer_marker" ]] || { echo "Installer ran during check-only mode" >&2; exit 1; }
+
+
+# Arbitrary absolute paths must be rejected before the supplied script can run,
+# including in check-only mode.
+for mode in run check; do
+  marker="$tmp/unreviewed-$mode-ran"
+  arbitrary="$tmp/arbitrary-$mode.sh"
+  printf '#!/usr/bin/env bash\ntouch "%s"\n' "$marker" > "$arbitrary"
+  chmod 0700 "$arbitrary"
+  set +e
+  PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" SD_MODE="$mode" SD_DRY_RUN=0 \
+    MTPROXYL_BOOTSTRAP_PORT=24443 MTPROXYL_INSTALLER_LOCAL="$arbitrary" \
+    bash "$fixture/mtproxyl.sh" >"$tmp/unreviewed-$mode.out" 2>&1
+  status=$?
+  set -e
+  [[ "$status" -ne 0 ]] || { echo "Unreviewed installer unexpectedly passed in $mode mode" >&2; exit 1; }
+  [[ ! -e "$marker" ]] || { echo "Unreviewed installer executed in $mode mode" >&2; exit 1; }
+  grep -q "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted" "$tmp/unreviewed-$mode.out" || {
+    cat "$tmp/unreviewed-$mode.out" >&2
+    echo "Expected reviewed-wrapper rejection was not reported in $mode mode" >&2
+    exit 1
+  }
+done
 
 echo "MTProxyL local installer guard tests passed."

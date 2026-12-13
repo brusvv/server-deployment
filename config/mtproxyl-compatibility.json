@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "upstream": "Liafanx/MTProxyL",
+  "versions": {
+    "1.8.21": {
+      "status": "verified",
+      "commit": "10b789b29a079be295a3bf850660832716a8bb83",
+      "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+      "archive_sha256": "9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3",
+      "web_source_blobs": {
+        "mtproxyl.sh": "a254dd5c74080972840b55e6b8b17e6f707eeadb",
+        "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
+        "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
+        "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+        "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
+        "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e"
+      },
+      "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap",
+      "review_note": "Baseline only. WEB source pins and topology were reviewed for MTProxyL 1.8.21."
+    },
+    "1.8.22": {
+      "status": "verified",
+      "commit": "21bba106eb34abf64477989133f088f3f505f6d3",
+      "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+      "archive_sha256": "9442eb2bb106b3a6724a9cc7d21726109062e7d72911b25dd7665bc5a2e9a22d",
+      "web_source_blobs": {
+        "mtproxyl.sh": "114d08f9df73e0e6538b1423ffaa0b96e9ab2b87",
+        "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
+        "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
+        "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+        "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
+        "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e"
+      },
+      "review_note": "Source-reviewed for the Remnawave -> Telemt/MTProto -> embedded HAProxy/Selfmask topology. WEB stays disabled during bootstrap; source pins are used by the later WEB preflight.",
+      "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap"
+    },
+    "1.8.23": {
+      "status": "verified",
+      "commit": "bc34ec03587ff7406699543a51ccbed29d09d072",
+      "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+      "archive_sha256": "2d1dc14d3cbe88267718a7a19593fbceeafd2e2ec35895e4f368953e833090e4",
+      "web_source_blobs": {
+        "mtproxyl.sh": "6adc8c3aa0ec8aa70168640b6ce75561c3841939",
+        "lib/front.sh": "8db1e91368d812500db35ac6d80dfa24ca18e40a",
+        "lib/web.sh": "858d1d1bd97afcc263ba4de4244076f07069b3c5",
+        "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+        "lib/selfmask.sh": "12357899a3037bcebb394b3c074b301d7873a170",
+        "lib/settings.sh": "455db6c563e4da4e58d3cde67bdf81a9d9be86f2"
+      },
+      "review_note": "Source-reviewed common Selfmask/front paths for the Remnawave -> Telemt/MTProto -> embedded HAProxy topology. WEB direct mtdd paths are inactive for Telemt; WEB remains disabled during bootstrap. Source pins gate the later WEB preflight.",
+      "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap"
+    },
+    "1.8.24": {
+      "status": "verified",
+      "commit": "0a236e5ad68688972b5c752cd8ba736ffd065dfd",
+      "installer_blob": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1",
+      "archive_sha256": "c9b34b4f7ec07b4ede1f1918fa06cd13b07786baf03cdc5c5e6da76a2ee13a10",
+      "web_source_blobs": {
+        "mtproxyl.sh": "32a83ffb44fa048583369e17609562e811cd5eb8",
+        "lib/front.sh": "8db1e91368d812500db35ac6d80dfa24ca18e40a",
+        "lib/web.sh": "4a80ac354427a97636c432f4566fde47a6234d83",
+        "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
+        "lib/selfmask.sh": "4f604207eef2e47b823ad7e69bbe2a85b6766da7",
+        "lib/settings.sh": "af7b4b7a086e692fd737c45e93671b6efc9e04da"
+      },
+      "review_note": "Source-reviewed common Selfmask/front paths for the Remnawave -> Telemt/MTProto -> embedded HAProxy topology. New direct mtdd WEB/TLS features are inactive for Telemt; WEB remains disabled during bootstrap. Source pins gate the later WEB preflight.",
+      "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap"
+    }
+  }
+}

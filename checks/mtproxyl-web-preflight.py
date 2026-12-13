@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only preflight for the pinned MTProxyL 1.8.21 WEB shared-mode transition.
+"""Read-only preflight for source-reviewed MTProxyL WEB shared-mode transitions.
 
 This check never invokes the upstream WEB enable command, changes settings,
 writes files, restarts services, or edits firewall rules. It verifies that the
@@ -15,18 +15,9 @@ import re
 import subprocess
 import sys
 
-PINNED_VERSION = "1.8.21"
-PINNED_COMMIT = "10b789b29a079be295a3bf850660832716a8bb83"
-# Git blob IDs from the reviewed upstream commit. Version/.branch files are
-# metadata only; these hashes verify the renderer/lifecycle source itself.
-PINNED_SOURCE_BLOBS = {
-    "mtproxyl.sh": "a254dd5c74080972840b55e6b8b17e6f707eeadb",
-    "lib/front.sh": "b38e88033fb096d0230354077f1f186b35459709",
-    "lib/web.sh": "f83f0ceb9cc0f8cbae4845500e14734bca28dd5c",
-    "lib/web_hosts.sh": "2523df418e48af32a7d13f139b3d3d1eecc7cb75",
-    "lib/selfmask.sh": "c342d49508b2f3ae74f3b5eaf52eafe6c62d638b",
-    "lib/settings.sh": "8b132745ca22ab325662f0ba953d00169057853e",
-}
+# Share the exact compatibility policy with release discovery.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+from mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
 SETTING_RE = re.compile(r"""^([A-Z][A-Z0-9_]*)=(?:'([^']*)'|"([^"]*)")\s*$""")
 DOMAIN_RE = re.compile(
     r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$",
@@ -372,8 +363,8 @@ def all_bind_ports(config_text: str) -> set[int]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=_operator_text(
-        "Read-only preflight for the pinned MTProxyL 1.8.21 WEB shared-mode transition.",
-        "Предварительная проверка перехода на общий WEB-режим MTProxyL 1.8.21 (только чтение)."
+        "Read-only preflight for a registry-verified MTProxyL WEB shared-mode transition.",
+        "Предварительная проверка перехода на общий WEB-режим проверенной версии MTProxyL (только чтение)."
     ))
     parser.add_argument("--mtproxyl-dir", type=pathlib.Path, required=True, help=_operator_text("MTProxyL installation directory", "Каталог установки MTProxyL"))
     parser.add_argument("--settings", type=pathlib.Path, required=True, help=_operator_text("MTProxyL settings.conf", "Файл settings.conf MTProxyL"))
@@ -418,30 +409,44 @@ def main() -> int:
     if not missing:
         cli_text = cli.read_text(encoding="utf-8")
         version_match = re.search(r'^VERSION="([^"]+)"$', cli_text, re.MULTILINE)
-        version_ok = bool(version_match and version_match.group(1) == PINNED_VERSION)
-        report.add("PASS" if version_ok else "BLOCK", "MTProxyL version",
-                   version_match.group(1) if version_match else "VERSION marker not found")
+        installed_version = version_match.group(1) if version_match else ""
+        try:
+            registry = load_registry()
+            compatibility = verified_version(installed_version, registry)
+            registry_error = ""
+        except CompatibilityRegistryError as exc:
+            compatibility = None
+            registry_error = str(exc)
+        report.add("PASS" if compatibility else "BLOCK", "MTProxyL compatibility registry",
+                   f"{installed_version}: Verified" if compatibility else
+                   (registry_error or "VERSION marker not found; no compatibility decision available"))
+        report.add("PASS" if compatibility else "BLOCK", "MTProxyL version",
+                   installed_version if compatibility else (installed_version or "VERSION marker not found"))
         try:
             branch = branch_file.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             branch = ""
-        report.add("PASS" if branch == PINNED_COMMIT else "BLOCK", "MTProxyL commit marker",
-                   branch or "missing .branch marker; expected " + PINNED_COMMIT)
-        for relative, expected_blob in PINNED_SOURCE_BLOBS.items():
+        expected_commit = compatibility["commit"] if compatibility else ""
+        report.add("PASS" if expected_commit and branch == expected_commit else "BLOCK",
+                   "MTProxyL commit marker",
+                   branch or ("missing .branch marker; expected " + expected_commit if expected_commit else
+                              "no Verified commit is registered for this version"))
+        expected_sources = compatibility["web_source_blobs"] if compatibility else {}
+        required_sources = {"mtproxyl.sh", "lib/front.sh", "lib/web.sh", "lib/web_hosts.sh", "lib/selfmask.sh", "lib/settings.sh"}
+        for relative in sorted(required_sources):
+            expected_blob = expected_sources.get(relative)
+            if not expected_blob:
+                report.add("BLOCK", f"MTProxyL source integrity {relative}", "no Verified source pin is registered for this version")
+                continue
             try:
-                digest = run([
-                    args.git_command, "-C", str(args.mtproxyl_dir),
-                    "hash-object", "--", relative,
-                ])
+                digest = run([args.git_command, "-C", str(args.mtproxyl_dir), "hash-object", "--", relative])
                 actual_blob = digest.stdout.strip() if digest.returncode == 0 else ""
                 matches = actual_blob == expected_blob
                 detail = f"expected {expected_blob}, found {actual_blob or digest.stdout.strip() or 'hash failed'}"
             except (OSError, subprocess.TimeoutExpired) as exc:
                 matches, detail = False, str(exc)
-            report.add("PASS" if matches else "BLOCK",
-                       f"MTProxyL source integrity {relative}",
+            report.add("PASS" if matches else "BLOCK", f"MTProxyL source integrity {relative}",
                        "matches reviewed upstream blob" if matches else detail)
-
     for key, expected in (
         ("FRONT_SERVER", "haproxy"),
         ("NGINX_CUSTOM_ENABLED", "true"),

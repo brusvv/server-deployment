@@ -44,6 +44,9 @@ python3 -m py_compile \
   lib/routing/domain_sources.py \
   lib/routing/source_auto_update.py \
   scripts/update-dlc-pin.py \
+  scripts/mtproxyl_release_discovery.py \
+  scripts/mtproxyl_compatibility.py \
+  checks/mtproxyl-web-preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
@@ -83,6 +86,7 @@ echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="
+python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 bash tests/cascade-audit-i18n.sh
 bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
