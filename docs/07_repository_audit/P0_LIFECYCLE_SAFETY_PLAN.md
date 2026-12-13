@@ -2,8 +2,8 @@
 
 **Baseline:** `c5c0fc580fc78c82b4b6386fec4ef601cd96fabb`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Implementation checkpoint:** `fef65406193c43d922f914d0dcfbd39ebec7d47e`  
-**Status:** Batch A implemented; Batch B implemented with CI evidence; Batch C remains open. No production VPS validation has been performed.
+**Implementation checkpoint:** `4357b8c55aa66aef48be91695ab3f6440c4e8de3`  
+**Status:** Batch A implemented; Batch B implemented with CI evidence; unsafe restore application disabled pending Batch C. No production VPS validation has been performed.
 
 ## Findings and current disposition
 
@@ -35,7 +35,7 @@ Batch B changes in `lib/backup_archive.py`:
 
 The symlink policy is intentionally conservative. Existing backups containing symlink members are rejected; regenerate them from a source tree that does not contain symlinks. Existing symlinks anywhere along the checked destination path can also make validation fail closed.
 
-**Critical remaining defect:** `modules/07-backup.sh::restore_backup` still invokes `tar -xzf ... -C /` after validation. Validation and extraction are separate operations, so path components can change between them (TOCTOU). A failed extraction can leave a partially restored filesystem. A pre-restore archive is created, but it is not automatically applied as rollback. Therefore Batch B is not a safe transactional restore and must not be described as one.
+**Critical limitation and mitigation:** direct extraction with `tar -xzf ... -C /` was removed from the active restore path. `restore_backup` now validates the selected archive and then fails closed with an explicit message; it performs no destination writes, does not create a pre-restore archive and does not create a temporary copy. Restore is intentionally unavailable until Batch C provides a staged, no-follow, journaled apply/rollback implementation. This is a temporary reduction in functionality, not a completed restore solution.
 
 ## Implementation batches
 
@@ -61,7 +61,7 @@ The symlink policy is intentionally conservative. Existing backups containing sy
 
 ### Batch C — Stage and apply restore safely
 
-**Not implemented. This is the next required engineering batch.**
+**Not implemented. Restore remains disabled until this batch is complete.**
 
 1. Extract only into a private, root-owned staging directory with restrictive permissions. Do not extract an untrusted archive directly into `/`.
 2. Validate the staged tree independently of the archive metadata: expected roots, file types, modes, ownership policy, path collisions and total resource limits.
@@ -84,7 +84,7 @@ The symlink policy is intentionally conservative. Existing backups containing sy
 
 ## CI evidence at checkpoint
 
-For exact HEAD `fef65406193c43d922f914d0dcfbd39ebec7d47e`:
+For exact HEAD `ebde5f757b40ca4ba1302efbf7eae021df397792` (the last fully green CI checkpoint before the restore-disable code changes):
 
 - Push Shell checks run [49113528124](https://github.com/brusvv/server-deployment/actions/runs/49113528124): Fast/static and Integration/filesystem jobs passed.
 - Pull-request Shell checks run [49113532720](https://github.com/brusvv/server-deployment/actions/runs/49113532720): Fast/static and Integration/filesystem jobs passed.
@@ -98,6 +98,7 @@ These results establish CI coverage only. They do not establish transactional re
 - Default uninstall does not delete Docker volumes, images or orphan resources.
 - Malicious archive fixtures cannot write outside configured roots.
 - Restore never extracts an untrusted archive directly into `/`.
+- Until Batch C is complete, the restore command fails closed after validation and makes no filesystem changes.
 - Mid-restore failure rolls back deterministically, or leaves a durable recovery journal and blocks further writes.
 - Full Fast/static and Integration/filesystem CI pass on the exact resulting HEAD.
 - Runtime acceptance is performed only on a disposable VM; no production VPS is used.
@@ -108,3 +109,7 @@ These results establish CI coverage only. They do not establish transactional re
 - No external HAProxy provider implementation.
 - No menu redesign.
 - No production VPS changes.
+
+## Restore-disable safety patch (pending CI)
+
+The active restore path was changed to validate the archive and then stop with an explicit temporary-disable message. It no longer copies the archive into the backup directory, creates a pre-restore backup, or extracts into the live filesystem. The integration test now asserts that restore fails and the destination marker remains unchanged. This patch is pending CI on the exact new HEAD; do not treat it as green until both Shell checks jobs pass.
