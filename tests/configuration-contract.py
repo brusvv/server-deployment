@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Unit tests for strict settings schema, secure I/O and safe Bash export."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from lib.configuration.cli import export_env
+from lib.configuration.loader import load_settings
+from lib.configuration.schema import ConfigurationError, validate_settings
+from lib.configuration.writer import save_settings
+
+
+def expect_error(callback, fragment: str) -> None:
+    try:
+        callback()
+    except ConfigurationError as exc:
+        assert fragment in str(exc), (fragment, str(exc))
+    else:
+        raise AssertionError(f"expected ConfigurationError containing {fragment!r}")
+
+
+def write_secure(path: Path, payload: str) -> None:
+    path.write_text(payload, encoding="utf-8")
+    path.chmod(0o600)
+
+
+def main() -> None:
+    defaults = validate_settings({"schema_version": 1})
+    assert defaults["ingress"]["provider"] == "MTPROXYL_MANAGED"
+    assert defaults["services"]["xray_listener_required"] is True
+    assert defaults["backup"]["source_directory"] == defaults["backup"]["directory"]
+    assert defaults["cascade"]["shadowsocks_bridge"] == {"enabled": False, "port": 9999}
+    assert defaults["domains"]["http_redirect"] == {"mode": "disabled", "domains": []}
+
+    # Native JSON types are strict: booleans are not accepted as integers.
+    expect_error(lambda: validate_settings({"schema_version": 1, "network": {"public_http_port": "80"}}), "must be an integer")
+    expect_error(lambda: validate_settings({"schema_version": 1, "network": {"public_http_port": True}}), "must be an integer")
+    expect_error(lambda: validate_settings({"schema_version": 1, "cascade": {"shadowsocks_bridge": {"port": 2222}}}), "must not be 2222")
+    expect_error(lambda: validate_settings({"schema_version": 1, "legacy": {}}), "unknown key")
+    expect_error(lambda: validate_settings({"schema_version": 1, "services": {"api_token": "do-not-store"}}), "unknown key")
+    expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"panel": "Panel.Example.com"}}), "lowercase ASCII")
+    expect_error(lambda: validate_settings({"schema_version": 1, "services": {"xray_proxy_protocol": {"send_proxy": True}}}), "receiver acceptance")
+    expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"http_redirect": {"mode": "allowlist"}}}), "requires at least one domain")
+    expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"http_redirect": {"mode": "all", "domains": ["example.com"]}}}), "only valid in allowlist")
+    expect_error(lambda: validate_settings({"schema_version": 1, "ingress": {"provider": "AUTO"}}), "MTPROXYL_MANAGED or EXTERNAL_HAPROXY")
+
+    external = validate_settings({
+        "schema_version": 1,
+        "ingress": {"provider": "EXTERNAL_HAPROXY"},
+        "services": {"xray_proxy_protocol": {"send_proxy": True, "receiver_confirmed": True}},
+        "domains": {
+            "panel": "panel.example.com",
+            "remnawave_sni": ["panel.example.com", "sub.example.com"],
+            "http_redirect": {"mode": "allowlist", "domains": ["panel.example.com"]},
+        },
+    })
+    assert external["ingress"]["provider"] == "EXTERNAL_HAPROXY"
+    assert external["services"]["xray_proxy_protocol"]["send_proxy"] is True
+
+    with tempfile.TemporaryDirectory(prefix="settings-contract-") as tmp:
+        folder = Path(tmp)
+        settings_path = folder / "settings.json"
+
+        save_settings(settings_path, {"schema_version": 1})
+        assert stat.S_IMODE(settings_path.stat().st_mode) == 0o600
+        loaded = load_settings(settings_path)
+        assert loaded == defaults
+
+        # Writer is atomic and refuses to replace a symlink.
+        link_target = folder / "outside.json"
+        write_secure(link_target, json.dumps({"schema_version": 1}))
+        link = folder / "linked-settings.json"
+        link.symlink_to(link_target)
+        expect_error(lambda: save_settings(link, {"schema_version": 1}), "regular, non-symlink")
+        expect_error(lambda: load_settings(link), "regular, non-symlink")
+
+        duplicate = folder / "duplicate.json"
+        write_secure(duplicate, '{"schema_version":1,"schema_version":1}')
+        expect_error(lambda: load_settings(duplicate), "duplicate JSON key")
+
+        invalid = folder / "invalid.json"
+        write_secure(invalid, '{"schema_version":1,"unknown":true}')
+        expect_error(lambda: load_settings(invalid), "unknown key")
+
+        exposed = folder / "exposed.json"
+        write_secure(exposed, '{"schema_version":1}')
+        exposed.chmod(0o644)
+        expect_error(lambda: load_settings(exposed), "permissions")
+
+        malformed = folder / "malformed.json"
+        write_secure(malformed, '{"schema_version": NaN}')
+        expect_error(lambda: load_settings(malformed), "non-standard JSON constant")
+
+        # A custom backup directory becomes the default source directory.
+        custom_backup = folder / "custom-backups"
+        custom = save_settings(settings_path, {
+            "schema_version": 1,
+            "backup": {"directory": str(custom_backup)},
+        })
+        assert custom["backup"]["source_directory"] == str(custom_backup)
+        assert load_settings(settings_path)["backup"]["source_directory"] == str(custom_backup)
+
+    records = {}
+    for line in export_env(defaults).splitlines():
+        key, encoded = line.split("\t", 1)
+        records[key] = base64.b64decode(encoded).decode("utf-8")
+    assert records["PUBLIC_HTTP_PORT"] == "80"
+    assert records["XRAY_LISTENER_REQUIRED"] == "1"
+    assert records["SS_BRIDGE_ENABLED"] == "0"
+    assert records["HTTP_REDIRECT_DOMAINS"] == ""
+    assert records["INGRESS_PROVIDER"] == "MTPROXYL_MANAGED"
+    assert records["EXTERNAL_HAPROXY_SERVICE"] == "haproxy.service"
+    assert "SELFSTEAL_HOST" not in records
+    assert "SS_BRIDGE_BIND" not in records
+    assert "SS_BRIDGE_NETWORK" not in records
+    assert "SS_BRIDGE_METHOD" not in records
+    assert "SD_REMNAWAVE_API_STATE_FILE" not in records
+
+    print("Configuration contract tests passed.")
+
+
+if __name__ == "__main__":
+    main()
