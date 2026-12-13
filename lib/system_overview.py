@@ -233,6 +233,39 @@ def _protection_readiness_probe(runner=_run_json_command) -> tuple[dict[str, Any
     return payload, None
 
 
+
+def _ownership_ledger_probe() -> tuple[dict[str, Any], dict[str, Any]]:
+    library = str(ROOT / "lib")
+    if library not in sys.path:
+        sys.path.insert(0, library)
+    try:
+        from ownership.store import LedgerNotFoundError, LedgerStoreError, OwnershipLedgerStore
+        document, digest = OwnershipLedgerStore().load()
+    except LedgerNotFoundError:
+        return _component(
+            "ownership.ledger", "MISSING", "UNKNOWN", [],
+            ["ownership_ledger_not_initialized; no_automatic_initialization_or_adoption"],
+        ), {"state": "MISSING", "resource_count": None}
+    except LedgerStoreError as exc:
+        return _component(
+            "ownership.ledger", "UNKNOWN", "DEGRADED", [],
+            [f"ownership_ledger_unavailable_or_untrusted:{type(exc).__name__}"],
+        ), {"state": "UNAVAILABLE", "error_type": type(exc).__name__}
+    except Exception as exc:
+        return _component(
+            "ownership.ledger", "UNKNOWN", "UNKNOWN", [],
+            [f"ownership_ledger_probe_failed:{type(exc).__name__}"],
+        ), {"state": "UNKNOWN", "error_type": type(exc).__name__}
+
+    resources = document.get("resources")
+    resource_count = len(resources) if isinstance(resources, list) else 0
+    return _component(
+        "ownership.ledger", "ACTIVE", "HEALTHY",
+        [f"validated_resource_records:{resource_count}", f"ledger_revision_prefix:{digest[:12]}"],
+        ["ledger_validity_does_not_attest_live_resource_state"],
+    ), {"state": "VALID", "resource_count": resource_count}
+
+
 def build_snapshot(
     *,
     os_release_path: pathlib.Path = pathlib.Path("/etc/os-release"),
@@ -240,6 +273,7 @@ def build_snapshot(
     systemd_runtime_path: pathlib.Path = pathlib.Path("/run/systemd/system"),
     command_runner=_command_version,
     inspector_runner=_run_json_command,
+    ownership_probe=_ownership_ledger_probe,
     now: dt.datetime | None = None,
 ) -> dict[str, Any]:
     hostname = platform.node() or None
@@ -254,6 +288,7 @@ def build_snapshot(
     )
     bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe(inspector_runner)
     protection_payload, protection_error = _protection_readiness_probe(inspector_runner)
+    ownership_component, ownership_summary = ownership_probe()
 
     protection_evidence = []
     protection_warnings = ["readiness_report_is_not_proof_of_enforced_protection"]
@@ -330,6 +365,7 @@ def build_snapshot(
             protection_evidence,
             protection_warnings,
         ),
+        ownership_component,
     ]
 
     warnings = [
@@ -366,6 +402,7 @@ def build_snapshot(
             "remnawave_compose": remnawave_summary,
             "haproxy_bootstrap": bootstrap_summary,
             "protection_readiness": protection_summary,
+            "ownership_ledger": ownership_summary,
         },
         "warnings": warnings,
         "errors": [],
