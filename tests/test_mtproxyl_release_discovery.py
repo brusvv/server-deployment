@@ -204,7 +204,7 @@ class PinnedInstallerPatchTests(unittest.TestCase):
         import subprocess
         from scripts.mtproxyl_pinned_installer import patch_installer
         source = """#!/bin/bash
-    got=$(sha256sum "\${tmp}/a.tar.gz" | awk '{print $1}')
+    got=$(sha256sum "${tmp}/a.tar.gz" | awk '{print $1}')
 """
         digest = "a" * 64
         patched = patch_installer(source, digest)
