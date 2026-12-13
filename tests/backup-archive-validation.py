@@ -158,6 +158,20 @@ def main() -> None:
         make_archive(empty, [])
         check_cli(empty, False)
 
+        # Malformed gzip/tar input must fail closed instead of escaping the CLI.
+        malformed = folder / "malformed.tar.gz"
+        malformed.write_bytes(b"not a gzip archive")
+        check_cli(malformed, False)
+
+        # Invalid policy must be rejected before the archive path is opened.
+        with mock.patch("backup_archive.os.open", side_effect=AssertionError("archive opened")):
+            try:
+                validate_archive(str(valid), [])
+            except ArchiveValidationError:
+                pass
+            else:
+                raise AssertionError("Missing allowed roots were unexpectedly accepted")
+
         archive_link = folder / "archive-link.tar.gz"
         archive_link.symlink_to(valid)
         check_cli(archive_link, False)
