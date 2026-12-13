@@ -134,3 +134,49 @@ The release discovery code should retain immutable commit and digest checks. The
 Remove the **verified-only gate for discovery and read-only adoption**. Keep the compatibility registry as a certification signal. Permit experimental installation only in an isolated test profile with mandatory artifact integrity checks. Permit production mutation feature-by-feature based on observed capabilities, with public cutover requiring full disposable-VM acceptance.
 
 This provides the requested flexibility without turning "not in the registry" into "safe to execute and manage".
+
+
+
+## 11. Source-level implementation map — reviewed at `da1d01b25ab4436426a207c76f63b2efe4dba089`
+
+The proposal above is not yet implemented. The current source path is more restrictive than a casual reading of the discovery helper suggests:
+
+| Concern | Current implementation | Consequence |
+|---|---|---|
+| Live upstream discovery | `discover()` enumerates stable releases and labels metadata-valid releases `verified` when tag/asset/digest metadata and the pinned root installer blob match | Discovery can report a release that is not in the local registry |
+| Interactive selector | `main(--choose)` calls `_reviewed_releases()`; that function reads only `config/mtproxyl-compatibility.json` entries with `status=verified` | New releases found by `discover()` are not offered by the interactive selector |
+| Manual selector entry | `find_verified_version()` validates against the selector's verified list | A version absent from the local registry remains unavailable in the actual install path |
+| Install-time pin resolution | `--resolve-version` calls `_resolve_reviewed_version()`, which delegates to `verified_version()` | A release cannot be executed through this wrapper unless its commit and archive digest are in the registry |
+| Archive integrity | `mtproxyl_pinned_installer.py` injects a mandatory SHA-256 comparison into the vendored installer before it extracts/installs the downloaded archive | This is an important execution-time control and must remain mandatory |
+| Existing installation | The bootstrap wrapper checks three fixed paths and exits if any exists | It is a clean-install guard, not an inventory or adoption mechanism |
+| Stage hand-off | `modules/04-mtproxyl.sh` accepts only the repository wrapper in both check and run modes | Existing/custom installs cannot enter through a read-only adoption path yet |
+
+### Evidence semantics that must not be collapsed
+
+- **Metadata valid:** immutable tag/commit resolution, exact release asset metadata and digest metadata, and the expected bootstrap installer blob.
+- **Source reviewed:** the registry additionally records source blob pins and a topology note.
+- **Runtime accepted:** a separate result for a concrete OS, MTProxyL/Telemt build, HAProxy mode and topology, including functional and lifecycle checks.
+
+At this HEAD, the first two are represented by variants of `verified`; the third is not encoded as a per-release/per-topology acceptance record in the registry. Do not equate the current registry status with runtime acceptance.
+
+### Existing tests and the gaps they leave
+
+The existing `tests/test_mtproxyl_release_discovery.py` covers tag resolution, exact asset names/URLs, malformed sizes, duplicate tags/assets, installer blob mismatch, checksum metadata, registry schema/pins, verified-only manual selection and registry-only `--resolve-version`. The shell tests cover clean-bootstrap preflight, occupied ports, local wrapper integrity, and rejection of arbitrary installers.
+
+The following behavior is not currently tested because it does not exist yet:
+
+1. read-only inventory of a pre-existing `/opt/mtproxyl` tree, unit, process and listeners;
+2. adoption report for an unregistered version or fork without stopping/restarting services;
+3. selector presentation of discovered-but-uncertified releases;
+4. a production gate that consumes capability and runtime-acceptance evidence separately from source pins;
+5. secret redaction and proof that inventory/adoption does not mutate files, services, firewall or listeners.
+
+### Implementation sequence refinement
+
+1. Extract a pure read-only inventory model; test it against fixtures representing managed, external, forked, partial and conflicting installations.
+2. Add a report-only CLI command before changing the installer selector. It must not source or execute detected third-party scripts.
+3. Rename the release evidence states and split selector groups. Keep `--resolve-version` restricted to trusted immutable pins until a separate explicit experimental-install contract exists.
+4. Add a separate experimental install profile only after trusted digest handling, isolation and disposable-VM acceptance are defined.
+5. Keep update, public listener cutover and uninstall blocked unless ownership and required capabilities are proven.
+
+No source code or VPS configuration was changed during this audit pass.
