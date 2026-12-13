@@ -118,6 +118,13 @@ restore_backup() {
   trap 'rm -f -- "${RESTORE_TEMP:-}"' EXIT
 
   python3 "$SD_ROOT/lib/backup_archive.py" "$safe_archive" "${allowed_roots[@]}" || die "$(sd_msg "Backup archive failed safety validation; nothing was restored." "Архив не прошёл проверку безопасности. Восстановление не выполнялось.")"
+
+  # Direct extraction into / is not transaction-safe: a path can change after
+  # validation and a failed extraction can leave a partially restored system.
+  # Keep restore fail-closed until staged, no-follow, journaled apply/rollback
+  # is implemented and covered by fault-injection tests.
+  die "$(sd_msg "Restore is temporarily disabled: safe staged and rollback-capable restore is not implemented. No files were changed." "Восстановление временно отключено: безопасное применение через staging с защитой от symlink и откатом ещё не реализовано. Файлы не изменены.")"
+
   warn "$(sd_msg "Restore extracts files only. It does not restore Docker volumes/database data, restart services or validate application health." "Восстановление возвращает только файлы. Оно не восстанавливает Docker volumes и данные базы, не перезапускает службы и не проверяет работоспособность приложения.")"
   confirm "$(sd_msg "Restore validated archive '$archive'? Existing files inside configured backup roots may be overwritten." "Восстановить проверенный архив '$archive'? Существующие файлы внутри настроенных каталогов могут быть перезаписаны.")" || exit 0
 
