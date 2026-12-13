@@ -45,6 +45,8 @@ python3 -m py_compile \
   lib/routing/source_auto_update.py \
   scripts/update-dlc-pin.py \
   scripts/mtproxyl_release_discovery.py \
+  scripts/mtproxyl_compatibility.py \
+  checks/mtproxyl-web-preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
