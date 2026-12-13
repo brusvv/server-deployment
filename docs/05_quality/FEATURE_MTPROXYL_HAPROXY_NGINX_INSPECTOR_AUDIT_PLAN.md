@@ -498,3 +498,10 @@ The SNI bootstrap manager previously treated an active unit plus any HAProxy-nam
 Regression coverage now includes a foreign HAProxy unit/config on the same bootstrap port. That state must remain `DEGRADED`, even when the listener process name is `haproxy`.
 
 **Residual limitation:** this is stronger unit/config identity evidence, but it does not yet prove that every PID reported by `ss` belongs to the selected unit's cgroup. The manager's `ACTIVE` label is therefore scoped to the staged bootstrap lifecycle check, not end-to-end ingress ownership or traffic acceptance. The broader runtime inspector remains the stronger MTProxyL topology check. Do not use this status alone to authorize public :443 cutover or provider adoption.
+
+
+### Listener PID ownership — systemd cgroup verification
+
+The MTProxyL runtime inspector now requests the selected HAProxy unit's `ControlGroup` and captures listener PIDs from `ss -lntp`. Every PID reported for an HAProxy-owned listener must have a readable `/proc/<pid>/cgroup` membership equal to, or nested beneath, that unit cgroup. A missing PID, missing/unscoped ControlGroup, unreadable proc entry, or foreign cgroup is a BLOCK; a process name of `haproxy` is not sufficient ownership evidence.
+
+Mocked regression coverage includes a matching cgroup, a foreign HAProxy cgroup, and an `ss` record without a PID. This remains read-only and does not prove application-level traffic acceptance, PROXY negotiation, or ownership of unrelated public listeners. On systems where procfs visibility is restricted, the result intentionally fails closed rather than inferring ownership.
