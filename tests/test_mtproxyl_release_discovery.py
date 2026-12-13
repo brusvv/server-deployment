@@ -198,5 +198,34 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             discover(fetch)
 
 
+
+class PinnedInstallerPatchTests(unittest.TestCase):
+    def test_patch_adds_registry_digest_check_and_remains_valid_bash(self):
+        import subprocess
+        from scripts.mtproxyl_pinned_installer import patch_installer
+        source = "#!/bin/bash\\n    got=$(sha256sum \"${tmp}/a.tar.gz\" | awk '{print $1}')\\n"
+        digest = "a" * 64
+        patched = patch_installer(source, digest)
+        self.assertIn('MTPROXYL_EXPECTED_ARCHIVE_SHA256', patched)
+        self.assertIn('archive does not match the reviewed MTProxyL SHA-256 pin', patched)
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "installer.sh"
+            path.write_text(patched, encoding="utf-8")
+            checked = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_patch_rejects_missing_or_ambiguous_anchor(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_installer, ANCHOR
+        with self.assertRaises(InstallerPatchError):
+            patch_installer("#!/bin/bash\\n", "a" * 64)
+        with self.assertRaises(InstallerPatchError):
+            patch_installer(ANCHOR + "\\n" + ANCHOR, "a" * 64)
+
+    def test_patch_rejects_malformed_digest(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_installer, ANCHOR
+        with self.assertRaises(InstallerPatchError):
+            patch_installer(ANCHOR, "not-a-sha256")
+
+
 if __name__ == "__main__":
     unittest.main()
