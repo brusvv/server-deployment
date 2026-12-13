@@ -11,7 +11,8 @@
       "requires_tty": false,
       "requires_root": false,
       "entrypoints": [
-        "cli"
+        "cli",
+        "tui"
       ],
       "cli": {
         "argv": [
