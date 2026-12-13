@@ -80,16 +80,16 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
                 proc = root / "proc" / str(pid)
                 proc.mkdir(parents=True)
                 (proc / "cgroup").write_text(
-                    f"0::/system.slice/{unit}\\n", encoding="utf-8"
+                    f"0::/system.slice/{unit}\n", encoding="utf-8"
                 )
             services = root / "services.env"
-            services.write_text("# no provider selected\\n", encoding="utf-8")
+            services.write_text("# no provider selected\n", encoding="utf-8")
 
             def fake_run(argv, timeout):
                 if argv[1] == "list-units":
                     return (
-                        "haproxy.service loaded active running HAProxy\\n"
-                        "mtproxyl-haproxy.service loaded active running MTProxyL HAProxy\\n",
+                        "haproxy.service loaded active running HAProxy\n"
+                        "mtproxyl-haproxy.service loaded active running MTProxyL HAProxy\n",
                         None,
                     )
                 if argv[1] == "show":
@@ -97,15 +97,15 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
                     binary = ("/usr/sbin/haproxy" if unit == "haproxy.service"
                               else "/opt/mtproxyl-haproxy/sbin/haproxy")
                     return (
-                        f"LoadState=loaded\\nActiveState=active\\nSubState=running\\n"
-                        f"MainPID=1\\nExecStart={{ path={binary} ; }}\\n"
-                        f"ControlGroup=/system.slice/{unit}\\n",
+                        f"LoadState=loaded\nActiveState=active\nSubState=running\n"
+                        f"MainPID=1\nExecStart={{ path={binary} ; }}\n"
+                        f"ControlGroup=/system.slice/{unit}\n",
                         None,
                     )
                 if argv[0] == "ss":
                     return (
-                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1001,fd=8))\\n'
-                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1002,fd=9))\\n',
+                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1001,fd=8))\n'
+                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1002,fd=9))\n',
                         None,
                     )
                 raise AssertionError(argv)
