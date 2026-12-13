@@ -57,6 +57,17 @@ printf 'modified\n' > "$tmp/remnawave/marker"
 run_backup restore "$tmp/archive-source/imported.tar.gz"
 grep -qx 'original' "$tmp/remnawave/marker" || { echo "Restore did not recover original file" >&2; exit 1; }
 
+# A backup containing symlink members must fail before publishing an unusable archive.
+ln -s "$tmp/outside-target" "$tmp/remnawave/unsafe-link"
+before_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
+if run_backup create >"$tmp/symlink-source-backup.out" 2>&1; then
+  echo "Backup containing a symlink was unexpectedly published" >&2
+  exit 1
+fi
+after_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
+[[ "$before_count" -eq "$after_count" ]] || { echo "Rejected symlink backup left a published archive" >&2; exit 1; }
+rm -- "$tmp/remnawave/unsafe-link"
+
 as_root find "$tmp/backups" -maxdepth 1 -type f -name 'pre-restore-*.tar.gz' | grep -q . || {
   echo "Restore did not create a pre-restore safety backup" >&2
   exit 1
