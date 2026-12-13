@@ -49,6 +49,18 @@ def main() -> None:
             assert adapter_path == "install.sh" and adapter["argv"] == ["--check"], action_id
             assert (ROOT / adapter_path).is_file(), action_id
 
+        arguments = action.get("arguments", [])
+        assert isinstance(arguments, list), action_id
+        argument_names: set[str] = set()
+        for argument in arguments:
+            name = argument.get("name")
+            assert isinstance(name, str) and name and name not in argument_names, action_id
+            argument_names.add(name)
+            assert argument.get("type") in {"boolean"}, action_id
+            flag = argument.get("flag")
+            assert isinstance(flag, str) and flag.startswith("--"), action_id
+            assert argument.get("required") is False, action_id
+
         cli_contract = action.get("cli", {})
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
