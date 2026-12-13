@@ -470,7 +470,7 @@ manage_server_protection_menu() {
 manage_source_updates_menu() {
   local choice data enabled schedule timer state
   while true; do
-    data="$(python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status 2>/dev/null)" || data=""
+    data="$(management_action routing.source_updates.inspect 2>/dev/null)" || data=""
     enabled="$(manage_json_field "$data" enabled 2>/dev/null || true)"
     schedule="$(manage_json_field "$data" schedule 2>/dev/null || true)"
     timer="$(manage_json_field "$data" timer 2>/dev/null || true)"
@@ -506,7 +506,7 @@ manage_source_updates_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
     case "$state:$choice" in
-      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_auto_status)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status ;;
+      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_auto_status)" management_action routing.source_updates.inspect ;;
       ACTIVE:2)
         if [[ "$schedule" == daily ]]; then manage_run "$(_menu_t manage_routing_auto_change_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly
         else manage_run "$(_menu_t manage_routing_auto_change_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily; fi ;;
