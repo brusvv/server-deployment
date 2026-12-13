@@ -120,7 +120,7 @@
         "tarfile",
         "symlink_support"
       ],
-      "notes": "Canonical unified archive validator suite; old checks/backup-archive-tests.py is a compatibility shim."
+      "notes": "Canonical unified archive validator suite; covers unsafe paths/types, symlink traversal, duplicate/ancestor collisions and compressed-size, member-count, per-file, total-uncompressed-size and path-length ceilings. Uses local fixtures; old checks/backup-archive-tests.py is a compatibility shim."
     },
     {
       "id": "remnanode-secret-key",
