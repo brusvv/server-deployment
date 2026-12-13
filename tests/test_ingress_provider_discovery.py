@@ -2,6 +2,7 @@
 """Unit tests for provider-neutral ingress discovery."""
 from __future__ import annotations
 import json
+from datetime import datetime, timezone
 
 import importlib.util
 import pathlib
@@ -228,6 +229,7 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             path.write_text(json.dumps({
                 "schema_version": 1,
                 "inspector": "mtproxyl.runtime.inspect",
+                "generated_at": datetime.now(timezone.utc).isoformat(),
                 "status": "READY",
                 "counts": {"PASS": 1, "WARN": 0, "BLOCK": 0},
                 "checks": [{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}],
@@ -247,6 +249,8 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             mt = next(row for row in rows if row["provider_id"] == "MTPROXYL_MANAGED")
             external = next(row for row in rows if row["provider_id"] == "EXTERNAL_HAPROXY")
             self.assertEqual(mt["capabilities"]["configuration_validity"], "PASS")
+            self.assertEqual(mt["runtime_evidence_freshness"], "FRESH")
+            self.assertTrue(mt["runtime_evidence_applied"])
             self.assertEqual(external["capabilities"]["configuration_validity"], "UNKNOWN")
             self.assertEqual(mt["capabilities"]["traffic_acceptance"], "UNKNOWN")
 
