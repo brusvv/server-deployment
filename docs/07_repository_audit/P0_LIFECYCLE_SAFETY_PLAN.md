@@ -2,7 +2,7 @@
 
 **Baseline:** `c5c0fc580fc78c82b4b6386fec4ef601cd96fabb`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Implementation checkpoint:** `4357b8c55aa66aef48be91695ab3f6440c4e8de3`  
+**Implementation checkpoint:** `f497961d7df2d8b6f65149fabaa7bdada04f5572`  
 **Status:** Batch A implemented; Batch B implemented with CI evidence; unsafe restore application disabled pending Batch C. No production VPS validation has been performed.
 
 ## Findings and current disposition
