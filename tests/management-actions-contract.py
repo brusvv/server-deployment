@@ -18,7 +18,8 @@ def main() -> None:
 
     dispatcher = (ROOT / "installer" / "management-actions.sh").read_text(encoding="utf-8")
     cli = (ROOT / "installer" / "management-cli.sh").read_text(encoding="utf-8")
-    tui = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+    menu_files = [ROOT / "installer" / "manage.sh", *sorted((ROOT / "installer" / "management" / "menus").glob("*.sh"))]
+    tui = "\n".join(path.read_text(encoding="utf-8") for path in menu_files)
     en = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
     ru = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
 
