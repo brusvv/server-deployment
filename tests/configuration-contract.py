@@ -96,6 +96,22 @@ def main() -> None:
         exposed.chmod(0o644)
         expect_error(lambda: load_settings(exposed), "permissions")
 
+        # Parent-directory symlinks and writable directories are rejected.
+        real_dir = folder / "real-config-dir"
+        real_dir.mkdir(mode=0o700)
+        linked_dir = folder / "linked-config-dir"
+        linked_dir.symlink_to(real_dir, target_is_directory=True)
+        expect_error(lambda: load_settings(linked_dir / "settings.json"), "symlink components")
+        expect_error(lambda: save_settings(linked_dir / "settings.json", {"schema_version": 1}), "symlink components")
+
+        unsafe_dir = folder / "unsafe-config-dir"
+        unsafe_dir.mkdir(mode=0o700)
+        unsafe_file = unsafe_dir / "settings.json"
+        write_secure(unsafe_file, '{"schema_version":1}')
+        unsafe_dir.chmod(0o777)
+        expect_error(lambda: load_settings(unsafe_file), "group/world writable")
+        expect_error(lambda: save_settings(unsafe_file, {"schema_version": 1}), "group/world writable")
+
         malformed = folder / "malformed.json"
         write_secure(malformed, '{"schema_version": NaN}')
         expect_error(lambda: load_settings(malformed), "non-standard JSON constant")
