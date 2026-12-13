@@ -33,7 +33,7 @@ def load_registry(path: pathlib.Path | str = REGISTRY_PATH) -> dict[str, Any]:
     if not isinstance(versions, dict) or not versions:
         raise CompatibilityRegistryError("registry versions must be a non-empty object")
     for version, entry in versions.items():
-        if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9]*)", version):
+        if not isinstance(version, str) or not re.fullmatch(r"^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9]*)$", version):
             raise CompatibilityRegistryError(f"invalid registry version: {version!r}")
         if not isinstance(entry, dict) or entry.get("status") not in {"verified", "blocked", "incompatible"}:
             raise CompatibilityRegistryError(f"invalid registry entry for {version}")
