@@ -161,3 +161,17 @@ Continue Phase 0 with the remaining high-risk areas in this order:
 9. test manifest, docs drift and stale defect backlog.
 
 Do not implement menu changes yet.
+
+
+## 6. Additional ingress topology workstream
+
+The operator wants a future choice between MTProxyL-managed HAProxy and a standalone external HAProxy. This is an architecture option, not an implemented feature. The current branch supports only the MTProxyL-managed topology.
+
+Before external mode implementation:
+1. Introduce a provider identity/ownership contract while preserving the current behavior.
+2. Prove in a disposable VM whether MTProxyL/Telemt can run without the bundled HAProxy.
+3. Define independent WEB/Selfmask and ACME :80 ownership.
+4. Implement standalone HAProxy provider only if those prerequisites pass.
+5. Add staged high-port validation, :443 cutover, rollback, reboot, upgrade and uninstall acceptance.
+
+Detailed contract and gates: [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md).
