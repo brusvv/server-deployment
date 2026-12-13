@@ -108,8 +108,6 @@ def discover(fetch=None) -> list[dict[str, Any]]:
                 if previous["version"] == version:
                     previous["status"] = "blocked"
                     previous["reason"] = "multiple stable release tags resolve to the same semantic version"
-                    previous["pinned_commit"] = None
-                    previous["pinned_installer_blob"] = None
                     previous["digest"] = None
                     break
             continue
