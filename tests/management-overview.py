@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import pathlib
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -15,7 +15,31 @@ import system_overview  # noqa: E402
 
 
 class OverviewProviderTests(unittest.TestCase):
-    def test_snapshot_is_partial_and_never_claims_overall_healthy(self):
+    def _healthy_container_rows(self):
+        rows = []
+        for name, needs_health in system_overview.REMNAWAVE_CONTAINERS.items():
+            status = "Up 2 hours (healthy)" if needs_health else "Up 2 hours"
+            rows.append(json.dumps({"Names": name, "State": "running", "Status": status}))
+        return "\n".join(rows)
+
+    def _inspectors(self, argv, timeout=4.0):
+        if "haproxy_bootstrap_manager.py" in argv[1]:
+            return {
+                "state": "OFF", "bootstrap_port": 24444, "managed_block": False,
+                "listener_present": False, "service_active": False, "details": [],
+            }, None
+        return {
+            "ru_zone": {"status": "PASS"},
+            "client_whitelist": {
+                "manifest": "PASS", "dlc_checkout": "PASS",
+                "generated_artifact": {"status": "PASS"},
+                "api_credentials": {"status": "PRESENT"},
+            },
+            "server_xray_guard": {"source": "PASS", "panel_api_token": {"status": "PRESENT"}},
+            "nftables_guard": {"status": "PASS", "table_exists": True, "table_owned": True},
+        }, None
+
+    def test_snapshot_composes_structured_probes_but_keeps_global_unknown(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             os_release = root / "os-release"
@@ -30,13 +54,18 @@ class OverviewProviderTests(unittest.TestCase):
                 calls.append(argv)
                 if argv[0:2] == ["docker", "info"]:
                     return "27.1.0", None
-                return "2.29.1", None
+                if argv[0:3] == ["docker", "compose", "version"]:
+                    return "2.29.1", None
+                if argv[0:2] == ["docker", "ps"]:
+                    return self._healthy_container_rows(), None
+                raise AssertionError(argv)
 
             snapshot = system_overview.build_snapshot(
                 os_release_path=os_release,
                 uptime_path=uptime,
                 systemd_runtime_path=systemd,
                 command_runner=runner,
+                inspector_runner=self._inspectors,
                 now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
             )
 
@@ -46,13 +75,26 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(snapshot["host"]["os"], "Fixture OS")
         self.assertEqual(snapshot["host"]["uptime_seconds"], 1234)
         self.assertEqual(snapshot["generated_at"], "2026-12-13T00:00:00Z")
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         components = {item["component_id"]: item for item in snapshot["components"]}
         self.assertEqual(components["host.systemd"]["health"], "HEALTHY")
         self.assertEqual(components["runtime.docker"]["observed_state"], "ACTIVE")
+        self.assertEqual(components["remnawave.compose"]["health"], "HEALTHY")
+        self.assertEqual(components["ingress.haproxy_bootstrap"]["observed_state"], "INACTIVE")
         self.assertEqual(components["ingress"]["health"], "UNKNOWN")
         self.assertEqual(components["protection"]["ownership_state"], "UNKNOWN")
+        self.assertTrue(any("readiness_only" in warning for warning in components["protection"]["warnings"]))
+        self.assertEqual(snapshot["inspections"]["haproxy_bootstrap"]["state"], "OFF")
+        self.assertTrue(snapshot["inspections"]["protection_readiness"]["nftables_guard"]["table_owned"])
         self.assertTrue(any("partial" in warning for warning in snapshot["warnings"]))
+
+    def test_partial_remnawave_topology_is_degraded_not_healthy(self):
+        rows = json.dumps({"Names": "remnawave", "State": "running", "Status": "Up 1 hour"})
+        component, summary = system_overview._remnawave_compose_probe(lambda _argv: (rows, None))
+        self.assertEqual(component["observed_state"], "DEGRADED")
+        self.assertEqual(component["health"], "UNKNOWN")
+        self.assertEqual(summary["detected"], 1)
+        self.assertEqual(len(summary["missing"]), 5)
 
     def test_command_timeout_is_not_reported_as_healthy_or_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,11 +104,14 @@ class OverviewProviderTests(unittest.TestCase):
                 uptime_path=root / "missing-uptime",
                 systemd_runtime_path=root / "missing-systemd",
                 command_runner=lambda _argv: (None, "timeout"),
+                inspector_runner=lambda _argv, timeout=4.0: (None, "timeout"),
                 now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
             )
         components = {item["component_id"]: item for item in snapshot["components"]}
         self.assertEqual(components["runtime.docker"]["observed_state"], "UNKNOWN")
         self.assertEqual(components["runtime.docker"]["health"], "UNKNOWN")
+        self.assertEqual(components["remnawave.compose"]["health"], "UNKNOWN")
+        self.assertEqual(components["ingress.haproxy_bootstrap"]["health"], "UNKNOWN")
         self.assertIsNone(snapshot["host"]["os"])
         self.assertIsNone(snapshot["host"]["uptime_seconds"])
         self.assertEqual(snapshot["status"], "UNKNOWN")
