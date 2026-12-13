@@ -87,11 +87,11 @@ case "$1" in
   routing)
     case "${2:-}" in
       inspect)
-        if (($# > 2)) || { (($# == 2)) && [[ "$2" != --all-inbounds ]]; }; then
+        if (($# > 3)) || { (($# == 3)) && [[ "$3" != --all-inbounds ]]; }; then
           fail_usage "expected: routing inspect [--all-inbounds]"
         fi
         source "$ROOT_DIR/installer/management-actions.sh"
-        if (($# == 2)); then management_action routing.domain.inspect.quick --all-inbounds
+        if (($# == 3)); then management_action routing.domain.inspect.quick --all-inbounds
         else management_action routing.domain.inspect.quick; fi
         ;;
       status)
