@@ -32,7 +32,8 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 ### Phase 2 — Contracts and shared primitives
 
-- Define normalized configuration and precedence.
+- Define normalized configuration and precedence. The configuration target is now a strict single-document JSON contract with no legacy `.env` migration path; see [Configuration target architecture](CONFIGURATION_TARGET.md).
+- Freeze the complete key/type/default inventory before implementing the loader; inventory must include direct reads/writes and test fixtures, not only known parser functions.
 - Define component/action IDs and lifecycle state vocabulary.
 - Define structured inspection results.
 - Define ownership records.
@@ -151,7 +152,7 @@ Avoid combining a behavior change, a large code move and menu redesign in one co
 
 Continue Phase 0 with the remaining high-risk areas in this order:
 1. backup/restore and archive path handling;
-2. config parsing and precedence;
+2. config parsing and precedence (complete key inventory, then implement the shared JSON loader/writer and safe Bash adapter against [the target contract](CONFIGURATION_TARGET.md));
 3. Remnawave API and secret persistence;
 4. MTProxyL release/pinned installer contracts;
 5. HAProxy runtime transaction;
