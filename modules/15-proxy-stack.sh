@@ -264,6 +264,19 @@ case "$state" in
     exit 0
     ;;
   OFF)
+    # MTProxyL/Telemt can be installed before the dedicated Xray inbound exists.
+    # Defer only the SNI route until the expected loopback listener is present.
+    xray_host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
+    xray_port="${XRAY_LOOPBACK_PORT:-1443}"
+    xray_hint="${XRAY_LISTENER_PROCESS_HINT:-rw-core}"
+    xray_listener="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || {
+      warn "$(sd_msg "Could not inspect Xray loopback listener; MTProxyL is installed, but SNI bootstrap remains OFF." "Не удалось проверить loopback listener Xray. MTProxyL установлен, но SNI bootstrap остаётся выключенным.")"
+      exit 0
+    }
+    if [[ "$xray_host" != "127.0.0.1" || -z "$xray_listener" || "$xray_listener" != *"127.0.0.1:$xray_port"* || "$xray_listener" != *"$xray_hint"* ]]; then
+      warn "$(sd_msg "MTProxyL + HAProxy are installed and Telemt is running, but Xray is not listening on 127.0.0.1:$xray_port. SNI bootstrap remains OFF. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, Telemt запущен, но Xray не прослушивает 127.0.0.1:$xray_port. SNI bootstrap остаётся выключенным. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
+      exit 0
+    fi
     ;;
   *)
     printf '%s\n' "$status_json"
