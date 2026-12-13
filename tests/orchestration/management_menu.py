@@ -45,7 +45,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         fake_bin = fixture / "bin"
         fake_bin.mkdir()
         docker = fake_bin / "docker"
-        docker.write_text("#!/usr/bin/env bash\\nif [[ \\"$1 $2\\" == \\"info --format\\" ]]; then echo 27.1.0; else echo 2.29.1; fi\\n", encoding="utf-8")
+        docker.write_text("#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"info --format\" ]]; then echo 27.1.0; else echo 2.29.1; fi\n", encoding="utf-8")
         docker.chmod(0o755)
         env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
         env["SD_LANGUAGE"] = language
