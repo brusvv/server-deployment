@@ -130,7 +130,7 @@ Root `manage.sh` has two modes:
 - no arguments: preserve the existing interactive management TUI;
 - explicit arguments: dispatch to `installer/management-cli.sh`.
 
-Implemented read-only routes:
+Implemented read-only routes. The CLI adapter and the matching TUI menu entries both dispatch through the allow-listed `installer/management-actions.sh` function using the same stable IDs:
 
 | Command | Action target | Backend |
 |---|---|---|
@@ -138,7 +138,7 @@ Implemented read-only routes:
 | `manage.sh ingress haproxy-bootstrap status [--json]` | `haproxy.bootstrap.inspect` | `lib/haproxy_bootstrap_manager.py status` |
 | `manage.sh ingress mtproxyl inspect` | `mtproxyl.runtime.inspect` | `checks/mtproxyl-runtime-inspect.py` |
 
-`manage.sh --help` documents only the implemented routes. Mutating CLI actions
+`manage.sh --help` documents only the implemented routes. The shared dispatcher is an initial action registry, not yet a full typed metadata contract. Mutating CLI actions
 are intentionally not exposed yet. The initial route test uses a disposable
 checkout and a fake `python3` executable; it does not touch host services.
 
