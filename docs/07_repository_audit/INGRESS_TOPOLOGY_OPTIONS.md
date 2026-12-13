@@ -207,3 +207,12 @@ Provider capability reporting now treats a failed per-unit `systemctl show` as i
 ### Follow-up verification — 2026-12-13 (invalid provider selection)
 
 The provider assessment contract now distinguishes an absent provider choice from a malformed or unreadable `INGRESS_PROVIDER` setting. A detected provider is reported as `INVALID_SELECTION` or `CONFIG_UNREADABLE` when the selection source is invalid/unreadable; it is no longer misleadingly labelled `DETECTED_NOT_SELECTED`. The contract exposes `selection_state` independently from `configured`, detection, ownership and adoption. Regression tests cover both invalid and unreadable sources. This remains assessment-only: no provider is adopted and no service is changed.
+
+
+### Follow-up verification — 2026-12-13 (runtime evidence adapter)
+
+A strict evidence adapter now accepts only schema-v1 reports whose identity is exactly `mtproxyl.runtime.inspect`. It validates check levels, required text fields, recomputed PASS/WARN/BLOCK counts and the aggregate status before exposing any capability result. Invalid, incomplete, mismatched or internally inconsistent reports leave runtime-derived capabilities `UNKNOWN`.
+
+The provider contract accepts an optional runtime report. Only `MTPROXYL_MANAGED` consumes it; the external HAProxy assessment is never populated from an MTProxyL-specific inspector. The adapter maps a unique `HAProxy syntax` check to configuration validity and maps the inspector's `backend TCP ...` checks conservatively: any failed probe is BLOCK, any unprobed/non-loopback backend leaves readiness UNKNOWN, and PASS requires at least one backend probe with all probes passing.
+
+This evidence does **not** prove PROXY Protocol negotiation or client traffic acceptance; both capabilities remain `UNKNOWN`. The adapter is currently an explicit optional input to the provider contract and is not automatically executed by provider discovery. It performs no service, config, listener or firewall mutation. Unit regressions are registered in the test manifest and fast CI.
