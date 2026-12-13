@@ -99,8 +99,17 @@ def read_selected_provider(path: pathlib.Path) -> dict[str, str]:
 
 def evaluate_selection(selected: dict[str, str], providers: list[dict[str, Any]]) -> dict[str, Any]:
     value = selected.get("value", "UNKNOWN")
-    if value not in {"MTPROXYL_MANAGED", "EXTERNAL_HAPROXY"}:
-        return {"state": "UNCONFIGURED", "matching_units": [], "adoption": "NOT_PERFORMED"}
+    source = selected.get("source", "not_configured")
+    if source.startswith("invalid_value:"):
+        state = "INVALID_SELECTION"
+    elif source == "unreadable":
+        state = "CONFIG_UNREADABLE"
+    elif value not in {"MTPROXYL_MANAGED", "EXTERNAL_HAPROXY"}:
+        state = "UNCONFIGURED"
+    else:
+        state = ""
+    if state:
+        return {"state": state, "matching_units": [], "adoption": "NOT_PERFORMED"}
     candidate = f"{value}_CANDIDATE"
     matches = [row for row in providers if row["provider_candidate"] == candidate]
     active = [row for row in matches if row["active_state"] == "active"]
