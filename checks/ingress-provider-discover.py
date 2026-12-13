@@ -184,8 +184,29 @@ def run(argv: list[str], timeout: float) -> tuple[str | None, str | None]:
     return result.stdout or "", None
 
 
+def load_runtime_report(path_value: str | None) -> tuple[Any, str | None]:
+    """Load an operator-supplied report without following symlinks."""
+    if path_value is None:
+        return None, None
+    path = pathlib.Path(path_value)
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None, "runtime_report_not_regular_file"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            return None, "runtime_report_not_json_object"
+        return value, None
+    except json.JSONDecodeError:
+        return None, "runtime_report_invalid_json"
+    except (OSError, UnicodeError):
+        return None, "runtime_report_unreadable"
+
+
 def discover(args: argparse.Namespace) -> dict[str, Any]:
     warnings = []
+    runtime_report, runtime_report_error = load_runtime_report(getattr(args, "runtime_report", None))
+    if runtime_report_error:
+        warnings.append(runtime_report_error)
     units_output, units_error = run(
         [args.systemctl, "list-units", "--all", "--type=service", "--no-legend", "--plain", "--no-pager"],
         args.timeout,
@@ -312,11 +333,17 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         "status": status,
         "selected_provider": selected,
         "selection_evaluation": evaluate_selection(selected, providers),
-        "providers": assess_providers(selected, providers, listeners, warnings),
+        "providers": assess_providers(selected, providers, listeners, warnings, runtime_report=runtime_report),
         "provider_candidates": providers,
         "listeners": listeners,
         "conflicts": conflicts,
         "warnings": warnings,
+        "runtime_report": {
+            "supplied": getattr(args, "runtime_report", None) is not None,
+            "valid": runtime_report is not None and runtime_report_error is None,
+            "error": runtime_report_error,
+            "applied_to": "MTPROXYL_MANAGED" if runtime_report is not None else None,
+        },
         "safety": {
             "read_only": True,
             "provider_adoption_performed": False,
@@ -332,6 +359,7 @@ def main() -> int:
     parser.add_argument("--ss", default="ss")
     parser.add_argument("--proc-root", default="/proc")
     parser.add_argument("--services-env", default=str(pathlib.Path(__file__).resolve().parents[1] / "config/services.env"))
+    parser.add_argument("--runtime-report", help="existing MTProxyL runtime-inspector JSON report; never invokes the inspector")
     parser.add_argument("--timeout", type=float, default=2.0)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -344,6 +372,16 @@ def main() -> int:
         for provider in result["provider_candidates"]:
             print(f"[{provider['provider_candidate']}] {provider['unit']} "
                   f"({provider['active_state']}/{provider['sub_state']})")
+        for assessment in result["providers"]:
+            caps = assessment["capabilities"]
+            print(f"[{assessment['provider_id']}] {assessment['status']} "
+                  f"selection={assessment['selection_state']} ownership={assessment['ownership']} "
+                  f"config={caps['configuration_validity']} backend={caps['backend_readiness']} "
+                  f"proxy-protocol={caps['proxy_protocol_compatibility']} traffic={caps['traffic_acceptance']}")
+        if result["runtime_report"]["supplied"]:
+            print(f"Runtime report: valid={result['runtime_report']['valid']} "
+                  f"applied_to={result['runtime_report']['applied_to'] or 'none'} "
+                  f"error={result['runtime_report']['error'] or 'none'}")
         for listener in result["listeners"]:
             print(f"[{listener['ownership_state']}] {listener['host']}:{listener['port']} "
                   f"pids={listener['pids']} units={listener['owner_units']}")

@@ -220,6 +220,49 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             self.assertFalse(result["safety"]["provider_selection_inferred"])
             self.assertEqual(len(calls), 3)
 
+    def test_runtime_report_is_applied_only_to_mtproxyl_provider(self):
+        from lib.ingress.provider_contract import assess_providers
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "runtime.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "inspector": "mtproxyl.runtime.inspect",
+                "status": "READY",
+                "counts": {"PASS": 1, "WARN": 0, "BLOCK": 0},
+                "checks": [{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}],
+            }), encoding="utf-8")
+            report, error = MODULE.load_runtime_report(str(path))
+            self.assertIsNone(error)
+            candidates = [
+                {"unit": "mtproxyl-haproxy.service", "active_state": "active",
+                 "provider_candidate": "MTPROXYL_MANAGED_CANDIDATE", "evidence": []},
+                {"unit": "haproxy.service", "active_state": "active",
+                 "provider_candidate": "EXTERNAL_HAPROXY_CANDIDATE", "evidence": []},
+            ]
+            rows = assess_providers(
+                {"value": "MTPROXYL_MANAGED", "source": "fixture"},
+                candidates, [], [], runtime_report=report,
+            )
+            mt = next(row for row in rows if row["provider_id"] == "MTPROXYL_MANAGED")
+            external = next(row for row in rows if row["provider_id"] == "EXTERNAL_HAPROXY")
+            self.assertEqual(mt["capabilities"]["configuration_validity"], "PASS")
+            self.assertEqual(external["capabilities"]["configuration_validity"], "UNKNOWN")
+            self.assertEqual(mt["capabilities"]["traffic_acceptance"], "UNKNOWN")
+
+    def test_runtime_report_loader_rejects_malformed_and_symlink_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            malformed = root / "bad.json"
+            malformed.write_text("{", encoding="utf-8")
+            self.assertEqual(MODULE.load_runtime_report(str(malformed))[1],
+                             "runtime_report_invalid_json")
+            target = root / "target.json"
+            target.write_text("{}", encoding="utf-8")
+            link = root / "link.json"
+            link.symlink_to(target)
+            self.assertEqual(MODULE.load_runtime_report(str(link))[1],
+                             "runtime_report_not_regular_file")
+
 
 if __name__ == "__main__":
     unittest.main()

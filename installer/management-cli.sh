@@ -18,7 +18,7 @@ Usage:
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect [--json]
-  manage.sh ingress providers inspect [--json]
+  manage.sh ingress providers inspect [--runtime-report PATH] [--json]
 
 Commands:
   status --json
@@ -34,7 +34,7 @@ Commands:
   ingress mtproxyl inspect [--json]
       Read-only inspection of MTProxyL and its HAProxy runtime.
   ingress providers inspect [--json]
-      Read-only discovery of HAProxy provider candidates, listeners and ownership evidence.
+      Read-only provider discovery. Optionally consume an existing MTProxyL runtime-inspector JSON report; never runs the inspector, and applies evidence only to the MTProxyL provider.
 
 With no arguments, manage.sh opens the interactive management menu.
 Mutating commands are intentionally not exposed by this initial CLI adapter.
@@ -120,12 +120,26 @@ case "$1" in
         fi
         ;;
       providers)
-        [[ "${3:-}" == inspect && $# -ge 3 && $# -le 4 ]] || fail_usage "expected: ingress providers inspect [--json]"
-        if (($# == 4)) && [[ "$4" != --json ]]; then fail_usage "expected optional --json only"; fi
-        provider_args=(
-          --services-env "$ROOT_DIR/config/services.env"
-        )
-        if (($# == 4)); then provider_args+=(--json); fi
+        [[ "${3:-}" == inspect ]] || fail_usage "expected: ingress providers inspect [--runtime-report PATH] [--json]"
+        shift 3
+        provider_args=(--services-env "$ROOT_DIR/config/services.env")
+        while (($#)); do
+          case "$1" in
+            --runtime-report)
+              (($# >= 2)) || fail_usage "--runtime-report requires a path"
+              [[ -n "$2" ]] || fail_usage "--runtime-report requires a non-empty path"
+              provider_args+=(--runtime-report "$2")
+              shift 2
+              ;;
+            --json)
+              provider_args+=(--json)
+              shift
+              ;;
+            *)
+              fail_usage "unknown ingress providers inspect argument: $1"
+              ;;
+          esac
+        done
         python3 "$ROOT_DIR/checks/ingress-provider-discover.py" "${provider_args[@]}"
         ;;
       *)

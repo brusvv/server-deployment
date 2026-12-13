@@ -948,7 +948,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Exercises provider candidate classification, explicit selection handling, HAProxy listener parsing and systemd cgroup ownership mapping with mocked systemctl/ss and a temporary procfs fixture. Read-only discovery; no service or listener changes."
+      "notes": "Exercises provider candidate classification, explicit selection handling, HAProxy listener parsing/cgroup ownership, strict saved MTProxyL runtime-report loading and provider-scoped evidence propagation. Read-only fixtures; no service or listener changes."
     },
     {
       "id": "ingress-provider-contract",
