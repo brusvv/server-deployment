@@ -26,6 +26,7 @@ python3 -m py_compile \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
+  lib/remnanode-secret.py \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
@@ -98,6 +99,7 @@ bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
 python3 tests/haproxy-config-i18n.py
