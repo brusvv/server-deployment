@@ -89,7 +89,7 @@ The adapter must preserve spaces, quotes, dollar signs, backticks, semicolons, n
 
 ## 6. Consumer migration inventory
 
-The detailed source-of-truth inventory is maintained in [CONFIGURATION_INVENTORY.md](CONFIGURATION_INVENTORY.md). It records all 61 keys from the current four env-file families, sample values and code defaults, semantic target types, runtime overrides, reader/writer paths and test fixtures.
+The detailed source-of-truth inventory is maintained in [CONFIGURATION_INVENTORY.md](CONFIGURATION_INVENTORY.md). It records all 61 legacy keys from the current four env-file families (57 referenced fields plus four orphaned fields explicitly excluded from schema v1), sample values and code defaults, semantic target types, runtime overrides, reader/writer paths and test fixtures.
 
 The repository-wide Bash/Python source scan found additional bypasses and consumers beyond the initial list:
 - `modules/09-remnawave-user-migration.sh` and `modules/10-uninstall-self.sh` directly source `services.env`, bypassing the common loader.
@@ -119,7 +119,7 @@ The following decisions are now the baseline for the clean-install schema:
 10. **Secrets:** reject token/password/private-key/MTProxy-secret fields from the main document. Keep them in their dedicated stores with independent permission checks.
 11. **Provider-specific values:** the current MTProxyL paths remain under the managed provider. External HAProxy requires its own explicit config/binary/unit settings and ownership rules; do not reuse MTProxyL-managed paths as implicit defaults for it.
 
-Still requiring source-backed confirmation before freezing validators: the complete supported Shadowsocks method enum, and the exact external-HAProxy package/config/service ownership contract. These do not block implementing the generic strict JSON parser, but they must be settled before the final schema and provider can be enabled.
+Still requiring source-backed confirmation before freezing provider-specific validators: the exact external-HAProxy package/config/service ownership contract. The legacy Shadowsocks bind/network/method keys have no production consumer and are excluded from schema v1, so no cipher enum is needed for the initial bridge contract. This open provider decision does not block implementing the generic strict JSON parser, but it must be settled before external ingress can be enabled.
 
 ## 8. Validation and failure policy
 
