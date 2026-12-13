@@ -45,7 +45,7 @@ The scripts are explicit:
 - `tests/ci-fast.sh`
 - `tests/ci-integration.sh`
 
-Baseline run `49103113405` was still in progress when this document was prepared. Result is therefore **PENDING**, not PASS. The run must be revisited and each job conclusion inspected before using it as a stable baseline.
+Baseline run [49103113405](https://github.com/brusvv/server-deployment/actions/runs/49103113405) completed successfully. Both `Integration and filesystem regressions` and `Fast and static regressions` jobs concluded `success`. This is a valid CI baseline for commit `dd1562b` only; documentation commits made afterward have not been independently tested by a new workflow, and this result does not prove live VPS acceptance.
 
 ### Existing architecture documentation
 
