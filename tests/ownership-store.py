@@ -86,6 +86,18 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             self.assertNotEqual(next_revision, revision)
             self.assertEqual(store.load()[0], updated)
 
+    def test_explicit_initialize_creates_empty_ledger_once(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            store, _ = self.make_store(Path(tmp))
+            created, digest = store.initialize()
+            self.assertEqual(created["resources"], [])
+            self.assertEqual(len(created["installation_id"]), 36)
+            loaded, loaded_digest = store.load()
+            self.assertEqual(loaded, created)
+            self.assertEqual(loaded_digest, digest)
+            with self.assertRaises(LedgerConflictError):
+                store.initialize()
+
     def test_create_only_never_overwrites_existing_ledger(self) -> None:
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             store, _ = self.make_store(Path(tmp))
