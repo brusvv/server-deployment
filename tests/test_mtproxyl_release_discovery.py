@@ -49,7 +49,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 return b"reviewed installer"
             raise OSError("unexpected URL: " + url)
 
-        with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \\
+        with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \
              patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
             result = discover(fetch)
 
