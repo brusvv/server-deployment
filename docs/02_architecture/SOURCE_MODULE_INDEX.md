@@ -43,7 +43,7 @@
 | Файл | Назначение |
 |---|---|
 | `lib/common.sh` | Logging, confirmation, backup helper |
-| `lib/system_overview.py` | Read-only overview provider; bounded Docker/Compose, Remnawave container health, HAProxy bootstrap and Routing & Protection readiness adapters; conservative UNKNOWN aggregation |
+| `lib/system_overview.py` | Read-only overview provider; bounded Docker/Compose, Remnawave container health, HAProxy bootstrap, Routing & Protection readiness and ownership-ledger validation adapters; conservative UNKNOWN aggregation |
 | `lib/config.sh` | Legacy env loading and validation; target is the canonical JSON adapter |\n| `lib/configuration/` | Strict settings schema, secure loader, atomic writer and safe Bash export CLI |
 | `lib/ownership/` | Strict ownership ledger schema, root-owned atomic store and explicit initializer; resource inspection, operation journal and adoption remain pending |\n| `lib/configuration.sh` | Non-evaluating Bash adapter for canonical JSON settings |
 | `lib/backup_archive.py` | Проверка безопасности tar archive перед privileged restore |
