@@ -14,12 +14,20 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+
+def management_source() -> str:
+    files = [ROOT / "installer" / "manage.sh"]
+    files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
+    return "\\n".join(path.read_text(encoding="utf-8") for path in files)
+
 def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "lib", "config", "modules", "checks"):
+        for directory in ("installer/lang", "installer/management/menus", "lib", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
+        for menu_file in (ROOT / "installer" / "management" / "menus").glob("*.sh"):
+            shutil.copy(menu_file, fixture / "installer" / "management" / "menus" / menu_file.name)
         shutil.copy(ROOT / "installer" / "management-actions.sh", fixture / "installer" / "management-actions.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
         shutil.copy(ROOT / "installer" / "lang" / "en.sh", fixture / "installer" / "lang" / "en.sh")
@@ -88,7 +96,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
-        manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+        manage_source = management_source()
         ru_dictionary = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
         en_dictionary = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
         assert "manage_backup_path_prompt" in manage_source
