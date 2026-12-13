@@ -82,7 +82,8 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
                 if not chunk:
                     break
                 output.extend(chunk)
-                if send_after_prompt and b"LANGUAGE SELECTION" in output:
+                if send_after_prompt and b"Your choice [1/2]:" in output:
+                    time.sleep(0.05)
                     os.write(fd, inputs)
                     send_after_prompt = False
             except OSError:
