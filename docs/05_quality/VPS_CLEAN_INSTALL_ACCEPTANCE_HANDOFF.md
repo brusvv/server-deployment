@@ -21,11 +21,12 @@ Read-only snapshot supplied by the operator:
 - `docker ps` returned no containers.
 - The initial `/opt/server-deployment` lookup produced no output because the repository had not yet been cloned.
 
-Repository was then cloned to `/opt/server-deployment` on branch `feature/mtproxyl-haproxy-nginx-inspector`. Operator confirmed:
+Repository checkout was confirmed on branch `feature/mtproxyl-haproxy-nginx-inspector`. The installer diagnostic path was `/root/server-deployment/lib/config.sh`, while the earlier clone instruction targeted `/opt/server-deployment`; the exact active checkout path must be reconciled before issuing further path-dependent commands. Operator confirmed:
 - branch: `feature/mtproxyl-haproxy-nginx-inspector`
 - HEAD: `5d86e1f`
 - tracking ref: `origin/feature/mtproxyl-haproxy-nginx-inspector`
 - working tree: clean
+- checkout path: NOT_YET_RECONCILED (`/root/server-deployment` appears in the installer error path; `/opt/server-deployment` was the earlier requested clone destination)
 
 ## Checks completed
 
@@ -41,7 +42,7 @@ The preflight result is not evidence of an installer code defect or a successful
 
 ## Immediate next actions
 
-1. Inspect the repository's example/configuration documentation and determine the complete required schema for `config/domains.env` and any other required environment files. Do not guess variable names or values.
+1. Reconcile the actual repository root (`pwd -P`, `git rev-parse --show-toplevel`) and use that path consistently. Pull the newly added handoff commit before continuing. Inspect the repository's example/configuration documentation and determine the complete required schema for `config/domains.env` and any other required environment files. Do not guess variable names or values.
 2. Ask the operator only for the minimum non-secret values required to prepare the clean-install configuration. Never request or print API tokens, passwords, private keys, UUID credentials or other secrets in chat/logs.
 3. Review the installer help and preflight code path to establish exactly what `--check` validates and whether it is read-only.
 4. Populate configuration only after the operator supplies/approves the required values; preserve a backup of any existing local config file. Do not commit machine-specific domains or secrets.
