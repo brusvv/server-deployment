@@ -41,6 +41,7 @@ class ProviderContractTests(unittest.TestCase):
         self.assertFalse(managed["configured"])
         self.assertTrue(managed["detected"])
         self.assertEqual(managed["ownership"], "VERIFIED_SYSTEMD_CGROUP")
+        self.assertEqual(managed["status"], "DETECTED_NOT_SELECTED")
         self.assertTrue(external["configured"])
         self.assertTrue(external["detected"])
         self.assertEqual(external["ownership"], "UNKNOWN")
