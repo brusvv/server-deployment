@@ -31,7 +31,7 @@ export SD_TEST_CAPTURE="$TMP/captured-args"
 export SD_LANGUAGE=en
 
 # The interactive menu and CLI must use the same stable action IDs.
-grep -q 'source "$ROOT_DIR/installer/management-actions.sh"' "$ROOT/installer/manage.sh"
+grep -Fq "source \"\$ROOT_DIR/installer/management-actions.sh\"" "$ROOT/installer/manage.sh"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/manage.sh"
