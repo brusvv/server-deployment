@@ -104,6 +104,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
+        assert "[1–9/0]" in plain, plain
         if inputs == b"0\n":
             assert ("Create a backup" if language == "en" else "Создать резервную копию") not in plain, plain
             assert ("List backups" if language == "en" else "Список резервных копий") not in plain, plain
