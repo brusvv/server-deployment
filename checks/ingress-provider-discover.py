@@ -342,11 +342,15 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         "runtime_report": {
             "supplied": getattr(args, "runtime_report", None) is not None,
             "valid": runtime_report is not None and runtime_report_error is None,
+            "freshness": (
+                assess_mtproxyl_runtime_report(runtime_report)["freshness"]
+                if runtime_report is not None and runtime_report_error is None else "UNKNOWN"
+            ),
             "error": runtime_report_error,
             "applied_to": (
                 "MTPROXYL_MANAGED"
                 if runtime_report is not None
-                and assess_mtproxyl_runtime_report(runtime_report)["valid"]
+                and assess_mtproxyl_runtime_report(runtime_report)["applicable"]
                 else None
             ),
         },
