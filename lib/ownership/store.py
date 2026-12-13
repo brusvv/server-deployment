@@ -67,7 +67,10 @@ class OwnershipLedgerStore:
         *,
         _owner_uid: int = OWNER_UID,
     ) -> None:
-        self.directory = Path(os.path.abspath(directory))
+        raw_directory = Path(directory)
+        if not raw_directory.is_absolute() or ".." in raw_directory.parts:
+            raise LedgerStoreError("ledger directory must be absolute and must not contain parent traversal")
+        self.directory = raw_directory
         self._owner_uid = _owner_uid
 
     @contextmanager
