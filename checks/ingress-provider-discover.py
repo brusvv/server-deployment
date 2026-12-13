@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ipaddress
 import pathlib
 import re
 import subprocess
@@ -81,6 +82,15 @@ def read_selected_provider(path: pathlib.Path) -> dict[str, str]:
     except (OSError, UnicodeError):
         return {"value": "UNKNOWN", "source": "unreadable"}
     return {"value": "UNKNOWN", "source": "not_configured"}
+
+
+def is_public_bind(host: str) -> bool:
+    if host in {"", "*", "0.0.0.0", "::"}:
+        return True
+    try:
+        return not ipaddress.ip_address(host.split("%", 1)[0].strip("[]")).is_loopback
+    except ValueError:
+        return True
 
 
 def parse_listeners(output: str) -> list[dict[str, Any]]:
@@ -228,9 +238,10 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
     conflicts = []
     by_port: dict[int, list[dict[str, Any]]] = {}
     for listener in listeners:
-        if listener["host"] in {"*", "0.0.0.0", "::"} or listener["host"] not in {"127.0.0.1", "::1"}:
-            by_port.setdefault(listener["port"], []).append(listener)
+        by_port.setdefault(listener["port"], []).append(listener)
     for port, records in sorted(by_port.items()):
+        if not any(is_public_bind(row["host"]) for row in records):
+            continue
         owners = sorted({unit for row in records for unit in row["owner_units"]})
         if len(owners) > 1 or any(row["ownership_state"] in {"CONFLICT", "UNMATCHED", "UNKNOWN"} for row in records):
             conflicts.append({"port": port, "owner_units": owners, "reason": "multiple_or_unverified_listener_owners"})
