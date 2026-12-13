@@ -32,12 +32,14 @@ export SD_LANGUAGE=en
 
 # The interactive menu and CLI must use the same stable action IDs.
 grep -Fq "source \"\$ROOT_DIR/installer/management-actions.sh\"" "$ROOT/installer/manage.sh"
+grep -q 'management_action system.overview.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/management-cli.sh"
+grep -q '^    system.overview.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
@@ -46,7 +48,14 @@ grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "$ROOT/i
 help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
 grep -q "routing status --json" <<<"$help"
+grep -q "status --json" <<<"$help"
 echo "[management-cli] help passed"
+
+"$TMP/manage.sh" status --json > "$TMP/overview.json"
+grep -q '"status":"ACTIVE"' "$TMP/overview.json"
+grep -q "$TMP/lib/system_overview.py" "$SD_TEST_CAPTURE"
+grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] overview status passed"
 
 "$TMP/manage.sh" routing status --json > "$TMP/status.json"
 grep -q '"status":"ACTIVE"' "$TMP/status.json"
