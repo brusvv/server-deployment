@@ -29,7 +29,7 @@ def require(path: str, fragment: str, reason: str) -> None:
 def read_management_ui() -> str:
     files = [ROOT / "installer" / "manage.sh"]
     files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
-    return "\\n".join(path.read_text(encoding="utf-8") for path in files)
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
 
 def require_ui(fragment: str, reason: str) -> None:
