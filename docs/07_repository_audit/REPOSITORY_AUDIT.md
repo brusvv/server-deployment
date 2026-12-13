@@ -267,3 +267,24 @@ The operator-facing word `VERIFIED` therefore hides whether the evidence is rele
 - Registry source pins do not implicitly set runtime acceptance to PASS.
 - `--resolve-version` behavior is explicitly tested for metadata-valid-but-uncertified versions and cannot silently fall back to a floating tag.
 - UI labels accurately distinguish metadata integrity, source review and runtime acceptance.
+
+
+### AUD-014 — Python services.env parser silently ignores lines that Bash source may execute
+
+**Severity:** P1 / configuration correctness and fail-closed behavior  
+**Reviewed source HEAD:** `33bcaa4f36c6b296b17486e9335e7179052088ac`  
+**Files:** `lib/config.sh::load_config`, `lib/haproxy_bootstrap_manager.py::parse_env`, `tests/haproxy-bootstrap-sni.py`, `tests/cascade-config.sh`.
+
+The main installer loads `ports.env`, `services.env` and `domains.env` with Bash `source` (in that order, with later assignments taking precedence). The Python SNI lifecycle manager separately reads `services.env` using a regex intended to accept simple assignments. This is a deliberately narrower and safer parser than executing shell, but its current error handling is unsafe for configuration diagnosis: every non-matching line is silently skipped.
+
+Consequences include:
+- A malformed or unsupported assignment for `HAPROXY_SNI_BOOTSTRAP_PORT` can be ignored and silently replaced by the manager's default `24444`, even though Bash may fail on the same line or evaluate it differently.
+- Shell-valid forms such as `export KEY=value`, variable expansion, escaped quotes, or command substitution are not represented by the Python parser. The parser does not execute them, but it currently gives no indication that it ignored them.
+- Duplicate detection only applies to lines that matched the regex; a malformed duplicate can be skipped while an earlier valid value is retained.
+- Existing tests cover duplicate domain values in the HAProxy config builder and exercise ordinary quoted `services.env` assignments, but no direct unit contract tests for `parse_env` malformed-line behavior, supported grammar, comments, empty values, or parity with the shell loader were found.
+
+This finding does **not** recommend making Python execute `services.env`. Shell `source` is a trusted-code boundary and must remain distinct from a data parser unless the configuration format is migrated deliberately.
+
+**Required behavior:** choose and document one supported grammar for files consumed as data. For the Python manager, reject any non-empty/non-comment line that is not a supported assignment rather than silently skipping it; reject shell operators, expansions and `export` explicitly with a line-numbered diagnostic. Alternatively migrate the relevant file to a strictly data-only format and update all consumers together. Do not silently fall back to default ports after malformed input.
+
+**Required tests:** valid quoted/unquoted values; empty quoted values; comments and whitespace; duplicate keys; malformed assignments; unsupported `export`/expansion/command-substitution syntax; invalid bootstrap port; and a cross-consumer fixture proving the documented grammar has identical intended meaning. Add a test that malformed `HAPROXY_SNI_BOOTSTRAP_PORT` yields `UNKNOWN`/error rather than `24444`/OFF.
