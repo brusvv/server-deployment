@@ -59,6 +59,12 @@ printf '\n%s\n' "$(_sd_msg "Detected managed services:" "Обнаруженны�
 if (("${#services[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${services[@]}"; fi
 printf '\n%s\n' "$(_sd_msg "Detected paths queued for removal:" "Пути, подготовленные к удалению:")"
 if (("${#paths[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; else printf '  %s\n' "${paths[@]}"; fi
+# Discovery is not ownership. Until the ownership ledger is implemented and
+# resource creation/adoption paths record verifiable identities, this legacy
+# remover cannot prove that discovered resources belong to this installation.
+# Fail closed before confirmation or side effects.
+die "$(_sd_msg "Component removal is temporarily disabled: resource ownership cannot yet be proven. Unknown services, Compose projects and paths are preserved." "Удаление компонентов временно отключено: владение ресурсами пока нельзя подтвердить. Неизвестные службы, Compose-проекты и каталоги будут сохранены.")"
+
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'NOTICE'
 
