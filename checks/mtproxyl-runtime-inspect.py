@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime, timezone
 import ipaddress
 import os
 import pathlib
@@ -141,6 +142,10 @@ def _localize_detail(detail: str) -> str:
     return detail
 
 
+def generated_at() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 class Report:
     def __init__(self, json_mode: bool = False):
         self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
@@ -162,6 +167,7 @@ class Report:
             print(json.dumps({
                 "schema_version": 1,
                 "inspector": "mtproxyl.runtime.inspect",
+                "generated_at": generated_at(),
                 "status": state,
                 "counts": self.counts,
                 "checks": self.checks,
@@ -740,6 +746,7 @@ def main() -> int:
             print(json.dumps({
                 "schema_version": 1,
                 "inspector": "mtproxyl.runtime.inspect",
+                "generated_at": generated_at(),
                 "status": "BLOCKED",
                 "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
                 "checks": [{"level": "BLOCK", "label": "port range", "detail": "invalid port range"}],
@@ -755,6 +762,7 @@ def main() -> int:
             print(json.dumps({
                 "schema_version": 1,
                 "inspector": "mtproxyl.runtime.inspect",
+                "generated_at": generated_at(),
                 "status": "BLOCKED",
                 "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
                 "checks": [{"level": "BLOCK", "label": "command timeout", "detail": str(exc.cmd)}],
