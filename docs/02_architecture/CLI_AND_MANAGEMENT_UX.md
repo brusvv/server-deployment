@@ -448,3 +448,16 @@ plans, operation IDs, progress events and structured result payloads remain
 future work.
 
 The registry contract is tested by `tests/management-actions-contract.py` and is part of `tests/ci-fast.sh`.
+
+
+## 17. Full current TUI action inventory
+
+`config/management-menu-actions.json` now catalogs every unique translation key used by a `manage_run` call in `installer/manage.sh` (60 entries at the time of this change). It assigns a stable action ID, owning domain, safety class, whether planning/confirmation is required, ownership-gate applicability, and migration status.
+
+The catalog deliberately distinguishes:
+- `shared_dispatcher`: already routed through the common allow-listed dispatcher;
+- `legacy_direct`: still executed by the existing TUI adapter and not exposed through CLI.
+
+The catalog does not pretend that legacy actions are already migrated. Mutating and destructive actions remain TUI-only until their application workflow, ownership checks, plan, approval, journal, verification and CLI result contract are ready. The uninstall entry is explicitly classified destructive and remains fail-closed.
+
+`tests/management-menu-catalog.py` compares the catalog against actual `manage_run` callsites. Adding, removing or renaming a menu action without updating its catalog now fails Fast/static CI.
