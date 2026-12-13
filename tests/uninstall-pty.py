@@ -425,7 +425,7 @@ def test_component_removal_fails_closed_without_ownership() -> None:
     with tempfile.TemporaryDirectory(prefix="uninstall-no-ownership-") as tmp:
         base = pathlib.Path(tmp)
         env, targets, outside = make_component_fixture(base)
-        rendered, code = run_pty(COMPONENT_SCRIPT, b"y\\nREMOVE\\n", env)
+        rendered, code = run_pty(COMPONENT_SCRIPT, b"", env)
         log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
         assert code != 0, (code, rendered)
         assert "resource ownership cannot yet be proven" in rendered, rendered
