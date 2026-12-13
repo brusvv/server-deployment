@@ -123,6 +123,19 @@ The CI suites include many mocked/fixture/PTY checks. The test catalog itself li
 
 The backlog contains items marked `FIX IMPLEMENTED — REGRESSION PENDING`. Such entries are not closed defects. Audit must reconcile their current status against current HEAD and test evidence, rather than assuming old status labels remain valid.
 
+**Reconciliation at source-review baseline `da1d01b25ab4436426a207c76f63b2efe4dba089`:**
+
+| Backlog item | Current test evidence | Assessment |
+|---|---|---|
+| UI-003 — eGamesAPI language/domain prefill | `tests/egamesapi-prefill.py` exercises the narrow patch against synthetic upstream fixtures and both Caddy/Nginx module variants; it also checks changed anchors fail closed. | The regression test exists, but it does not run the pinned upstream installer end-to-end or prove the interactive flow on a disposable VPS. Keep `FIX IMPLEMENTED — REGRESSION PENDING`. |
+| UI-001 — server-status menu alignment | No dedicated alignment/snapshot/PTY regression was found in the current test tree. | The implementation note exists, but the stated automated regression criterion is not met. Keep pending; add a test that measures the value-column positions across labels and long values. |
+| UI-002 — confirmation input editing | `tests/installer-confirmation-ux.py` covers a typed character followed by Backspace and a positive response. It does not reproduce the reported keyboard-layout switch between deletion and re-entry, nor the documented Ctrl+U sequence. | Partial regression only. The original issue was not fully reproduced; do not close it or claim the exact sequence is covered. |
+
+The three backlog entries therefore remain open/pending; none should be silently promoted to closed. The UI-003 test is meaningful local fixture evidence, not live upstream acceptance.
+
+**Backup/restore regression coverage rechecked at the same source baseline:** `tests/backup-archive-validation.py` covers traversal/absolute paths, hardlinks, duplicate/empty archives, archive symlinks, special permission bits, writes through archive-created symlink parents, and existing destination file/parent symlinks. It does not cover a symlink member whose target traverses an already-existing in-root symlink to an outside path (AUD-011), nor a destination symlink race between validation and extraction (AUD-009). `tests/backup-restore-safety.sh` verifies normal create/list/restore, pre-restore backup creation, directory permissions and configured-path rejection; it does not inject a mid-extraction failure or prove rollback. These gaps are consistent with AUD-007, AUD-009 and AUD-011 and should remain open.
+
+
 ## 5. High-risk areas requiring full source review
 
 1. Bootstrap and branch refresh: `install.sh`.
