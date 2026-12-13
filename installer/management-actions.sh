@@ -9,7 +9,7 @@ management_action() {
 
   case "$action_id" in
     system.overview.inspect)
-      (($# == 1 && "$1" == --json)) || {
+      { (($# == 1)) && [[ "$1" == --json ]]; } || {
         printf 'ERROR: system.overview.inspect requires --json.\n' >&2
         return 2
       }
