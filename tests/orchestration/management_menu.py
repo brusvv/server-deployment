@@ -20,6 +20,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         for directory in ("installer/lang", "lib", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
+        shutil.copy(ROOT / "installer" / "management-actions.sh", fixture / "installer" / "management-actions.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
         shutil.copy(ROOT / "installer" / "lang" / "en.sh", fixture / "installer" / "lang" / "en.sh")
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
