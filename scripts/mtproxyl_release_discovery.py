@@ -21,11 +21,6 @@ import xml.etree.ElementTree as ET
 import hashlib
 from typing import Any
 
-try:
-    from .mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
-except ImportError:  # Direct script execution from the scripts directory.
-    from mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
-
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 FEED_URL = "https://github.com/Liafanx/MTProxyL/releases.atom"
@@ -277,28 +272,6 @@ def find_verified_version(releases: list[dict[str, Any]], version: str) -> str:
         raise ValueError("this version is not a verified stable release")
     return normalized
 
-
-
-def _reviewed_releases() -> list[dict[str, Any]]:
-    """Return only versions pinned in the local, source-reviewed compatibility registry."""
-    registry = load_registry()
-    releases = []
-    for version, entry in registry["versions"].items():
-        if entry.get("status") != "verified":
-            continue
-        releases.append({
-            "version": version,
-            "tag": f"v{version}",
-            "asset": f"mtproxyl-{version}.tar.gz",
-            "asset_size": None,
-            "digest": "sha256:" + entry["archive_sha256"],
-            "status": "verified",
-            "reason": None,
-            "release_commit": entry["commit"],
-            "installer_blob": entry["installer_blob"],
-        })
-    releases.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
-    return releases
 
 
 def _paint(value: str, style: str, enabled: bool) -> str:
