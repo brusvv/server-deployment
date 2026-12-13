@@ -6,6 +6,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks"
+cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
 cp "$ROOT/installer/management-cli.sh" "$TMP/installer/management-cli.sh"
 cp "$ROOT/lib/common.sh" "$TMP/lib/common.sh"
