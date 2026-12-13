@@ -33,6 +33,14 @@ def save_settings(path: str | os.PathLike[str], document: Any) -> dict[str, Any]
     except OSError as exc:
         raise ConfigurationError(f"cannot safely open settings directory: {exc}") from exc
 
+    directory_stat = os.fstat(dir_fd)
+    if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != os.geteuid():
+        os.close(dir_fd)
+        raise ConfigurationError("settings directory must be owned by the effective user")
+    if stat.S_IMODE(directory_stat.st_mode) & 0o022:
+        os.close(dir_fd)
+        raise ConfigurationError("settings directory must not be group/world writable")
+
     lock_name = f".{target.name}.lock"
     temp_name = ""
     lock_fd = -1
@@ -40,7 +48,7 @@ def save_settings(path: str | os.PathLike[str], document: Any) -> dict[str, Any]
         lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         lock_fd = os.open(lock_name, lock_flags, 0o600, dir_fd=dir_fd)
         lock_stat = os.fstat(lock_fd)
-        if not stat.S_ISREG(lock_stat.st_mode) or lock_stat.st_uid != os.geteuid():
+        if not stat.S_ISREG(lock_stat.st_mode) or lock_stat.st_uid != os.geteuid() or lock_stat.st_nlink != 1:
             raise ConfigurationError("settings lock must be a regular file owned by the effective user")
         os.fchmod(lock_fd, 0o600)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
