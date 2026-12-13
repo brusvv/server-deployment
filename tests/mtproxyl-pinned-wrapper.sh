@@ -93,7 +93,7 @@ expect_failure() {
 fixture="$TMP/fixture"
 make_fixture "$fixture"
 
-# Baseline check is read-only and verifies all pinned files and local prerequisites.
+# Baseline check is read-only and verifies the reviewed bootstrap installer and local prerequisites.
 run_check "$fixture" >"$TMP/baseline.out" 2>&1 || {
   cat "$TMP/baseline.out" >&2
   exit 1
