@@ -27,6 +27,7 @@ PY
 chmod +x "$TMP/bin/python3"
 export PATH="$TMP/bin:$PATH"
 export SD_TEST_CAPTURE="$TMP/captured-args"
+export SD_LANGUAGE=en
 
 help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
