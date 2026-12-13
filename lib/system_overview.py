@@ -191,11 +191,11 @@ def _remnawave_compose_probe(command_runner) -> tuple[dict[str, Any], dict[str, 
     }
 
 
-def _haproxy_bootstrap_probe() -> tuple[dict[str, Any], dict[str, Any] | None]:
+def _haproxy_bootstrap_probe(runner=_run_json_command) -> tuple[dict[str, Any], dict[str, Any] | None]:
     services_env = ROOT / "config" / "services.env"
     config = os.environ.get("HAPROXY_CONFIG", "/opt/mtproxyl/haproxy-custom.cfg")
     service = os.environ.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
-    payload, error = _run_json_command([
+    payload, error = runner([
         sys.executable, str(ROOT / "lib" / "haproxy_bootstrap_manager.py"),
         "--services-env", str(services_env), "--config", config,
         "--service", service, "status", "--json",
@@ -224,8 +224,8 @@ def _haproxy_bootstrap_probe() -> tuple[dict[str, Any], dict[str, Any] | None]:
     }
 
 
-def _protection_readiness_probe() -> tuple[dict[str, Any] | None, str | None]:
-    payload, error = _run_json_command([
+def _protection_readiness_probe(runner=_run_json_command) -> tuple[dict[str, Any] | None, str | None]:
+    payload, error = runner([
         sys.executable, str(ROOT / "lib" / "routing" / "protection_manager.py"), "status",
     ])
     if error:
@@ -239,6 +239,7 @@ def build_snapshot(
     uptime_path: pathlib.Path = pathlib.Path("/proc/uptime"),
     systemd_runtime_path: pathlib.Path = pathlib.Path("/run/systemd/system"),
     command_runner=_command_version,
+    inspector_runner=_run_json_command,
     now: dt.datetime | None = None,
 ) -> dict[str, Any]:
     hostname = platform.node() or None
@@ -251,8 +252,8 @@ def build_snapshot(
             None,
         )
     )
-    bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe()
-    protection_payload, protection_error = _protection_readiness_probe()
+    bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe(inspector_runner)
+    protection_payload, protection_error = _protection_readiness_probe(inspector_runner)
 
     protection_evidence = []
     protection_warnings = ["readiness_report_is_not_proof_of_enforced_protection"]
