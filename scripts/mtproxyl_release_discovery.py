@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only MTProxyL GitHub Release discovery with a fail-closed allowlist.
+"""Read-only MTProxyL release discovery without a fixed release-version allowlist.
 
-This module never downloads or executes release assets. A version is installable
-only when its immutable upstream commit, installer blob, and archive digest are
-recorded in the local reviewed registry.
+A stable release is selectable only when its tag resolves to an immutable commit,
+its exact archive asset and SHA-256 metadata are valid, and its root install.sh
+matches the reviewed bootstrap implementation. No release asset is downloaded
+or executed by this module.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from typing import Any
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+BOOTSTRAP_INSTALLER_BLOB = "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
 
 class DiscoveryError(RuntimeError):
     pass
@@ -74,6 +76,17 @@ def _pinned_tag_commit(tag_name: str, fetch) -> str | None:
         return None
 
 
+def _installer_blob_sha(commit: str, fetch) -> str | None:
+    """Read the root install.sh Git blob SHA at an immutable release commit."""
+    try:
+        payload = json.loads(fetch(
+            f"https://api.github.com/repos/Liafanx/MTProxyL/contents/install.sh?ref={commit}"
+        ))
+        return payload.get("sha") if isinstance(payload, dict) else None
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError):
+        return None
+
+
 def discover(fetch=None) -> list[dict[str, Any]]:
     """Return releases with installability status; fail closed on API errors."""
     fetch = fetch or _default_fetch
@@ -107,9 +120,10 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
         tag_commit = _pinned_tag_commit(tag, fetch) if asset and digest_match else None
+        installer_blob = _installer_blob_sha(tag_commit, fetch) if tag_commit else None
         asset_size = asset.get("size") if asset else None
         is_verified = bool(
-            tag_commit and asset and digest_match
+            tag_commit and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
             and isinstance(asset_size, int) and not isinstance(asset_size, bool)
             and asset_size > 0
             and asset.get("browser_download_url")
@@ -126,6 +140,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
                 "release tag, exact archive asset, SHA-256 digest, or asset URL could not be verified"
             ),
             "release_commit": tag_commit if is_verified else None,
+            "installer_blob": installer_blob if is_verified else None,
         })
     results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
     return results
@@ -143,7 +158,7 @@ def choose_verified_version(releases: list[dict[str, Any]], choice: str) -> str 
         raise ValueError("selection is out of range")
     selected = releases[index]
     if selected.get("status") != "verified":
-        raise ValueError("this release is blocked by the compatibility registry")
+        raise ValueError("this release failed immutable metadata or bootstrap-installer verification")
     return str(selected["version"])
 
 
