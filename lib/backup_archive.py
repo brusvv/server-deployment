@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import tarfile
 from pathlib import Path
@@ -69,17 +70,26 @@ def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...])
 
 def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
     archive_path = Path(archive)
-    if archive_path.is_symlink() or not archive_path.is_file():
-        raise ArchiveValidationError(_operator_text("Backup archive must be a regular, non-symlink file.", "Архив резервной копии должен быть обычным файлом, не являющимся symlink."))
-
     try:
-        archive_size = archive_path.stat().st_size
+        archive_fd = os.open(
+            archive_path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+        )
+        archive_file = os.fdopen(archive_fd, "rb")
+        archive_stat = os.fstat(archive_file.fileno())
     except OSError as exc:
         raise ArchiveValidationError(_operator_text(
-            "Cannot inspect backup archive size: {error}",
-            "Не удалось проверить размер архива резервной копии: {error}",
+            "Cannot safely open backup archive: {error}",
+            "Не удалось безопасно открыть архив резервной копии: {error}",
             error=exc,
         )) from exc
+    if not stat.S_ISREG(archive_stat.st_mode):
+        archive_file.close()
+        raise ArchiveValidationError(_operator_text(
+            "Backup archive must be a regular, non-symlink file.",
+            "Архив резервной копии должен быть обычным файлом, не являющимся symlink.",
+        ))
+    archive_size = archive_stat.st_size
     if archive_size > MAX_ARCHIVE_BYTES:
         raise ArchiveValidationError(_operator_text(
             "Backup archive exceeds the compressed size limit ({size} > {limit} bytes).",
@@ -93,11 +103,12 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
         raise ArchiveValidationError(_operator_text("No allowed restore paths were configured.", "Не настроены разрешённые пути восстановления."))
 
     try:
-        tf = tarfile.open(archive, "r:gz")
+        tf = tarfile.open(fileobj=archive_file, mode="r:gz")
     except (OSError, tarfile.TarError) as exc:
+        archive_file.close()
         raise ArchiveValidationError(_operator_text("Cannot read backup archive: {error}", "Не удалось прочитать архив резервной копии: {error}", error=exc)) from exc
 
-    with tf:
+    with archive_file, tf:
         members: list[tarfile.TarInfo] = []
         total_file_bytes = 0
         for member in tf:
