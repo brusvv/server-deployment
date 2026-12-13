@@ -73,6 +73,58 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             self.assertEqual(selected["value"], "EXTERNAL_HAPROXY")
             self.assertEqual(selected["source"], str(path))
 
+    def test_same_public_port_owned_by_two_units_is_reported_as_conflict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            for pid, unit in ((1001, "haproxy.service"), (1002, "mtproxyl-haproxy.service")):
+                proc = root / "proc" / str(pid)
+                proc.mkdir(parents=True)
+                (proc / "cgroup").write_text(
+                    f"0::/system.slice/{unit}\\n", encoding="utf-8"
+                )
+            services = root / "services.env"
+            services.write_text("# no provider selected\\n", encoding="utf-8")
+
+            def fake_run(argv, timeout):
+                if argv[1] == "list-units":
+                    return (
+                        "haproxy.service loaded active running HAProxy\\n"
+                        "mtproxyl-haproxy.service loaded active running MTProxyL HAProxy\\n",
+                        None,
+                    )
+                if argv[1] == "show":
+                    unit = argv[2]
+                    binary = ("/usr/sbin/haproxy" if unit == "haproxy.service"
+                              else "/opt/mtproxyl-haproxy/sbin/haproxy")
+                    return (
+                        f"LoadState=loaded\\nActiveState=active\\nSubState=running\\n"
+                        f"MainPID=1\\nExecStart={{ path={binary} ; }}\\n"
+                        f"ControlGroup=/system.slice/{unit}\\n",
+                        None,
+                    )
+                if argv[0] == "ss":
+                    return (
+                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1001,fd=8))\\n'
+                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=1002,fd=9))\\n',
+                        None,
+                    )
+                raise AssertionError(argv)
+
+            original = MODULE.run
+            MODULE.run = fake_run
+            try:
+                result = MODULE.discover(types.SimpleNamespace(
+                    systemctl="systemctl", ss="ss", proc_root=str(root / "proc"),
+                    services_env=str(services), timeout=1.0,
+                ))
+            finally:
+                MODULE.run = original
+
+            self.assertEqual(result["listeners"][0]["ownership_state"], "CONFLICT")
+            self.assertEqual(result["listeners"][0]["owner_units"],
+                             ["haproxy.service", "mtproxyl-haproxy.service"])
+            self.assertEqual(result["conflicts"][0]["port"], 443)
+
     def test_discovery_maps_listener_pid_to_unit_cgroup(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
