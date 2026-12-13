@@ -191,3 +191,8 @@ The operator wants to remove the verified-only admission restriction. Separate d
 5. Keep public cutover, update and uninstall behind capability and ownership gates.
 
 Detailed policy and operation matrix: [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md).
+
+
+## 8. P0 lifecycle safety implementation gate
+
+The detailed implementation sequence is in [P0_LIFECYCLE_SAFETY_PLAN.md](P0_LIFECYCLE_SAFETY_PLAN.md). Current source review confirms AUD-001 and AUD-002 remain present on the audit baseline, and restore findings AUD-007, AUD-009 and AUD-011 remain open. Do not start broad runtime configuration cutover or destructive menu work before the relevant P0 lifecycle gates are satisfied.
