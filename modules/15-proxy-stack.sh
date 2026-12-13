@@ -129,12 +129,17 @@ elif mtproxyl_footprint_exists; then
 else
   # The wrapper is deliberately a clean-install-only pinned installer.
   if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
+    readonly PINNED_MTPROXYL_WRAPPER="$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
     if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
-      info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the reviewed pinned MTProxyL wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к проверенной и закреплённой версии установщика MTProxyL.")"
+      info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the repository's pinned MTProxyL wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к закреплённому wrapper из репозитория.")"
       exit 10
     fi
-    if [[ "$MTPROXYL_INSTALLER_LOCAL" != /* || ! -f "$MTPROXYL_INSTALLER_LOCAL" || -L "$MTPROXYL_INSTALLER_LOCAL" ]]; then
-      warn "$(sd_msg "MTProxyL installer must be an absolute path to a regular, non-symlink file." "Установщик MTProxyL должен быть обычным файлом по абсолютному пути, не являющимся символической ссылкой.")"
+    if [[ "$MTPROXYL_INSTALLER_LOCAL" != "$PINNED_MTPROXYL_WRAPPER" ]]; then
+      warn "$(sd_msg "Unreviewed MTProxyL installer path. The proxy stack accepts only the repository's pinned 1.8.21 wrapper." "Путь к установщику MTProxyL не проверен. Этап прокси принимает только закреплённый wrapper версии 1.8.21 из репозитория.")"
+      exit 11
+    fi
+    if [[ ! -f "$PINNED_MTPROXYL_WRAPPER" || -L "$PINNED_MTPROXYL_WRAPPER" ]]; then
+      warn "$(sd_msg "Pinned MTProxyL wrapper is missing or is not a regular file." "Закреплённый wrapper MTProxyL отсутствует или не является обычным файлом.")"
       exit 11
     fi
     if ! bash -n "$MTPROXYL_INSTALLER_LOCAL"; then
