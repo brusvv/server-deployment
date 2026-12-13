@@ -48,6 +48,17 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["asset"], "mtproxyl-1.8.21.tar.gz")
         self.assertEqual(result[0]["status"], "verified")
 
+    def test_exact_asset_name_with_wrong_release_url_is_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        wrong_url = asset("mtproxyl-1.8.21.tar.gz", digest)
+        wrong_url["browser_download_url"] = (
+            "https://github.com/Liafanx/MTProxyL/releases/download/v1.8.22/"
+            "mtproxyl-1.8.21.tar.gz"
+        )
+        fetch, _ = self.fetch_payload([release("v1.8.21", [wrong_url])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+
     def test_release_with_neighbor_version_asset_is_blocked(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
         fetch, _ = self.fetch_payload([release("v1.8.21", [asset("mtproxyl-1.8.22.tar.gz", digest)])])
