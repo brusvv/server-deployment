@@ -192,15 +192,16 @@ These tests must be migrated with their production consumers. Do not retain fixt
 
 ## 9. Remaining schema decisions before implementation
 
-1. Decide the exact JSON section ownership for all keys, including whether `BACKUP_DIR` and `BACKUP_SOURCE_DIR` remain distinct.
-2. Define per-profile requiredness for domains and feature-specific settings.
-3. Define port uniqueness groups and whether TCP/UDP protocol sharing is allowed for each listener.
-4. Convert comma-separated `SS_BRIDGE_NETWORK` and `REMNAWAVE_SNI_DOMAINS` to typed arrays; define normalization and ordering.
-5. Define redirect policy as a tagged value (disabled, all, or allowlist), rather than overloading an empty string and the word `all`.
-6. Decide whether `SD_DOMAINS_FILE` remains a supported path override.
-7. Keep process hints explicitly advisory and never treat them as service ownership proof.
-8. Keep the two Xray PROXY fields coupled in validation and UI; one is a confirmation/attestation.
-9. Confirm whether WARP/MASQUE URL and version defaults are pinned policy or user-overridable settings.
-10. Add explicit field-level secret classification; reject credentials, private keys, API tokens and MTProxy secrets from this document.
+1. Add a required `ingress.provider` enum with exactly `MTPROXYL_MANAGED` and `EXTERNAL_HAPROXY`; no AUTO/fallback provider. Map provider-specific paths and service ownership to a provider-owned subsection.
+2. Decide the exact JSON section ownership for all legacy keys, including whether `BACKUP_DIR` and `BACKUP_SOURCE_DIR` remain distinct.
+3. Define per-profile requiredness for domains and feature-specific settings.
+4. Define port uniqueness groups and whether TCP/UDP protocol sharing is allowed for each listener.
+5. Convert comma-separated `SS_BRIDGE_NETWORK` and `REMNAWAVE_SNI_DOMAINS` to typed arrays; define normalization and ordering.
+6. Define redirect policy as a tagged value (disabled, all, or allowlist), rather than overloading an empty string and the word `all`.
+7. Decide whether `SD_DOMAINS_FILE` remains a supported path override.
+8. Keep process hints explicitly advisory and never treat them as service ownership proof.
+9. Keep the two Xray PROXY fields coupled in validation and UI; one is a confirmation/attestation.
+10. Confirm whether WARP/MASQUE URL and version defaults are pinned policy or user-overridable settings.
+11. Add explicit field-level secret classification; reject credentials, private keys, API tokens and MTProxy secrets from this document.
 
 Until these decisions are resolved and the inventory is checked against every runtime key access, the JSON schema is not frozen. No runtime configuration code has been changed in this audit phase.
