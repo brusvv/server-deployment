@@ -558,7 +558,7 @@ manage_routing_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" management_action routing.status.inspect ;;
       2) manage_client_whitelist_menu ;;
@@ -727,6 +727,37 @@ manage_external_panels_menu() {
   done
 }
 
+manage_overview_screen() {
+  local data status hostname os uptime component health observed warning_count
+  data="$(management_action system.overview.inspect --json 2>/dev/null)" || data=""
+  if [[ -z "$data" ]]; then
+    _menu_warn "$(_menu_t manage_overview_unavailable)"
+    manage_pause
+    return 0
+  fi
+  status="$(manage_json_field "$data" status 2>/dev/null || true)"
+  hostname="$(manage_json_field "$data" host.hostname 2>/dev/null || true)"
+  os="$(manage_json_field "$data" host.os 2>/dev/null || true)"
+  uptime="$(manage_json_field "$data" host.uptime_seconds 2>/dev/null || true)"
+  warning_count="$(manage_json_field "$data" warnings.length 2>/dev/null || true)"
+  _menu_title "$(_menu_t manage_overview)" "$(_menu_t manage_overview_partial_notice)"
+  _menu_status_value "$(_menu_t manage_overview_state)" "${status:-UNKNOWN}" warn
+  _menu_status_value "$(_menu_t host)" "${hostname:-UNKNOWN}"
+  _menu_status_value "$(_menu_t os)" "${os:-UNKNOWN}"
+  _menu_status_value "$(_menu_t manage_overview_uptime)" "${uptime:-UNKNOWN}"
+  printf '\\n  %s\\n' "$(_menu_t manage_overview_components)"
+  for component in host.systemd runtime.docker runtime.docker_compose remnawave.compose ingress protection; do
+    health="$(manage_json_field "$data" "components.$component" 2>/dev/null || true)"
+    # Components are located by ID, not array order, in the snapshot contract.
+    health="$(python3 -c 'import json,sys; d=json.load(sys.stdin); c=next((x for x in d.get("components",[]) if x.get("component_id")==sys.argv[1]),{}); print(c.get("health","UNKNOWN"))' <<<"$data" 2>/dev/null || true)"
+    observed="$(python3 -c 'import json,sys; d=json.load(sys.stdin); c=next((x for x in d.get("components",[]) if x.get("component_id")==sys.argv[1]),{}); print(c.get("observed_state","UNKNOWN"))' <<<"$data" 2>/dev/null || true)"
+    printf '  %-24s %s / %s\\n' "$component" "${health:-UNKNOWN}" "${observed:-UNKNOWN}"
+  done
+  _menu_status_value "$(_menu_t manage_overview_warnings)" "${warning_count:-?}"
+  printf '\\n  %s\\n' "$(_menu_t manage_overview_partial_notice)"
+  manage_pause
+}
+
 manage_menu() {
   local choice
   while true; do
@@ -741,6 +772,7 @@ manage_menu() {
     _menu_option '6.' "$(_menu_t manage_api)"
     _menu_option '7.' "$(_menu_t manage_external_panels)"
     _menu_option '8.' "$(_menu_t manage_uninstall)"
+    _menu_option '9.' "$(_menu_t manage_overview)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
@@ -754,6 +786,7 @@ manage_menu() {
       6) manage_run "$(_menu_t manage_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure ;;
       7) manage_external_panels_menu ;;
       8) manage_uninstall_menu ;;
+      9) manage_overview_screen ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
