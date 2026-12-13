@@ -87,6 +87,7 @@ class OverviewProviderTests(unittest.TestCase):
                 systemd_runtime_path=systemd,
                 command_runner=runner,
                 inspector_runner=self._inspectors,
+                mtproxyl_runner=self._inspectors,
                 ownership_probe=self._valid_ownership,
                 now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
             )
@@ -168,6 +169,7 @@ class OverviewProviderTests(unittest.TestCase):
                 systemd_runtime_path=root / "missing-systemd",
                 command_runner=lambda _argv: (None, "timeout"),
                 inspector_runner=lambda _argv, timeout=4.0: (None, "timeout"),
+                mtproxyl_runner=lambda _argv, timeout=4.0: (None, "timeout"),
                 ownership_probe=lambda: (
                     system_overview._component("ownership.ledger", "UNKNOWN", "UNKNOWN", [], ["probe timeout"]),
                     {"state": "UNKNOWN"},
@@ -212,6 +214,46 @@ class MtproxylRuntimeProbeTests(unittest.TestCase):
 
 
 class StructuredInspectorCommandTests(unittest.TestCase):
+    def test_snapshot_uses_mtproxyl_exit_one_json_runner_independently(self):
+        payload = {
+            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "status": "BLOCKED", "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
+            "checks": [{"level": "BLOCK", "label": "fixture", "detail": "blocked"}],
+        }
+        calls = {"strict": [], "mtproxyl": []}
+
+        def strict_runner(argv):
+            calls["strict"].append(argv)
+            if "haproxy_bootstrap_manager.py" in argv[1]:
+                return {"state": "OFF", "details": []}, None
+            return {}, None
+
+        def mtproxyl_runner(argv, timeout=4.0):
+            calls["mtproxyl"].append(argv)
+            return payload, None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            snapshot = system_overview.build_snapshot(
+                os_release_path=root / "missing-os-release",
+                uptime_path=root / "missing-uptime",
+                systemd_runtime_path=root / "missing-systemd",
+                command_runner=lambda _argv: (None, "command_not_installed"),
+                inspector_runner=strict_runner,
+                mtproxyl_runner=mtproxyl_runner,
+                ownership_probe=lambda: (
+                    system_overview._component("ownership.ledger", "UNKNOWN", "UNKNOWN", [], []),
+                    {"state": "UNKNOWN"},
+                ),
+                now=dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc),
+            )
+
+        components = {item["component_id"]: item for item in snapshot["components"]}
+        self.assertEqual(components["ingress.mtproxyl_runtime"]["health"], "DEGRADED")
+        self.assertEqual(snapshot["inspections"]["mtproxyl_runtime"]["counts"]["BLOCK"], 1)
+        self.assertEqual(len(calls["mtproxyl"]), 1)
+        self.assertTrue(any("haproxy_bootstrap_manager.py" in argv[1] for argv in calls["strict"]))
+
     def test_exit_one_json_report_is_preserved_for_blocked_inspector(self):
         payload = {
             "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
