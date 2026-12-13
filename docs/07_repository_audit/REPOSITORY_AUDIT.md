@@ -400,3 +400,20 @@ These values currently imply that bind address, transport selection and cipher a
 **Required behavior:** omit `SELFSTEAL_HOST` from JSON schema v1 unless a real consumer is added. If the host is intentionally fixed to loopback, encode that invariant in the relevant component validation rather than exposing a dead setting.
 
 **Required tests:** schema inventory must contain no unconsumed Selfsteal host field; tests must assert the actual Selfsteal bind target is loopback where required.
+
+### AUD-021 — Upstream WEB HAProxy fragments are not a managed external ingress provider
+
+**Severity:** P1 / topology capability and lifecycle ownership  
+**Evidence:** pinned MTProxyL 1.8.24 upstream commit `0a236e5ad68688972b5c752cd8ba736ffd065dfd`, files `lib/front.sh`, `lib/web.sh`, `lib/settings.sh`, and the branch's `INGRESS_TOPOLOGY_OPTIONS.md`.
+
+The pinned upstream source exposes three concepts that must not be conflated:
+
+1. `FRONT_SERVER=haproxy` is MTProxyL-managed HAProxy. Upstream writes its own `mtproxyl-haproxy.service`, manages the binary/config under MTProxyL paths, and controls that service even when it happens to reuse a system HAProxy binary.
+2. `WEB_FRONTEND=haproxy` and `WEB_FRONTEND=haproxy-nginx` generate partial WEB/MTProto HAProxy configuration. The generated output asks the operator to merge ACL/backend sections into an existing public frontend. It does not own or transact the external HAProxy service/config.
+3. The `haproxy-nginx` mode forwards to MTProxyL's private nginx TLS listener with PROXY protocol. It does not implement a unified Xray VLESS/REALITY/XHTTP + WEB/Selfmask + ACME + Telemt ingress provider.
+
+The external WEB path also leaves its HAProxy route in place when WEB is disabled and tells the operator to remove it manually. Therefore upstream support for these fragments is not equivalent to the requested external provider with inspect/render/validate/apply/rollback/uninstall ownership.
+
+**Required behavior:** keep `EXTERNAL_HAPROXY` unavailable until Server Deployment implements its own provider boundary and the complete route matrix is accepted. Reuse upstream fragments only as inputs to a normalized full config plan; never treat a generated fragment or the use of a system HAProxy binary as proof of provider ownership.
+
+**Required tests:** prove that provider inspection identifies the exact systemd unit/config/binary; ensure disable/uninstall removes only project-owned routes; test Xray, WEB, Selfmask, ACME and Telemt together; verify PROXY protocol and source-IP behavior; and verify rollback after validation/reload/health failures.
