@@ -85,7 +85,7 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
                 if argv[1] == "show":
                     return (
                         "LoadState=loaded\nActiveState=active\nSubState=running\n"
-                        "MainPID=4321\nExecStart={ path=/usr/sbin/haproxy ; }\n"
+                        "MainPID=4321\nExecStart={ path=/usr/sbin/haproxy ; argv[]=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg ; }\n"
                         "ControlGroup=/system.slice/edge-router.service\n",
                         None,
                     )
@@ -109,6 +109,10 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             self.assertEqual(result["selected_provider"]["value"], "UNKNOWN")
             self.assertEqual(result["provider_candidates"][0]["provider_candidate"],
                              "EXTERNAL_HAPROXY_CANDIDATE")
+            self.assertEqual(result["provider_candidates"][0]["binary_path"],
+                             "/usr/sbin/haproxy")
+            self.assertEqual(result["provider_candidates"][0]["config_paths"],
+                             ["/etc/haproxy/haproxy.cfg"])
             self.assertEqual(result["listeners"][0]["ownership_state"],
                              "VERIFIED_SYSTEMD_CGROUP")
             self.assertEqual(result["listeners"][0]["owner_units"], ["edge-router.service"])
