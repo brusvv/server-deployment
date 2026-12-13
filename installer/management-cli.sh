@@ -116,6 +116,15 @@ case "$1" in
           management_action mtproxyl.runtime.inspect
         fi
         ;;
+      providers)
+        [[ "${3:-}" == inspect && $# -ge 3 && $# -le 4 ]] || fail_usage "expected: ingress providers inspect [--json]"
+        if (($# == 4)) && [[ "$4" != --json ]]; then fail_usage "expected optional --json only"; fi
+        local -a provider_args=(
+          --services-env "$ROOT_DIR/config/services.env"
+        )
+        if (($# == 4)); then provider_args+=(--json); fi
+        python3 "$ROOT_DIR/checks/ingress-provider-discover.py" "${provider_args[@]}"
+        ;;
       *)
         fail_usage "unknown ingress command: ${2:-<missing>}"
         ;;
