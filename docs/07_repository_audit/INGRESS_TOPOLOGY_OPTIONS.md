@@ -1,7 +1,7 @@
 # Ingress topology selection: external HAProxy vs MTProxyL-managed HAProxy
 
-**Status:** architecture proposal; read-only provider discovery slice implemented; provider selection/lifecycle not implemented.  
-**Reviewed branch HEAD:** `249d628afe212fdde4baa3b181b9f1c0c35c5ae3`  
+**Status:** architecture proposal; read-only provider discovery and provider assessment contract implemented; provider selection/lifecycle not implemented.  
+**Initial architecture review baseline:** `249d628afe212fdde4baa3b181b9f1c0c35c5ae3`  
 **Scope:** same VPS ingress for Remnawave/Xray, Telemt/MTProxyL, WEB/Selfmask and optional ACME.
 
 ## 1. Decision to support
@@ -173,7 +173,7 @@ Keep `MTPROXYL_MANAGED` as the only supported mode today. Design the provider bo
 
 A discovery-only first slice now exists at `checks/ingress-provider-discover.py`, exposed as `manage.sh ingress providers inspect [--json]`. It enumerates HAProxy-named systemd units and also resolves custom-named service units from the cgroup of an observed HAProxy listener PID. It reports provider candidates, listener PID/cgroup ownership evidence, non-loopback port conflicts, and explicit provider selection if `INGRESS_PROVIDER` is later configured. It does not modify the current `config/services.env`, select a provider, adopt an external service, or enable external mode.
 
-The current output labels are intentionally candidate labels. `EXTERNAL_HAPROXY_CANDIDATE` is not a statement that Server Deployment owns that unit or may rewrite its config. Provider selection remains `UNKNOWN` when no explicit operator setting exists. This slice is covered by mocked systemctl/ss/procfs unit tests and the fast CI suite. Remaining work: harden discovery against cgroup/process visibility gaps, add explicit selection schema and mismatch checks, define provider capability records, and only then introduce provider-specific render/apply lifecycle.
+The current output labels are intentionally candidate labels. `EXTERNAL_HAPROXY_CANDIDATE` is not a statement that Server Deployment owns that unit or may rewrite its config. Provider selection remains `UNKNOWN` when no explicit operator setting exists. This slice is covered by mocked systemctl/ss/procfs unit tests and the fast CI suite. Follow-up work is to harden discovery against cgroup/process visibility gaps, add an explicit persisted selection schema and mismatch checks, and implement provider-specific capability probes before introducing any render/apply lifecycle.
 
 
 ## Follow-up verification — 2026-12-13
