@@ -48,6 +48,15 @@ def cgroup_memberships(text: str) -> set[str]:
     return paths
 
 
+def extract_execstart_paths(exec_start: str) -> tuple[str | None, list[str]]:
+    binary_match = re.search(r"(?:path=|argv\\[\\]=)(/[^ ;}]+)", exec_start)
+    binary = binary_match.group(1) if binary_match else None
+    configs = []
+    for match in re.finditer(r'(?:^|\\s)-f\\s+("[^"]+"|[^ ;}]+)', exec_start):
+        configs.append(match.group(1).strip('"'))
+    return binary, sorted(set(configs))
+
+
 def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]:
     exec_start = props.get("ExecStart", "")
     cgroup = props.get("ControlGroup", "")
@@ -61,7 +70,7 @@ def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]
     if "/opt/mtproxyl" in lowered or unit.lower().startswith("mtproxyl-"):
         evidence.append("unit or execution path contains MTProxyL-specific identity")
         return "MTPROXYL_MANAGED_CANDIDATE", evidence
-    if executable_match:
+    if binary_path and pathlib.PurePosixPath(binary_path).name == "haproxy":
         evidence.append("HAProxy executable is identified outside known MTProxyL paths")
         return "EXTERNAL_HAPROXY_CANDIDATE", evidence
     evidence.append("insufficient evidence to classify provider")
@@ -192,6 +201,8 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             "sub_state": props.get("SubState", "UNKNOWN"),
             "main_pid": int(props["MainPID"]) if props.get("MainPID", "").isdigit() else None,
             "exec_start": props.get("ExecStart", ""),
+            "binary_path": extract_execstart_paths(props.get("ExecStart", ""))[0],
+            "config_paths": extract_execstart_paths(props.get("ExecStart", ""))[1],
             "control_group": props.get("ControlGroup", ""),
             "provider_candidate": classification,
             "evidence": evidence,
