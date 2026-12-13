@@ -35,7 +35,7 @@ exit "${HANDOFF_EXIT_CODE:-0}"
     installer.chmod(0o700)
     discovery = root / "scripts" / "mtproxyl_release_discovery.py"
     discovery.write_text(
-        "print('1.8.21')\\n", encoding="utf-8"
+        "print('1.8.21')" + chr(10), encoding="utf-8"
     )
     (root / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
