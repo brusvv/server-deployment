@@ -61,8 +61,10 @@ python3 -m py_compile \
   checks/mtproxyl-runtime-inspect.py \
   checks/ingress-provider-discover.py \
   lib/ingress/provider_contract.py \
+  lib/ingress/runtime_evidence.py \
   tests/test_ingress_provider_discovery.py \
   tests/test_ingress_provider_contract.py \
+  tests/test_ingress_runtime_evidence.py \
   checks/mtproxyl-web-preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
@@ -108,6 +110,7 @@ echo "== Fast unit and configuration regressions =="
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
+python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
 bash tests/cascade-audit-i18n.sh
 bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
