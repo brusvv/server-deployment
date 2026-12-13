@@ -3,6 +3,10 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
+import urllib.error
+
+import scripts.mtproxyl_release_discovery as release_discovery
 
 from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
 
@@ -25,6 +29,36 @@ def asset(name, digest, size=100, tag=None):
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
+    def test_api_rate_limit_falls_back_to_atom_git_and_checksum_sidecar(self):
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        tag = "v1.8.24"
+        feed = (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<entry><link href="https://github.com/Liafanx/MTProxyL/releases/tag/v1.8.24"/>'
+            '</entry></feed>'
+        ).encode()
+
+        def fetch(url):
+            if url == API_URL:
+                raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, None)
+            if url == release_discovery.FEED_URL:
+                return feed
+            if url.endswith("/mtproxyl-1.8.24.tar.gz.sha256"):
+                return (("a" * 64) + "  mtproxyl-1.8.24.tar.gz\\n").encode()
+            if url.endswith(f"/{commit}/install.sh"):
+                return b"reviewed installer"
+            raise OSError("unexpected URL: " + url)
+
+        with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \\
+             patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
+            result = discover(fetch)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["version"], "1.8.24")
+        self.assertEqual(result[0]["status"], "verified")
+        self.assertEqual(result[0]["release_commit"], commit)
+        self.assertEqual(result[0]["digest"], "sha256:" + "a" * 64)
+
     def fetch_payload(self, payload):
         seen = []
         def fetch(url):
