@@ -60,10 +60,10 @@ def assess_mtproxyl_runtime_report(report: Any) -> dict[str, Any]:
         config = "UNKNOWN"
 
     backend_levels = [c["level"] for c in checks if c["label"].startswith("backend TCP ")]
-    if not backend_levels or "WARN" in backend_levels:
-        backend = "UNKNOWN"
-    elif "BLOCK" in backend_levels:
+    if "BLOCK" in backend_levels:
         backend = "BLOCK"
+    elif not backend_levels or "WARN" in backend_levels:
+        backend = "UNKNOWN"
     else:
         backend = "PASS"
 
