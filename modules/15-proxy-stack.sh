@@ -9,6 +9,8 @@ require_root
 
 ROOT="$SD_ROOT"
 MTPROXYL_INSTALLER_LOCAL="${MTPROXYL_INSTALLER_LOCAL:-$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh}"
+# Module 04 runs in a child Bash process and must receive the reviewed wrapper path.
+export MTPROXYL_INSTALLER_LOCAL
 MTPROXYL_DIR="${MTProxyL_DIR:-/opt/mtproxyl}"
 MTPROXYL_CLI="$MTPROXYL_DIR/mtproxyl.sh"
 MTPROXYL_SETTINGS="${MTPROXYL_SETTINGS:-$MTPROXYL_DIR/settings.conf}"
