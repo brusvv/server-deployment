@@ -154,7 +154,7 @@
       "action_id": "routing.sources.list",
       "domain": "routing",
       "safety_class": "read_only",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": false,
       "confirmation_required": false,
