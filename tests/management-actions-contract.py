@@ -39,9 +39,15 @@ def main() -> None:
         adapter = action.get("adapter", {})
         adapter_path = adapter.get("path")
         assert isinstance(adapter_path, str) and (ROOT / adapter_path).is_file(), action_id
-        assert adapter.get("type") == "python_cli", action_id
+        adapter_type = adapter.get("type")
+        assert adapter_type in {"python_cli", "shell_command"}, action_id
         assert adapter_path in dispatcher, f"{action_id}: adapter path is not used by dispatcher"
         assert isinstance(adapter.get("argv"), list) and all(isinstance(arg, str) for arg in adapter["argv"])
+        if adapter_type == "python_cli":
+            assert (ROOT / adapter_path).is_file(), action_id
+        else:
+            assert adapter_path == "install.sh" and adapter["argv"] == ["--check"], action_id
+            assert (ROOT / adapter_path).is_file(), action_id
 
         cli_contract = action.get("cli", {})
         cli_argv = cli_contract.get("argv")
