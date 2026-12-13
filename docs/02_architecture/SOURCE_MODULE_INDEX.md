@@ -8,6 +8,7 @@
 | `manage.sh` | Stable management entrypoint: no args opens TUI; explicit args dispatch to read-only CLI |
 | `installer/management-cli.sh` | Non-interactive management command adapter; delegates to shared action IDs |
 | `installer/management-actions.sh` | Allow-listed action dispatcher shared by management TUI and CLI |
+| `config/management-actions.json` | Machine-readable stable action IDs, safety metadata, entrypoint mappings and result contracts |
 | `installer/manage.sh` | Interactive management TUI facade and current menu/action wiring |
 | `installer/menu.sh` | Shared installer/menu presentation primitives and profile selection |
 | `installer/main.sh` | Interactive install/manage selector and profile stage orchestration |
@@ -114,6 +115,7 @@
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
 | `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |
 | `tests/management-cli.sh` | Disposable-fixture tests for root CLI dispatch, read-only command routing, help, invalid commands and non-TTY refusal |
+| `tests/management-actions-contract.py` | Action registry, safety metadata, dispatcher parity and RU/EN message-key contract |
 | `tests/orchestration/bridge_wizard.py` | Bridge wizard configuration and dry-run |
 | `tests/port-discovery.sh`, `tests/ports-validation.sh`, `tests/domain-validation.sh` | Port discovery and domain/port validation |
 | `tests/egamesapi-bridge-integration.sh` | eGamesAPI bridge integration |
