@@ -31,7 +31,7 @@ print_guidance() {
   if [[ -n "$style" ]]; then
    _ui_color "$style" "$line"; printf '\n'
   else
-   printf '%s\\n' "$line"
+   printf '%s\n' "$line"
   fi
  done
 }
