@@ -4,7 +4,7 @@
 
 sd_configuration_load() {
   local config_file="${SD_ROOT:?SD_ROOT is not set}/config/settings.json"
-  local output line key encoded value
+  local output key encoded value
 
   output="$(python3 "$SD_ROOT/lib/configuration/cli.py" export-env --config "$config_file")" || {
     if declare -F die >/dev/null 2>&1; then
@@ -30,7 +30,7 @@ sd_configuration_load() {
       printf 'ERROR: could not decode configuration value for %s\n' "$key" >&2
       return 1
     }
-    printf -v "$key" '%s' "$value"
-    export "$key"
+    # The key is restricted to the schema-owned allowlist above; export assignment data, not code.
+    export "$key=$value"
   done <<< "$output"
 }
