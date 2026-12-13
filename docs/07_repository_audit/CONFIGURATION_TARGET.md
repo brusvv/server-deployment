@@ -39,6 +39,9 @@ Use named sections to make ownership explicit:
 ```json
 {
   "schema_version": 1,
+  "ingress": {
+    "provider": "MTPROXYL_MANAGED"
+  },
   "network": {},
   "services": {},
   "domains": {},
@@ -48,13 +51,14 @@ Use named sections to make ownership explicit:
 }
 ```
 
-The example above is structural only; it is not a complete deployable configuration. Each section will have an explicit allowlist, required/optional status, type, default and validator. Unknown keys and missing required keys are errors. Optional features may have explicit disabled defaults.
+The example above is structural only; it is not a complete deployable configuration. Each section will have an explicit allowlist, required/optional status, type, default and validator. The new `ingress.provider` is a required explicit choice: `MTPROXYL_MANAGED` or `EXTERNAL_HAPROXY`. Do not add `AUTO`; silently transferring port/service ownership is unsafe. Provider-specific settings must be validated only by the selected provider. Unknown keys and missing required keys are errors. Optional features may have explicit disabled defaults.
 
 Use JSON values with native types:
 - ports: integers in the valid range;
 - feature toggles: booleans, not `"0"`/`"1"` strings;
 - domain lists: arrays of normalized hostnames;
 - network names: constrained string or array according to the consumer contract;
+- ingress provider: enum `MTPROXYL_MANAGED` or `EXTERNAL_HAPROXY`, with no implicit fallback;
 - paths and hostnames: strings with field-specific validation.
 
 Do not store derived values that can be computed deterministically. Do not silently replace invalid/missing values with defaults when that could change a listener, route or service owner.
