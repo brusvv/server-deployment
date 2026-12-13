@@ -45,7 +45,7 @@ esac
 EOF
 chmod 0700 "$fixture/bin/ss"
 
-valid="$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+valid="$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
 invalid="$tmp/invalid-installer.sh"
@@ -119,7 +119,7 @@ grep -q "MTProxyL bootstrap port 24443 is already occupied" "$tmp/bootstrap-busy
 # Check-only delegates to the reviewed wrapper's --check mode and must not run install.
 marker="$tmp/wrapper-check-called"
 installer_marker="$tmp/installer-ran"
-check_installer="$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+check_installer="$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
 mkdir -p "$fixture/scripts"
 cat > "$check_installer" <<'EOF'
 #!/usr/bin/env bash
@@ -153,9 +153,9 @@ for mode in run check; do
   set -e
   [[ "$status" -ne 0 ]] || { echo "Unreviewed installer unexpectedly passed in $mode mode" >&2; exit 1; }
   [[ ! -e "$marker" ]] || { echo "Unreviewed installer executed in $mode mode" >&2; exit 1; }
-  grep -q "Only the repository's pinned MTProxyL 1.8.21 wrapper is accepted" "$tmp/unreviewed-$mode.out" || {
+  grep -q "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted" "$tmp/unreviewed-$mode.out" || {
     cat "$tmp/unreviewed-$mode.out" >&2
-    echo "Expected pinned-wrapper rejection was not reported in $mode mode" >&2
+    echo "Expected reviewed-wrapper rejection was not reported in $mode mode" >&2
     exit 1
   }
 done
