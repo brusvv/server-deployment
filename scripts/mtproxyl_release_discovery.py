@@ -15,10 +15,6 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-try:
-    from mtproxyl_compatibility import CompatibilityRegistryError, load_registry
-except ModuleNotFoundError:  # imported as scripts.mtproxyl_release_discovery in tests
-    from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -82,14 +78,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
     """Return releases with installability status; fail closed on API errors."""
     fetch = fetch or _default_fetch
     try:
-        registry = load_registry()
-        verified_pins = {version: entry for version, entry in registry["versions"].items()
-                    if entry["status"] == "verified"}
         payload = json.loads(fetch(API_URL))
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
-    except CompatibilityRegistryError as exc:
-        raise DiscoveryError(f"invalid local compatibility registry: {exc}") from exc
     if not isinstance(payload, list):
         raise DiscoveryError("GitHub Releases response is not a JSON array")
 
@@ -115,12 +106,10 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         asset = _asset_for(release, version)
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
-        pin = verified_pins.get(version)
-        tag_commit = _pinned_tag_commit(tag, fetch) if pin and asset and digest_match else None
+        tag_commit = _pinned_tag_commit(tag, fetch) if asset and digest_match else None
         asset_size = asset.get("size") if asset else None
         is_verified = bool(
-            pin and tag_commit == pin["commit"] and asset and digest_match
-            and digest_match.group(1) == pin["archive_sha256"]
+            tag_commit and asset and digest_match
             and isinstance(asset_size, int) and not isinstance(asset_size, bool)
             and asset_size > 0
             and asset.get("browser_download_url")
@@ -134,12 +123,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             "digest": digest if digest_match else None,
             "status": "verified" if is_verified else "blocked",
             "reason": None if is_verified else (
-                "version is not in the reviewed compatibility registry"
-                if not pin else
-                "release tag does not resolve to the pinned commit, or exact asset/digest is missing or mismatched"
+                "release tag, exact archive asset, SHA-256 digest, or asset URL could not be verified"
             ),
-            "pinned_commit": pin["commit"] if is_verified else None,
-            "pinned_installer_blob": pin["installer_blob"] if is_verified else None,
+            "release_commit": tag_commit if is_verified else None,
         })
     results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
     return results
@@ -165,13 +151,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
-    parser.add_argument("--choose", action="store_true", help="interactively select a verified release; print only the selected version")
+    parser.add_argument("--choose", action="store_true", help="interactively select a stable release with verified GitHub metadata")
+    parser.add_argument("--resolve-version", metavar="VERSION", help="print the selected release commit and archive SHA-256")
     args = parser.parse_args(argv)
     try:
         releases = discover()
     except DiscoveryError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    if args.resolve_version:
+        selected = next((item for item in releases if item["version"] == args.resolve_version), None)
+        if selected is None or selected.get("status") != "verified":
+            print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable stable release", file=sys.stderr)
+            return 2
+        print(f'{selected["release_commit"]} {selected["digest"].removeprefix("sha256:")}')
+        return 0
     if args.choose:
         if not sys.stdin.isatty():
             print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
