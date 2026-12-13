@@ -153,7 +153,9 @@
           "mtproxyl",
           "inspect"
         ],
-        "aliases": []
+        "aliases": [
+          "--json"
+        ]
       },
       "tui": {
         "screen": "manage_network_services_menu",
@@ -164,7 +166,7 @@
         "type": "python_cli",
         "path": "checks/mtproxyl-runtime-inspect.py",
         "argv": [],
-        "output": "human"
+        "output": "human_or_json"
       },
       "ownership_gate": "not_applicable_read_only",
       "result": {
