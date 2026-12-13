@@ -333,3 +333,24 @@ If a manually edited or migrated `domains.env` contains duplicate keys, the valu
 The normal wizard-generated file writes one assignment per managed key, so this finding concerns pre-existing, manually edited, or legacy configuration files rather than the standard clean output.
 
 **Required behavior:** validate the existing file before presenting defaults; reject duplicate managed keys with filename and line numbers, or use one shared parser with an explicit duplicate policy. The wizard must never silently choose a different assignment than the runtime loader. Add a regression fixture with duplicate `PANEL_DOMAIN` and `REMNAWAVE_SNI_DOMAINS` assignments and assert that the wizard blocks without rewriting the file.
+
+
+
+### AUD-017 — WARP/MASQUE settings use a separate permissive parser
+
+**Severity:** P2 / configuration correctness and file-boundary consistency  
+**File:** `lib/warp_masque.py::load_settings`  
+**Evidence:** the loader reads `config/warp-masque.env` line by line, skips blank/comment lines and lines without `=`, splits on the first equals sign, accepts only keys already present in `DEFAULTS`, and strips quote characters from both ends of the value.
+
+This is a sixth independent Python-style configuration reader in addition to the five readers listed in AUD-015, although it consumes the separate optional `warp-masque.env` file rather than the shared `ports.env`, `services.env`, and `domains.env` files.
+
+The current behavior has several consequences:
+- malformed non-comment lines are silently ignored;
+- duplicate keys are resolved by last assignment wins without a diagnostic;
+- unknown keys are silently ignored;
+- quote stripping is not a real quoted-string parser and can alter values containing quote characters at their boundaries;
+- the loader follows a symlink if `config/warp-masque.env` is a symlink, unlike the regular-file checks used by some other configuration consumers.
+
+This is not evidence of remote exploitability; it is a separate consistency and operator-diagnostics gap. The WARP/MASQUE configuration should be brought under the same strict settings contract as the rest of the installer, or deliberately documented as a separate format with equivalent validation guarantees.
+
+**Required behavior:** use the shared configuration loader and schema for WARP/MASQUE settings; reject malformed lines, duplicate keys and unknown keys with file/line diagnostics; reject symlinked configuration files; validate all values before any state or API operation. Add tests for malformed lines, duplicate/unknown keys, quoted values containing quote characters, symlink rejection and invalid transport/tag values.
