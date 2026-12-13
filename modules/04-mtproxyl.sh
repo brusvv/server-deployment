@@ -44,9 +44,9 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   warn "$(sd_msg "MTPROXYL_INSTALLER_LOCAL is not set; optional proxy-stack installer preflight was skipped." "MTPROXYL_INSTALLER_LOCAL не задан. Предварительная проверка необязательного этапа прокси пропущена.")"
   exit 10
  fi
- [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "$(sd_msg "MTPROXYL_INSTALLER_LOCAL must be an absolute path." "MTPROXYL_INSTALLER_LOCAL должен содержать абсолютный путь.")"
- [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Installer must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
- bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
+ [[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" ]] || die "$(sd_msg "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted." "Допускается только проверенный bootstrap-wrapper MTProxyL из репозитория.")"
+ [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Reviewed bootstrap wrapper must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
+ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Reviewed MTProxyL bootstrap wrapper failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
  bash "$MTPROXYL_INSTALLER_LOCAL" --check
  info "$(sd_msg "Read-only MTProxyL bootstrap preflight complete; no installer or service was started." "Предварительная проверка MTProxyL bootstrap завершена. Установщик и службы не запускались.")"
  exit 0
@@ -55,28 +55,37 @@ bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
 if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  warn "$(sd_msg "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off." "Чтобы включить этот необязательный этап, задай MTPROXYL_INSTALLER_LOCAL.")"; exit 10
 fi
-[[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "$(sd_msg "MTPROXYL_INSTALLER_LOCAL must be an absolute path." "MTPROXYL_INSTALLER_LOCAL должен содержать абсолютный путь.")"
-[[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Installer must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
-bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
+[[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" ]] || die "$(sd_msg "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted." "Допускается только проверенный bootstrap-wrapper MTProxyL из репозитория.")"
+[[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]]
+bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Reviewed MTProxyL bootstrap wrapper failed Bash syntax validation." "Закреплённый wrapper MTProxyL не прошёл проверку синтаксиса Bash.")"
 
 assert_bootstrap_ports_safe
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<EOF
 Передача управления установщику MTProxyL. Перед запуском закрепи и проверь локальную копию установщика.
-Используй временный MTProto PROXY_PORT=${bootstrap_port}. На этом этапе WEB остаётся выключенным: закреплённый путь WEB в MTProxyL 1.8.21 требует публичный TCP/443.
+Используй временный MTProto PROXY_PORT=${bootstrap_port}. На этом этапе WEB остаётся выключенным: проверенная схема shared WEB MTProxyL требует публичный TCP/443.
 MTProxyL устанавливает движок Telemt и встроенный компонент HAProxy/Selfmask. Затем Server Deployment включает штатный режим пользовательской конфигурации MTProxyL и добавляет только временный SNI listener на TCP/24444.
 Существующий публичный Xray :443 не переносится и не изменяется.
 EOF
 else
 cat <<EOF
 MTProxyL bootstrap hand-off. Pin and review the local installer before execution.
-Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the pinned MTProxyL 1.8.21 WEB path requires public TCP/443.
+Use temporary MTProto PROXY_PORT=$bootstrap_port; WEB stays disabled during this phase because the reviewed MTProxyL shared-WEB topology requires public TCP/443.
 MTProxyL installs the Telemt engine and embedded HAProxy/Selfmask holder. Server Deployment then enables MTProxyL's native custom-config mode and adds only the temporary SNI listener on TCP/24444.
 The existing Xray public :443 is not moved or modified.
 EOF
 fi
 if confirm "$(sd_msg "Run reviewed local MTProxyL installer?" "Запустить проверенный локальный установщик MTProxyL?")"; then
  if ! ( : > /dev/tty ) 2>/dev/null; then die "$(sd_msg "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs." "Локальному установщику MTProxyL требуется управляющий терминал. Запуск без TTY запрещён, чтобы чувствительный вывод не попал в журналы.")"; fi
+ # Do not contact GitHub or ask for a version until the operator has confirmed
+ # this optional stage. Declining must remain an offline, clean optional skip.
+ selected_version="$(python3 "$SD_ROOT/scripts/mtproxyl_release_discovery.py" --choose)" || {
+  status=$?
+  [[ "$status" == 10 ]] && exit 10
+  die "$(sd_msg "MTProxyL release discovery or version selection failed." "Не удалось получить релизы MTProxyL или выбрать версию.")"
+ }
+ # The wrapper resolves the selected stable release commit and archive digest dynamically.
+ export MTPROXYL_VERSION="$selected_version"
  info "$(sd_msg "MTProxyL installer output is sent directly to the terminal and is not written to the run log." "Вывод установщика MTProxyL направляется напрямую в терминал и не записывается в журнал запуска.")"
  if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
   info "$(sd_msg "MTProxyL installer completed; interactive output was not persisted." "Установщик MTProxyL завершил работу. Его интерактивный вывод не сохранялся.")"

@@ -8,8 +8,9 @@ trap 'rm -rf -- "$TMP"' EXIT
 make_fixture() {
   local dir="$1"
   mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin"
-  cp "$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" "$dir/scripts/"
+  cp "$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" "$dir/scripts/"
   cp "$ROOT/vendor/mtproxyl/1.8.21/install.sh" "$dir/vendor/mtproxyl/1.8.21/"
+  cp "$ROOT/config/mtproxyl-compatibility.json" "$dir/config/"
   cat > "$dir/config/ports.env" <<'EOF'
 PUBLIC_HTTP_PORT="80"
 PUBLIC_HTTPS_PORT="443"
@@ -71,7 +72,7 @@ run_check() {
   local dir="$1"
   shift
   env PATH="$dir/bin:$PATH" SD_ROOT="$dir" SD_LANGUAGE=en "$@" \
-    bash "$dir/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" --check
+    bash "$dir/scripts/mtproxyl-bootstrap-wrapper.sh" --check
 }
 
 expect_failure() {
@@ -92,13 +93,13 @@ expect_failure() {
 fixture="$TMP/fixture"
 make_fixture "$fixture"
 
-# Baseline check is read-only and verifies all pinned files and local prerequisites.
+# Baseline check is read-only and verifies the reviewed bootstrap installer and local prerequisites.
 run_check "$fixture" >"$TMP/baseline.out" 2>&1 || {
   cat "$TMP/baseline.out" >&2
   exit 1
 }
 grep -Fq 'Preflight only: no MTProxyL installer' "$TMP/baseline.out"
-grep -Fq 'Pinned upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline.out"
+grep -Fq 'MTProxyL upstream version: 1.8.21' "$TMP/baseline.out"
 
 # Saved language must control the operator-facing wrapper summary and diagnostics.
 run_check "$fixture" SD_LANGUAGE=ru >"$TMP/baseline-ru.out" 2>&1 || {
@@ -106,13 +107,13 @@ run_check "$fixture" SD_LANGUAGE=ru >"$TMP/baseline-ru.out" 2>&1 || {
   exit 1
 }
 grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru.out"
-grep -Fq 'Закреплённый upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline-ru.out"
+grep -Fq 'Версия upstream MTProxyL: 1.8.21' "$TMP/baseline-ru.out"
 run_check "$fixture" SD_LANGUAGE=ru_RU >"$TMP/baseline-ru-regional.out" 2>&1 || {
   cat "$TMP/baseline-ru-regional.out" >&2
   exit 1
 }
 grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru-regional.out"
-grep -Fq 'Закреплённый upstream commit: 10b789b29a079be295a3bf850660832716a8bb83' "$TMP/baseline-ru-regional.out"
+grep -Fq 'Версия upstream MTProxyL: 1.8.21' "$TMP/baseline-ru-regional.out"
 sed -i 's/SELFMASK_DOMAIN="mask.example.com"/SELFMASK_DOMAIN="panel.example.com"/' "$fixture/config/domains.env"
 if run_check "$fixture" SD_LANGUAGE=ru >"$TMP/russian-error.out" 2>&1; then
   echo "Russian Selfmask/Panel SNI collision unexpectedly passed" >&2
@@ -121,18 +122,18 @@ fi
 grep -Fq 'SELFMASK_DOMAIN не должен совпадать с доменами SNI Remnawave' "$TMP/russian-error.out"
 sed -i 's/SELFMASK_DOMAIN="panel.example.com"/SELFMASK_DOMAIN="mask.example.com"/' "$fixture/config/domains.env"
 # The first install is MTProto-only on the temporary port; WEB stays disabled
-# until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
-grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+# until the separately gated final cutover because the reviewed MTProxyL shared-WEB topology requires :443.
+grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
+grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
+if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must not enable WEB" >&2
   exit 1
 fi
-if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must not request WEB shared layout" >&2
   exit 1
 fi
-if grep -Fq -- '--web-domain' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+if grep -Fq -- '--web-domain' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must defer WEB domain setup" >&2
   exit 1
 fi
@@ -155,6 +156,6 @@ expect_failure "Unresolvable Selfmask domain" "SELFMASK_DOMAIN has no resolvable
 
 # Integrity of the vendored upstream entrypoint is enforced before launch.
 printf '\n# tampered\n' >> "$fixture/vendor/mtproxyl/1.8.21/install.sh"
-expect_failure "Tampered vendor entrypoint" "Vendored MTProxyL installer hash mismatch" "$fixture"
+expect_failure "Tampered vendor entrypoint" "MTProxyL bootstrap installer hash mismatch" "$fixture"
 
-echo "Pinned MTProxyL wrapper preflight tests passed."
+echo "MTProxyL bootstrap wrapper preflight tests passed."

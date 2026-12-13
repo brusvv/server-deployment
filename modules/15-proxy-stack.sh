@@ -8,6 +8,7 @@ source "$SD_ROOT/lib/common.sh"
 require_root
 
 ROOT="$SD_ROOT"
+MTPROXYL_INSTALLER_LOCAL="${MTPROXYL_INSTALLER_LOCAL:-$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh}"
 MTPROXYL_DIR="${MTProxyL_DIR:-/opt/mtproxyl}"
 MTPROXYL_CLI="$MTPROXYL_DIR/mtproxyl.sh"
 MTPROXYL_SETTINGS="${MTPROXYL_SETTINGS:-$MTPROXYL_DIR/settings.conf}"
@@ -119,7 +120,7 @@ run_bootstrap_manager() {
 }
 
 # If the complete MTProxyL installation already exists, resume its bootstrap
-# configuration instead of running the clean-install-only pinned wrapper again.
+# configuration instead of running the clean-install-only reviewed bootstrap wrapper again.
 if is_mtproxyl_installed; then
   info "$(sd_msg "MTProxyL + HAProxy are already installed; resuming SNI bootstrap setup." "MTProxyL и HAProxy уже установлены. Продолжается настройка SNI bootstrap.")"
 elif mtproxyl_footprint_exists; then
@@ -127,19 +128,31 @@ elif mtproxyl_footprint_exists; then
   warn "$(sd_msg "Inspect MTProxyL paths and services manually, then use the SNI ingress menu to resume once the installation is consistent." "Проверь пути и службы MTProxyL вручную. Когда установка будет приведена в согласованное состояние, продолжи через меню SNI-входа.")"
   exit 11
 else
-  # The wrapper is deliberately a clean-install-only pinned installer.
+  # The wrapper is deliberately a clean-install-only reviewed bootstrap wrapper.
   if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
-    readonly PINNED_MTPROXYL_WRAPPER="$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+    readonly REVIEWED_MTPROXYL_WRAPPER="$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh"
     if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
-      info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the repository's pinned MTProxyL wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к закреплённому wrapper из репозитория.")"
+      info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the repository's reviewed MTProxyL bootstrap wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к проверенному bootstrap-wrapper из репозитория.")"
       exit 10
     fi
-    if [[ "$MTPROXYL_INSTALLER_LOCAL" != "$PINNED_MTPROXYL_WRAPPER" ]]; then
-      warn "$(sd_msg "Unreviewed MTProxyL installer path. The proxy stack accepts only the repository's pinned 1.8.21 wrapper." "Путь к установщику MTProxyL не проверен. Этап прокси принимает только закреплённый wrapper версии 1.8.21 из репозитория.")"
+    # Canonicalize the requested path to reject path tricks such as "..".
+    # The wrapper separately verifies the immutable vendored upstream blob.
+    requested_wrapper=
+    expected_wrapper=
+    requested_wrapper="$(realpath -e -- "$MTPROXYL_INSTALLER_LOCAL" 2>/dev/null)" || {
+      warn "$(sd_msg "Reviewed MTProxyL bootstrap wrapper path cannot be resolved." "Не удалось разрешить путь проверенного bootstrap-wrapper MTProxyL.")"
+      exit 11
+    }
+    expected_wrapper="$(realpath -e -- "$REVIEWED_MTPROXYL_WRAPPER" 2>/dev/null)" || {
+      warn "$(sd_msg "Reviewed MTProxyL bootstrap wrapper is missing." "Закреплённый wrapper MTProxyL отсутствует.")"
+      exit 11
+    }
+    if [[ "$requested_wrapper" != "$expected_wrapper" || ! -f "$expected_wrapper" || -L "$REVIEWED_MTPROXYL_WRAPPER" ]]; then
+      warn "$(sd_msg "Unreviewed MTProxyL installer path. The proxy stack accepts only the repository's reviewed bootstrap wrapper." "Путь к установщику MTProxyL не проверен. Этап прокси принимает только проверенный bootstrap-wrapper из репозитория.")"
       exit 11
     fi
-    if [[ ! -f "$PINNED_MTPROXYL_WRAPPER" || -L "$PINNED_MTPROXYL_WRAPPER" ]]; then
-      warn "$(sd_msg "Pinned MTProxyL wrapper is missing or is not a regular file." "Закреплённый wrapper MTProxyL отсутствует или не является обычным файлом.")"
+    if [[ ! -f "$REVIEWED_MTPROXYL_WRAPPER" || -L "$REVIEWED_MTPROXYL_WRAPPER" ]]; then
+      warn "$(sd_msg "Reviewed MTProxyL bootstrap wrapper is missing or is not a regular file." "Закреплённый wrapper MTProxyL отсутствует или не является обычным файлом.")"
       exit 11
     fi
     if ! bash -n "$MTPROXYL_INSTALLER_LOCAL"; then
@@ -168,7 +181,7 @@ else
   esac
 
   if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-    # Module 04 delegates to the pinned wrapper's read-only --check mode.
+    # Module 04 delegates to the reviewed bootstrap wrapper's read-only --check mode.
     if run_component "MTProxyL bootstrap preflight" "04-mtproxyl.sh"; then
       info "$(sd_msg "MTProxyL bootstrap preflight only; no installer or service was started." "Выполнена только предварительная проверка MTProxyL bootstrap. Установщик и службы не запускались.")"
       exit 0
@@ -209,7 +222,7 @@ if [[ ! -x "$MTPROXYL_CLI" || ! -f "$MTPROXYL_SETTINGS" || ! -x "$HAPROXY_BIN" |
   exit 11
 fi
 
-# MTProxyL 1.8.21 supports this lifecycle operation through its own CLI.
+# Reviewed MTProxyL releases support this lifecycle operation through their own CLI.
 # Do not edit settings.conf or manufacture a custom HAProxy config ourselves.
 if enable_custom_config; then
   :
@@ -227,7 +240,7 @@ else
   esac
 fi
 
-# The pinned MTProxyL installer normally starts its selected engine. Calling
+# The MTProxyL installer normally starts its selected engine. Calling
 # the native start command is idempotent and also repairs an installed-but-
 # stopped Telemt service before the SNI preflight checks its backend listener.
 if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then

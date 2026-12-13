@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only preflight for the pinned MTProxyL 1.8.21 WEB shared-mode transition.
+"""Read-only preflight for source-reviewed MTProxyL WEB shared-mode transitions.
 
 This check never invokes the upstream WEB enable command, changes settings,
 writes files, restarts services, or edits firewall rules. It verifies that the

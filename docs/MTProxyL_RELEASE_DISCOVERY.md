@@ -1,24 +1,39 @@
 # MTProxyL release discovery
 
-This is a read-only release discovery helper. It does not download, extract, or
-execute upstream release assets.
+This helper discovers stable MTProxyL releases from GitHub without a fixed
+release-version allowlist. It does not download, extract, or execute release
+assets.
 
-A GitHub Release is installable only when all of the following are true:
+A release is selectable only when all of the following hold:
 
 - its tag is a stable three-part SemVer;
 - exactly one asset named `mtproxyl-X.Y.Z.tar.gz` exists in that release;
-- GitHub provides a SHA-256 digest matching the local reviewed registry;
-- the release tag resolves (including annotated tags) to the reviewed immutable upstream commit;\n- the version has a reviewed installer blob pin.
+- GitHub publishes a valid SHA-256 digest and positive asset size;
+- the asset URL exactly matches the release tag and asset name;
+- the tag resolves (including annotated tags) to an immutable commit;
+- the root `install.sh` at that commit has the reviewed bootstrap blob
+  `c91373ffcebefdc5938233bd2fe7e0fb6ce926f1`.
 
-The shared policy lives in `config/mtproxyl-compatibility.json` and is validated
-by `scripts/mtproxyl_compatibility.py`. The initial registry intentionally
-contains only MTProxyL 1.8.21 with its upstream commit, installer blob, archive
-digest, and six WEB source blob pins. Releases such as 1.8.24 are discoverable
-but remain blocked until source, topology, and regression review is completed.
-The WEB preflight reads the same registry and rejects any installed version
-that is not marked `verified`; it does not carry a second independent set of
-source hashes. A missing/unavailable API is an error, never an empty list and
-never permission to fall back to latest.
+The reviewed bootstrap installer blob is currently identical across upstream
+releases 1.8.21 through 1.8.24. This is an installer-implementation constraint,
+not a fixed release-version pin: newer stable releases can be selected as long
+as they retain the reviewed bootstrap installer. If upstream changes
+`install.sh`, the release is blocked until that installer implementation is
+reviewed and the local bootstrap is updated.
+
+At install time the wrapper resolves the selected release's immutable commit
+and SHA-256 from GitHub metadata, exports the commit to the upstream installer,
+and injects an additional check that compares the downloaded archive bytes to
+the resolved SHA-256 before extraction. This closes the download-time TOCTOU
+gap. Because the expected digest is obtained dynamically from GitHub Release
+metadata rather than an independently maintained local allowlist, this design
+does not protect against a compromised upstream GitHub release or compromised
+GitHub metadata; it protects against mismatched or substituted bytes between
+metadata resolution and installation.
+
+The compatibility registry remains in use for the separate WEB topology/source
+preflight. It no longer gates which stable release versions appear as
+installable in the release selector.
 
 Run tests with:
 
@@ -26,6 +41,5 @@ Run tests with:
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 ```
 
-GitHub tag references are resolved through the Git database API and compared with the pinned commit; `target_commitish` is not treated as an immutable commit identifier.\n\nThe release selector is not yet wired into the production installer wrapper.
-That integration is a separate change and must preserve the wrapper's existing
-one-shot pinned bootstrap behavior. No manual version override is permitted.
+The `--check` wrapper mode remains offline and read-only; it does not resolve
+release metadata or contact GitHub.

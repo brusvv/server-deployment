@@ -287,7 +287,7 @@ def main() -> None:
         # Unknown versions must fail closed even when their source marker and branch are internally consistent.
         cli_path = mtproxyl / "mtproxyl.sh"
         original_cli = cli_path.read_text(encoding="utf-8")
-        cli_path.write_text(original_cli.replace('VERSION="1.8.21"', 'VERSION="1.8.24"'), encoding="utf-8")
+        cli_path.write_text(original_cli.replace('VERSION="1.8.21"', 'VERSION="1.8.25"'), encoding="utf-8")
         blocked_version = run(command, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
         assert blocked_version.returncode == 1
         assert "MTProxyL compatibility registry" in blocked_version.stdout
