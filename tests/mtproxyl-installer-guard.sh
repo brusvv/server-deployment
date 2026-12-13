@@ -65,7 +65,7 @@ expect_failure "Symlink installer" "$symlink"
 expect_failure "Invalid Bash installer" "$invalid"
 
 set +e
-PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
 status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
