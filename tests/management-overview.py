@@ -187,10 +187,6 @@ class OverviewProviderTests(unittest.TestCase):
             system_overview.build_snapshot(now=dt.datetime(2026, 12, 13))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MtproxylRuntimeProbeTests(unittest.TestCase):
     def test_invalid_report_is_unknown(self):
         component, summary = system_overview._mtproxyl_runtime_probe(
@@ -211,3 +207,7 @@ class MtproxylRuntimeProbeTests(unittest.TestCase):
         self.assertEqual(component["health"], "DEGRADED")
         self.assertEqual(component["ownership_state"], "UNKNOWN")
         self.assertEqual(summary["counts"]["BLOCK"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
