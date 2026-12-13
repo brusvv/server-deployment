@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only, bounded host overview snapshot for management CLI/TUI.
 
-This first slice deliberately reports only host facts it can prove locally.
-Subsystems without structured inspector contracts remain UNKNOWN; file presence
+This read-only provider composes bounded local inspectors into one typed snapshot.
+Subsystems without sufficient structured evidence remain UNKNOWN; file presence
 is never promoted to a health or ownership claim.
 """
 from __future__ import annotations
@@ -66,8 +66,8 @@ def _command_version(argv: list[str]) -> tuple[str | None, str | None]:
         return None, "execution_error"
     if result.returncode:
         return None, "command_failed"
-    value = (result.stdout or "").strip().splitlines()
-    return (value[0] if value else "available"), None
+    value = (result.stdout or "").strip()
+    return (value if value else "available"), None
 
 
 def _component(
