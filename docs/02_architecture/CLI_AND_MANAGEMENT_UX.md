@@ -279,7 +279,7 @@ unnecessary terminal clearing for piped output or logs.
 
 ## 10. Current implementation map and gaps
 
-Verified at branch HEAD `449ca9769d0dc95d19cceb50ede58ad45c2c9b7b`: 
+Initial source review baseline (subsequently extended by the action registry and TUI catalog): 
 
 - `install.sh` is the installer/stage entrypoint; `installer/main.sh` coordinates
   language selection, profile selection, domain wizard and profile stages.
@@ -461,3 +461,6 @@ The catalog deliberately distinguishes:
 The catalog does not pretend that legacy actions are already migrated. Mutating and destructive actions remain TUI-only until their application workflow, ownership checks, plan, approval, journal, verification and CLI result contract are ready. The uninstall entry is explicitly classified destructive and remains fail-closed.
 
 `tests/management-menu-catalog.py` compares the catalog against actual `manage_run` callsites. Adding, removing or renaming a menu action without updating its catalog now fails Fast/static CI.
+
+
+See also: [Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AND_OVERVIEW.md) for the target menu tree, overview snapshot, CLI grammar and rollout states.
