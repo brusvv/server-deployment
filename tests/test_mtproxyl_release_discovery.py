@@ -21,6 +21,11 @@ def release(tag, assets, **extra):
     return {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets, **extra}
 
 
+class _TTYInput(io.StringIO):
+    def isatty(self):
+        return True
+
+
 def asset(name, digest, size=100, tag=None):
     version = name.removeprefix("mtproxyl-").removesuffix(".tar.gz")
     release_tag = tag or f"v{version}"
@@ -328,8 +333,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=[record]), \
-             patch.object(release_discovery.sys.stdin, "isatty", return_value=True), \
-             patch("builtins.input", side_effect=["1"]), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("1\\n")), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
@@ -344,8 +348,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         ]
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=records), \
-             patch.object(release_discovery.sys.stdin, "isatty", return_value=True), \
-             patch("builtins.input", side_effect=["2", "1.8.25"]), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("2\\n1.8.25\\n")), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
