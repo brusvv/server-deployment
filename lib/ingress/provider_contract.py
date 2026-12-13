@@ -57,7 +57,7 @@ class IngressProvider:
             ownership = "UNVERIFIED"
 
         listener_probe_ok = not any(item.startswith("listener_discovery_") for item in warnings)
-        unit_probe_ok = not any(item.startswith("systemd_unit_discovery_") for item in warnings)
+        unit_probe_ok = not any(item.startswith(("systemd_unit_discovery_", "systemd_unit_show_")) for item in warnings)
         cgroup_evidence = (
             "PASS" if ownership == "VERIFIED_SYSTEMD_CGROUP"
             else "WARN" if ownership in {"CONFLICT", "UNVERIFIED"}
@@ -84,7 +84,7 @@ class IngressProvider:
         if not detected:
             evidence.append("no matching provider candidate was discovered")
         if not listener_probe_ok or not unit_probe_ok:
-            evidence.extend(item for item in warnings if item.startswith(("listener_discovery_", "systemd_unit_discovery_")))
+            evidence.extend(item for item in warnings if item.startswith(("listener_discovery_", "systemd_unit_discovery_", "systemd_unit_show_")))
         evidence.append("configuration, backend, PROXY Protocol and traffic acceptance are not inferred")
 
         return {
