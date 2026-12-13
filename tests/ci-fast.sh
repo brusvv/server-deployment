@@ -65,6 +65,7 @@ python3 -m py_compile \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
   tests/management-actions-contract.py \
+  tests/management-menu-catalog.py \
   tests/installer-contracts.py \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
@@ -112,6 +113,7 @@ bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
 bash tests/management-cli.sh
 python3 tests/management-actions-contract.py
+python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/remnanode-secret.py
