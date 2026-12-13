@@ -35,8 +35,11 @@ def _version(tag: str) -> tuple[int, int, int] | None:
 
 def _asset_for(release: dict[str, Any], version: str) -> dict[str, Any] | None:
     wanted = f"mtproxyl-{version}.tar.gz"
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return None
     matches = [
-        asset for asset in release.get("assets", [])
+        asset for asset in assets
         if isinstance(asset, dict) and asset.get("name") == wanted
     ]
     if len(matches) != 1:
@@ -59,10 +62,10 @@ def _default_fetch(url: str) -> bytes:
         return response.read()
 
 
-def _pinned_tag_commit(version: str, fetch) -> str | None:
+def _pinned_tag_commit(tag_name: str, fetch) -> str | None:
     """Resolve lightweight or annotated Git tags to their immutable commit."""
     try:
-        ref = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v{version}"))
+        ref = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/{tag_name}"))
         obj = ref.get("object", {})
         if obj.get("type") == "commit":
             return obj.get("sha")
@@ -115,7 +118,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
         pin = verified_pins.get(version)
-        tag_commit = _pinned_tag_commit(version, fetch) if pin and asset and digest_match else None
+        tag_commit = _pinned_tag_commit(tag, fetch) if pin and asset and digest_match else None
         is_verified = bool(
             pin and tag_commit == pin["commit"] and asset and digest_match
             and digest_match.group(1) == pin["archive_sha256"]
