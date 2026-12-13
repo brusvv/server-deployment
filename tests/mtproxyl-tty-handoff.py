@@ -21,6 +21,22 @@ def fixture(tmp: pathlib.Path):
         "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
     )
     (root / "bin" / "ss").chmod(0o700)
+    # The fixture uses the exact pinned-wrapper path required by the module,
+    # but substitutes a harmless fake installer so no upstream code runs.
+    (root / "scripts").mkdir()
+    installer = root / "scripts" / "mtproxyl-1.8.21-pinned-wrapper.sh"
+    installer.write_text(
+        """#!/usr/bin/env bash
+set -Eeuo pipefail
+printf 'MTProxyL_HANDOFF_TTY_MARKER\\n'
+if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
+exit "${HANDOFF_EXIT_CODE:-0}"
+""", encoding="utf-8")
+    installer.chmod(0o700)
+    discovery = root / "scripts" / "mtproxyl_release_discovery.py"
+    discovery.write_text(
+        "print('1.8.21')\\n", encoding="utf-8"
+    )
     (root / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -37,15 +53,6 @@ confirm() { return 0; }
 """, encoding="utf-8")
     module = root / "modules" / "04-mtproxyl.sh"
     module.write_bytes((ROOT / "modules" / "04-mtproxyl.sh").read_bytes())
-    installer = tmp / "fake-mtproxyl-installer.sh"
-    installer.write_text(
-        """#!/usr/bin/env bash
-set -Eeuo pipefail
-printf 'MTProxyL_HANDOFF_TTY_MARKER\\n'
-if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
-exit "${HANDOFF_EXIT_CODE:-0}"
-""", encoding="utf-8")
-    installer.chmod(0o700)
     return root, module, installer
 
 
