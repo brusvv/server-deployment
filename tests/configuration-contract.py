@@ -139,7 +139,7 @@ def main() -> None:
         env["SD_ROOT"] = str(ROOT)
         adapter = ROOT / "lib" / "configuration.sh"
         command = (
-            'source "$1"; sd_configuration_load "$2"; '
+            'set -e; source "$1"; sd_configuration_load "$2"; '
             'printf "%s|%s|%s|%s" "$PUBLIC_HTTP_PORT" "$SS_BRIDGE_ENABLED" '
             '"$INGRESS_PROVIDER" "$HTTP_REDIRECT_DOMAINS"'
         )
