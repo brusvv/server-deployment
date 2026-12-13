@@ -44,7 +44,7 @@ fi
 _bot_files=$(sed -n"""
 
 LATEST_FUNCTION_RE = re.compile(
-    r"^binengine_latest_version\\(\\) \\{.*?^\\}",
+    r"^binengine_latest_version\(\) \{.*?^\}",
     re.MULTILINE | re.DOTALL,
 )
 LATEST_FUNCTION = """binengine_latest_version() {
@@ -73,15 +73,11 @@ except Exception:
     if command -v git >/dev/null 2>&1; then
         _tag=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname \
             "https://github.com/${_repo}.git" 'refs/tags/*' 2>/dev/null \
-            | awk 'NR == 1 { sub(/^.*refs\\/tags\\//, ""); print; exit }') || true
+            | awk 'NR == 1 { sub(/^.*refs\/tags\//, ""); print; exit }') || true
     fi
     [[ -n "$_tag" ]] || return 1
     printf '%s\\n' "$_tag"
 }"""
-
-
-class InstallerPatchError(ValueError):
-    """Raised when an expected upstream installer anchor is absent or ambiguous."""
 
 
 def patch_binengine(source: str) -> str:
@@ -102,8 +98,6 @@ def patch_bootstrap_installer(source: str, expected_sha256: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, type=pathlib.Path)
-    parser.add_argument("--destination", required=True, type=pathlib.Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--bootstrap", action="store_true",
                       help="also patch the downloaded Telemt latest-version resolver")
