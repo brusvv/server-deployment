@@ -937,6 +937,18 @@
         "python3"
       ],
       "notes": "Checks every manage_run menu label against the machine-readable catalog, validates safety metadata and ensures only explicitly migrated actions are marked as shared-dispatcher actions."
+    },
+    {
+      "id": "ingress-provider-discovery",
+      "path": "tests/test_ingress_provider_discovery.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Exercises provider candidate classification, explicit selection handling, HAProxy listener parsing and systemd cgroup ownership mapping with mocked systemctl/ss and a temporary procfs fixture. Read-only discovery; no service or listener changes."
     }
   ],
   "required_coverage": [
