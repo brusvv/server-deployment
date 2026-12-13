@@ -428,7 +428,7 @@ def test_component_removal_fails_closed_without_ownership() -> None:
         rendered, code = run_pty(COMPONENT_SCRIPT, b"", env)
         log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
         assert code != 0, (code, rendered)
-        assert "resource ownership cannot yet be proven" in rendered, rendered
+        assert "владение ресурсами пока нельзя подтвердить" in rendered, rendered
         assert all(path.exists() for path in targets), (targets, rendered)
         assert outside.exists(), "unrelated fixture path was removed"
         assert log == "", f"uninstall performed a side effect before ownership proof: {log}"
