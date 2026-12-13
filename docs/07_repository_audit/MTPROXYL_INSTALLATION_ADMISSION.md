@@ -1,7 +1,7 @@
 # MTProxyL installation admission and compatibility policy
 
 **Status:** architecture proposal; not implemented.  
-**Reviewed HEAD:** `474cbca4f2ba802d130a420d5b3891278cac1842`
+**Reviewed HEAD:** `0bb628e51654ab02145f6763b95562ce5e16518b`
 
 ## 1. Operator request
 
