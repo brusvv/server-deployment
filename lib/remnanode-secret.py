@@ -49,7 +49,7 @@ def main() -> int:
         return 2
 
     index = matches[0]
-    if PLACEHOLDER not in lines[index] and "SECRET_KEY=" not in lines[index]:
+    if PLACEHOLDER not in lines[index]:
         print("Existing SECRET_KEY entry is not the expected eGamesAPI placeholder.", file=sys.stderr)
         return 2
 
