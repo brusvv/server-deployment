@@ -26,6 +26,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
+        shutil.copy(ROOT / "lib" / "system_overview.py", fixture / "lib" / "system_overview.py")
         shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(
@@ -41,6 +42,12 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             encoding="utf-8",
         )
         env = os.environ.copy()
+        fake_bin = fixture / "bin"
+        fake_bin.mkdir()
+        docker = fake_bin / "docker"
+        docker.write_text("#!/usr/bin/env bash\\nif [[ \\"$1 $2\\" == \\"info --format\\" ]]; then echo 27.1.0; else echo 2.29.1; fi\\n", encoding="utf-8")
+        docker.chmod(0o755)
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
         env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
@@ -101,6 +108,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert ("Create a backup" if language == "en" else "Создать резервную копию") not in plain, plain
             assert ("List backups" if language == "en" else "Список резервных копий") not in plain, plain
             assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+        if inputs.startswith(b"9"):
+            overview_title = "Overview" if language == "en" else "Обзор"
+            assert overview_title in plain, plain
+            assert "UNKNOWN" in plain, plain
         if inputs.startswith(b"1"):
             backup_actions = (
                 ["Create a backup", "List backups"]
