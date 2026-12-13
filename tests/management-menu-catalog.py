@@ -35,7 +35,8 @@ def main() -> None:
         assert safety in {"read_only", "mutating", "destructive"}, (key, safety)
         implementation = entry.get("implementation")
         assert implementation in {"shared_dispatcher", "legacy_direct"}, (key, implementation)
-        assert entry.get("cli_exposure") == "not_exposed", key
+        expected_cli_exposure = "exposed" if implementation == "shared_dispatcher" else "not_exposed"
+        assert entry.get("cli_exposure") == expected_cli_exposure, key
         assert entry.get("plan_required") is (safety != "read_only"), key
         assert entry.get("confirmation_required") is (safety != "read_only"), key
         assert isinstance(entry.get("ownership_gate"), str) and entry["ownership_gate"], key
