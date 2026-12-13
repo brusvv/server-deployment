@@ -16,8 +16,9 @@ assert 'docker compose down --rmi all --volumes --remove-orphans' in components
 assert 'docker-compose down --rmi all --volumes --remove-orphans' in components
 assert 'docker system prune' not in components
 assert 'docker image prune' not in components
-assert 'Images belonging to' in components and 'other projects are not targeted.' in components
-assert 'Образы других проектов не затрагиваются.' in components
+assert 'If another project' in components and 'containers in other projects' in components
+assert 'Если тот же образ используется другими проектами' in components
+assert 'контейнеры других проектов эта команда не останавливает.' in components
 assert 'Type the exact word REMOVE to permanently destroy' in components
 assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
 assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
