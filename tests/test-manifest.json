@@ -177,7 +177,7 @@
       "area": "haproxy",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "real_haproxy_with_strict_test_receiver",
+      "evidence_level": "real_haproxy_wire_protocol",
       "requires": [
         "python3",
         "haproxy"
