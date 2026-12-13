@@ -78,6 +78,16 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "blocked")
         self.assertIsNone(result[0]["asset"])
 
+    def test_malformed_asset_sizes_are_blocked_not_crashed(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        for invalid_size in ("100", None, True, 0, -1):
+            with self.subTest(size=invalid_size):
+                malformed = asset("mtproxyl-1.8.21.tar.gz", digest)
+                malformed["size"] = invalid_size
+                fetch, _ = self.fetch_payload([release("v1.8.21", [malformed])])
+                result = discover(fetch)
+                self.assertEqual(result[0]["status"], "blocked")
+
     def test_tag_commit_mismatch_blocks_known_version(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
         fetch, _ = self.fetch_payload([release("v1.8.21", [
