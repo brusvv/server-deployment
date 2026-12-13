@@ -73,7 +73,7 @@ def main() -> int:
     lines[index] = re.match(r"^(\s*-\s*)", lines[index]).group(1) + json.dumps(
         "SECRET_KEY=" + secret, ensure_ascii=False
     )
-    updated = "\\n".join(lines) + ("\\n" if original.endswith("\\n") else "")
+    updated = "\n".join(lines) + ("\n" if original.endswith("\n") else "")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = compose.with_name(compose.name + f".before-secret-key.{stamp}")
