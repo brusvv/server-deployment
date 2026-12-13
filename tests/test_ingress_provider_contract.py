@@ -102,8 +102,9 @@ class ProviderContractTests(unittest.TestCase):
 
     def test_runtime_evidence_updates_only_managed_provider_capabilities(self):
         runtime = {
-            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "schema_version": 2, "inspector": "mtproxyl.runtime.inspect",
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "config_binding": {"path": "/tmp/haproxy.cfg", "sha256": "a" * 64},
             "status": "READY", "counts": {"PASS": 2, "WARN": 0, "BLOCK": 0},
             "checks": [
                 {"level": "PASS", "label": "HAProxy syntax", "detail": "valid"},
@@ -113,6 +114,7 @@ class ProviderContractTests(unittest.TestCase):
         rows = assess_providers(
             {"value": "MTPROXYL_MANAGED", "source": "/fixture/services.env"},
             self.candidates, self.listeners, [], runtime,
+            runtime_config_binding={"path": "/tmp/haproxy.cfg", "sha256": "a" * 64},
         )
         managed, external = rows
         self.assertTrue(managed["runtime_evidence_valid"])
