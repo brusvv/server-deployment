@@ -18,8 +18,26 @@ if [[ -S "$NGINX_SOCKET" ]]; then
 else
  warn "$(sd_msg "Fallback socket not found; eGamesAPI may not be installed yet." "Fallback socket не найден. Возможно, eGamesAPI ещё не установлен.")"
 fi
+print_guidance() {
+ local line style
+ while IFS= read -r line || [[ -n "$line" ]]; do
+  if [[ -z "$line" ]]; then printf '\\n'; continue; fi
+  style=""
+  case "$line" in
+   "HAProxy "*|"В выбранном Config Profile"*|"После добавления inbound"*|"Затем открой"*|"Все существующие публичные Host"*|"Пока оставь"*|"Финальное переключение"*|"Не включай acceptProxyProtocol"*|"На этапе ручной подготовки"*|"Этот этап не изменяет"*) style="1;36" ;;
+   "- "*) style="1;32" ;;
+   "Не "*|"не меняй "*|"не включай "*|"не переназначай "*|"НЕ "*) style="1;33" ;;
+  esac
+  if [[ -n "$style" ]]; then
+   _ui_color "$style" "$line"; printf '\\n'
+  else
+   printf '%s\\n' "$line"
+  fi
+ done
+}
+
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
-cat <<'EOF'
+print_guidance <<'EOF'
 HAProxy должен занять публичный TCP/443 только после контролируемого переключения.
 После передачи этого порта HAProxy старый публичный inbound Xray не должен
 продолжать прослушивать 0.0.0.0:443.
@@ -92,7 +110,7 @@ acceptProxyProtocol=true сохранён на loopback inbound и Node уже �
 inbound и формат запроса обновления.
 EOF
 else
-cat <<'EOF'
+print_guidance <<'EOF'
 HAProxy must own public TCP/443 only after the guarded cutover. Do not leave the
 public Xray inbound bound to 0.0.0.0:443 once HAProxy takes that port.
 
