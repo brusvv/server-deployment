@@ -222,6 +222,8 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         is_verified = bool(
             isinstance(tag_commit, str) and SHA1_RE.fullmatch(tag_commit)
             and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
+            and isinstance(asset_size, int) and not isinstance(asset_size, bool)
+            and asset_size > 0
             and asset.get("browser_download_url")
                 == f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset['name']}"
         )
