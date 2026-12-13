@@ -199,3 +199,7 @@ Each assessment keeps separate `configured`, `detected`, and `ownership` fields,
 The capability vocabulary is deliberately conservative. Process/listener discovery and systemd cgroup ownership can be marked from the corresponding probe evidence. Configuration validity, backend readiness, PROXY Protocol compatibility and traffic acceptance remain `UNKNOWN`; finding an active HAProxy process or listener is not sufficient proof of those properties.
 
 The contract and its regression tests are included in fast CI and the test manifest. This is still an assessment interface, not a render/validate/apply lifecycle. External HAProxy remains an unsupported deployment mode pending the backend-only MTProxyL/Telemt and WEB/ACME acceptance gates above.
+
+### Follow-up verification — 2026-12-13 (systemd probe failure semantics)
+
+Provider capability reporting now treats a failed per-unit `systemctl show` as incomplete process/unit discovery, not just a failed `systemctl list-units` call. The exact `systemd_unit_show_*` warning is retained in provider evidence, and `process_discovery` remains `UNKNOWN` when any candidate-unit inspection fails. This closes a false-PASS path where enumeration succeeded but the properties needed to identify the HAProxy executable, unit state and cgroup could not be read. Regression coverage is part of `test_ingress_provider_contract.py` and the existing fast CI invocation.
