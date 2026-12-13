@@ -134,7 +134,7 @@ if [ "$1" = compose ] && [ "$2" = version ]; then
 fi
 if [ "$1" = compose ] && [ "$2" = down ]; then
   printf 'docker %s\\n' "$*" >> "$TEST_COMMAND_LOG"
-  exit 0
+  exit "${TEST_DOCKER_DOWN_EXIT:-0}"
 fi
 printf 'unexpected docker call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
 exit 64
@@ -222,6 +222,26 @@ def make_component_fixture(base: pathlib.Path) -> tuple[dict[str, str], list[pat
     return env, [remnawave, mtproxyl, haproxy, warp_state, state], outside
 
 
+def test_compose_failure_preserves_project_files() -> None:
+    with tempfile.TemporaryDirectory(prefix="uninstall-compose-failure-") as tmp:
+        base = pathlib.Path(tmp)
+        env, targets, outside = make_component_fixture(base)
+        env["TEST_DOCKER_DOWN_EXIT"] = "23"
+        rendered, code = run_pty(
+            COMPONENT_SCRIPT,
+            b"y\nREMOVE\n",
+            env,
+        )
+        command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
+
+        assert code != 0, (code, rendered)
+        assert "docker compose down --rmi all --volumes --remove-orphans" in command_log, command_log
+        assert all(path.exists() for path in targets), (targets, rendered)
+        assert outside.exists(), "unrelated fixture path was removed"
+        assert "systemctl disable --now mtproxyl-haproxy.service" not in command_log, command_log
+        assert "systemctl daemon-reload" not in command_log, command_log
+
+
 def test_component_removal() -> None:
     cases = (
         ("decline-n", b"n\n", "ru", False),
@@ -260,7 +280,7 @@ def test_component_removal() -> None:
             if should_delete:
                 assert all(not path.exists() for path in targets), (name, targets)
                 assert outside.exists(), f"{name}: unrelated fixture path was removed"
-                assert "docker compose down --volumes --remove-orphans" in command_log, (name, command_log)
+                assert "docker compose down --rmi all --volumes --remove-orphans" in command_log, (name, command_log)
                 assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl daemon-reload" in command_log, (name, command_log)
                 assert "Removal cancelled" not in rendered and "Удаление отменено" not in rendered, (name, rendered)
@@ -375,6 +395,7 @@ def test_self_removal() -> None:
 
 def main() -> None:
     test_component_removal()
+    test_compose_failure_preserves_project_files()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
 
