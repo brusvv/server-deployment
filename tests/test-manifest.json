@@ -895,7 +895,7 @@
       "area": "management",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "isolated_fixture_and_command_shims",
+      "evidence_level": "mocked_commands",
       "requires": [
         "bash",
         "python3"
