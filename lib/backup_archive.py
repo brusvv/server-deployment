@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 
@@ -69,15 +70,27 @@ def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...])
 
 
 def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
+    roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
+    roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
+    if not roots:
+        raise ArchiveValidationError(_operator_text("No allowed restore paths were configured.", "Не настроены разрешённые пути восстановления."))
+
     archive_path = Path(archive)
+    archive_fd: int | None = None
+    archive_file = None
     try:
         archive_fd = os.open(
             archive_path,
             os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
         )
         archive_file = os.fdopen(archive_fd, "rb")
+        archive_fd = None  # Ownership transferred to the file object.
         archive_stat = os.fstat(archive_file.fileno())
     except OSError as exc:
+        if archive_file is not None:
+            archive_file.close()
+        elif archive_fd is not None:
+            os.close(archive_fd)
         raise ArchiveValidationError(_operator_text(
             "Cannot safely open backup archive: {error}",
             "Не удалось безопасно открыть архив резервной копии: {error}",
@@ -96,11 +109,6 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
             "Архив превышает ограничение сжатого размера ({size} > {limit} байт).",
             size=archive_size, limit=MAX_ARCHIVE_BYTES,
         ))
-
-    roots = [os.path.abspath(root).lstrip("/") for root in allowed_roots]
-    roots = [root.rstrip("/") for root in roots if root.rstrip("/")]
-    if not roots:
-        raise ArchiveValidationError(_operator_text("No allowed restore paths were configured.", "Не настроены разрешённые пути восстановления."))
 
     try:
         tf = tarfile.open(fileobj=archive_file, mode="r:gz")
@@ -207,7 +215,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         validate_archive(argv[1], argv[2:])
-    except (ArchiveValidationError, OSError, tarfile.TarError) as exc:
+    except (ArchiveValidationError, OSError, tarfile.TarError, EOFError, zlib.error) as exc:
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
     print(_operator_text("Archive validation passed.", "Проверка архива прошла успешно."))
