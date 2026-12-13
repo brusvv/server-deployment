@@ -34,6 +34,7 @@ class Listener:
     host: str
     port: int
     owners: tuple[str, ...]
+    pids: tuple[int, ...]
 
 
 def _operator_text(english: str, russian: str) -> str:
@@ -286,7 +287,8 @@ def parse_ss(text: str) -> list[Listener]:
             continue
         tail = fields[5] if len(fields) > 5 else ""
         owners = tuple(re.findall(r'users:\(\("([^"]+)"', tail))
-        result.append(Listener(target.host, target.port, owners))
+        pids = tuple(sorted({int(value) for value in re.findall(r'\bpid=(\d+)\b', tail)}))
+        result.append(Listener(target.host, target.port, owners, pids))
     return result
 
 
@@ -321,6 +323,32 @@ def systemd_properties(text: str) -> dict[str, str]:
             key, value = line.split("=", 1)
             values[key] = value
     return values
+
+
+def cgroup_paths(text: str) -> set[str]:
+    paths = set()
+    for line in text.splitlines():
+        fields = line.split(":", 2)
+        if len(fields) == 3 and fields[2].startswith("/"):
+            paths.add(fields[2].rstrip("/") or "/")
+    return paths
+
+
+def pid_in_unit_cgroup(pid: int, unit_cgroup: str, proc_root: pathlib.Path) -> tuple[bool, str]:
+    expected = unit_cgroup.rstrip("/") or "/"
+    if not expected.startswith("/") or expected == "/":
+        return False, f"invalid or unscoped systemd ControlGroup {unit_cgroup!r}"
+    path = proc_root / str(pid) / "cgroup"
+    try:
+        actual_paths = cgroup_paths(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as exc:
+        return False, f"cannot read {path}: {exc}"
+    if not actual_paths:
+        return False, f"no cgroup membership found for PID {pid}"
+    matched = any(actual == expected or actual.startswith(expected + "/")
+                  for actual in actual_paths)
+    return matched, (f"PID {pid} belongs to {expected}" if matched else
+                     f"PID {pid} cgroup {sorted(actual_paths)} is outside {expected}")
 
 
 def inspect(args) -> int:
@@ -360,7 +388,7 @@ def inspect(args) -> int:
         unit = command([
             args.systemctl, "show", args.service, "--no-page",
             "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
-            "-p", "UnitFileState", "-p", "MainPID", "-p", "ExecStart",
+            "-p", "UnitFileState", "-p", "MainPID", "-p", "ExecStart", "-p", "ControlGroup",
         ], args.timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         report.add("BLOCK", "systemd unit", str(exc))
@@ -384,6 +412,10 @@ def inspect(args) -> int:
     report.add("PASS" if same_unit else "BLOCK", "systemd ExecStart",
                "unit references configured binary and config" if same_unit
                else f"expected both {binary} and {cfg}; got {exec_start or '<missing>'}")
+    unit_cgroup = props.get("ControlGroup", "")
+    cgroup_valid = unit_cgroup.startswith("/") and unit_cgroup != "/"
+    report.add("PASS" if cgroup_valid else "BLOCK", "systemd ControlGroup",
+               unit_cgroup or "missing or unscoped ControlGroup")
 
     try:
         sections = parse_sections(cfg.read_text(encoding="utf-8"))
@@ -613,7 +645,20 @@ def inspect(args) -> int:
                 continue
             owners = {owner for item in found for owner in item.owners}
             if "haproxy" in owners:
-                report.add("PASS", label, "HAProxy owns the listener")
+                report.add("PASS", label, "HAProxy process name reported by ss")
+                if not item.pids:
+                    report.add("BLOCK", f"{label} cgroup",
+                               "ss did not expose a PID; unit ownership cannot be verified")
+                elif not cgroup_valid:
+                    report.add("BLOCK", f"{label} cgroup",
+                               "systemd ControlGroup is unavailable or unscoped")
+                else:
+                    for listener_pid in item.pids:
+                        belongs, evidence = pid_in_unit_cgroup(
+                            listener_pid, unit_cgroup, pathlib.Path(args.proc_root)
+                        )
+                        report.add("PASS" if belongs else "BLOCK",
+                                   f"{label} cgroup PID {listener_pid}", evidence)
             elif owners:
                 report.add("BLOCK", label, f"owned by {', '.join(sorted(owners))}, not HAProxy")
             else:
@@ -669,6 +714,8 @@ def main() -> int:
     parser.add_argument("--binary", default=os.environ.get("HAPROXY_BIN", "/opt/mtproxyl-haproxy/sbin/haproxy"))
     parser.add_argument("--systemctl", default="systemctl")
     parser.add_argument("--ss", default="ss")
+    parser.add_argument("--proc-root", default="/proc",
+                        help="procfs root used for read-only listener PID cgroup verification")
     parser.add_argument("--target-public-port", type=int, default=443)
     parser.add_argument("--xray-host", default=os.environ.get("XRAY_LOOPBACK_HOST", "127.0.0.1"))
     parser.add_argument("--xray-port", type=int, default=int(os.environ.get("XRAY_LOOPBACK_PORT", "1443")))
