@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 def management_source() -> str:
     files = [ROOT / "installer" / "manage.sh"]
     files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
-    return "\\n".join(path.read_text(encoding="utf-8") for path in files)
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
 def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
