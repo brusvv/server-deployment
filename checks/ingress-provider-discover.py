@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import re
 import subprocess
@@ -203,17 +202,28 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         listener["owner_units"] = matched_units
         if not listener["pids"] or any(not paths for paths in pid_memberships.values()):
             listener["ownership_state"] = "UNKNOWN"
-        elif len(matched_units) == 1 and all(
-            any(path == next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "")
-                or path.startswith(next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "") + "/")
-                for path in paths)
-            for paths in pid_memberships.values()
-        ):
-            listener["ownership_state"] = "VERIFIED_SYSTEMD_CGROUP"
+        elif len(matched_units) == 1:
+            owner_cgroup = next(
+                (record["control_group"].rstrip("/")
+                 for unit, record in unit_records if unit == matched_units[0]),
+                "",
+            )
+            all_pids_match = bool(owner_cgroup) and all(
+                any(path == owner_cgroup or path.startswith(owner_cgroup + "/")
+                    for path in memberships)
+                for memberships in pid_memberships.values()
+            )
+            listener["ownership_state"] = (
+                "VERIFIED_SYSTEMD_CGROUP" if all_pids_match else "UNMATCHED"
+            )
         elif len(matched_units) > 1:
             listener["ownership_state"] = "CONFLICT"
         else:
             listener["ownership_state"] = "UNMATCHED"
+        listener["provider_candidates"] = sorted({
+            record["provider_candidate"]
+            for unit, record in unit_records if unit in matched_units
+        })
 
     conflicts = []
     by_port: dict[int, list[dict[str, Any]]] = {}
