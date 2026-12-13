@@ -420,7 +420,7 @@ binengine_installed() { :; }
 """
         patched = patch_binengine(source)
         self.assertIn("releases.atom", patched)
-        self.assertIn("git ls-remote --tags", patched)
+        self.assertRegex(patched, r"git(?: -c versionsort\.suffix=-)? ls-remote --tags")
         self.assertNotIn("api.github.com/repos/${TELEMT_GITHUB}/releases/latest", patched)
 
     def test_latest_resolver_patch_rejects_missing_or_ambiguous_function(self):
