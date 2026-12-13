@@ -229,3 +229,28 @@ The interactive selector is populated by `_reviewed_releases()`, which returns o
 This conflates artifact integrity, source review, topology compatibility, installation provenance and runtime health. It prevents read-only adoption/inspection of existing installations that are not in the registry, even when their actual capabilities could be inspected independently. At the same time, a registry entry marked verified does not by itself prove that the installed runtime is healthy or that its live topology matches the expected one.
 
 **Required behavior:** make the compatibility registry a certification signal, not the admission gate for discovery and read-only adoption. Introduce installation provenance (`MANAGED_PINNED`, `EXTERNAL_DETECTED`, `CUSTOM_OR_FORK`, `UNKNOWN`) separately from capability confidence (`CERTIFIED`, `OBSERVED_COMPATIBLE`, `PARTIAL`, `UNVERIFIED`, `INCOMPATIBLE`, `CONFLICT`). Allow unknown/custom/existing installations into read-only inventory and backup/report workflows. Keep privileged execution integrity checks mandatory: no installer execution without a trusted expected digest, no public listener cutover without capability acceptance, and no update/uninstall without verified ownership. See `MTPROXYL_INSTALLATION_ADMISSION.md`.
+
+
+
+### AUD-013 — MTProxyL release status names overstate what each verification stage proves
+
+**Severity:** P1 / release admission semantics and operator trust  
+**Reviewed HEAD:** `da1d01b25ab4436426a207c76f63b2efe4dba089`  
+**Evidence:** `scripts/mtproxyl_release_discovery.py::discover`, `_reviewed_releases`, `_resolve_reviewed_version`; `scripts/mtproxyl_compatibility.py::load_registry`, `verified_version`; `config/mtproxyl-compatibility.json`; `tests/test_mtproxyl_release_discovery.py`.
+
+There are three distinct levels of evidence, but the code currently uses the same `verified` label for more than one:
+
+1. Live release discovery marks a release `verified` when the stable tag resolves to a commit, the exact asset metadata and SHA-256 digest metadata are present, and the root `install.sh` blob matches the pinned bootstrap installer. This does **not** inspect or pin every runtime module, prove the running installation's health, or establish topology compatibility.
+2. The local compatibility registry's `verified` entries additionally require a pinned commit, installer blob, archive digest, a fixed set of WEB-related source blob hashes, and a non-empty topology description. The registry loader validates the shape and hashes, but does not itself prove that the declared topology has passed disposable-VM/runtime acceptance.
+3. The actual selector does not consume live discovery results: `--choose` calls `_reviewed_releases()`, which reads only registry entries marked `verified`. The test proving a new release can be discovered without a registry entry tests `discover()` only; it does not prove that the release is selectable or installable. `--resolve-version` also resolves only from the registry.
+
+The operator-facing word `VERIFIED` therefore hides whether the evidence is release-metadata integrity, source review, or runtime acceptance. It also makes the current admission gate harder to remove safely because the UI has no distinct state for discovered-but-uncertified releases.
+
+**Required behavior:** use explicit evidence labels, for example `METADATA_VALID`, `SOURCE_REVIEWED`, `RUNTIME_ACCEPTED`, and `BLOCKED`. Keep provenance and compatibility confidence as separate dimensions (AUD-012). Make the selector show certified/source-reviewed and discovered-but-uncertified releases as separate groups; discovery alone must never grant production install/cutover permission. Bind any install execution to an immutable commit and a trusted expected archive digest. If runtime acceptance has not been recorded for the exact release/topology/OS matrix, label it accordingly.
+
+**Required regression tests:**
+- A stable release absent from the registry appears in the discovered-but-uncertified group, not the certified group.
+- The same release cannot pass production install/cutover gates without required source and runtime evidence.
+- Registry source pins do not implicitly set runtime acceptance to PASS.
+- `--resolve-version` behavior is explicitly tested for metadata-valid-but-uncertified versions and cannot silently fall back to a floating tag.
+- UI labels accurately distinguish metadata integrity, source review and runtime acceptance.
