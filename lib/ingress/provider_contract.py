@@ -90,7 +90,7 @@ class IngressProvider:
         runtime_evidence = None
         if self.provider_id == "MTPROXYL_MANAGED" and runtime_report is not None:
             runtime_evidence = assess_mtproxyl_runtime_report(runtime_report)
-            if runtime_evidence["valid"]:
+            if runtime_evidence["applicable"]:
                 capabilities.update(runtime_evidence["capabilities"])
 
         evidence = []
@@ -121,6 +121,8 @@ class IngressProvider:
             "adoption": "NOT_PERFORMED",
             "candidate_units": sorted(units),
             "runtime_evidence_valid": bool(runtime_evidence and runtime_evidence["valid"]),
+            "runtime_evidence_freshness": runtime_evidence["freshness"] if runtime_evidence else "NOT_SUPPLIED",
+            "runtime_evidence_applied": bool(runtime_evidence and runtime_evidence["applicable"]),
         }
 
 
