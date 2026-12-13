@@ -21,6 +21,7 @@ _IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _PROVIDER_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\.service$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_RFC3339_UTC_RE = re.compile(r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$")
 _SECRET_KEY_RE = re.compile(r"(?:token|password|passwd|secret|private.?key|credential)", re.I)
 
 
@@ -61,7 +62,7 @@ def _uuid(value: Any, path: str) -> str:
 
 
 def _timestamp(value: Any, path: str) -> None:
-    text = _text(value, path, max_length=40)
+    text = _text(value, path, pattern=_RFC3339_UTC_RE, max_length=40)
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
