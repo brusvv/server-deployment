@@ -15,7 +15,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from mtproxyl_compatibility import CompatibilityRegistryError, load_registry
+try:
+    from mtproxyl_compatibility import CompatibilityRegistryError, load_registry
+except ModuleNotFoundError:  # imported as scripts.mtproxyl_release_discovery in tests
+    from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
