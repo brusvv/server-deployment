@@ -10,7 +10,7 @@ management_action() {
   case "$action_id" in
     system.validate)
       (($# == 0)) || {
-        printf 'ERROR: system.validate does not accept arguments.\\n' >&2
+        printf 'ERROR: system.validate does not accept arguments.\n' >&2
         return 2
       }
       bash "$ROOT_DIR/install.sh" --check
