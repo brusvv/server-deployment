@@ -9,6 +9,7 @@ mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/chec
 cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
 cp "$ROOT/installer/management-cli.sh" "$TMP/installer/management-cli.sh"
+cp "$ROOT/installer/management-actions.sh" "$TMP/installer/management-actions.sh"
 cp "$ROOT/lib/common.sh" "$TMP/lib/common.sh"
 cp "$ROOT/lib/config.sh" "$TMP/lib/config.sh"
 : > "$TMP/config/ports.env"
