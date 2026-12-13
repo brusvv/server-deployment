@@ -41,7 +41,7 @@ grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/management
 grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
-grep -q 'data="$(management_action haproxy.bootstrap.inspect --json' "$ROOT/installer/manage.sh"
+grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "$ROOT/installer/manage.sh"
 
 help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
