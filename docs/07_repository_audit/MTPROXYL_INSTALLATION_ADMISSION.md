@@ -112,7 +112,7 @@ The release discovery code should retain immutable commit and digest checks. The
 - [ ] **A2 — Capability contract:** define capability checks for Telemt, HAProxy, WEB, Selfmask, ACME and PROXY Protocol.
 - [ ] **A3 — Adoption report:** implement non-mutating inspection and redacted report.
 - [ ] **A4 — Release selector:** separate certified releases from discovered-but-uncertified releases.
-- [ ] **A5 — Safe experimental install:** permit isolated disposable-VM install of unc ertified releases only with verified archive digest and a distinct test profile.
+- [ ] **A5 — Safe experimental install:** permit isolated disposable-VM install of uncertified releases only with verified archive digest and a distinct test profile.
 - [ ] **A6 — Controlled mutation:** allow specific features only when their required capabilities pass; keep public cutover blocked until full acceptance.
 - [ ] **A7 — Lifecycle ownership:** update, disable and uninstall only resources whose ownership is proven.
 
