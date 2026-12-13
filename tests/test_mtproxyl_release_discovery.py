@@ -194,11 +194,13 @@ class ReleaseDiscoveryTests(unittest.TestCase):
 
     def test_shared_registry_contains_only_reviewed_baseline(self):
         registry = load_registry()
-        self.assertEqual(list(registry["versions"]), ["1.8.21"])
+        self.assertEqual(list(registry["versions"]), ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
         self.assertEqual(verified_version("1.8.21", registry)["commit"],
                          "10b789b29a079be295a3bf850660832716a8bb83")
+        self.assertEqual(verified_version("1.8.24", registry)["commit"],
+                         "0a236e5ad68688972b5c752cd8ba736ffd065dfd")
         with self.assertRaises(CompatibilityRegistryError):
-            verified_version("1.8.24", registry)
+            verified_version("1.8.25", registry)
 
     def test_malformed_registry_schema_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
