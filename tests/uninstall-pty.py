@@ -229,7 +229,7 @@ def test_compose_failure_preserves_project_files() -> None:
         env["TEST_DOCKER_DOWN_EXIT"] = "23"
         rendered, code = run_pty(
             COMPONENT_SCRIPT,
-            b"y\\nREMOVE\\n",
+            b"y\nREMOVE\n",
             env,
         )
         command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
