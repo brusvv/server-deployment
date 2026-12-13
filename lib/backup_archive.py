@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import posixpath
 import sys
 import tarfile
 from pathlib import Path
@@ -20,6 +19,50 @@ class ArchiveValidationError(ValueError):
 
 def _inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...]) -> None:
+    """Reject symlinked destination components without following them."""
+    current = filesystem_root
+    try:
+        root_stat = current.lstat()
+    except OSError as exc:
+        raise ArchiveValidationError(_operator_text(
+            "Cannot inspect restore root {path}: {error}",
+            "Не удалось проверить корневой каталог восстановления {path}: {error}",
+            path=current, error=exc,
+        )) from exc
+    if not current.is_dir() or current.is_symlink():
+        raise ArchiveValidationError(_operator_text(
+            "Restore root must be a real directory, not a symlink: {path}",
+            "Корень восстановления должен быть настоящим каталогом, а не symlink: {path}",
+            path=current,
+        ))
+
+    for index, part in enumerate(parts):
+        current = current / part
+        try:
+            current.lstat()
+        except FileNotFoundError:
+            break
+        except OSError as exc:
+            raise ArchiveValidationError(_operator_text(
+                "Cannot inspect destination component {path}: {error}",
+                "Не удалось проверить компонент пути назначения {path}: {error}",
+                path=current, error=exc,
+            )) from exc
+        if current.is_symlink():
+            raise ArchiveValidationError(_operator_text(
+                "Destination path contains a symlink: {path}",
+                "Путь назначения содержит symlink: {path}",
+                path=current,
+            ))
+        if index < len(parts) - 1 and not current.is_dir():
+            raise ArchiveValidationError(_operator_text(
+                "Destination parent is not a directory: {path}",
+                "Родительский компонент назначения не является каталогом: {path}",
+                path=current,
+            ))
 
 
 def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: str = "/") -> None:
@@ -43,7 +86,7 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
             raise ArchiveValidationError(_operator_text("Backup archive is empty.", "Архив резервной копии пуст."))
 
         names: set[str] = set()
-        symlinks: set[str] = set()
+        member_types: dict[str, str] = {}
         normalized: list[tuple[tarfile.TarInfo, str]] = []
 
         for member in members:
@@ -64,41 +107,39 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
             if not any(_inside(name, root) for root in roots):
                 raise ArchiveValidationError(_operator_text("Path is outside configured backup roots: {name}", "Путь находится вне настроенных каталогов резервной копии: {name}", name=name))
 
+            if member.issym():
+                raise ArchiveValidationError(_operator_text(
+                    "Symbolic links are not allowed in backup archives: {name}",
+                    "Символические ссылки запрещены в архивах резервных копий: {name}",
+                    name=name,
+                ))
             if member.islnk():
                 raise ArchiveValidationError(_operator_text("Hard links are not allowed in backups: {name}", "Жёсткие ссылки запрещены в архивах резервных копий: {name}", name=name))
-            if not (member.isfile() or member.isdir() or member.issym()):
+            if not (member.isfile() or member.isdir()):
                 raise ArchiveValidationError(_operator_text("Unsupported archive entry type: {name}", "Неподдерживаемый тип записи архива: {name}", name=name))
 
             if member.mode & 0o7000:
                 raise ArchiveValidationError(_operator_text("Special permission bits are not allowed in backups: {name}", "Специальные биты прав доступа запрещены в резервных копиях: {name}", name=name))
 
-            if member.issym():
-                link = member.linkname
-                if not link or link.startswith("/") or "\x00" in link:
-                    raise ArchiveValidationError(_operator_text("Unsafe symlink target in {name}: {link}", "Недопустимая цель symlink в {name}: {link}", name=name, link=repr(link)))
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
-                if target == ".." or target.startswith("../") or not any(_inside(target, root) for root in roots):
-                    raise ArchiveValidationError(_operator_text("Symlink escapes configured backup roots: {name} -> {link}", "Symlink выходит за пределы настроенных каталогов резервной копии: {name} -> {link}", name=name, link=link))
-                symlinks.add(name)
-
+            member_types[name] = "dir" if member.isdir() else "file"
             normalized.append((member, name))
 
-        for member, name in normalized:
+        # A regular file cannot also be an ancestor of another archive member.
+        for _, name in normalized:
             parts = name.split("/")
             for index in range(1, len(parts)):
                 parent = "/".join(parts[:index])
-                if parent in symlinks:
-                    raise ArchiveValidationError(_operator_text("Archive writes through symlink {parent}: {name}", "Архив записывает данные через symlink {parent}: {name}", parent=parent, name=name))
+                if member_types.get(parent) == "file":
+                    raise ArchiveValidationError(_operator_text(
+                        "Archive path collides with a regular file: {parent} -> {name}",
+                        "Путь архива конфликтует с обычным файлом: {parent} -> {name}",
+                        parent=parent, name=name,
+                    ))
 
-            parent_path = Path(filesystem_root)
-            for part in parts[:-1]:
-                parent_path = parent_path / part
-                if parent_path.is_symlink():
-                    raise ArchiveValidationError(_operator_text("Destination parent is a symlink: {parent}", "Родительский каталог назначения является symlink: {parent}", parent=parent_path))
-
-            destination = Path(filesystem_root).joinpath(*parts)
-            if not member.issym() and destination.is_symlink():
-                raise ArchiveValidationError(_operator_text("Destination is an existing symlink: {destination}", "Файл назначения уже является symlink: {destination}", destination=destination))
+        root = Path(filesystem_root).absolute()
+        _check_destination_components(root, ())
+        for _, name in normalized:
+            _check_destination_components(root, tuple(name.split("/")))
 
 
 def main(argv: list[str]) -> int:
