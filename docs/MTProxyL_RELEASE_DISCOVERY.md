@@ -31,6 +31,12 @@ does not protect against a compromised upstream GitHub release or compromised
 GitHub metadata; it protects against mismatched or substituted bytes between
 metadata resolution and installation.
 
+The interactive selector shows only the five newest verified stable releases.
+Older versions can be entered manually, but they must still appear in the discovered
+stable release metadata and pass the same immutable tag, asset, digest and installer
+verification. Unverified releases are never selectable and are not listed as
+blocked entries in the menu.
+
 The compatibility registry remains in use for the separate WEB topology/source
 preflight. It no longer gates which stable release versions appear as
 installable in the release selector.
