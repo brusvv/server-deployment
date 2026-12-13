@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -301,11 +302,11 @@ def _reviewed_releases() -> list[dict[str, Any]]:
 
 
 def _paint(value: str, style: str, enabled: bool) -> str:
-    return f"\\033[{style}m{value}\\033[0m" if enabled else value
+    return f"\033[{style}m{value}\033[0m" if enabled else value
 
 
 def _render_version_menu(releases: list[dict[str, Any]]) -> None:
-    color = sys.stderr.isatty() and not __import__("os").environ.get("NO_COLOR") and __import__("os").environ.get("TERM") != "dumb"
+    color = sys.stderr.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
     print("", file=sys.stderr)
     print(_paint("◆ MTProxyL — проверенные версии", "1;36", color), file=sys.stderr)
     print(_paint("────────────────────────────────────────────────────────", "2", color), file=sys.stderr)
