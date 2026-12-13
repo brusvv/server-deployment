@@ -161,6 +161,19 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             with self.assertRaises(LedgerStoreError):
                 store.load()
 
+    def test_symlink_parent_component_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            real_parent = base / "real-parent"
+            real_parent.mkdir(mode=0o700)
+            target = real_parent / "ownership"
+            target.mkdir(mode=0o700)
+            link = base / "parent-link"
+            link.symlink_to(real_parent, target_is_directory=True)
+            store = OwnershipLedgerStore(link / "ownership", _owner_uid=os.geteuid())
+            with self.assertRaises(LedgerStoreError):
+                store.load()
+
     def test_writable_parent_directory_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             store, directory = self.make_store(Path(tmp))
@@ -187,7 +200,7 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             updated = copy.deepcopy(document())
             updated["resources"][0]["lifecycle"] = "DECOMMISSIONING"
             with mock.patch("ownership.store.os.replace", side_effect=OSError("injected replace failure")):
-                with self.assertRaises(OSError):
+                with self.assertRaises(LedgerStoreError):
                     store.save(updated, expected_digest=revision)
             self.assertEqual(store.load()[1], revision)
             self.assertEqual(list(directory.glob(".ledger.*.tmp")), [])
