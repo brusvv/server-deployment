@@ -856,7 +856,7 @@
       "area": "configuration",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "unit_and_local_filesystem",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3"
       ],
