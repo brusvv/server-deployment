@@ -203,9 +203,10 @@ The following baseline decisions are captured in [CONFIGURATION_TARGET.md](CONFI
 - Remove `SD_DOMAINS_FILE`; retain `SD_REMNAWAVE_API_STATE_FILE` only as a credential-store path override.
 - Secrets remain outside the main settings document.
 
-Two source-backed decisions remain open before the schema can be frozen:
+One source-backed decision remains open before the ingress provider portion of the schema can be frozen:
 
-1. Verify the complete supported Shadowsocks cipher/method enum from the bridge implementation and its upstream dependency.
-2. Verify the exact external-HAProxy package, config path, service-unit and ownership contract. External mode must remain unavailable until this provider is implemented and passes disposable-VM acceptance.
+1. Verify the exact external-HAProxy package, config path, service-unit and ownership contract. External mode must remain unavailable until this provider is implemented and passes disposable-VM acceptance.
+
+The Shadowsocks bind/network/method settings are not carried forward because no production consumer exists; the current bridge contract actively consumes only enabled + port.
 
 The source inventory itself is complete for the tracked Bash/Python files and current config examples. Four of the 61 current keys are orphaned: `SELFSTEAL_HOST` and the three unused Shadowsocks bridge fields. They should not be carried into schema v1 without a real consumer. Final field validators still require the two confirmations above. No runtime configuration code has been changed in this audit phase.
