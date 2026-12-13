@@ -143,6 +143,11 @@ def main() -> None:
         manager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manager)
 
+        proc_root = root / "proc"
+        (proc_root / "303").mkdir(parents=True)
+        (proc_root / "303" / "cgroup").write_text(
+            "0::/system.slice/mtproxyl-haproxy.service\n", encoding="utf-8"
+        )
         env_file = root / "services.env"
         env_file.write_text(
             'HAPROXY_SNI_BOOTSTRAP_PORT="24444"\n'
@@ -165,7 +170,8 @@ def main() -> None:
                 return subprocess.CompletedProcess(
                     command, 0,
                     "ActiveState=active\nMainPID=303\n"
-                    f"ExecStart={{ path=/opt/mtproxyl-haproxy/sbin/haproxy ; argv[]=/opt/mtproxyl-haproxy/sbin/haproxy -f {active_config} ; }}\n",
+                    f"ExecStart={{ path=/opt/mtproxyl-haproxy/sbin/haproxy ; argv[]=/opt/mtproxyl-haproxy/sbin/haproxy -f {active_config} ; }}\n"
+                    "ControlGroup=/system.slice/mtproxyl-haproxy.service\n",
                     "",
                 )
             if command[0] == "ss":
@@ -176,12 +182,45 @@ def main() -> None:
                 )
             raise AssertionError(command)
 
-        status = manager.get_status(env_file, active_config, "mtproxyl-haproxy.service", fake_runner)
+        status = manager.get_status(
+            env_file, active_config, "mtproxyl-haproxy.service", fake_runner, proc_root
+        )
         assert status["state"] == "DEGRADED", status
         manager.update_flags(env_file, True)
-        status = manager.get_status(env_file, active_config, "mtproxyl-haproxy.service", fake_runner)
+        status = manager.get_status(
+            env_file, active_config, "mtproxyl-haproxy.service", fake_runner, proc_root
+        )
         assert status["state"] == "ACTIVE", status
         assert status["unit_identity_verified"] is True
+        assert status["listener_unit_verified"] is True
+
+        # A listener process named HAProxy but outside the selected unit's
+        # cgroup cannot make the staged bootstrap ACTIVE.
+        (proc_root / "303" / "cgroup").write_text(
+            "0::/system.slice/foreign-haproxy.service\n", encoding="utf-8"
+        )
+        foreign_cgroup = manager.get_status(
+            env_file, active_config, "mtproxyl-haproxy.service", fake_runner, proc_root
+        )
+        assert foreign_cgroup["state"] == "DEGRADED", foreign_cgroup
+        assert foreign_cgroup["listener_unit_verified"] is False
+        (proc_root / "303" / "cgroup").write_text(
+            "0::/system.slice/mtproxyl-haproxy.service\n", encoding="utf-8"
+        )
+
+        def no_pid_runner(command):
+            result = fake_runner(command)
+            if command[0] == "ss":
+                return subprocess.CompletedProcess(
+                    command, 0, 'LISTEN 0 128 0.0.0.0:24444 users:(( "haproxy",fd=6))\n', ""
+                )
+            return result
+
+        missing_pid = manager.get_status(
+            env_file, active_config, "mtproxyl-haproxy.service", no_pid_runner, proc_root
+        )
+        assert missing_pid["state"] == "DEGRADED", missing_pid
+        assert missing_pid["listener_unit_verified"] is False
 
         def wrong_unit_runner(command):
             if command[:2] == ["systemctl", "show"]:
@@ -198,7 +237,7 @@ def main() -> None:
             )
 
         wrong_unit = manager.get_status(
-            env_file, active_config, "mtproxyl-haproxy.service", wrong_unit_runner
+            env_file, active_config, "mtproxyl-haproxy.service", wrong_unit_runner, proc_root
         )
         assert wrong_unit["state"] == "DEGRADED", wrong_unit
         assert wrong_unit["unit_identity_verified"] is False
