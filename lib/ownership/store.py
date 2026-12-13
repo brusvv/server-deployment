@@ -122,7 +122,7 @@ class OwnershipLedgerStore:
     def _read_at(
         self, directory_fd: int, *, missing_ok: bool = False
     ) -> tuple[dict[str, Any], str, tuple[int, int, int, int, int]] | None:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
             fd = os.open(LEDGER_FILENAME, flags, dir_fd=directory_fd)
         except FileNotFoundError:
@@ -174,7 +174,7 @@ class OwnershipLedgerStore:
     @contextmanager
     def _locked_directory(self) -> Iterator[int]:
         with self._open_directory() as directory_fd:
-            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             try:
                 lock_fd = os.open(LOCK_FILENAME, flags, 0o600, dir_fd=directory_fd)
             except OSError as exc:
