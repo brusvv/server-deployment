@@ -184,6 +184,13 @@ def main():
         assert structured_report["status"] == "READY WITH WARNINGS"
         assert structured_report["counts"]["BLOCK"] == 0
         assert any(item["label"] == "Remnawave SNI route" for item in structured_report["checks"])
+        proxy_evidence = [
+            item for item in structured_report["checks"]
+            if item["label"] == "PROXY Protocol negotiation"
+        ]
+        assert len(proxy_evidence) == 1
+        assert proxy_evidence[0]["level"] == "WARN"
+        assert "no PROXY preamble handshake" in proxy_evidence[0]["detail"]
         for label in (
             "HAProxy syntax", "Remnawave SNI route", "SNI route precedence",
             "Xray loopback target", "Xray PROXY sender", "WEB TLS PROXY receiver",
@@ -201,6 +208,7 @@ def main():
         assert "[PASS]" in russian.stdout and "[BLOCK]" not in russian.stdout
         assert "Проверка синтаксиса HAProxy" in russian.stdout
         assert "Проверка готовности переключения HTTPS" in russian.stdout
+        assert "Согласование PROXY Protocol" in russian.stdout
         assert "HAProxy использует" in russian.stdout
         assert "TCP-соединение установлено" in russian.stdout
         assert "READY WITH WARNINGS" not in russian.stdout
