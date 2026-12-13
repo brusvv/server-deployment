@@ -67,7 +67,8 @@ def main() -> None:
             assert 'name "server-deployment"' not in module
             assert "wildcard remnawave-reverse-proxy token" in module
             assert "set +x" in module
-            assert "return 0" in module
+            assert "return 0" not in module
+            assert module.index('create_api_token "$domain_url" "$token" "$target_dir"') < module.index("}")
 
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
