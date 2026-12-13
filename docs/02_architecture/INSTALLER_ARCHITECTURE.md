@@ -55,3 +55,7 @@ HAProxy stage адаптирует существующую активную к�
 - [План приёмки установщика](../05_quality/INSTALLER_VALIDATION_PLAN.md)
 - [Карта исходников](SOURCE_MODULE_INDEX.md)
 - [Конфигурация](CONFIGURATION_CONTRACT.md)
+
+## CLI, TUI и management UX
+
+Целевой контракт разделения установщика и повседневного управления, общего action layer, CLI, инспекторов и UX подтверждений описан в [CLI_AND_MANAGEMENT_UX.md](CLI_AND_MANAGEMENT_UX.md). Фактические пункты текущего management меню и их целевые action IDs перечислены в [MANAGEMENT_UI_INVENTORY.md](MANAGEMENT_UI_INVENTORY.md). Эти документы задают целевое состояние; они не означают, что весь CLI уже реализован.
