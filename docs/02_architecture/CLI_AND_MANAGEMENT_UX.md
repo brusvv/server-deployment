@@ -96,7 +96,7 @@ Target command families:
 manage.sh --help
 manage.sh routing status --json
 manage.sh ingress haproxy-bootstrap status [--json]
-manage.sh ingress mtproxyl inspect
+manage.sh ingress mtproxyl inspect [--json]
 
 # Planned command families (not yet implemented):
 manage.sh status [--json]
@@ -415,7 +415,8 @@ Do not perform production server operations as part of this refactor.
 
 The command adapter is implemented as a deliberately narrow,
 read-only slice:
-- `manage.sh status --json` — returns the initial partial host overview snapshot.
+- `manage.sh status --json` — returns the partial host/deployment overview snapshot.
+- `manage.sh ingress mtproxyl inspect [--json]` — returns the existing human report or a versioned structured check report.
 
 - `manage.sh --help` — documents the currently supported command grammar.
 - `manage.sh routing status --json` — delegates to the existing
