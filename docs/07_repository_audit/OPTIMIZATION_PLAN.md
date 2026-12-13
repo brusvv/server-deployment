@@ -87,3 +87,11 @@ Benchmark on a disposable environment with fixed CPU/network/storage and pinned 
 - No premature async/concurrency for short local commands.
 - No cache for security-sensitive or volatile runtime facts without strict invalidation.
 - No automatic deletion of legacy compatibility paths before migration tests prove they are unused.
+
+
+## 7. Newly confirmed optimization/architecture targets
+
+- **Configuration contract:** remove semantic drift between shell-sourced env files and Python's restricted `parse_env`; establish one grammar and shared contract tests before replacing parsers.
+- **Backup restore:** move from validation-then-extract-to-root toward staged extraction and a path-safe apply layer. Do not optimize restore by parallel extraction; safety and recoverability take precedence.
+- **HAProxy providers:** separate shared route intent from provider-specific rendering/lifecycle. Preserve MTProxyL-managed behavior first; do not build external mode until standalone Telemt backend capability is proven.
+- **Ingress discovery:** inspect all HAProxy instances and actual :80/:443 owners rather than trusting configured service paths alone. Reuse an immutable per-operation snapshot, but revalidate immediately before cutover.
