@@ -23,6 +23,7 @@ def prepare(tmp):
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
+    shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -61,7 +62,7 @@ printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
 work="$2"; shift 2
 case "$1" in
  init)
-  mkdir -p "$work/src/caddy" "$work/src/nginx"
+  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
@@ -77,6 +78,11 @@ printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
 INSTALLER
+  cat > "$work/src/api/remnawave_api.sh" <<'API'
+get_public_key() {
+    sed -i "s|SECRET_KEY=\\\"PUBLIC KEY FROM REMNAWAVE-PANEL\\\"|SECRET_KEY=\\\"$pubkey\\\"|g" "$target_dir/docker-compose.yml"
+}
+API
   for backend in caddy nginx; do
    cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
 install_panel_node() {

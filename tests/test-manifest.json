@@ -123,6 +123,18 @@
       "notes": "Canonical unified archive validator suite; old checks/backup-archive-tests.py is a compatibility shim."
     },
     {
+      "id": "remnanode-secret-key",
+      "path": "tests/remnanode-secret.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates JSON object input, rejects malformed or non-object secrets, replaces exactly the eGamesAPI placeholder, writes a restrictive backup and atomically updates the Compose fixture without exposing the secret."
+    },
+    {
       "id": "remnawave-container-audit",
       "path": "tests/remnawave-container-audit.sh",
       "area": "remnawave",

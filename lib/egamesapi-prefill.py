@@ -44,6 +44,20 @@ READING_NEW = '''reading() {
 API_TOKEN_OLD = '''    # Create API token for subscription page
     create_api_token "$domain_url" "$token" "$target_dir"
 '''
+SECRET_KEY_OLD = '''    sed -i "s|SECRET_KEY=\\\"PUBLIC KEY FROM REMNAWAVE-PANEL\\\"|SECRET_KEY=\\\"$pubkey\\\"|g" "$target_dir/docker-compose.yml"
+'''
+SECRET_KEY_NEW = '''    # The upstream sed replacement wraps JSON in literal quotes inside the
+    # Compose list item. Use a YAML-safe encoder and validate the Panel key.
+    if [[ -z "${SERVER_DEPLOYMENT_SECRET_HELPER:-}" || ! -s "$SERVER_DEPLOYMENT_SECRET_HELPER" ]]; then
+        echo "ERROR: Server Deployment Node secret helper is unavailable." >&2
+        return 1
+    fi
+    if ! printf '%s' "$pubkey" | python3 "$SERVER_DEPLOYMENT_SECRET_HELPER" "$target_dir/docker-compose.yml"; then
+        echo "ERROR: Remnawave returned an invalid Node SECRET_KEY." >&2
+        return 1
+    fi
+'''
+
 API_TOKEN_NEW = '''    # Create API token for subscription page
     create_api_token "$domain_url" "$token" "$target_dir"
 
@@ -110,6 +124,7 @@ def main() -> int:
         replace_once(installer, READING_OLD, READING_NEW)
         for relative in ("src/caddy/install_panel_node.sh", "src/nginx/install_panel_node.sh"):
             replace_once(root / relative, API_TOKEN_OLD, API_TOKEN_NEW)
+        replace_once(root / "src/api/remnawave_api.sh", SECRET_KEY_OLD, SECRET_KEY_NEW)
     except (OSError, RuntimeError) as exc:
         print(_message(f"Could not safely patch pinned eGamesAPI installer: {exc}", f"Не удалось безопасно изменить закреплённый установщик eGamesAPI: {exc}"), file=sys.stderr)
         return 1

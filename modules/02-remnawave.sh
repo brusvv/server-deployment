@@ -107,9 +107,12 @@ fi
 # name SUBSCRIPTION_DOMAIN in domains.env and bridge it here.
 SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"
+SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"
+[[ -s "$SERVER_DEPLOYMENT_SECRET_HELPER" ]] ||
+  die "$(sd_msg "Server Deployment Node secret helper is missing." "Не найден модуль Server Deployment для безопасной настройки SECRET_KEY Node.")"
 [[ -s "$SERVER_DEPLOYMENT_API_HELPER" ]] ||
   die "$(sd_msg "Server Deployment Remnawave API helper is missing." "Не найден модуль Server Deployment для работы с API Remnawave.")"
-export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER
 
 have git || die "$(sd_msg "git is required to retrieve the pinned eGamesAPI source." "Для загрузки закреплённой версии eGamesAPI требуется git.")"
 
@@ -150,6 +153,7 @@ else
 fi
 
 have docker || die "$(sd_msg "eGamesAPI returned without making the Docker CLI available." "После завершения eGamesAPI команда Docker CLI недоступна.")"
+
 bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 
 # Harden the generated Nginx response before declaring the eGamesAPI stage complete.

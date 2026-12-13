@@ -23,6 +23,11 @@ reading() {
 }
 '''
 
+API_MODULE = '''get_public_key() {
+    sed -i "s|SECRET_KEY=\\\"PUBLIC KEY FROM REMNAWAVE-PANEL\\\"|SECRET_KEY=\\\"$pubkey\\\"|g" "$target_dir/docker-compose.yml"
+}
+'''
+
 MODULE = '''install_panel_node() {
     local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
@@ -39,6 +44,8 @@ def main() -> None:
         root = pathlib.Path(tmp)
         (root / "src" / "caddy").mkdir(parents=True)
         (root / "src" / "nginx").mkdir(parents=True)
+        (root / "src" / "api").mkdir(parents=True)
+        (root / "src" / "api" / "remnawave_api.sh").write_text(API_MODULE, encoding="utf-8")
         (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
         for backend in ("caddy", "nginx"):
             (root / "src" / backend / "install_panel_node.sh").write_text(
@@ -58,6 +65,11 @@ def main() -> None:
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
+
+        api_module = (root / "src" / "api" / "remnawave_api.sh").read_text(encoding="utf-8")
+        assert "SECRET_KEY=\\\"$pubkey\\\"" not in api_module
+        assert 'python3 "$SERVER_DEPLOYMENT_SECRET_HELPER" "$target_dir/docker-compose.yml"' in api_module
+        assert "Server Deployment Node secret helper is unavailable" in api_module
 
         # Both supported eGamesAPI backends provision the single scoped
         # Server Deployment token while the installer still holds its ADMIN JWT.
@@ -79,7 +91,8 @@ def main() -> None:
         assert "Домен Node Selfsteal" in wrapper
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
         assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
-        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER" in wrapper
+        assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper
+        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER" in wrapper
 
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(
