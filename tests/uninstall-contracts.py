@@ -12,13 +12,17 @@ assert manage.index("_menu_option '4.' \"$(_menu_t manage_network_services)\"") 
 assert "manage_uninstall_menu()" in manage
 assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
-assert 'docker compose down --rmi all --volumes --remove-orphans' in components
-assert 'docker-compose down --rmi all --volumes --remove-orphans' in components
+assert 'docker compose down)' in components
+assert 'docker-compose down)' in components
+assert '--volumes' not in components and '--rmi' not in components
+assert '--remove-orphans' not in components
+assert 'if ! systemctl disable --now "$unit"; then' in components
+assert 'systemctl is-active --quiet "$unit"' in components
+assert 'Could not stop/disable $unit; no files or Docker resources were removed.' in components
 assert 'docker system prune' not in components
 assert 'docker image prune' not in components
-assert 'If another project' in components and 'containers in other projects' in components
-assert 'Если тот же образ используется другими проектами' in components
-assert 'контейнеры других проектов эта команда не останавливает.' in components
+assert 'Named/anonymous volumes and images are preserved.' in components
+assert 'Именованные/анонимные тома и образы' in components
 assert 'Type the exact word REMOVE to permanently destroy' in components
 assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
 assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
