@@ -31,36 +31,20 @@ def asset(name, digest, size=100, tag=None):
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
-    def test_resolve_version_uses_reviewed_registry_without_live_github_metadata(self):
-        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
-        registry = {
-            "schema_version": 1,
-            "upstream": "Liafanx/MTProxyL",
-            "versions": {
-                "1.8.24": {
-                    "status": "verified",
-                    "commit": commit,
-                    "installer_blob": release_discovery.BOOTSTRAP_INSTALLER_BLOB,
-                    "archive_sha256": "a" * 64,
-                    "web_source_blobs": {
-                        "mtproxyl.sh": "1" * 40,
-                        "lib/front.sh": "2" * 40,
-                        "lib/web.sh": "3" * 40,
-                        "lib/web_hosts.sh": "4" * 40,
-                        "lib/selfmask.sh": "5" * 40,
-                        "lib/settings.sh": "6" * 40,
-                    },
-                    "topology": "reviewed",
-                }
-            },
+    def test_resolve_version_uses_dynamic_release_metadata_not_registry(self):
+        commit = "a" * 40
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": commit,
+            "digest": "sha256:" + "b" * 64,
         }
         stdout = io.StringIO()
-        with patch.object(release_discovery, "load_registry", return_value=registry), \
-             patch.object(release_discovery, "discover", side_effect=AssertionError("network discovery must not run")), \
+        with patch.object(release_discovery, "discover", return_value=[record]), \
              redirect_stdout(stdout):
-            result = release_discovery.main(["--resolve-version", "1.8.24"])
+            result = release_discovery.main(["--resolve-version", "1.8.25"])
         self.assertEqual(result, 0)
-        self.assertEqual(stdout.getvalue().strip(), commit + " " + "a" * 64)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + "b" * 64)
 
     def test_resolve_version_rejects_versions_absent_from_reviewed_registry(self):
         stdout = io.StringIO()
