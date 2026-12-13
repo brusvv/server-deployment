@@ -26,6 +26,10 @@ The current branch is coupled to the MTProxyL-managed instance:
 
 Therefore **EXTERNAL_HAPROXY is not currently an available or tested deployment mode**. Do not expose it in the menu as if it already works.
 
+### Source-level constraint from the pinned bootstrap path
+
+The reviewed wrapper's hand-off is not provider-neutral: it invokes the pinned installer with `--engine binary --proxy-mode mtproto --web no --front haproxy`, and its operator-facing output explicitly describes the embedded HAProxy/Selfmask stack. The MTProxyL stage also requires public TCP/80 to be free and deliberately checks/retains the existing :443 owner during bootstrap. The vendored upstream snapshot in this branch is `vendor/mtproxyl/1.8.21/install.sh`; it is a bootstrap installer that loads a set of upstream modules, not a complete offline copy of every runtime module. These facts reinforce the current support boundary, but they do **not** prove that Telemt cannot run independently; that still requires inspection of the exact selected upstream release modules and a disposable-VM experiment.
+
 ## 3. Topology comparison
 
 | Concern | MTProxyL-managed | External HAProxy |
