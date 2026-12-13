@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Pinned MTProxyL 1.8.21 bootstrap for Remnawave -> MTProxyL HAProxy.
+# Dynamic stable-release MTProxyL bootstrap for Remnawave -> MTProxyL HAProxy.
 # This is intentionally a one-shot installer wrapper. It does not alter UFW.
 set -Eeuo pipefail
 
-readonly UPSTREAM_COMMIT="10b789b29a079be295a3bf850660832716a8bb83"
 readonly UPSTREAM_BLOB_SHA="c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
-readonly UPSTREAM_VERSION="1.8.21"
-SELECTED_VERSION="${MTPROXYL_VERSION:-$UPSTREAM_VERSION}"
-[[ "$SELECTED_VERSION" == "$UPSTREAM_VERSION" ]] || { printf "Selected MTProxyL version has no matching pinned wrapper: %s\n" "$SELECTED_VERSION" >&2; exit 1; }
+SELECTED_VERSION="${MTPROXYL_VERSION:-1.8.21}"
+UPSTREAM_VERSION="$SELECTED_VERSION"
+UPSTREAM_COMMIT=""
+PINNED_ARCHIVE_SHA256=""
 
 die() {
   local message="$1"
@@ -56,7 +56,8 @@ ui_msg() {
 DOMAINS_FILE="${SD_DOMAINS_FILE:-$SD_ROOT/config/domains.env}"
 PORTS_FILE="$SD_ROOT/config/ports.env"
 SERVICES_FILE="$SD_ROOT/config/services.env"
-UPSTREAM_INSTALLER="$SD_ROOT/vendor/mtproxyl/$UPSTREAM_VERSION/install.sh"
+# The install.sh blob is identical across upstream releases 1.8.21–1.8.24.
+UPSTREAM_INSTALLER="$SD_ROOT/vendor/mtproxyl/1.8.21/install.sh"
 
 MODE="${1:-install}"
 case "$MODE" in
