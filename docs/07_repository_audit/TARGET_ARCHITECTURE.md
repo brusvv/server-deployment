@@ -284,3 +284,17 @@ Workstream docs описывают feature-specific поведение и ссы
 - Нет обещания whole-filesystem atomic restore.
 - Нет production VPS changes во время architecture refactor.
 - Нет массового форматирования/перемещения без behavior-neutral characterization tests.
+
+
+## 15. Source-review gaps against this target
+
+These are concrete gaps observed in the current implementation, not claims that the target is already enforced:
+
+1. **Configuration cutover is incomplete.** lib/configuration exists, but config/settings.json is absent from the tracked tree and legacy env readers remain active. Do not start moving feature managers until the canonical settings document and all-consumer cutover are ready.
+2. **Provider selection is currently implicit by default.** lib/configuration/schema.py supplies MTPROXYL_MANAGED when ingress.provider is omitted, and tests/configuration-contract.py codifies that behavior. This conflicts with the target rule that a clean install must persist an explicit provider choice. Resolve the product decision and schema/test together; do not silently change the current default in an unrelated refactor.
+3. **Settings ownership assumes the effective user owns the checkout config directory.** loader.py and writer.py compare directory/file ownership with os.geteuid(). A root-run management command against a non-root-owned checkout may be rejected. Define an explicit trusted-owner policy (for example root-owned config for privileged execution, or a separately validated project owner) and test root/non-root execution before wiring the adapter into every command.
+4. **Uninstall ownership is not yet proven.** modules/09-uninstall-components.sh has safer stop verification and conservative Compose down, but service discovery by unit-name pattern and configured path existence do not establish exclusive project ownership. Compose down is scoped by compose directory/project convention, not a durable ownership ledger. Keep this as an open destructive-lifecycle risk.
+5. **The source index is stale.** docs/02_architecture/SOURCE_MODULE_INDEX.md does not list the current modules 10–15 and does not fully reflect the current package/test tree. Treat the index as a generated/validated artifact, or add a CI contract that fails when tracked entrypoints are missing from it.
+6. **Restore UI/documentation drift was found and corrected in this branch.** The restore backend is fail-closed, but the management menu still exposed a restore selector and README/platform docs described extraction as available. The selector was removed and backup docs now state that restore is disabled. The direct CLI restore entrypoint remains intentionally present but exits without filesystem mutation.
+
+The next architecture batch should resolve items 2–5 with focused tests and ADRs. It must not broaden into a mass rewrite.
