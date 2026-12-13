@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+import io
 import json
 import pathlib
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import redirect_stdout
 import urllib.error
 
 import scripts.mtproxyl_release_discovery as release_discovery
