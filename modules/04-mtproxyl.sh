@@ -63,7 +63,7 @@ assert_bootstrap_ports_safe
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<EOF
 Передача управления установщику MTProxyL. Перед запуском закрепи и проверь локальную копию установщика.
-Используй временный MTProto PROXY_PORT=${bootstrap_port}. На этом этапе WEB остаётся выключенным: закреплённый путь WEB в MTProxyL 1.8.21 требует публичный TCP/443.
+Используй временный MTProto PROXY_PORT=${bootstrap_port}. На этом этапе WEB остаётся выключенным: проверенная схема shared WEB MTProxyL требует публичный TCP/443.
 MTProxyL устанавливает движок Telemt и встроенный компонент HAProxy/Selfmask. Затем Server Deployment включает штатный режим пользовательской конфигурации MTProxyL и добавляет только временный SNI listener на TCP/24444.
 Существующий публичный Xray :443 не переносится и не изменяется.
 EOF
