@@ -13,11 +13,12 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 2. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
 3. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
 4. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
-5. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
-6. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
-7. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
-8. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
-8. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
+5. [Python library architecture refactor](PYTHON_LIBRARY_REFACTOR_PLAN.md) — target package boundaries and extraction proposals for high-risk Python modules.
+6. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
+7. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
+8. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
+9. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
+10. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
 
 ## Rules
 
