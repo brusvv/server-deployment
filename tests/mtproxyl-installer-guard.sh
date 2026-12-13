@@ -72,7 +72,7 @@ set -e
 
 # Existing Xray on :443 is expected during bootstrap and must not block the hand-off.
 occupied_marker="$tmp/occupied-installer-ran"
-occupied_installer="$tmp/occupied-installer.sh"
+occupied_installer="$valid"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
