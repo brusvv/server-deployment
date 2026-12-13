@@ -307,6 +307,8 @@ def test_component_removal() -> None:
                 assert "docker compose down" in command_log, (name, command_log)
                 assert "--volumes" not in command_log and "--rmi" not in command_log, (name, command_log)
                 assert "systemctl is-active --quiet mtproxyl-haproxy.service" in command_log, (name, command_log)
+                assert "--volumes" not in command_log and "--rmi" not in command_log, (name, command_log)
+                assert "systemctl is-active --quiet mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl daemon-reload" in command_log, (name, command_log)
                 assert "Removal cancelled" not in rendered and "Удаление отменено" not in rendered, (name, rendered)
