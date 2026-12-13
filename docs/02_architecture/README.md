@@ -1,6 +1,6 @@
 # Архитектура
 
-- [INSTALLER_ARCHITECTURE.md](INSTALLER_ARCHITECTURE.md) — компоненты, поток управления, профили и контракты стадий.
+- [TARGET_ARCHITECTURE.md](../07_repository_audit/TARGET_ARCHITECTURE.md) — целевая архитектура репозитория, границы слоёв, state/evidence, ownership, workflows и порядок перестройки. Это план, не описание текущей реализации.\n- [INSTALLER_ARCHITECTURE.md](INSTALLER_ARCHITECTURE.md) — компоненты, поток управления, профили и контракты стадий.
 - [SOURCE_MODULE_INDEX.md](SOURCE_MODULE_INDEX.md) — карта исходных модулей и тестовых entry points.
 - [CONFIGURATION_CONTRACT.md](CONFIGURATION_CONTRACT.md) — конфигурационные файлы, значения по умолчанию и чувствительные данные.
 - [REMNAWAVE_API_AUTH.md](REMNAWAVE_API_AUTH.md) — общий API token Remnawave, безопасное хранение, жизненный цикл, интеграция WARP и отличие от Subscription Page token.
