@@ -83,7 +83,7 @@ def main() -> None:
     require("installer/manage.sh", 'lib/remnawave_api.py" configure', "shared API credentials must be manageable after installation")
     require_ui("manage_backups_menu", "backup actions must be grouped under one Backups entry")
     require_ui("manage_diagnostics_menu", "server audit and preflight must share Diagnostics & Audit")
-    require_ui('manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check', "Diagnostics must preserve the read-only configuration preflight")
+    require_ui('manage_run "$(_menu_t manage_validate)" management_action system.validate', "Diagnostics must preserve the read-only configuration preflight through the shared dispatcher")
     require_ui("manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
     require_ui('configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
     require_ui("manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
