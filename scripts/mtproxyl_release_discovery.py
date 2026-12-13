@@ -80,7 +80,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
     fetch = fetch or _default_fetch
     try:
         registry = load_registry()
-        verified = {version: entry for version, entry in registry["versions"].items()
+        verified_pins = {version: entry for version, entry in registry["versions"].items()
                     if entry["status"] == "verified"}
         payload = json.loads(fetch(API_URL))
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
@@ -114,9 +114,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         asset = _asset_for(release, version)
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
-        pin = verified.get(version)
+        pin = verified_pins.get(version)
         tag_commit = _pinned_tag_commit(version, fetch) if pin and asset and digest_match else None
-        verified = bool(
+        is_verified = bool(
             pin and tag_commit == pin["commit"] and asset and digest_match
             and digest_match.group(1) == pin["archive_sha256"]
             and asset.get("size", 0) > 0
@@ -129,14 +129,14 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             "asset": asset.get("name") if asset else None,
             "asset_size": asset.get("size") if asset else None,
             "digest": digest if digest_match else None,
-            "status": "verified" if verified else "blocked",
-            "reason": None if verified else (
+            "status": "verified" if is_verified else "blocked",
+            "reason": None if is_verified else (
                 "version is not in the reviewed compatibility registry"
                 if not pin else
                 "release tag does not resolve to the pinned commit, or exact asset/digest is missing or mismatched"
             ),
-            "pinned_commit": pin["commit"] if verified else None,
-            "pinned_installer_blob": pin["installer_blob"] if verified else None,
+            "pinned_commit": pin["commit"] if is_verified else None,
+            "pinned_installer_blob": pin["installer_blob"] if is_verified else None,
         })
     results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
     return results
