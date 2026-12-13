@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.configuration.cli import export_env
+from lib.configuration.cli import EXPORTS, export_env
 from lib.configuration.loader import load_settings
 from lib.configuration.schema import ConfigurationError, validate_settings
 from lib.configuration.writer import save_settings
@@ -161,6 +162,32 @@ def main() -> None:
         assert failed.returncode != 0
         assert failed.stdout == "", failed.stdout
         assert "canonical settings could not be loaded" in failed.stderr
+
+    # Every active legacy env key has exactly one safe export mapping.
+    legacy_keys = set()
+    for relative in (
+        "config/ports.env",
+        "config/services.env",
+        "config/domains.env.example",
+        "config/warp-masque.env.example",
+    ):
+        for line in (ROOT / relative).read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z][A-Za-z0-9_]*)=", line)
+            if match:
+                legacy_keys.add(match.group(1))
+    orphaned = {"SELFSTEAL_HOST", "SS_BRIDGE_BIND", "SS_BRIDGE_NETWORK", "SS_BRIDGE_METHOD"}
+    new_fields = {
+        "INGRESS_PROVIDER",
+        "EXTERNAL_HAPROXY_PACKAGE",
+        "EXTERNAL_HAPROXY_BIN",
+        "EXTERNAL_HAPROXY_CONFIG",
+        "EXTERNAL_HAPROXY_SERVICE",
+        "WARP_MASQUE_ENABLED",
+    }
+    exported_keys = set(EXPORTS) | {"HTTP_REDIRECT_DOMAINS"}
+    assert len(legacy_keys) == 61, len(legacy_keys)
+    assert legacy_keys - orphaned == exported_keys - new_fields
+    assert exported_keys - (legacy_keys - orphaned) == new_fields
 
     records = {}
     for line in export_env(defaults).splitlines():
