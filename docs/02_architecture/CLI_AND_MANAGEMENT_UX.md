@@ -437,7 +437,14 @@ The first regression suite, `tests/management-cli.sh`, verifies command
 routing with a disposable fixture and a fake Python executable. It is
 registered in `tests/ci-fast.sh` and `tests/test-manifest.json`.
 
-The dispatcher is the first executable action registry, currently expressed
-as an explicit Bash allow-list. It is intentionally not yet a complete typed
-Action Registry: action metadata (input schema, safety class, capabilities,
-preconditions, ownership gates and result contract) remains the next step.
+The initial machine-readable registry is `config/management-actions.json`.
+It records stable IDs, owning domain, entrypoints, CLI/TUI placement, adapter,
+safety class, ownership applicability and exit-code contract. The executable
+allow-list is `installer/management-actions.sh`; CI validates parity between
+the registry, dispatcher, menu callsites, CLI callsites and RU/EN message keys.
+This is the first typed metadata slice, not yet the complete ActionDefinition
+contract: rich input schemas, capability predicates, dynamic preconditions,
+plans, operation IDs, progress events and structured result payloads remain
+future work.
+
+The registry contract is tested by `tests/management-actions-contract.py` and is part of `tests/ci-fast.sh`.
