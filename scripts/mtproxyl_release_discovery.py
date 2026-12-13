@@ -57,7 +57,7 @@ def _default_fetch(url: str) -> bytes:
     request = urllib.request.Request(
         url,
         headers={
-            "Accept": "application/vnd.github+json",
+            "Accept": "*/*",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "server-deployment-mtproxyl-release-check",
         },
