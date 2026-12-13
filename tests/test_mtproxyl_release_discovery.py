@@ -50,7 +50,8 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         result = discover(fetch)
         self.assertEqual(seen, [API_URL,
             "https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v1.8.21",
-            "https://api.github.com/repos/Liafanx/MTProxyL/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"])
+            "https://api.github.com/repos/Liafanx/MTProxyL/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d",
+            "https://api.github.com/repos/Liafanx/MTProxyL/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"])
         self.assertEqual(result[0]["asset"], "mtproxyl-1.8.21.tar.gz")
         self.assertEqual(result[0]["status"], "verified")
 
