@@ -18,6 +18,7 @@ Usage:
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect [--json]
+  manage.sh ingress providers inspect [--json]
 
 Commands:
   status --json
@@ -32,6 +33,8 @@ Commands:
       Read-only status of the managed SNI bootstrap lifecycle.
   ingress mtproxyl inspect [--json]
       Read-only inspection of MTProxyL and its HAProxy runtime.
+  ingress providers inspect [--json]
+      Read-only discovery of HAProxy provider candidates, listeners and ownership evidence.
 
 With no arguments, manage.sh opens the interactive management menu.
 Mutating commands are intentionally not exposed by this initial CLI adapter.
@@ -119,7 +122,7 @@ case "$1" in
       providers)
         [[ "${3:-}" == inspect && $# -ge 3 && $# -le 4 ]] || fail_usage "expected: ingress providers inspect [--json]"
         if (($# == 4)) && [[ "$4" != --json ]]; then fail_usage "expected optional --json only"; fi
-        local -a provider_args=(
+        provider_args=(
           --services-env "$ROOT_DIR/config/services.env"
         )
         if (($# == 4)); then provider_args+=(--json); fi
