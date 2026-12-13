@@ -122,4 +122,4 @@ if run_backup create >"$tmp/symlink-backup.out" 2>&1; then
 fi
 grep -q "Backup directories must not be symlinks" "$tmp/symlink-backup.out"
 
-echo "Backup create/restore tests passed."
+echo "Backup creation and fail-closed restore tests passed."
