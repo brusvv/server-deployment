@@ -46,7 +46,7 @@ def main() -> None:
     expect_error(lambda: validate_settings({"schema_version": 1, "network": {"public_http_port": True}}), "must be an integer")
     expect_error(lambda: validate_settings({"schema_version": 1, "cascade": {"shadowsocks_bridge": {"port": 2222}}}), "must not be 2222")
     expect_error(lambda: validate_settings({"schema_version": 1, "legacy": {}}), "unknown key")
-    expect_error(lambda: validate_settings({"schema_version": 1, "services": {"api_token": "do-not-store"}}), "unknown key")
+    expect_error(lambda: validate_settings({"schema_version": 1, "services": {"api_token": "do-not-store"}}), "secret-like")
     expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"panel": "Panel.Example.com"}}), "lowercase ASCII")
     expect_error(lambda: validate_settings({"schema_version": 1, "services": {"xray_proxy_protocol": {"send_proxy": True}}}), "receiver acceptance")
     expect_error(lambda: validate_settings({"schema_version": 1, "domains": {"http_redirect": {"mode": "allowlist"}}}), "requires at least one domain")
