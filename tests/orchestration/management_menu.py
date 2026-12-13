@@ -67,7 +67,9 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
             if os.geteuid() != 0:
                 os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
-        os.write(fd, inputs)
+        send_after_prompt = language is None
+        if not send_after_prompt:
+            os.write(fd, inputs)
         output = bytearray()
         status = None
         deadline = time.time() + 10
@@ -80,6 +82,9 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
                 if not chunk:
                     break
                 output.extend(chunk)
+                if send_after_prompt and b"LANGUAGE SELECTION" in output:
+                    os.write(fd, inputs)
+                    send_after_prompt = False
             except OSError:
                 break
             waited, status = os.waitpid(pid, os.WNOHANG)
@@ -87,7 +92,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
                 break
         else:
             os.kill(pid, 9)
-            raise AssertionError("management menu timed out")
+            raise AssertionError("management menu timed out: " + bytes(output).decode(errors="replace"))
         try:
             waited, final_status = os.waitpid(pid, os.WNOHANG)
             if waited == pid:
