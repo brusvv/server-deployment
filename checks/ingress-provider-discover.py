@@ -7,6 +7,7 @@ changes a service, edits configuration, or transfers a public listener.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import ipaddress
 import pathlib
@@ -203,6 +204,25 @@ def load_runtime_report(path_value: str | None) -> tuple[Any, str | None]:
         return None, "runtime_report_unreadable"
 
 
+def current_mtproxyl_config_binding(providers: list[dict[str, Any]]) -> tuple[dict[str, str] | None, str | None]:
+    candidates = [row for row in providers
+                  if row.get("provider_candidate") == "MTPROXYL_MANAGED_CANDIDATE"]
+    if len(candidates) != 1:
+        return None, "runtime_config_binding_requires_one_mtproxyl_candidate"
+    config_paths = candidates[0].get("config_paths", [])
+    if not isinstance(config_paths, list) or len(config_paths) != 1:
+        return None, "runtime_config_binding_requires_one_config_path"
+    path = pathlib.Path(config_paths[0])
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None, "runtime_config_binding_config_not_regular_file"
+        resolved = path.resolve(strict=True)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except (OSError, RuntimeError):
+        return None, "runtime_config_binding_config_unreadable"
+    return {"path": str(resolved), "sha256": digest}, None
+
+
 def discover(args: argparse.Namespace) -> dict[str, Any]:
     warnings = []
     runtime_report, runtime_report_error = load_runtime_report(getattr(args, "runtime_report", None))
@@ -328,13 +348,19 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         "CONFLICTS_DETECTED" if conflicts else
         "DISCOVERED"
     )
+    runtime_config_binding, runtime_config_binding_error = current_mtproxyl_config_binding(providers)
+    if runtime_report is not None and runtime_config_binding_error:
+        warnings.append(runtime_config_binding_error)
+
     return {
         "schema_version": SCHEMA_VERSION,
         "inspector": "ingress.provider.discovery",
         "status": status,
         "selected_provider": selected,
         "selection_evaluation": evaluate_selection(selected, providers),
-        "providers": assess_providers(selected, providers, listeners, warnings, runtime_report=runtime_report),
+        "providers": assess_providers(selected, providers, listeners, warnings,
+                                     runtime_report=runtime_report,
+                                     runtime_config_binding=runtime_config_binding),
         "provider_candidates": providers,
         "listeners": listeners,
         "conflicts": conflicts,
@@ -343,14 +369,18 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             "supplied": getattr(args, "runtime_report", None) is not None,
             "valid": runtime_report is not None and runtime_report_error is None,
             "freshness": (
-                assess_mtproxyl_runtime_report(runtime_report)["freshness"]
+                assess_mtproxyl_runtime_report(runtime_report, runtime_config_binding)["freshness"]
+                if runtime_report is not None and runtime_report_error is None else "UNKNOWN"
+            ),
+            "config_binding_status": (
+                assess_mtproxyl_runtime_report(runtime_report, runtime_config_binding)["config_binding_status"]
                 if runtime_report is not None and runtime_report_error is None else "UNKNOWN"
             ),
             "error": runtime_report_error,
             "applied_to": (
                 "MTPROXYL_MANAGED"
                 if runtime_report is not None
-                and assess_mtproxyl_runtime_report(runtime_report)["applicable"]
+                and assess_mtproxyl_runtime_report(runtime_report, runtime_config_binding)["applicable"]
                 else None
             ),
         },
@@ -390,6 +420,8 @@ def main() -> int:
                   f"proxy-protocol={caps['proxy_protocol_compatibility']} traffic={caps['traffic_acceptance']}")
         if result["runtime_report"]["supplied"]:
             print(f"Runtime report: valid={result['runtime_report']['valid']} "
+                  f"freshness={result['runtime_report']['freshness']} "
+                  f"config_binding={result['runtime_report']['config_binding_status']} "
                   f"applied_to={result['runtime_report']['applied_to'] or 'none'} "
                   f"error={result['runtime_report']['error'] or 'none'}")
         for listener in result["listeners"]:
