@@ -961,6 +961,18 @@
         "python3"
       ],
       "notes": "Validates provider-neutral configured/detected/ownership separation, explicit capability evidence, UNKNOWN end-to-end readiness and non-adopting candidate ambiguity. Pure fixtures; no host services or listeners are changed."
+    },
+    {
+      "id": "ingress-runtime-evidence",
+      "path": "tests/test_ingress_runtime_evidence.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates strict MTProxyL runtime inspector identity/schema/count/status consistency and conservative capability mapping. PROXY negotiation and client traffic remain UNKNOWN; pure fixtures only."
     }
   ],
   "required_coverage": [
