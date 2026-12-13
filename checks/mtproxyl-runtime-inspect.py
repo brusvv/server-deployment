@@ -7,6 +7,7 @@ modified, and only loopback backend addresses are actively TCP-probed.
 from __future__ import annotations
 
 import argparse
+import json
 import ipaddress
 import os
 import pathlib
