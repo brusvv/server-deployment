@@ -29,8 +29,24 @@ _domain_wizard_warn() {
 }
 
 _domain_wizard_info() {
-  if _domain_wizard_use_color; then printf '\033[1;36m  %s\033[0m\n' "$*"
-  else printf '  %s\n' "$*"; fi
+  local message="$*" label value
+  if _domain_wizard_use_color; then
+    # Keep summary labels cyan and values bright white/green for clear contrast.
+    if [[ "$message" == *:* ]]; then
+      label="${message%%:*}:"
+      value="${message#*:}"
+      printf '  \033[1;36m%s\033[0m' "$label"
+      if [[ "$value" =~ (отключено|disabled)$ ]]; then
+        printf '\033[2m%s\033[0m\\n' "$value"
+      else
+        printf '\033[1;32m%s\033[0m\\n' "$value"
+      fi
+    else
+      printf '\033[1;36m  %s\033[0m\\n' "$message"
+    fi
+  else
+    printf '  %s\\n' "$message"
+  fi
 }
 
 _domain_wizard_read() {
