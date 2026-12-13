@@ -94,7 +94,9 @@ def main() -> None:
         assert code == 0, rendered
         assert "ОШИБКА" in rendered and "bad-domain" in rendered, rendered
         assert "[д/н]" not in rendered and "[Д/н]" not in rendered, rendered
-        assert "\x1b[1;36m" in rendered, "interactive domain prompts should use ANSI highlighting"
+        assert "\x1b[1;36m" in rendered, "field labels should use cyan highlighting"
+        assert "\x1b[1;33m" in rendered, "saved/default choices should use a distinct yellow color"
+        assert "\x1b[37m" in rendered, "operator input and explanatory text should use neutral white"
         assert "Перенаправлять все HTTP-домены на HTTPS? [y/N]" in rendered, rendered
         assert "Панель:" in rendered and "Подписки:" in rendered, rendered
         assert "Panel:" not in rendered and "HTTP redirect:" not in rendered, rendered
