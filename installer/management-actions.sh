@@ -15,6 +15,13 @@ management_action() {
       }
       python3 "$ROOT_DIR/lib/system_overview.py" --json
       ;;
+    routing.source_updates.inspect)
+      { (($# == 0)) || { (($# == 1)) && [[ "$1" == --json ]]; }; } || {
+        printf 'ERROR: routing.source_updates.inspect accepts only optional --json.\n' >&2
+        return 2
+      }
+      python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status
+      ;;
     routing.sources.list)
       { (($# == 0)) || { (($# == 1)) && [[ "$1" == --json ]]; }; } || {
         printf 'ERROR: routing.sources.list accepts only optional --json.\n' >&2
