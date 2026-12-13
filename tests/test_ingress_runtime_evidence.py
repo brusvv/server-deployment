@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta, timezone
 import unittest
 
 from lib.ingress.runtime_evidence import assess_mtproxyl_runtime_report
@@ -12,6 +13,7 @@ def report(checks):
     counts = {level: sum(c["level"] == level for c in checks) for level in ("PASS", "WARN", "BLOCK")}
     status = "BLOCKED" if counts["BLOCK"] else "READY WITH WARNINGS" if counts["WARN"] else "READY"
     return {"schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "status": status, "counts": counts, "checks": checks}
 
 
@@ -22,6 +24,8 @@ class RuntimeEvidenceTests(unittest.TestCase):
             {"level": "PASS", "label": "backend TCP xray 127.0.0.1:1443", "detail": "connected"},
         ]))
         self.assertTrue(result["valid"])
+        self.assertTrue(result["applicable"])
+        self.assertEqual(result["freshness"], "FRESH")
         self.assertEqual(result["capabilities"]["configuration_validity"], "PASS")
         self.assertEqual(result["capabilities"]["backend_readiness"], "PASS")
         self.assertEqual(result["capabilities"]["proxy_protocol_compatibility"], "UNKNOWN")
@@ -65,6 +69,32 @@ class RuntimeEvidenceTests(unittest.TestCase):
             result = assess_mtproxyl_runtime_report(candidate)
             self.assertFalse(result["valid"])
             self.assertEqual(result["capabilities"]["configuration_validity"], "UNKNOWN")
+
+    def test_stale_report_is_valid_but_never_applied(self):
+        candidate = report([{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}])
+        candidate["generated_at"] = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+        result = assess_mtproxyl_runtime_report(candidate)
+        self.assertTrue(result["valid"])
+        self.assertFalse(result["applicable"])
+        self.assertEqual(result["freshness"], "STALE")
+        self.assertTrue(all(value == "UNKNOWN" for value in result["capabilities"].values()))
+
+    def test_legacy_report_without_timestamp_is_not_applied(self):
+        candidate = report([{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}])
+        candidate.pop("generated_at")
+        result = assess_mtproxyl_runtime_report(candidate)
+        self.assertTrue(result["valid"])
+        self.assertFalse(result["applicable"])
+        self.assertEqual(result["freshness"], "UNKNOWN")
+        self.assertEqual(result["capabilities"]["configuration_validity"], "UNKNOWN")
+
+    def test_future_timestamp_beyond_clock_skew_is_invalid(self):
+        candidate = report([{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}])
+        candidate["generated_at"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+        result = assess_mtproxyl_runtime_report(candidate)
+        self.assertFalse(result["valid"])
+        self.assertFalse(result["applicable"])
+        self.assertEqual(result["freshness"], "UNKNOWN")
 
     def test_missing_or_malformed_report_is_unknown(self):
         for candidate in (None, {}, "not json", {"inspector": "mtproxyl.runtime.inspect"}):
