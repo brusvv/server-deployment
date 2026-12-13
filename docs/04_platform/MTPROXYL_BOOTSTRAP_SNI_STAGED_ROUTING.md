@@ -112,7 +112,7 @@ The stage checks these live facts before producing a candidate:
 - `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`, `WEB_ENABLED=false`;
 - the custom HAProxy config is the one referenced by `mtproxyl-haproxy.service`;
 - Telemt is listening on the saved `PROXY_PORT` and is reachable through IPv4 loopback/wildcard;
-- Xray is listening on `127.0.0.1:1443`;
+- Xray is listening on `127.0.0.1:1443` (required only when enabling SNI bootstrap, not for the MTProxyL installation itself);
 - Xray still owns public :443;
 - temporary TCP/24444 is free;
 - the Remnawave SNI allowlist is non-empty and does not collide with Selfmask or the configured WEB name.
@@ -142,7 +142,7 @@ Only after the check passes, run the interactive stage:
 sudo ./install.sh --run --stage haproxy-bootstrap
 ```
 
-The combined profile stage first installs MTProxyL in MTProto-only mode with `WEB_ENABLED=false`, enables its custom HAProxy config through the native CLI, then invokes `haproxy_bootstrap_manager.py enable`. The manager asks for typed `READY`, backs up and enables the PROXY flags, runs the read-only stage check, and applies only the marked listener on TCP/24444. Its apply stage creates a restricted HAProxy config backup and verifies the bootstrap listener plus the existing Xray and Telemt listeners. On failure it restores the previous config and the original flag values.
+The combined profile stage installs MTProxyL in MTProto-only mode with `WEB_ENABLED=false` and enables its custom HAProxy config through the native CLI. If the dedicated Xray loopback inbound is not yet listening on `127.0.0.1:1443`, the stage leaves SNI bootstrap OFF and reports the Remnawave preparation needed; it does not roll back the successful MTProxyL/Telemt installation. After the Node has loaded the dedicated inbound, resume SNI activation through the Network Services manager, which invokes `haproxy_bootstrap_manager.py enable`. The manager asks for typed `READY`, backs up and enables the PROXY flags, runs the read-only stage check, and applies only the marked listener on TCP/24444. Its apply stage creates a restricted HAProxy config backup and verifies the bootstrap listener plus the existing Xray and Telemt listeners. On failure it restores the previous config and the original flag values.
 
 **The stage does not modify UFW or nftables.** After the listener is confirmed on TCP/24444, add a source-restricted UFW rule for the test client only:
 

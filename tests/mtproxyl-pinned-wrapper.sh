@@ -149,7 +149,13 @@ sed -i 's/WEB_DOMAIN="api.example.com"/WEB_DOMAIN="cdn.example.com"/' "$fixture/
 # Public HTTP and bootstrap sockets must be free, while the existing Xray listeners are expected.
 expect_failure "Occupied TCP/80" "TCP/80 is occupied" "$fixture" SS_BUSY_PORT=80
 expect_failure "Occupied bootstrap port" "TCP/24443 is occupied" "$fixture" SS_BUSY_PORT=24443
-expect_failure "Missing Xray loopback listener" "Expected rw-core listener on 127.0.0.1:1443" "$fixture" SS_NO_XRAY_LOOPBACK=1
+# The Xray loopback listener is required only for SNI activation, not MTProxyL installation.
+run_check "$fixture" SS_NO_XRAY_LOOPBACK=1 >"$TMP/no-loopback.out" 2>&1 || {
+  echo "MTProxyL install preflight must not require the deferred Xray loopback inbound" >&2
+  cat "$TMP/no-loopback.out" >&2
+  exit 1
+}
+grep -Fq "loopback :1443 is checked later before SNI bootstrap" "$TMP/no-loopback.out"
 
 # Only Selfmask is part of the initial MTProto-only bootstrap; WEB DNS is deferred.
 expect_failure "Unresolvable Selfmask domain" "SELFMASK_DOMAIN has no resolvable IPv4 A record" "$fixture" DNS_FAIL_DOMAIN=mask.example.com

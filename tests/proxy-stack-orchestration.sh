@@ -159,6 +159,51 @@ run_partial_footprint_case() {
   rm -rf "$tmp"
 }
 
+run_deferred_sni_case() {
+  local tmp repo mtproxyl settings cfg cli bin manager output status
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  mtproxyl="$tmp/mtproxyl"
+  make_common "$repo"
+  mkdir -p "$mtproxyl" "$repo/bin"
+  settings="$mtproxyl/settings.conf"
+  cfg="$mtproxyl/haproxy-custom.cfg"
+  cli="$mtproxyl/mtproxyl.sh"
+  bin="$tmp/haproxy"
+  manager="$repo/lib/haproxy_bootstrap_manager.py"
+  : > "$settings"
+  : > "$cfg"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$bin"
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$cli" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
+  echo '{"enabled":true,"active":true,"front":"haproxy"}'
+  exit 0
+fi
+if [[ "${1:-}" == "start" ]]; then exit 0; fi
+exit 1
+EOF
+  cat > "$manager" <<'EOF'
+import json
+print(json.dumps({"state": "OFF"}))
+EOF
+  chmod 0755 "$repo/bin/ss" "$bin" "$cli"
+  set +e
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap remains OFF" <<< "$output"; then
+    printf 'FAIL deferred SNI without loopback: exit=%s\n%s\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
 run_resume_start_case() {
   local tmp repo mtproxyl settings cfg cli bin manager start_marker output status
   tmp="$(mktemp -d)"
@@ -214,6 +259,7 @@ run_installed_case "custom config active bootstrap off check-only" true OFF 0 "n
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
 run_partial_footprint_case
+run_deferred_sni_case
 run_resume_start_case
 
 run_unreviewed_installer_case
