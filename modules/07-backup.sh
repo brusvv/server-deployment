@@ -63,6 +63,10 @@ create_backup() {
     rm -f -- "$tmp"
     die "$(sd_msg "Backup archive creation failed" "Не удалось создать архив резервной копии.")"
   fi
+  if ! python3 "$SD_ROOT/lib/backup_archive.py" "$tmp" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config"; then
+    rm -f -- "$tmp"
+    die "$(sd_msg "Backup contains unsupported or unsafe entries; no archive was published." "Резервная копия содержит неподдерживаемые или небезопасные записи; архив не сохранён.")"
+  fi
   chmod 0600 "$tmp"
   if ! ln -- "$tmp" "$archive"; then
     rm -f -- "$tmp"
