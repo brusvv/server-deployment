@@ -8,6 +8,8 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
+from types import SimpleNamespace
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -207,6 +209,32 @@ class MtproxylRuntimeProbeTests(unittest.TestCase):
         self.assertEqual(component["health"], "DEGRADED")
         self.assertEqual(component["ownership_state"], "UNKNOWN")
         self.assertEqual(summary["counts"]["BLOCK"], 1)
+
+
+class StructuredInspectorCommandTests(unittest.TestCase):
+    def test_exit_one_json_report_is_preserved_for_blocked_inspector(self):
+        payload = {
+            "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "status": "BLOCKED", "counts": {"PASS": 0, "WARN": 0, "BLOCK": 1},
+            "checks": [{"level": "BLOCK", "label": "fixture", "detail": "blocked"}],
+        }
+        completed = SimpleNamespace(returncode=1, stdout=json.dumps(payload), stderr="")
+        with mock.patch.object(system_overview.subprocess, "run", return_value=completed):
+            report, error = system_overview._run_json_report(["inspector", "--json"])
+        self.assertIsNone(error)
+        self.assertEqual(report["status"], "BLOCKED")
+        component, summary = system_overview._mtproxyl_runtime_probe(
+            lambda _argv, timeout=4.0: (report, error)
+        )
+        self.assertEqual(component["health"], "DEGRADED")
+        self.assertEqual(summary["counts"]["BLOCK"], 1)
+
+    def test_unexpected_nonzero_exit_is_rejected(self):
+        completed = SimpleNamespace(returncode=2, stdout="{}", stderr="usage")
+        with mock.patch.object(system_overview.subprocess, "run", return_value=completed):
+            report, error = system_overview._run_json_report(["inspector", "--json"])
+        self.assertIsNone(report)
+        self.assertEqual(error, "command_failed")
 
 
 if __name__ == "__main__":
