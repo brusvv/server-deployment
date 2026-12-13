@@ -24,6 +24,19 @@ def require(path: str, fragment: str, reason: str) -> None:
         raise AssertionError(f"{reason}: expected {fragment!r} in {path}")
 
 
+
+
+def read_management_ui() -> str:
+    files = [ROOT / "installer" / "manage.sh"]
+    files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
+    return "\\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
+def require_ui(fragment: str, reason: str) -> None:
+    source = read_management_ui()
+    if fragment not in source:
+        raise AssertionError(f"{reason}: expected {fragment!r} in management TUI modules")
+
 def require_order(path: str, fragments: list[str], reason: str) -> None:
     source = read(path)
     cursor = 0
@@ -68,19 +81,19 @@ def main() -> None:
     require("installer/manage.sh", 'export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"', "management helpers must share the configured state path")
     require("modules/10-uninstall-self.sh", 'rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"', "self-removal must remove the same configured state directory")
     require("installer/manage.sh", 'lib/remnawave_api.py" configure', "shared API credentials must be manageable after installation")
-    require("installer/manage.sh", "manage_backups_menu", "backup actions must be grouped under one Backups entry")
-    require("installer/manage.sh", "manage_diagnostics_menu", "server audit and preflight must share Diagnostics & Audit")
-    require("installer/manage.sh", 'manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check', "Diagnostics must preserve the read-only configuration preflight")
-    require("installer/manage.sh", "manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
-    require("installer/manage.sh", 'configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
-    require("installer/manage.sh", "manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
-    require("installer/manage.sh", 'lib/routing/haproxy_xray_inbound.py" menu', "SNI management must expose the managed Config Profile loopback inbound workflow")
+    require_ui("manage_backups_menu", "backup actions must be grouped under one Backups entry")
+    require_ui("manage_diagnostics_menu", "server audit and preflight must share Diagnostics & Audit")
+    require_ui('manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check', "Diagnostics must preserve the read-only configuration preflight")
+    require_ui("manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
+    require_ui('configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
+    require_ui("manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
+    require_ui('lib/routing/haproxy_xray_inbound.py" menu', "SNI management must expose the managed Config Profile loopback inbound workflow")
     require("lib/routing/haproxy_xray_inbound.py", "sockopt[\"acceptProxyProtocol\"] = True", "The managed inbound must explicitly require HAProxy PROXY protocol")
     require("lib/domain_route_inspector.py", "def read_config(path: Path, container: str | None)", "Inspector must retain guarded local/container config reading")
     require("lib/domain_route_inspector.py", "testRoute", "Inspector must call the live Xray RoutingService TestRoute")
     require("lib/domain_route_inspector.py", "PublishResult: false", "Inspector must not publish synthetic routing statistics")
     require("lib/domain_route_inspector.py", "unix-abstract:///", "Inspector must use RemnaNode's local abstract socket, not an exposed TCP port")
-    require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
+    require_ui('lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
     require_order(
         "install.sh",
         ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh"],
