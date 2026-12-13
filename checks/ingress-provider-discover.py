@@ -262,10 +262,16 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             conflicts.append({"port": port, "owner_units": owners, "reason": "multiple_or_unverified_listener_owners"})
 
     selected = read_selected_provider(pathlib.Path(args.services_env))
+    status = (
+        "PARTIAL_WITH_CONFLICTS" if warnings and conflicts else
+        "PARTIAL" if warnings else
+        "CONFLICTS_DETECTED" if conflicts else
+        "DISCOVERED"
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "inspector": "ingress.provider.discovery",
-        "status": "PARTIAL" if warnings else "DISCOVERED",
+        "status": status,
         "selected_provider": selected,
         "provider_candidates": providers,
         "listeners": listeners,
@@ -301,9 +307,12 @@ def main() -> int:
         for listener in result["listeners"]:
             print(f"[{listener['ownership_state']}] {listener['host']}:{listener['port']} "
                   f"pids={listener['pids']} units={listener['owner_units']}")
+        for conflict in result["conflicts"]:
+            print(f"[CONFLICT] TCP :{conflict['port']} owners={conflict['owner_units']} "
+                  f"reason={conflict['reason']}")
         for warning in result["warnings"]:
             print(f"[WARN] {warning}")
-    return 0 if not result["warnings"] else 1
+    return 0 if not result["warnings"] and not result["conflicts"] else 1
 
 
 if __name__ == "__main__":
