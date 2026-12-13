@@ -2,17 +2,22 @@
 
 This helper discovers stable MTProxyL releases from GitHub without a fixed
 release-version allowlist. It does not download, extract, or execute release
-assets.
+archives. If the GitHub REST API returns HTTP 403 (rate limit), it falls back
+to the public Releases Atom feed, Git smart HTTP tag resolution, and the
+release's published `.sha256` sidecar.
 
 A release is selectable only when all of the following hold:
 
 - its tag is a stable three-part SemVer;
 - exactly one asset named `mtproxyl-X.Y.Z.tar.gz` exists in that release;
-- GitHub publishes a valid SHA-256 digest and positive asset size;
+- the release publishes a valid SHA-256 `.sha256` sidecar (from REST metadata
+  when available, or directly from the release download endpoint in fallback mode);
 - the asset URL exactly matches the release tag and asset name;
-- the tag resolves (including annotated tags) to an immutable commit;
+- the tag resolves (including annotated tags) to an immutable commit, using
+  the REST API normally or `git ls-remote` in fallback mode;
 - the root `install.sh` at that commit has the reviewed bootstrap blob
-  `c91373ffcebefdc5938233bd2fe7e0fb6ce926f1`.
+  `c91373ffcebefdc5938233bd2fe7e0fb6ce926f1` (computed from the raw file's
+  Git blob header and bytes in fallback mode).
 
 The reviewed bootstrap installer blob is currently identical across upstream
 releases 1.8.21 through 1.8.24. This is an installer-implementation constraint,
@@ -31,7 +36,9 @@ does not protect against a compromised upstream GitHub release or compromised
 GitHub metadata; it protects against mismatched or substituted bytes between
 metadata resolution and installation.
 
-The interactive selector shows only the five newest verified stable releases.
+The fallback feed is GitHub's public Releases Atom feed; it contains the
+latest published release entries. The interactive selector shows only the
+five newest verified stable releases available from the selected discovery source.
 Older versions can be entered manually, but they must still appear in the discovered
 stable release metadata and pass the same immutable tag, asset, digest and installer
 verification. Unverified releases are never selectable and are not listed as
