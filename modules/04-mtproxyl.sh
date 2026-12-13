@@ -51,19 +51,6 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "$(sd_msg "Read-only MTProxyL bootstrap preflight complete; no installer or service was started." "Предварительная проверка MTProxyL bootstrap завершена. Установщик и службы не запускались.")"
  exit 0
 fi
-# Select from current GitHub Releases; only versions marked verified by the local
-# compatibility registry can be chosen. The wrapper currently implements 1.8.21.
-if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
- selected_version="$(python3 "$SD_ROOT/scripts/mtproxyl_release_discovery.py" --choose)" || {
-  status=$?
-  [[ "$status" == 10 ]] && exit 10
-  die "$(sd_msg "MTProxyL release discovery or version selection failed." "Не удалось получить релизы MTProxyL или выбрать версию.")"
- }
- [[ "$selected_version" == "1.8.21" ]] || die "$(sd_msg "No installer wrapper is available for selected MTProxyL version $selected_version." "Для выбранной версии MTProxyL $selected_version нет проверенного wrapper.")"
- export MTPROXYL_VERSION="$selected_version"
-else
- export MTPROXYL_VERSION="${MTPROXYL_VERSION:-1.8.21}"
-fi
 bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
 if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  warn "$(sd_msg "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off." "Чтобы включить этот необязательный этап, задай MTPROXYL_INSTALLER_LOCAL.")"; exit 10
@@ -90,6 +77,15 @@ EOF
 fi
 if confirm "$(sd_msg "Run reviewed local MTProxyL installer?" "Запустить проверенный локальный установщик MTProxyL?")"; then
  if ! ( : > /dev/tty ) 2>/dev/null; then die "$(sd_msg "The local MTProxyL installer requires a controlling TTY; refusing to persist potentially sensitive installer output in logs." "Локальному установщику MTProxyL требуется управляющий терминал. Запуск без TTY запрещён, чтобы чувствительный вывод не попал в журналы.")"; fi
+ # Do not contact GitHub or ask for a version until the operator has confirmed
+ # this optional stage. Declining must remain an offline, clean optional skip.
+ selected_version="$(python3 "$SD_ROOT/scripts/mtproxyl_release_discovery.py" --choose)" || {
+  status=$?
+  [[ "$status" == 10 ]] && exit 10
+  die "$(sd_msg "MTProxyL release discovery or version selection failed." "Не удалось получить релизы MTProxyL или выбрать версию.")"
+ }
+ [[ "$selected_version" == "1.8.21" ]] || die "$(sd_msg "No installer wrapper is available for selected MTProxyL version $selected_version." "Для выбранной версии MTProxyL $selected_version нет проверенного wrapper.")"
+ export MTPROXYL_VERSION="$selected_version"
  info "$(sd_msg "MTProxyL installer output is sent directly to the terminal and is not written to the run log." "Вывод установщика MTProxyL направляется напрямую в терминал и не записывается в журнал запуска.")"
  if bash "$MTPROXYL_INSTALLER_LOCAL" > /dev/tty 2>&1; then
   info "$(sd_msg "MTProxyL installer completed; interactive output was not persisted." "Установщик MTProxyL завершил работу. Его интерактивный вывод не сохранялся.")"
