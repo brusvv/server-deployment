@@ -134,7 +134,18 @@ else
       info "$(sd_msg "Proxy stack skipped: set MTPROXYL_INSTALLER_LOCAL to the repository's pinned MTProxyL wrapper." "Этап прокси пропущен: укажи MTPROXYL_INSTALLER_LOCAL — путь к закреплённому wrapper из репозитория.")"
       exit 10
     fi
-    if [[ "$MTPROXYL_INSTALLER_LOCAL" != "$PINNED_MTPROXYL_WRAPPER" ]]; then
+    # Canonicalize the requested path to reject path tricks such as "..".
+    # The wrapper separately verifies the immutable vendored upstream blob.
+    local requested_wrapper expected_wrapper
+    requested_wrapper="$(realpath -e -- "$MTPROXYL_INSTALLER_LOCAL" 2>/dev/null)" || {
+      warn "$(sd_msg "Pinned MTProxyL wrapper path cannot be resolved." "Не удалось разрешить путь закреплённого wrapper MTProxyL.")"
+      exit 11
+    }
+    expected_wrapper="$(realpath -e -- "$PINNED_MTPROXYL_WRAPPER" 2>/dev/null)" || {
+      warn "$(sd_msg "Pinned MTProxyL wrapper is missing." "Закреплённый wrapper MTProxyL отсутствует.")"
+      exit 11
+    }
+    if [[ "$requested_wrapper" != "$expected_wrapper" || ! -f "$expected_wrapper" || -L "$PINNED_MTPROXYL_WRAPPER" ]]; then
       warn "$(sd_msg "Unreviewed MTProxyL installer path. The proxy stack accepts only the repository's pinned 1.8.21 wrapper." "Путь к установщику MTProxyL не проверен. Этап прокси принимает только закреплённый wrapper версии 1.8.21 из репозитория.")"
       exit 11
     fi
