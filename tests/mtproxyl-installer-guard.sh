@@ -4,7 +4,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 fixture="$tmp/fixture"
-mkdir -p "$fixture/lib"
+mkdir -p "$fixture/lib" "$fixture/scripts"
 cp "$ROOT/modules/04-mtproxyl.sh" "$fixture/mtproxyl.sh"
 cat > "$fixture/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -45,7 +45,7 @@ esac
 EOF
 chmod 0700 "$fixture/bin/ss"
 
-valid="$tmp/valid-installer.sh"
+valid="$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
 printf '#!/usr/bin/env bash\necho should-not-run\n' > "$valid"
 chmod 0700 "$valid"
 invalid="$tmp/invalid-installer.sh"
