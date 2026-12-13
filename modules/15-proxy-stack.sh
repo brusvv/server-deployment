@@ -8,6 +8,7 @@ source "$SD_ROOT/lib/common.sh"
 require_root
 
 ROOT="$SD_ROOT"
+MTPROXYL_INSTALLER_LOCAL="${MTPROXYL_INSTALLER_LOCAL:-$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh}"
 MTPROXYL_DIR="${MTProxyL_DIR:-/opt/mtproxyl}"
 MTPROXYL_CLI="$MTPROXYL_DIR/mtproxyl.sh"
 MTPROXYL_SETTINGS="${MTPROXYL_SETTINGS:-$MTPROXYL_DIR/settings.conf}"
