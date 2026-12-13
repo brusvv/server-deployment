@@ -28,6 +28,7 @@ class IngressProvider:
         listeners: list[dict[str, Any]],
         warnings: list[str],
         runtime_report: Any = None,
+        runtime_config_binding: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         matches = [row for row in candidates if row.get("provider_candidate") == self.candidate_kind()]
         units = {row.get("unit") for row in matches}
@@ -89,7 +90,9 @@ class IngressProvider:
         }
         runtime_evidence = None
         if self.provider_id == "MTPROXYL_MANAGED" and runtime_report is not None:
-            runtime_evidence = assess_mtproxyl_runtime_report(runtime_report)
+            runtime_evidence = assess_mtproxyl_runtime_report(
+                runtime_report, expected_config_binding=runtime_config_binding
+            )
             if runtime_evidence["applicable"]:
                 capabilities.update(runtime_evidence["capabilities"])
 
@@ -123,6 +126,7 @@ class IngressProvider:
             "runtime_evidence_valid": bool(runtime_evidence and runtime_evidence["valid"]),
             "runtime_evidence_freshness": runtime_evidence["freshness"] if runtime_evidence else "NOT_SUPPLIED",
             "runtime_evidence_applied": bool(runtime_evidence and runtime_evidence["applicable"]),
+            "runtime_config_binding_status": runtime_evidence["config_binding_status"] if runtime_evidence else "NOT_SUPPLIED",
         }
 
 
@@ -140,9 +144,11 @@ def assess_providers(
     listeners: list[dict[str, Any]],
     warnings: list[str],
     runtime_report: Any = None,
+    runtime_config_binding: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     adapters = (MtproxylManagedIngressProvider(), ExternalHaproxyProvider())
     return [
-        adapter.inspect(selected_provider, candidates, listeners, warnings, runtime_report)
+        adapter.inspect(selected_provider, candidates, listeners, warnings,
+                        runtime_report, runtime_config_binding)
         for adapter in adapters
     ]
