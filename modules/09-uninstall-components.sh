@@ -62,11 +62,9 @@ if (("${#paths[@]}" == 0)); then printf '  %s\n' "$(_sd_msg "none" "нет")"; e
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'NOTICE'
 
-ВНИМАНИЕ: это необратимое действие. Будут удалены контейнеры Remnawave,
-Compose-сети, именованные тома и образы, используемые сервисами этого
-Compose-проекта. Данные базы, хранящиеся в томах, будут уничтожены.
-Если тот же образ используется другими проектами, его тег может быть удалён;
-контейнеры других проектов эта команда не останавливает. Также будут удалены каталоги
+ВНИМАНИЕ: это необратимое действие. Будут остановлены и удалены контейнеры
+этого Compose-проекта и его сети. Именованные/анонимные тома и образы
+сохраняются. Контейнеры-сироты не удаляются. Также будут удалены каталоги
 MTProxyL/HAProxy и состояние
 Server Deployment (включая ключи регистрации WARP и общий API-токен Remnawave).
 Резервная копия файлов проекта НЕ содержит Docker volumes и базу данных.
@@ -81,11 +79,9 @@ NOTICE
 else
 cat <<'NOTICE'
 
-WARNING: This is destructive. Remnawave containers, Compose networks, named
-volumes and images used by services in this Compose project are removed.
-Database contents stored in those volumes are destroyed. If another project
-uses the same image, its tag may also be removed; containers in other projects
-are not stopped by this command.
+WARNING: This is destructive. Containers and networks for this Compose project
+are removed. Named/anonymous volumes and images are preserved. Orphan
+containers are not removed.
 Configured MTProxyL/HAProxy directories and Server Deployment state (including
 WARP registration keys and the shared Remnawave API token) are also removed.
 A project file backup does NOT contain Docker volumes/database.
@@ -100,19 +96,35 @@ NOTICE
 fi
 [[ "$answer" == REMOVE ]] || { info "$(_sd_msg "Removal cancelled; confirmation phrase did not match." "Удаление отменено: подтверждающая фраза не совпала.")"; exit 0; }
 
+# Stop and verify every managed service before touching Compose resources or files.
+# Any command error or indeterminate state is a hard stop.
+for unit in "${services[@]}"; do
+  if ! systemctl disable --now "$unit"; then
+    die "$(_sd_msg "Could not stop/disable $unit; no files or Docker resources were removed." "Не удалось остановить/отключить $unit; файлы и Docker-ресурсы не удалялись.")"
+  fi
+  active_status=0
+  systemctl is-active --quiet "$unit" || active_status=$?
+  case "$active_status" in
+    1) ;;
+    0) die "$(_sd_msg "Service $unit is still active; refusing removal." "Служба $unit всё ещё активна; удаление отменено.")" ;;
+    *) die "$(_sd_msg "Could not verify service state for $unit; refusing removal." "Не удалось проверить состояние службы $unit; удаление отменено.")" ;;
+  esac
+done
+
+# Compose down deliberately preserves all volumes and images. Do not remove
+# orphans: they may have been created by another deployment using this project.
 for compose in "${compose_files[@]}"; do
   dir="$(dirname -- "$compose")"
   if docker compose version >/dev/null 2>&1; then
-    (cd "$dir" && docker compose down --rmi all --volumes --remove-orphans)
+    (cd "$dir" && docker compose down)
   elif docker-compose version >/dev/null 2>&1; then
-    (cd "$dir" && docker-compose down --rmi all --volumes --remove-orphans)
+    (cd "$dir" && docker-compose down)
   else
     die "$(_sd_msg "Compose file found but Docker Compose is unavailable; refusing to remove files while containers may still run." "Найден Compose-файл, но Docker Compose недоступен. Отказ от удаления файлов, пока контейнеры могут работать.")"
   fi
 done
 
 for unit in "${services[@]}"; do
-  systemctl disable --now "$unit" || warn "$(_sd_msg "Could not stop/disable $unit" "Не удалось остановить или отключить службу $unit")"
   unit_path="$(systemctl show -p FragmentPath --value "$unit" 2>/dev/null || true)"
   if [[ -n "$unit_path" && "$unit_path" == /etc/systemd/system/* && -e "$unit_path" ]]; then
     rm -f -- "$unit_path"
