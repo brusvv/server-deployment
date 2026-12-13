@@ -172,6 +172,19 @@
       "notes": "Patch/check behavior is covered; upstream compatibility still needs a versioned smoke test."
     },
     {
+      "id": "haproxy-proxy-protocol-wire",
+      "path": "tests/haproxy-proxy-protocol-wire.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "real_haproxy_with_strict_test_receiver",
+      "requires": [
+        "python3",
+        "haproxy"
+      ],
+      "notes": "Runs the installed HAProxy binary against isolated strict TCP fixtures. Verifies emitted PROXY v1/v2 preambles, original source/destination tuple recovery, and unchanged plain-backend bytes. This proves HAProxy sender wire behavior only; it does not prove Xray/MTProxyL production receiver compatibility or client traffic acceptance."
+    },
+    {
       "id": "haproxy-backend-readiness",
       "path": "tests/haproxy-backend-readiness.sh",
       "area": "haproxy",
