@@ -899,7 +899,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests the read-only overview schema, bounded probe timeout semantics, Remnawave Compose topology/health classification, HAProxy bootstrap status mapping, readiness-versus-enforcement distinction, UNKNOWN aggregation and timezone-aware timestamps using injected fixtures; no host services or APIs are queried."
+      "notes": "Tests the read-only overview schema, bounded probe timeout semantics, Remnawave Compose topology/health classification, HAProxy bootstrap status mapping, protection readiness-versus-enforcement distinction, ownership ledger missing/untrusted/valid semantics, UNKNOWN aggregation and timezone-aware timestamps using injected fixtures; no host services or APIs are queried."
     },
     {
       "id": "management-cli-routing",
