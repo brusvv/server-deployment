@@ -108,25 +108,29 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def wait_for_listener(process: subprocess.Popen, port: int, timeout: float = 5.0):
-    deadline = time.monotonic() + timeout
-    last_error = None
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            output = process.stdout.read() if process.stdout else ""
-            raise RuntimeError(f"HAProxy exited early ({process.returncode}): {output}")
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
-        except OSError as exc:
-            last_error = exc
-            time.sleep(0.05)
-    raise TimeoutError(f"HAProxy did not listen on 127.0.0.1:{port}: {last_error}")
+def wait_for_process(process: subprocess.Popen, delay: float = 0.2):
+    time.sleep(delay)
+    if process.poll() is not None:
+        output = process.stdout.read() if process.stdout else ""
+        raise RuntimeError(f"HAProxy exited early ({process.returncode}): {output}")
 
 
 def exercise(front_port: int, receiver: Receiver):
-    with socket.create_connection(("127.0.0.1", front_port), timeout=3) as client:
-        client.settimeout(3)
+    deadline = time.monotonic() + 5
+    client = socket.socket()
+    client.settimeout(3)
+    while True:
+        try:
+            client.connect(("127.0.0.1", front_port))
+            break
+        except OSError:
+            client.close()
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+            client = socket.socket()
+            client.settimeout(3)
+    with client:
         source = client.getsockname()
         client.sendall(b"PING")
         response = recv_exact(client, 4)
@@ -199,8 +203,7 @@ def main():
                 [haproxy, "-db", "-f", str(config_path), "-p", str(pid_path)],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
-            for port in front_ports.values():
-                wait_for_listener(process, port)
+            wait_for_process(process)
             v1 = exercise(front_ports["v1"], receivers["v1"])
             v2 = exercise(front_ports["v2"], receivers["v2"])
             plain = exercise(front_ports["plain"], receivers["plain"])
