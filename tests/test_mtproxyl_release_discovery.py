@@ -73,7 +73,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "blocked")
         self.assertIsNone(result[0]["asset"])
 
-    def test_unknown_version_is_visible_but_never_installable(self):
+    def test_release_with_unresolvable_tag_is_blocked(self):
         digest = "sha256:" + "a" * 64
         fetch, _ = self.fetch_payload([release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])])
         result = discover(fetch)
@@ -98,6 +98,24 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "verified")
         self.assertEqual(result[0]["release_commit"], commit)
         self.assertEqual(result[0]["digest"], digest)
+
+    def test_release_with_changed_bootstrap_installer_blob_is_blocked(self):
+        digest = "sha256:" + "b" * 64
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
+        def fetch(url):
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.24"):
+                response = {"object": {"sha": commit, "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=" + commit):
+                response = {"sha": "0" * 40}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["release_commit"])
 
     def test_unprefixed_release_tag_is_resolved_as_itself(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
