@@ -152,7 +152,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Открыть меню eGamesAPI / Remnawave", "Открыть меню MTProxyL / Telemt"]
             )
             assert all(label in plain for label in external_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert "/usr/local/bin/remnawave_reverse" in manage_source
             assert 'manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" mtproxyl' in manage_source
         if inputs.startswith(b"5"):
@@ -189,7 +189,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Просмотреть активные источники доменов Whitelist"]
             )
             assert all(label in plain for label in domain_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
             assert 'ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)"' not in manage_source
             assert 'ACTIVE:6) manage_run "$(_menu_t manage_client_whitelist_reconcile)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-reconcile-state' in manage_source
@@ -232,7 +232,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
         if inputs.startswith(b"3\n3\n2"):
             nft_labels = (
@@ -241,7 +241,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Предпросмотр nftables Guard"]
             )
             assert all(label in plain for label in nft_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
