@@ -348,10 +348,13 @@ def build_snapshot(
     uptime_path: pathlib.Path = pathlib.Path("/proc/uptime"),
     systemd_runtime_path: pathlib.Path = pathlib.Path("/run/systemd/system"),
     command_runner=_command_version,
-    inspector_runner=_run_json_command,
+    inspector_runner=None,
+    mtproxyl_runner=None,
     ownership_probe=_ownership_ledger_probe,
     now: dt.datetime | None = None,
 ) -> dict[str, Any]:
+    inspector_runner = inspector_runner or _run_json_command
+    mtproxyl_runner = mtproxyl_runner or _run_json_report
     hostname = platform.node() or None
     systemd_active = systemd_runtime_path.is_dir()
     docker_version, docker_error = command_runner(["docker", "info", "--format", "{{.ServerVersion}}"])
@@ -363,7 +366,7 @@ def build_snapshot(
         )
     )
     bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe(inspector_runner)
-    mtproxyl_component, mtproxyl_summary = _mtproxyl_runtime_probe(inspector_runner)
+    mtproxyl_component, mtproxyl_summary = _mtproxyl_runtime_probe(mtproxyl_runner)
     protection_payload, protection_error = _protection_readiness_probe(inspector_runner)
     ownership_component, ownership_summary = ownership_probe()
 
