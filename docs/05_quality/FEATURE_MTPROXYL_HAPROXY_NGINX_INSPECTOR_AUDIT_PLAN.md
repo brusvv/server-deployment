@@ -549,3 +549,22 @@ When `--runtime-report` is supplied, provider discovery remains read-only and do
 - Unsupported schema, malformed timestamp, or malformed fingerprint: fail closed.
 
 Schema v1 reports are intentionally rejected by the v2 adapter. Re-run the read-only inspector to create a current v2 report. This evidence still does not establish PROXY Protocol negotiation or end-to-end client traffic acceptance; both capabilities remain `UNKNOWN`.
+
+
+## HAProxy PROXY wire-level regression — 2026-12-14
+
+Added `tests/haproxy-proxy-protocol-wire.py` to the integration suite. CI
+installs the current Ubuntu repository HAProxy package without pinning its
+version, then starts an isolated temporary HAProxy instance. The test verifies
+actual `send-proxy` (v1) and `send-proxy-v2` output against strict loopback
+fixture receivers, including source/destination address and port recovery.
+A third backend without PROXY verifies that ordinary application bytes remain
+unchanged.
+
+This closes the gap between merely grepping HAProxy configuration and proving
+that HAProxy emits valid wire headers. It does not validate Xray/MTProxyL as
+the receiving process and does not establish client traffic acceptance.
+`proxy_protocol_compatibility` and `traffic_acceptance` remain UNKNOWN until
+the actual selected receiver and P8 client test are exercised. See
+[PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md](PROXY_PROTOCOL_END_TO_END_ACCEPTANCE.md),
+section 9.
