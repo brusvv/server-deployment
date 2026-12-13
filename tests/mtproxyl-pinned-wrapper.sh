@@ -8,7 +8,7 @@ trap 'rm -rf -- "$TMP"' EXIT
 make_fixture() {
   local dir="$1"
   mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin"
-  cp "$ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" "$dir/scripts/"
+  cp "$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" "$dir/scripts/"
   cp "$ROOT/vendor/mtproxyl/1.8.21/install.sh" "$dir/vendor/mtproxyl/1.8.21/"
   cp "$ROOT/config/mtproxyl-compatibility.json" "$dir/config/"
   cat > "$dir/config/ports.env" <<'EOF'
@@ -72,7 +72,7 @@ run_check() {
   local dir="$1"
   shift
   env PATH="$dir/bin:$PATH" SD_ROOT="$dir" SD_LANGUAGE=en "$@" \
-    bash "$dir/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" --check
+    bash "$dir/scripts/mtproxyl-bootstrap-wrapper.sh" --check
 }
 
 expect_failure() {
@@ -123,17 +123,17 @@ grep -Fq 'SELFMASK_DOMAIN не должен совпадать с доменам
 sed -i 's/SELFMASK_DOMAIN="panel.example.com"/SELFMASK_DOMAIN="mask.example.com"/' "$fixture/config/domains.env"
 # The first install is MTProto-only on the temporary port; WEB stays disabled
 # until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
-grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
-if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
+grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
+if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must not enable WEB" >&2
   exit 1
 fi
-if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+if grep -Fq -- '--web-layout shared' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must not request WEB shared layout" >&2
   exit 1
 fi
-if grep -Fq -- '--web-domain' "$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"; then
+if grep -Fq -- '--web-domain' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
   echo "Bootstrap wrapper must defer WEB domain setup" >&2
   exit 1
 fi
