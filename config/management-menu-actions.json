@@ -416,7 +416,7 @@
     },
     {
       "menu_key": "manage_routing_auto_status",
-      "action_id": "routing.source_updates.inspect",
+      "action_id": "routing.sourceupdates.inspect",
       "domain": "routing",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
