@@ -125,8 +125,8 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             and digest_match.group(1) == pin["archive_sha256"]
             and isinstance(asset_size, int) and not isinstance(asset_size, bool)
             and asset_size > 0
-            and isinstance(asset.get("browser_download_url"), str)
-            and asset["browser_download_url"].startswith("https://")
+            and asset.get("browser_download_url")
+                == f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset['name']}"
         )
         results.append({
             "version": version,
