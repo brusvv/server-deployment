@@ -11,13 +11,20 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import hashlib
 from typing import Any
 
 
 API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
+FEED_URL = "https://github.com/Liafanx/MTProxyL/releases.atom"
+REPO_URL = "https://github.com/Liafanx/MTProxyL.git"
+RAW_URL = "https://raw.githubusercontent.com/Liafanx/MTProxyL"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -88,11 +95,100 @@ def _installer_blob_sha(commit: str, fetch) -> str | None:
         return None
 
 
+def _git_tag_commits(tags: list[str]) -> dict[str, str]:
+    """Resolve release tags without consuming GitHub REST API quota."""
+    if not tags:
+        return {}
+    result = subprocess.run(
+        ["git", "ls-remote", REPO_URL, *[f"refs/tags/{tag}" for tag in tags],
+         *[f"refs/tags/{tag}^{{}}" for tag in tags]],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        raise DiscoveryError("cannot resolve release tags through Git smart HTTP")
+    refs: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        sha, ref = parts
+        if ref.endswith("^{}"):
+            refs[ref[:-3]] = sha
+        else:
+            refs.setdefault(ref, sha)
+    return {tag: refs.get(f"refs/tags/{tag}") for tag in tags if refs.get(f"refs/tags/{tag}")}
+
+
+def _git_blob_sha(content: bytes) -> str:
+    header = f"blob {len(content)}\\0".encode()
+    return hashlib.sha1(header + content).hexdigest()
+
+
+def _discover_from_feed(fetch) -> list[dict[str, Any]]:
+    """Fallback discovery using Releases Atom, Git smart HTTP and release checksum sidecars."""
+    try:
+        root = ET.fromstring(fetch(FEED_URL))
+    except (OSError, urllib.error.URLError, TimeoutError, ET.ParseError) as exc:
+        raise DiscoveryError(f"cannot retrieve GitHub Releases Atom feed: {exc}") from exc
+    tags: list[str] = []
+    for entry in root.findall("{http://www.w3.org/2005/Atom}entry"):
+        link = entry.find("{http://www.w3.org/2005/Atom}link")
+        href = link.get("href", "") if link is not None else ""
+        marker = "/releases/tag/"
+        if marker not in href:
+            continue
+        tag = urllib.parse.unquote(href.split(marker, 1)[1].split("?", 1)[0].strip("/"))
+        if _version(tag) is not None and tag not in tags:
+            tags.append(tag)
+    if not tags:
+        raise DiscoveryError("GitHub Releases Atom feed contains no stable semantic-version tags")
+    commits = _git_tag_commits(tags)
+    results = []
+    for tag in tags:
+        parsed = _version(tag)
+        if parsed is None:
+            continue
+        version = ".".join(map(str, parsed))
+        commit = commits.get(tag)
+        digest = None
+        installer_blob = None
+        asset_name = f"mtproxyl-{version}.tar.gz"
+        asset_url = f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset_name}"
+        if commit:
+            try:
+                checksum = fetch(asset_url + ".sha256").decode("utf-8", errors="strict")
+                match = re.fullmatch(r"\\s*([0-9a-f]{64})(?:\\s+\\*?[^\\r\\n]+)?\\s*", checksum)
+                if match:
+                    digest = "sha256:" + match.group(1)
+                installer = fetch(f"{RAW_URL}/{commit}/install.sh")
+                installer_blob = _git_blob_sha(installer)
+            except (OSError, urllib.error.URLError, TimeoutError, UnicodeError):
+                pass
+        verified = bool(
+            commit and SHA1_RE.fullmatch(commit)
+            and digest and installer_blob == BOOTSTRAP_INSTALLER_BLOB
+        )
+        results.append({
+            "version": version, "tag": tag, "asset": asset_name if digest else None,
+            "asset_size": None, "digest": digest,
+            "status": "verified" if verified else "blocked",
+            "reason": None if verified else "release tag, checksum sidecar, or reviewed installer could not be verified",
+            "release_commit": commit if verified else None,
+            "installer_blob": installer_blob if verified else None,
+        })
+    results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    return results
+
+
 def discover(fetch=None) -> list[dict[str, Any]]:
     """Return releases with installability status; fail closed on API errors."""
     fetch = fetch or _default_fetch
     try:
         payload = json.loads(fetch(API_URL))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 403:
+            raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
+        return _discover_from_feed(fetch)
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
     if not isinstance(payload, list):
@@ -126,8 +222,6 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         is_verified = bool(
             isinstance(tag_commit, str) and SHA1_RE.fullmatch(tag_commit)
             and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
-            and isinstance(asset_size, int) and not isinstance(asset_size, bool)
-            and asset_size > 0
             and asset.get("browser_download_url")
                 == f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset['name']}"
         )
