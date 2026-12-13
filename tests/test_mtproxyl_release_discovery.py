@@ -14,8 +14,11 @@ def release(tag, assets, **extra):
 
 
 def asset(name, digest, size=100):
+    version = name.removeprefix("mtproxyl-").removesuffix(".tar.gz")
     return {"name": name, "digest": digest, "size": size,
-            "browser_download_url": "https://github.com/Liafanx/MTProxyL/releases/download/x/" + name}
+            "browser_download_url": (
+                f"https://github.com/Liafanx/MTProxyL/releases/download/v{version}/{name}"
+            )}
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
