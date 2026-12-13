@@ -126,6 +126,43 @@ class OwnershipSchemaTests(unittest.TestCase):
         with self.assertRaises(OwnershipError):
             validate_ledger(value)
 
+    def test_accepts_filesystem_identity(self) -> None:
+        value = ledger()
+        value["resources"][0]["resource_type"] = "filesystem_path"
+        value["resources"][0]["identity"] = {
+            "path": "/opt/mtproxyl",
+            "device": 2049,
+            "inode": 12345,
+            "marker_sha256": DIGEST,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_accepts_compose_identity_bound_to_installation(self) -> None:
+        value = ledger()
+        value["resources"][0]["resource_type"] = "compose_project"
+        value["resources"][0]["identity"] = {
+            "project_name": "remnawave",
+            "project_dir": "/opt/remnawave",
+            "compose_files": [{"path": "docker-compose.yml", "sha256": DIGEST}],
+            "installation_label_value": INSTALLATION_ID,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_accepts_remote_api_object_identity(self) -> None:
+        value = ledger()
+        value["resources"][0]["resource_type"] = "remote_api_object"
+        value["resources"][0]["identity"] = {
+            "object_type": "config_profile",
+            "object_id": "provider-object-123",
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_rejects_non_string_object_keys(self) -> None:
+        value = ledger()
+        value[7] = "unexpected"
+        with self.assertRaises(OwnershipError):
+            validate_ledger(value)
+
     def test_rejects_filesystem_path_traversal(self) -> None:
         value = ledger()
         item = value["resources"][0]
