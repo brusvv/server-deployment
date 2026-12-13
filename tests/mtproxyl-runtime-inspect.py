@@ -2,6 +2,7 @@
 """Mocked acceptance tests for the read-only MTProxyL runtime inspector."""
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import socket
@@ -140,6 +141,15 @@ def main():
         good = run(command)
         assert good.returncode == 0, good.stdout + good.stderr
         assert "READY WITH WARNINGS" in good.stdout
+
+        structured = run(command + ["--json"])
+        assert structured.returncode == 0, structured.stdout + structured.stderr
+        structured_report = json.loads(structured.stdout)
+        assert structured_report["schema_version"] == 1
+        assert structured_report["inspector"] == "mtproxyl.runtime.inspect"
+        assert structured_report["status"] == "READY WITH WARNINGS"
+        assert structured_report["counts"]["BLOCK"] == 0
+        assert any(item["label"] == "Remnawave SNI route" for item in structured_report["checks"])
         for label in (
             "HAProxy syntax", "Remnawave SNI route", "SNI route precedence",
             "Xray loopback target", "Xray PROXY sender", "WEB TLS PROXY receiver",
