@@ -245,6 +245,51 @@ def build_snapshot(
     systemd_active = systemd_runtime_path.is_dir()
     docker_version, docker_error = command_runner(["docker", "info", "--format", "{{.ServerVersion}}"])
     compose_version, compose_error = command_runner(["docker", "compose", "version", "--short"])
+    remnawave_component, remnawave_summary = (
+        _remnawave_compose_probe(command_runner) if docker_version else (
+            _component("remnawave.compose", "UNKNOWN", "UNKNOWN", [], ["docker_daemon_unavailable"]),
+            None,
+        )
+    )
+    bootstrap_component, bootstrap_summary = _haproxy_bootstrap_probe()
+    protection_payload, protection_error = _protection_readiness_probe()
+
+    protection_evidence = []
+    protection_warnings = ["readiness_report_is_not_proof_of_enforced_protection"]
+    protection_summary = None
+    if protection_payload is not None:
+        protection_summary = {}
+        for key in ("ru_zone", "client_whitelist", "server_xray_guard", "nftables_guard"):
+            section = protection_payload.get(key)
+            if isinstance(section, dict):
+                if key == "client_whitelist":
+                    api = section.get("api_credentials")
+                    protection_summary[key] = {
+                        "manifest": section.get("manifest"),
+                        "dlc_checkout": section.get("dlc_checkout"),
+                        "generated_artifact": section.get("generated_artifact"),
+                        "api_credentials": api.get("status") if isinstance(api, dict) else api,
+                    }
+                elif key == "server_xray_guard":
+                    api = section.get("panel_api_token")
+                    protection_summary[key] = {
+                        "source": section.get("source"),
+                        "panel_api_token": api.get("status") if isinstance(api, dict) else api,
+                    }
+                else:
+                    protection_summary[key] = {
+                        field: section.get(field)
+                        for field in ("status", "table_exists", "table_owned")
+                        if field in section
+                    }
+                status_value = section.get("status")
+                if status_value is None and key == "client_whitelist":
+                    status_value = section.get("manifest")
+                if status_value is not None:
+                    protection_evidence.append(f"{key}:{status_value}")
+        protection_warnings.append("protection_readiness_only; enforcement_state_not_asserted")
+    else:
+        protection_warnings.append(f"protection_readiness_inspector_{protection_error or 'unavailable'}")
 
     components = [
         _component(
@@ -268,26 +313,21 @@ def build_snapshot(
             [f"docker_compose_version:{compose_version}"] if compose_version else [],
             [] if compose_version else [f"docker_compose_{compose_error or 'unavailable'}"],
         ),
-        _component(
-            "remnawave.compose",
-            "UNKNOWN",
-            "UNKNOWN",
-            [],
-            ["compose_project_health_not_yet_provided_by_a_structured_inspector"],
-        ),
+        remnawave_component,
+        bootstrap_component,
         _component(
             "ingress",
             "UNKNOWN",
             "UNKNOWN",
             [],
-            ["ingress_inspector_aggregation_not_yet_implemented"],
+            ["overall_ingress_topology_not_yet_aggregated; bootstrap_is_only_one_ingress_mode"],
         ),
         _component(
             "protection",
             "UNKNOWN",
             "UNKNOWN",
-            [],
-            ["protection_inspector_aggregation_not_yet_implemented"],
+            protection_evidence,
+            protection_warnings,
         ),
     ]
 
@@ -301,8 +341,6 @@ def build_snapshot(
     if not compose_version:
         warnings.append(f"docker_compose_{compose_error or 'unavailable'}")
 
-    # A partial overview cannot claim overall HEALTHY while key inspectors are
-    # not yet composed. Keep the aggregate explicitly UNKNOWN for this slice.
     timestamp = now or dt.datetime.now(dt.timezone.utc)
     if timestamp.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -323,6 +361,11 @@ def build_snapshot(
             "installation_id": None,
         },
         "components": components,
+        "inspections": {
+            "remnawave_compose": remnawave_summary,
+            "haproxy_bootstrap": bootstrap_summary,
+            "protection_readiness": protection_summary,
+        },
         "warnings": warnings,
         "errors": [],
     }
