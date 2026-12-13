@@ -388,3 +388,15 @@ These values currently imply that bind address, transport selection and cipher a
 **Required behavior:** do not carry the three unused keys into JSON schema v1 unless a concrete feature consumes them end-to-end. If bridge ownership is expanded later, add typed fields and validators together with the actual configuration writer, runtime consumer and tests. Retain only the currently active bridge settings in the initial schema.
 
 **Required tests:** assert the canonical schema contains no orphaned bridge fields and that bridge enable/port updates are reflected by every supported bridge consumer.
+
+### AUD-020 — SELFSTEAL_HOST is an unused configuration key
+
+**Severity:** P2 / configuration surface and operator clarity  
+**Reviewed HEAD:** `034cec8e639f576bc4ccf5da2cdaec9c2f920f83`  
+**Evidence:** `config/ports.env` and exact-key scan of tracked production Bash/Python sources under `modules/`, `installer/`, `scripts/`, `checks/` and `lib/`.
+
+`SELFSTEAL_HOST` is present in `config/ports.env` with the value `127.0.0.1`, but no production reader references it. The corresponding `SELFSTEAL_PORT` is used by port discovery/readiness paths, while the host value is not passed into those consumers. This creates a false impression that the Selfsteal bind address is configurable.
+
+**Required behavior:** omit `SELFSTEAL_HOST` from JSON schema v1 unless a real consumer is added. If the host is intentionally fixed to loopback, encode that invariant in the relevant component validation rather than exposing a dead setting.
+
+**Required tests:** schema inventory must contain no unconsumed Selfsteal host field; tests must assert the actual Selfsteal bind target is loopback where required.
