@@ -39,6 +39,7 @@ def main() -> None:
         adapter_path = adapter.get("path")
         assert isinstance(adapter_path, str) and (ROOT / adapter_path).is_file(), action_id
         assert adapter.get("type") == "python_cli", action_id
+        assert adapter_path in dispatcher, f"{action_id}: adapter path is not used by dispatcher"
         assert isinstance(adapter.get("argv"), list) and all(isinstance(arg, str) for arg in adapter["argv"])
 
         cli_contract = action.get("cli", {})
