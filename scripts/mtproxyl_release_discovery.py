@@ -24,11 +24,6 @@ API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
 SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 
-# Compatibility decisions are maintained in one strict, versioned registry.
-REGISTRY = load_registry()
-VERIFIED = {version: entry for version, entry in REGISTRY["versions"].items() if entry["status"] == "verified"}
-
-
 class DiscoveryError(RuntimeError):
     pass
 
@@ -84,6 +79,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
     """Return releases with installability status; fail closed on API errors."""
     fetch = fetch or _default_fetch
     try:
+        registry = load_registry()
+        verified = {version: entry for version, entry in registry["versions"].items()
+                    if entry["status"] == "verified"}
         payload = json.loads(fetch(API_URL))
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
@@ -116,7 +114,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         asset = _asset_for(release, version)
         digest = asset.get("digest") if asset else None
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
-        pin = VERIFIED.get(version)
+        pin = verified.get(version)
         tag_commit = _pinned_tag_commit(version, fetch) if pin and asset and digest_match else None
         verified = bool(
             pin and tag_commit == pin["commit"] and asset and digest_match
