@@ -14,6 +14,7 @@ Usage:
   manage.sh --help
   manage.sh status --json
   manage.sh routing status --json
+  manage.sh routing sources --json
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect [--json]
 
@@ -22,6 +23,8 @@ Commands:
       Read-only host and deployment overview snapshot (JSON; partial v1).
   routing status --json
       Read-only routing/protection status snapshot (JSON).
+  routing sources --json
+      Read-only active routing domain-source provider summary (JSON).
   ingress haproxy-bootstrap status [--json]
       Read-only status of the managed SNI bootstrap lifecycle.
   ingress mtproxyl inspect [--json]
@@ -65,10 +68,21 @@ case "$1" in
     management_action system.overview.inspect --json
     ;;
   routing)
-    [[ "${2:-}" == status ]] || fail_usage "expected: routing status --json"
-    [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing status currently requires --json"
-    source "$ROOT_DIR/installer/management-actions.sh"
-    management_action routing.status.inspect --json
+    case "${2:-}" in
+      status)
+        [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing status currently requires --json"
+        source "$ROOT_DIR/installer/management-actions.sh"
+        management_action routing.status.inspect --json
+        ;;
+      sources)
+        [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing sources currently requires --json"
+        source "$ROOT_DIR/installer/management-actions.sh"
+        management_action routing.sources.list --json
+        ;;
+      *)
+        fail_usage "expected: routing status --json or routing sources --json"
+        ;;
+    esac
     ;;
   ingress)
     case "${2:-}" in
