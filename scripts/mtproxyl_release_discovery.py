@@ -119,10 +119,12 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
         pin = verified_pins.get(version)
         tag_commit = _pinned_tag_commit(tag, fetch) if pin and asset and digest_match else None
+        asset_size = asset.get("size") if asset else None
         is_verified = bool(
             pin and tag_commit == pin["commit"] and asset and digest_match
             and digest_match.group(1) == pin["archive_sha256"]
-            and asset.get("size", 0) > 0
+            and isinstance(asset_size, int) and not isinstance(asset_size, bool)
+            and asset_size > 0
             and isinstance(asset.get("browser_download_url"), str)
             and asset["browser_download_url"].startswith("https://")
         )
