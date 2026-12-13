@@ -29,11 +29,20 @@ PY
 chmod +x "$TMP/bin/python3"
 export PATH="$TMP/bin:$PATH"
 export SD_TEST_CAPTURE="$TMP/captured-args"
+export SD_TEST_PREFLIGHT_CAPTURE="$TMP/preflight-args"
+cat > "$TMP/install.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\\n' "$@" > "$SD_TEST_PREFLIGHT_CAPTURE"
+printf 'preflight fixture passed\\n'
+SH
+chmod +x "$TMP/install.sh"
 export SD_LANGUAGE=en
 
 # The interactive menu and CLI must use the same stable action IDs.
 grep -Fq "source \"\$ROOT_DIR/installer/management-actions.sh\"" "$ROOT/installer/manage.sh"
 grep -q 'management_action system.overview.inspect' "$ROOT/installer/manage.sh"
+grep -q 'management_action system.validate' "${MENU_SOURCES[@]}"
+grep -q 'management_action system.validate' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.status.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.sources.list' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.sourceupdates.inspect' "${MENU_SOURCES[@]}"
@@ -45,6 +54,7 @@ grep -q 'management_action routing.sourceupdates.inspect' "$ROOT/installer/manag
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/management-cli.sh"
 grep -q '^    system.overview.inspect)' "$ROOT/installer/management-actions.sh"
+grep -q '^    system.validate)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sourceupdates.inspect)' "$ROOT/installer/management-actions.sh"
@@ -59,7 +69,12 @@ grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
 grep -q "status --json" <<<"$help"
+grep -q "preflight config" <<<"$help"
 echo "[management-cli] help passed"
+"$TMP/manage.sh" preflight config > "$TMP/preflight.out"
+grep -q "preflight fixture passed" "$TMP/preflight.out"
+grep -qx -- "--check" "$SD_TEST_PREFLIGHT_CAPTURE"
+echo "[management-cli] shared preflight action passed"
 
 "$TMP/manage.sh" status --json > "$TMP/overview.json"
 grep -q '"status":"ACTIVE"' "$TMP/overview.json"
