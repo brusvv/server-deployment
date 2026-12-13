@@ -74,6 +74,16 @@ class ProviderContractTests(unittest.TestCase):
             self.assertEqual(row["capabilities"]["listener_discovery"], "UNKNOWN")
             self.assertEqual(row["ownership"], "UNKNOWN")
 
+    def test_unit_inspection_failure_keeps_process_discovery_unknown(self):
+        rows = assess_providers(
+            {"value": "UNKNOWN", "source": "not_configured"},
+            self.candidates, self.listeners,
+            ["systemd_unit_show_haproxy.service_timeout"],
+        )
+        for row in rows:
+            self.assertEqual(row["capabilities"]["process_discovery"], "UNKNOWN")
+            self.assertTrue(any("systemd_unit_show_" in item for item in row["evidence"]))
+
     def test_multiple_candidates_are_ambiguous_without_adoption(self):
         duplicate = self.candidates + [dict(self.candidates[0], unit="mtproxyl-alt.service")]
         rows = assess_providers(
