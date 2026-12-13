@@ -142,11 +142,11 @@ while true; do
           break 2
         else
           result=$?
-          if (( result == 2 )); then printf '\n%s\n' "$(_menu_t closed)"; exit 0; fi
+          if (( result == 2 )); then printf '\n%s\n' "$(_menu_t closed)"; exit 0; elif (( result == 130 )); then exit 130; fi
         fi
       else
         result=$?
-        if (( result == 2 )); then break; fi
+        if (( result == 2 )); then break; elif (( result == 130 )); then exit 130; fi
       fi
     done
   else

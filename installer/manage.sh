@@ -13,8 +13,17 @@ fi
 source "$ROOT_DIR/installer/menu.sh"
 source "$ROOT_DIR/installer/lang/en.sh"
 
-while ! _menu_load_language; do
-  _menu_warn "$(_menu_t invalid)"
+while true; do
+  if _menu_load_language; then
+    break
+  else
+    input_status=$?
+    case "$input_status" in
+      2) exit 0 ;;
+      130) exit 130 ;;
+      *) _menu_warn "$(_menu_t invalid)" ;;
+    esac
+  fi
 done
 
 # Pass localized action text and a menu path assembled from stable translation keys.
@@ -41,7 +50,7 @@ export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
 
 manage_pause() {
   printf '\n'
-  installer_menu_read "  $(_menu_t press_enter) " >/dev/null || true
+  installer_menu_read "  $(_menu_t press_enter) " >/dev/null || { installer_menu_back_on_input_end $?; return $?; }
 }
 
 manage_run() {
@@ -143,7 +152,7 @@ manage_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t manage_back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_backups_menu ;;
       2) manage_diagnostics_menu ;;

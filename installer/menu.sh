@@ -35,7 +35,7 @@ _menu_load_language() {
     _menu_option '2.' 'Русский'
     printf '\n'
     local choice
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2]: ")" || return 1
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2]: ")" || return $?
     case "$choice" in 1) selected=en ;; 2) selected=ru ;; *) _menu_warn "$(_menu_t invalid)"; return 1 ;; esac
     mkdir -p "$(dirname "$file")"
     chmod 700 "$(dirname "$file")"
@@ -97,10 +97,22 @@ _menu_option() {
 _menu_warn() { _menu_style '1;33'; printf '  %s: %s\n' "$(_menu_t warning_prefix)" "$*"; _menu_reset; }
 
 installer_menu_read() {
-  local prompt="$1" answer
-  [[ -r /dev/tty && -w /dev/tty ]] || return 1
-  read -e -r -p "$prompt" answer </dev/tty || return 1
-  printf '%s' "$answer"
+  local prompt="$1" answer status
+  [[ -r /dev/tty && -w /dev/tty ]] || return $?
+  if read -e -r -p "$prompt" answer </dev/tty; then
+    printf '%s' "$answer"
+  else
+    status=$?
+    if (( status > 128 )); then return 130; fi
+    return 2
+  fi
+}
+
+# Management submenu EOF means Back; Ctrl+C remains a real interruption.
+installer_menu_back_on_input_end() {
+  local status="${1:-1}"
+  if [[ "$status" == "130" ]]; then return 130; fi
+  return 0
 }
 
 installer_menu_main() {
@@ -114,7 +126,7 @@ installer_menu_main() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t exit)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 2
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return $?
     case "$choice" in 1) return 0 ;; 2) return 1 ;; 0) return 2 ;; *) _menu_warn "$(_menu_t invalid)" ;; esac
   done
 }
@@ -132,7 +144,7 @@ installer_menu_select_profile() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t exit)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–4/0]: ")" || return 2
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–4/0]: ")" || return $?
     case "$choice" in
       1) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-standard/profile.sh"; return 0 ;;
       2) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-extended/profile.sh"; return 0 ;;
@@ -146,7 +158,7 @@ installer_menu_select_profile() {
           printf '\n  ──────────────────────────────────────────────────────\n'
           _menu_option '0.' "$(_menu_t back)"
           printf '\n'
-          role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 2
+          role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return $?
           case "$role" in
             1) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-cascade/entry.sh"; return 0 ;;
             2) export INSTALL_PROFILE_FILE="$SD_ROOT/profiles/remnawave-cascade/exit-panel.sh"; return 0 ;;
@@ -192,7 +204,7 @@ installer_menu_confirm_profile() {
     _menu_option '2.' "$(_menu_t return)"
     _menu_option '0.' "$(_menu_t exit)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 2
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return $?
     case "$choice" in 1) return 0 ;; 2) return 1 ;; 0) return 2 ;; *) _menu_warn "$(_menu_t invalid)" ;; esac
   done
 }

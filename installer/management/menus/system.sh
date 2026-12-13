@@ -11,7 +11,7 @@ manage_backups_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
@@ -27,7 +27,7 @@ manage_audit() {
   printf '  1. %s\n' "$(_menu_t role_entry)"
   printf '  2. %s\n' "$(_menu_t role_exit)"
   printf '  0. %s\n\n' "$(_menu_t back)"
-  role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+  role="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
   case "$role" in
     1) role=A ;;
     2) role=B ;;
@@ -47,7 +47,7 @@ manage_diagnostics_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_audit ;;
       2) manage_run "$(_menu_t manage_validate)" management_action system.validate ;;
@@ -67,7 +67,7 @@ manage_uninstall_menu() {
     printf '%s\n' '  ──────────────────────────────────────────────────────'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_uninstall_components)" bash "$ROOT_DIR/modules/09-uninstall-components.sh" ;;
       2) bash "$ROOT_DIR/modules/10-uninstall-self.sh"; exit $? ;;
@@ -86,7 +86,7 @@ manage_quick_checks_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_quick_route)" management_action routing.domain.inspect.quick ;;
       2) manage_run "$(_menu_t manage_quick_route_all)" management_action routing.domain.inspect.quick --all-inbounds ;;

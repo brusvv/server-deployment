@@ -20,7 +20,7 @@ def management_source() -> str:
     files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
     return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
+def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
         for directory in ("installer/lang", "installer/management/menus", "lib", "config", "modules", "checks"):
@@ -56,11 +56,16 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         docker.write_text("#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"info --format\" ]]; then echo 27.1.0; else echo 2.29.1; fi\n", encoding="utf-8")
         docker.chmod(0o755)
         env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
-        env["SD_LANGUAGE"] = language
+        if language is None:
+            env.pop("SD_LANGUAGE", None)
+            env["SUDO_USER"] = ""
+            env["XDG_CONFIG_HOME"] = str(fixture / "xdg")
+        else:
+            env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         os.write(fd, inputs)
         output = bytearray()
@@ -92,7 +97,15 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         except ChildProcessError:
             pass
         rendered = bytes(output).decode(errors="replace")
-        assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
+        assert status is not None, rendered
+        exit_code = os.waitstatus_to_exitcode(status)
+        plain = re.sub(r"\\x1b\\[[0-9;]*m", "", rendered)
+        if language is None:
+            assert exit_code == 0, rendered
+            assert "Select language" in plain, rendered
+            assert "SERVER MANAGEMENT" not in plain, rendered
+            return
+        assert exit_code == 0, rendered
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
@@ -273,6 +286,7 @@ def run():
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
     run_management_menu("ru_RU", b"0\n")
+    run_management_menu(None, b"\x04")
     print("Installer management menu tests passed.")
 
 

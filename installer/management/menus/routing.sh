@@ -12,20 +12,20 @@ manage_generation_source_menu() {
       github)
         printf '  %s: GitHub\n\n' "$(_menu_t manage_component_status)"
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_switch_local)"
-        choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || return 0
+        choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
         case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_local)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
       local)
         printf '  %s: %s\n\n' "$(_menu_t manage_component_status)" "$(_menu_t manage_state_local)"
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_switch_github)"
-        choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || return 0
+        choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
         case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_github)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set github ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
       *)
         manage_component_status_line UNKNOWN
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_github)"
         _menu_option '2.' "$(_menu_t manage_routing_generation_source_local)"
-        choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+        choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
         case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_github)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set github ;; 2) manage_run "$(_menu_t manage_routing_generation_source_local)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
     esac
@@ -43,7 +43,7 @@ manage_domain_source_settings_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/4/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/4/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
       2) manage_generation_source_menu ;;
@@ -67,7 +67,7 @@ manage_domain_sources_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–5/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_domain_source_settings_menu ;;
       2) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
@@ -116,7 +116,7 @@ manage_client_whitelist_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
       ACTIVE:1|OFF:1|RECOVERY_REQUIRED:1|UNKNOWN:1) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
       ACTIVE:2|OFF:2) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
@@ -140,7 +140,7 @@ manage_client_subscriptions_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_client_rules_configure)" python3 "$ROOT_DIR/lib/routing/subscription_settings.py" menu ;;
       2) manage_run "$(_menu_t manage_client_templates_inspect)" python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray ;;
@@ -167,7 +167,7 @@ manage_xray_server_guard_state() {
 
 manage_xray_server_guard_menu() {
   local choice profile state backup
-  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || return 0
+  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || { installer_menu_back_on_input_end $?; return $?; }
   profile="${profile:-StealConfig}"
   while true; do
     state="$(manage_xray_server_guard_state "$profile")"
@@ -201,7 +201,7 @@ manage_xray_server_guard_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     backup=""
     case "$state:$choice" in
       ACTIVE:1|OFF:1|DRIFT:1|UNTRACKED_ACTIVE:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_server_guard_inspect)" python3 "$ROOT_DIR/lib/routing/server_guard.py" inspect --profile-name "$profile" ;;
@@ -209,11 +209,11 @@ manage_xray_server_guard_menu() {
       OFF:3) manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:3) manage_run "$(_menu_t manage_routing_server_guard_update)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:4)
-        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || return 0
+        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || { installer_menu_back_on_input_end $?; return $?; }
         if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" --backup "$backup"
         else manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile"; fi ;;
       ACTIVE:5)
-        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || return 0
+        backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || { installer_menu_back_on_input_end $?; return $?; }
         if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile" --backup "$backup"
         else manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile"; fi ;;
       ACTIVE:6|OFF:4|DRIFT:3|UNTRACKED_ACTIVE:3|UNKNOWN:3) manage_run "$(_menu_t manage_routing_server_guard_backups)" python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" ;;
@@ -252,7 +252,7 @@ manage_nftables_guard_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
       ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview ;;
       ACTIVE:2) manage_run "$(_menu_t manage_routing_nft_guard_update)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
@@ -272,7 +272,7 @@ manage_server_protection_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_xray_server_guard_menu ;;
       2) manage_nftables_guard_menu ;;
@@ -319,7 +319,7 @@ manage_source_updates_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
       ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_auto_status)" management_action routing.sourceupdates.inspect ;;
       ACTIVE:2)
@@ -348,7 +348,7 @@ manage_route_diagnostics_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_domain_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" ;;
       2) manage_quick_checks_menu ;;
@@ -373,7 +373,7 @@ manage_routing_menu() {
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1–9/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_status)" management_action routing.status.inspect ;;
       2) manage_client_whitelist_menu ;;
