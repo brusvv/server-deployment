@@ -177,7 +177,9 @@ def main():
         structured = run(command + ["--json"])
         assert structured.returncode == 0, structured.stdout + structured.stderr
         structured_report = json.loads(structured.stdout)
-        assert structured_report["schema_version"] == 1
+        assert structured_report["schema_version"] == 2
+        assert structured_report["config_binding"]["path"] == str(config.resolve())
+        assert len(structured_report["config_binding"]["sha256"]) == 64
         assert structured_report["inspector"] == "mtproxyl.runtime.inspect"
         assert structured_report["status"] == "READY WITH WARNINGS"
         assert structured_report["counts"]["BLOCK"] == 0
