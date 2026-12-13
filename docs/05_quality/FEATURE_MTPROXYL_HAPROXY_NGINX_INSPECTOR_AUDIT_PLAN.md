@@ -505,3 +505,24 @@ Regression coverage now includes a foreign HAProxy unit/config on the same boots
 The MTProxyL runtime inspector and temporary SNI bootstrap manager now request the selected HAProxy unit's `ControlGroup` and capture listener PIDs from `ss`. Every PID reported for an HAProxy-owned listener must have a readable `/proc/<pid>/cgroup` membership equal to, or nested beneath, that unit cgroup. A missing PID, missing/unscoped ControlGroup, unreadable proc entry, or foreign cgroup is a BLOCK; a process name of `haproxy` is not sufficient ownership evidence.
 
 Mocked regression coverage in both inspectors includes a matching cgroup, a foreign HAProxy cgroup, and an `ss` record without a PID. This remains read-only and does not prove application-level traffic acceptance, PROXY negotiation, or ownership of unrelated public listeners. On systems where procfs visibility is restricted, the result intentionally fails closed rather than inferring ownership.
+
+
+## Provider-neutral discovery — 2026-12-13
+
+Added `checks/ingress-provider-discover.py` and the read-only CLI command:
+
+```bash
+./manage.sh ingress providers inspect --json
+```
+
+The first discovery contract reports:
+
+- `selected_provider`: explicit `INGRESS_PROVIDER` from `config/services.env`, or `UNKNOWN`; discovery never infers operator intent.
+- `provider_candidates`: systemd HAProxy units with unit state, MainPID, ExecStart, ControlGroup and evidence-backed candidate classification (`MTPROXYL_MANAGED_CANDIDATE`, `EXTERNAL_HAPROXY_CANDIDATE`, or `UNKNOWN`).
+- `listeners`: TCP listeners, process names, PIDs, procfs cgroup memberships, matching systemd units and ownership evidence.
+- `conflicts`: public/non-loopback port collisions and listeners with unverified ownership.
+- `safety`: explicit read-only/no-adoption/no-selection-inference assertions.
+
+A custom-named service is discoverable when an observed HAProxy listener PID maps through procfs to its service cgroup; it is not required to be named `haproxy.service`. The external classification is only a candidate label, not proof that Server Deployment owns or may modify that service. The command does not install packages, adopt configuration, alter listeners, or set a provider. The existing `services.env` remains unchanged and provider selection remains UNKNOWN until a later explicit configuration workflow is designed.
+
+Regression coverage uses fake `systemctl`/`ss` outputs and temporary procfs data, including a custom-named external unit. The command is registered in the non-interactive CLI and fast CI. No TUI selection, provider lifecycle, config rendering, cutover, or automatic adoption is implemented in this stage.
