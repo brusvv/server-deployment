@@ -23,23 +23,16 @@ def _inside(path: str, root: str) -> bool:
 
 def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...]) -> None:
     """Reject symlinked destination components without following them."""
-    current = filesystem_root
-    try:
-        root_stat = current.lstat()
-    except OSError as exc:
+    current = Path(filesystem_root.anchor)
+    components = (*filesystem_root.parts[1:], *parts)
+    if not components and not current.is_dir():
         raise ArchiveValidationError(_operator_text(
-            "Cannot inspect restore root {path}: {error}",
-            "Не удалось проверить корневой каталог восстановления {path}: {error}",
-            path=current, error=exc,
-        )) from exc
-    if not current.is_dir() or current.is_symlink():
-        raise ArchiveValidationError(_operator_text(
-            "Restore root must be a real directory, not a symlink: {path}",
-            "Корень восстановления должен быть настоящим каталогом, а не symlink: {path}",
+            "Restore root is not a directory: {path}",
+            "Корень восстановления не является каталогом: {path}",
             path=current,
         ))
 
-    for index, part in enumerate(parts):
+    for index, part in enumerate(components):
         current = current / part
         try:
             current.lstat()
@@ -57,7 +50,7 @@ def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...])
                 "Путь назначения содержит symlink: {path}",
                 path=current,
             ))
-        if index < len(parts) - 1 and not current.is_dir():
+        if index < len(components) - 1 and not current.is_dir():
             raise ArchiveValidationError(_operator_text(
                 "Destination parent is not a directory: {path}",
                 "Родительский компонент назначения не является каталогом: {path}",
