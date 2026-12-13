@@ -288,3 +288,28 @@ This finding does **not** recommend making Python execute `services.env`. Shell 
 **Required behavior:** choose and document one supported grammar for files consumed as data. For the Python manager, reject any non-empty/non-comment line that is not a supported assignment rather than silently skipping it; reject shell operators, expansions and `export` explicitly with a line-numbered diagnostic. Alternatively migrate the relevant file to a strictly data-only format and update all consumers together. Do not silently fall back to default ports after malformed input.
 
 **Required tests:** valid quoted/unquoted values; empty quoted values; comments and whitespace; duplicate keys; malformed assignments; unsupported `export`/expansion/command-substitution syntax; invalid bootstrap port; and a cross-consumer fixture proving the documented grammar has identical intended meaning. Add a test that malformed `HAPROXY_SNI_BOOTSTRAP_PORT` yields `UNKNOWN`/error rather than `24444`/OFF.
+
+
+### AUD-015 — Python configuration readers silently discard malformed lines and disagree on duplicate handling
+
+**Severity:** P1 / configuration correctness and preflight reliability  
+**Reviewed HEAD:** `0ef7e95a8755c6fc1f4bb626f96685a3353f2861`  
+**Evidence:** `checks/mtproxyl-offline-render.py::read_values`, `checks/mtproxyl-web-preflight.py::read_assignments`, `checks/mtproxyl-readiness.py::read_settings`, `lib/haproxy_bootstrap_config.py::read_settings`, and `lib/haproxy_bootstrap_manager.py::parse_env`.
+
+The parser divergence is not limited to Bash versus the SNI manager. Several independent Python readers consume the same `domains.env`, `ports.env`, and `services.env` inputs:
+
+| Reader | Unsupported/malformed non-comment line | Duplicate key |
+|---|---|---|
+| `checks/mtproxyl-offline-render.py::read_values` | silently skipped | rejected |
+| `checks/mtproxyl-web-preflight.py::read_assignments` | silently skipped | last matching assignment wins |
+| `checks/mtproxyl-readiness.py::read_settings` | silently skipped | last matching assignment wins |
+| `lib/haproxy_bootstrap_config.py::read_settings` | silently skipped | last matching assignment wins |
+| `lib/haproxy_bootstrap_manager.py::parse_env` | silently skipped | rejected |
+
+The readers also differ in accepted syntax. For example, the offline renderer and bootstrap manager accept unquoted simple values and inline comments, while the WEB preflight/readiness/bootstrap-config readers require quoted values and do not implement the same comment/whitespace grammar. All of these functions are used by executable preflight or lifecycle paths, not merely by unused helpers.
+
+This means the same saved configuration can produce different effective dictionaries depending on which preflight or manager reads it. A malformed override can be ignored while an earlier value or a default is used; duplicate values can either fail or silently resolve to the last assignment. A successful preflight from one reader therefore does not guarantee that another stage will interpret the files identically.
+
+This finding is related to AUD-008 and AUD-014 but is distinct: AUD-008 records the shell/Python grammar split, AUD-014 records the SNI manager's silent-skip/default-port failure mode, while AUD-015 records the additional disagreement among multiple Python consumers of the shared configuration files.
+
+**Required behavior:** introduce one shared, tested parser for data-only configuration files and make all Python consumers use it. Define comments, blank lines, whitespace, quoting, empty values, duplicate-key policy, and malformed-line behavior explicitly. Reject unsupported non-empty lines with file and line number; never silently skip them. Add parity tests that feed identical fixtures to every consumer and assert identical parsed values or identical rejection. Keep trusted shell sourcing isolated until a compatibility-safe migration to the shared data format is complete.
