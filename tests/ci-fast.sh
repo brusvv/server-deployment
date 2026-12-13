@@ -109,6 +109,7 @@ bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
+bash tests/management-cli.sh
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
 python3 tests/remnanode-secret.py
