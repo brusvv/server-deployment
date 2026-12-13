@@ -10,10 +10,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
 import pathlib
 import platform
-import shutil
 import subprocess
 import sys
 from typing import Any
@@ -104,14 +102,14 @@ def build_snapshot(
         ),
         _component(
             "runtime.docker",
-            "ACTIVE" if docker_version else ("UNKNOWN" if docker_error == "timeout" else "INACTIVE"),
+            "ACTIVE" if docker_version else ("INACTIVE" if docker_error == "command_not_installed" else "UNKNOWN"),
             "HEALTHY" if docker_version else "UNKNOWN",
             [f"docker_server_version:{docker_version}"] if docker_version else [],
             [] if docker_version else [f"docker_{docker_error or 'unavailable'}"],
         ),
         _component(
             "runtime.docker_compose",
-            "ACTIVE" if compose_version else ("UNKNOWN" if compose_error == "timeout" else "INACTIVE"),
+            "ACTIVE" if compose_version else ("INACTIVE" if compose_error == "command_not_installed" else "UNKNOWN"),
             "HEALTHY" if compose_version else "UNKNOWN",
             [f"docker_compose_version:{compose_version}"] if compose_version else [],
             [] if compose_version else [f"docker_compose_{compose_error or 'unavailable'}"],
