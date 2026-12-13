@@ -10,20 +10,23 @@ Project archives are managed by `modules/07-backup.sh`.
 The current module creates `.tar.gz` filesystem archives for configured paths. These are not PostgreSQL SQL dumps or PostgreSQL custom-format backups.
 
 ## Commands
+
 ```bash
 sudo ./install.sh backup create
 sudo ./install.sh backup list
 sudo ./install.sh backup validate /path/to/archive.tar.gz
-sudo ./install.sh backup restore /path/to/archive.tar.gz
 ```
 
-## Limits
+The `restore` command is deliberately fail-closed and currently unavailable. It validates the selected archive and exits without modifying destination files.
+
+## Safety boundary
+
 - Validation checks archive structure/path safety, not application or database compatibility.
-- Restore is explicit and may overwrite files under configured roots.
-- Docker named volumes, PostgreSQL and Valkey are not restored.
-- A failed extraction may leave a partially restored filesystem; preserve the pre-restore archive.
+- Restore remains disabled until private staging, no-follow application, a durable operation journal, rollback and fault-injection tests are complete.
+- The previous direct extraction approach was not transaction-safe; do not re-enable it as a shortcut.
+- Docker named volumes, PostgreSQL and Valkey are not included.
 - Old archives are not automatically cleaned.
-- Maintain provider/off-server backups and test restore on disposable systems.
+- Maintain provider/off-server backups and test recovery on disposable systems.
 
 ## Remnawave users-only migration
 
