@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Unit tests for provider-neutral ingress discovery."""
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import tempfile
+import types
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "ingress_provider_discover", ROOT / "checks" / "ingress-provider-discover.py"
+)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(MODULE)
+
+
+class IngressProviderDiscoveryTests(unittest.TestCase):
+    def test_classifies_mtproxyl_and_external_candidates_without_adopting(self):
+        mt, mt_evidence = MODULE.classify_provider(
+            "mtproxyl-haproxy.service",
+            {"ExecStart": "{ path=/opt/mtproxyl-haproxy/sbin/haproxy ; }",
+             "ControlGroup": "/system.slice/mtproxyl-haproxy.service"},
+        )
+        external, external_evidence = MODULE.classify_provider(
+            "haproxy.service",
+            {"ExecStart": "{ path=/usr/sbin/haproxy ; }",
+             "ControlGroup": "/system.slice/haproxy.service"},
+        )
+        self.assertEqual(mt, "MTPROXYL_MANAGED_CANDIDATE")
+        self.assertEqual(external, "EXTERNAL_HAPROXY_CANDIDATE")
+        self.assertTrue(mt_evidence)
+        self.assertTrue(external_evidence)
+
+    def test_unknown_when_execstart_does_not_prove_haproxy(self):
+        classification, evidence = MODULE.classify_provider(
+            "custom-proxy.service", {"ExecStart": "/usr/local/bin/proxy"}
+        )
+        self.assertEqual(classification, "UNKNOWN")
+        self.assertIn("insufficient evidence", evidence[-1])
+
+    def test_listener_parser_preserves_pid_and_process_evidence(self):
+        rows = MODULE.parse_listeners(
+            'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=123,fd=8))\n'
+            'LISTEN 0 128 [::1]:8443 [::]:* users:(("haproxy",pid=124,fd=9))\n'
+        )
+        self.assertEqual(rows[0]["pids"], [123])
+        self.assertEqual(rows[0]["processes"], ["haproxy"])
+        self.assertEqual(rows[1]["host"], "::1")
+        self.assertEqual(rows[1]["port"], 8443)
+
+    def test_selection_is_unknown_until_explicitly_configured(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "services.env"
+            self.assertEqual(MODULE.read_selected_provider(path)["value"], "UNKNOWN")
+            path.write_text('INGRESS_PROVIDER="EXTERNAL_HAPROXY"\n', encoding="utf-8")
+            selected = MODULE.read_selected_provider(path)
+            self.assertEqual(selected["value"], "EXTERNAL_HAPROXY")
+            self.assertEqual(selected["source"], str(path))
+
+    def test_discovery_maps_listener_pid_to_unit_cgroup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            proc = root / "proc" / "4321"
+            proc.mkdir(parents=True)
+            (proc / "cgroup").write_text(
+                "0::/system.slice/haproxy.service\n", encoding="utf-8"
+            )
+            services = root / "services.env"
+            services.write_text("# provider intentionally not selected\n", encoding="utf-8")
+            calls = []
+
+            def fake_run(argv, timeout):
+                calls.append(argv)
+                if argv[1] == "list-units":
+                    return "haproxy.service loaded active running HAProxy\n", None
+                if argv[1] == "show":
+                    return (
+                        "LoadState=loaded\nActiveState=active\nSubState=running\n"
+                        "MainPID=4321\nExecStart={ path=/usr/sbin/haproxy ; }\n"
+                        "ControlGroup=/system.slice/haproxy.service\n",
+                        None,
+                    )
+                if argv[0] == "ss":
+                    return (
+                        'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=4321,fd=8))\n',
+                        None,
+                    )
+                raise AssertionError(argv)
+
+            original = MODULE.run
+            MODULE.run = fake_run
+            try:
+                result = MODULE.discover(types.SimpleNamespace(
+                    systemctl="systemctl", ss="ss", proc_root=str(root / "proc"),
+                    services_env=str(services), timeout=1.0,
+                ))
+            finally:
+                MODULE.run = original
+
+            self.assertEqual(result["selected_provider"]["value"], "UNKNOWN")
+            self.assertEqual(result["provider_candidates"][0]["provider_candidate"],
+                             "EXTERNAL_HAPROXY_CANDIDATE")
+            self.assertEqual(result["listeners"][0]["ownership_state"],
+                             "VERIFIED_SYSTEMD_CGROUP")
+            self.assertEqual(result["listeners"][0]["owner_units"], ["haproxy.service"])
+            self.assertFalse(result["conflicts"])
+            self.assertTrue(result["safety"]["read_only"])
+            self.assertFalse(result["safety"]["provider_selection_inferred"])
+            self.assertEqual(len(calls), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
