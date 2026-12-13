@@ -342,7 +342,13 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             "supplied": getattr(args, "runtime_report", None) is not None,
             "valid": runtime_report is not None and runtime_report_error is None,
             "error": runtime_report_error,
-            "applied_to": "MTPROXYL_MANAGED" if runtime_report is not None else None,
+            "applied_to": (
+                "MTPROXYL_MANAGED"
+                if any(row.get("runtime_evidence_valid") for row in assess_providers(
+                    selected, providers, listeners, warnings, runtime_report=runtime_report
+                ))
+                else None
+            ),
         },
         "safety": {
             "read_only": True,
