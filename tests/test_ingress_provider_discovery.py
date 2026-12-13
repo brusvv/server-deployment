@@ -41,6 +41,13 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
         self.assertEqual(classification, "UNKNOWN")
         self.assertIn("insufficient evidence", evidence[-1])
 
+    def test_mtproxyl_unit_name_alone_does_not_prove_haproxy(self):
+        classification, evidence = MODULE.classify_provider(
+            "mtproxyl-haproxy.service", {"ExecStart": "/usr/local/bin/wrapper"}
+        )
+        self.assertEqual(classification, "UNKNOWN")
+        self.assertIn("HAProxy executable is not proven", evidence[-1])
+
     def test_listener_parser_preserves_pid_and_process_evidence(self):
         rows = MODULE.parse_listeners(
             'LISTEN 0 128 0.0.0.0:443 0.0.0.0:* users:(("haproxy",pid=123,fd=8))\n'
