@@ -413,8 +413,9 @@ Do not perform production server operations as part of this refactor.
 
 ## 16. First implementation slice (current branch)
 
-The initial command adapter is implemented as a deliberately narrow,
+The command adapter is implemented as a deliberately narrow,
 read-only slice:
+- `manage.sh status --json` — returns the initial partial host overview snapshot.
 
 - `manage.sh --help` — documents the currently supported command grammar.
 - `manage.sh routing status --json` — delegates to the existing
@@ -427,15 +428,17 @@ read-only slice:
 Root `manage.sh` dispatches explicit arguments to
 `installer/management-cli.sh`; no arguments preserve the current interactive
 menu path. Both adapters now invoke the same allow-listed
-`installer/management-actions.sh` dispatcher for the three implemented action
-IDs: `routing.status.inspect`, `haproxy.bootstrap.inspect`, and
-`mtproxyl.runtime.inspect`. The TUI remains TTY-only. The CLI adapter does not
+`installer/management-actions.sh` dispatcher for the implemented action
+IDs: `system.overview.inspect`, `routing.status.inspect`,
+`haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. The Overview TUI
+screen and `status --json` CLI both invoke `system.overview.inspect`. The TUI remains TTY-only. The CLI adapter does not
 expose mutations, does not reimplement inspector logic and does not change
 installer profile execution.
 
-The first regression suite, `tests/management-cli.sh`, verifies command
-routing with a disposable fixture and a fake Python executable. It is
-registered in `tests/ci-fast.sh` and `tests/test-manifest.json`.
+The management regression suites verify command routing with a disposable
+fixture and fake Python executable, plus the Overview provider's schema,
+timeout handling and conservative UNKNOWN aggregation. They are registered
+in `tests/ci-fast.sh` and `tests/test-manifest.json`.
 
 The initial machine-readable registry is `config/management-actions.json`.
 It records stable IDs, owning domain, entrypoints, CLI/TUI placement, adapter,
@@ -464,3 +467,7 @@ The catalog does not pretend that legacy actions are already migrated. Mutating 
 
 
 See also: [Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AND_OVERVIEW.md) for the target menu tree, overview snapshot, CLI grammar and rollout states.
+
+## 18. Initial Overview implementation (partial v1)
+
+`lib/system_overview.py` emits the `system.overview.inspect` JSON envelope with host/OS/kernel/uptime facts and bounded local Docker/Compose availability probes. Its aggregate status deliberately remains `UNKNOWN` while Remnawave Compose health, ingress topology and protection state lack a composed structured-provider contract. These component dimensions remain UNKNOWN; file presence is not treated as health and no ownership is inferred. The TUI renders this same snapshot through a temporary Overview entry (option 9); navigation ordering is intentionally deferred. The provider does not contact remote APIs or mutate host state.
