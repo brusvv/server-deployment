@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for provider-neutral ingress discovery."""
 from __future__ import annotations
+import hashlib
 import json
 from datetime import datetime, timezone
 
@@ -225,11 +226,18 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
     def test_runtime_report_is_applied_only_to_mtproxyl_provider(self):
         from lib.ingress.provider_contract import assess_providers
         with tempfile.TemporaryDirectory() as temp:
+            config = pathlib.Path(temp) / "haproxy.cfg"
+            config.write_text("global\\n", encoding="utf-8")
+            config_binding = {
+                "path": str(config.resolve()),
+                "sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+            }
             path = pathlib.Path(temp) / "runtime.json"
             path.write_text(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "inspector": "mtproxyl.runtime.inspect",
                 "generated_at": datetime.now(timezone.utc).isoformat(),
+                "config_binding": config_binding,
                 "status": "READY",
                 "counts": {"PASS": 1, "WARN": 0, "BLOCK": 0},
                 "checks": [{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}],
@@ -238,21 +246,47 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
             self.assertIsNone(error)
             candidates = [
                 {"unit": "mtproxyl-haproxy.service", "active_state": "active",
-                 "provider_candidate": "MTPROXYL_MANAGED_CANDIDATE", "evidence": []},
+                 "provider_candidate": "MTPROXYL_MANAGED_CANDIDATE", "config_paths": [str(config)], "evidence": []},
                 {"unit": "haproxy.service", "active_state": "active",
                  "provider_candidate": "EXTERNAL_HAPROXY_CANDIDATE", "evidence": []},
             ]
             rows = assess_providers(
                 {"value": "MTPROXYL_MANAGED", "source": "fixture"},
-                candidates, [], [], runtime_report=report,
+                candidates, [], [], runtime_report=report, runtime_config_binding=config_binding,
             )
             mt = next(row for row in rows if row["provider_id"] == "MTPROXYL_MANAGED")
             external = next(row for row in rows if row["provider_id"] == "EXTERNAL_HAPROXY")
             self.assertEqual(mt["capabilities"]["configuration_validity"], "PASS")
             self.assertEqual(mt["runtime_evidence_freshness"], "FRESH")
             self.assertTrue(mt["runtime_evidence_applied"])
+            self.assertEqual(mt["runtime_config_binding_status"], "MATCH")
             self.assertEqual(external["capabilities"]["configuration_validity"], "UNKNOWN")
             self.assertEqual(mt["capabilities"]["traffic_acceptance"], "UNKNOWN")
+
+    def test_current_mtproxyl_config_binding_detects_content_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = pathlib.Path(temp) / "haproxy.cfg"
+            config.write_text("global\\n", encoding="utf-8")
+            candidate = [{
+                "provider_candidate": "MTPROXYL_MANAGED_CANDIDATE",
+                "config_paths": [str(config)],
+            }]
+            first, error = MODULE.current_mtproxyl_config_binding(candidate)
+            self.assertIsNone(error)
+            config.write_text("global\\n# changed\\n", encoding="utf-8")
+            second, error = MODULE.current_mtproxyl_config_binding(candidate)
+            self.assertIsNone(error)
+            self.assertEqual(first["path"], second["path"])
+            self.assertNotEqual(first["sha256"], second["sha256"])
+
+    def test_current_mtproxyl_config_binding_rejects_ambiguous_config_paths(self):
+        candidates = [{
+            "provider_candidate": "MTPROXYL_MANAGED_CANDIDATE",
+            "config_paths": ["/etc/haproxy/a.cfg", "/etc/haproxy/b.cfg"],
+        }]
+        binding, error = MODULE.current_mtproxyl_config_binding(candidates)
+        self.assertIsNone(binding)
+        self.assertEqual(error, "runtime_config_binding_requires_one_config_path")
 
     def test_runtime_report_loader_rejects_malformed_and_symlink_files(self):
         with tempfile.TemporaryDirectory() as temp:
