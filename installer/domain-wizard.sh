@@ -37,15 +37,15 @@ _domain_wizard_info() {
       value="${message#*:}"
       printf '  \033[1;36m%s\033[0m' "$label"
       if [[ "$value" =~ (отключено|disabled)$ ]]; then
-        printf '\033[2m%s\033[0m\\n' "$value"
+        printf '\033[2m%s\033[0m\n' "$value"
       else
-        printf '\033[1;32m%s\033[0m\\n' "$value"
+        printf '\033[1;32m%s\033[0m\n' "$value"
       fi
     else
-      printf '\033[1;36m  %s\033[0m\\n' "$message"
+      printf '\033[1;36m  %s\033[0m\n' "$message"
     fi
   else
-    printf '  %s\\n' "$message"
+    printf '  %s\n' "$message"
   fi
 }
 
