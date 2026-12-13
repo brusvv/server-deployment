@@ -234,13 +234,14 @@ def _protection_readiness_probe(runner=_run_json_command) -> tuple[dict[str, Any
 
 
 
-def _ownership_ledger_probe() -> tuple[dict[str, Any], dict[str, Any]]:
+def _ownership_ledger_probe(store_factory=None) -> tuple[dict[str, Any], dict[str, Any]]:
     library = str(ROOT / "lib")
     if library not in sys.path:
         sys.path.insert(0, library)
     try:
         from ownership.store import LedgerNotFoundError, LedgerStoreError, OwnershipLedgerStore
-        document, digest = OwnershipLedgerStore().load()
+        store = store_factory() if store_factory is not None else OwnershipLedgerStore()
+        document, _digest = store.load()
     except LedgerNotFoundError:
         return _component(
             "ownership.ledger", "MISSING", "UNKNOWN", [],
@@ -261,7 +262,7 @@ def _ownership_ledger_probe() -> tuple[dict[str, Any], dict[str, Any]]:
     resource_count = len(resources) if isinstance(resources, list) else 0
     return _component(
         "ownership.ledger", "ACTIVE", "HEALTHY",
-        [f"validated_resource_records:{resource_count}", f"ledger_revision_prefix:{digest[:12]}"],
+        [f"validated_resource_records:{resource_count}"],
         ["ledger_validity_does_not_attest_live_resource_state"],
     ), {"state": "VALID", "resource_count": resource_count}
 
