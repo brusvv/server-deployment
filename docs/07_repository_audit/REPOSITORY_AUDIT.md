@@ -354,3 +354,23 @@ The current behavior has several consequences:
 This is not evidence of remote exploitability; it is a separate consistency and operator-diagnostics gap. The WARP/MASQUE configuration should be brought under the same strict settings contract as the rest of the installer, or deliberately documented as a separate format with equivalent validation guarantees.
 
 **Required behavior:** use the shared configuration loader and schema for WARP/MASQUE settings; reject malformed lines, duplicate keys and unknown keys with file/line diagnostics; reject symlinked configuration files; validate all values before any state or API operation. Add tests for malformed lines, duplicate/unknown keys, quoted values containing quote characters, symlink rejection and invalid transport/tag values.
+
+### AUD-018 — Project settings have additional direct-source and feature-specific parser/writer paths
+
+**Severity:** P1 / configuration consistency and cutover completeness  
+**Reviewed HEAD:** `d748221193ad55c40faf9d33edab370e89dc33ac`  
+**Evidence:** `modules/09-remnawave-user-migration.sh`, `modules/10-uninstall-self.sh`, `checks/egamesapi-bridge-integration.py`, `install.sh::persist_bridge_settings`, `lib/haproxy_bootstrap_manager.py`, `installer/domain-wizard.sh`, and the repository-wide Bash/Python source scan.
+
+The initial configuration consumer list was not exhaustive. Two modules directly source `services.env` rather than using the common `load_config` path. The eGamesAPI bridge integration has a dedicated parser for `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT`, plus a generated shell adapter. Configuration writes are also distributed: the bridge wizard rewrites `ports.env`, the domain wizard replaces `domains.env`, and the HAProxy lifecycle manager updates the two Xray PROXY flags in `services.env`.
+
+The MTProxyL bootstrap wrapper additionally supports `SD_DOMAINS_FILE` as a path override. WARP/MASQUE uses its own optional file and has a separate `SD_REMNAWAVE_API_STATE_FILE` process-environment override. These are distinct from the main persisted settings keys and must be explicitly retained or removed in the clean-install contract.
+
+Consequences:
+- Replacing only `lib/config.sh` would leave direct-source modules executing legacy config and bypassing validation.
+- Converting the common reader without converting all three writers would create competing configuration authorities.
+- Converting the bridge parser but not its generated shell adapter would leave a second parser at runtime.
+- An undocumented path override could make one subsystem read a different document from the canonical settings file.
+
+**Required behavior:** use the detailed [configuration source inventory](CONFIGURATION_INVENTORY.md) as the migration checklist. Every project-settings reader and writer must move to the shared validated loader/writer in the same cutover. Keep MTProxyL `settings.conf`, HAProxy config, routing YAML and the compatibility registry as separate domain-specific formats. Resolve the two path overrides explicitly; do not allow them to silently redirect the canonical configuration source.
+
+**Required tests:** static checks must fail if any production module sources project settings or reintroduces an independent project-settings parser. Exercise all writers through the shared atomic writer, verify clean-install creation and management reads, and prove that every subsystem sees the same canonical settings document.
