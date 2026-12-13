@@ -344,9 +344,10 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             "error": runtime_report_error,
             "applied_to": (
                 "MTPROXYL_MANAGED"
-                if any(row.get("runtime_evidence_valid") for row in assess_providers(
+                if runtime_report is not None
+                and assess_providers(
                     selected, providers, listeners, warnings, runtime_report=runtime_report
-                ))
+                )[0]["runtime_evidence_valid"]
                 else None
             ),
         },
