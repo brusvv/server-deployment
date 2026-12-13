@@ -28,6 +28,13 @@ def _reject_constant(value: str) -> None:
 
 
 def _read_secure_file(path: Path) -> bytes:
+    parent = Path(os.path.abspath(path.parent))
+    try:
+        parent_real = parent.resolve(strict=True)
+    except OSError as exc:
+        raise ConfigurationError(f"settings parent directory is unavailable: {exc}") from exc
+    if parent_real != parent:
+        raise ConfigurationError("settings parent path must not contain symlink components")
     try:
         before = path.lstat()
     except OSError as exc:
