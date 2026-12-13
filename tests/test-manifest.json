@@ -912,7 +912,7 @@
         "bash",
         "python3"
       ],
-      "notes": "Tests root manage.sh non-interactive dispatch, help, three read-only routes, shared TUI/CLI action IDs, invalid-command exit and no-TTY refusal using a disposable checkout fixture and fake python3; no VPS services, files or APIs are touched."
+      "notes": "Tests root manage.sh non-interactive dispatch, help, four read-only routes including the shared system.overview.inspect action, TUI/CLI action-ID parity, invalid-command exit and no-TTY refusal using a disposable checkout fixture and fake python3; no VPS services, files or APIs are touched."
     },
     {
       "id": "management-action-registry",
