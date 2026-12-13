@@ -112,6 +112,29 @@ EOF
   rm -rf "$tmp"
 }
 
+run_unreviewed_installer_case() {
+  local tmp repo output status
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  make_common "$repo"
+  mkdir -p "$repo/scripts"
+  printf '#!/usr/bin/env bash\\necho unreviewed\\n' > "$tmp/unreviewed.sh"
+  chmod 0700 "$tmp/unreviewed.sh"
+  set +e
+  output="$(SD_ROOT="$repo" SD_MODE=run MTPROXYL_INSTALLER_LOCAL="$tmp/unreviewed.sh" \\
+    MTProxyL_DIR="$repo/mtproxyl" MTPROXYL_SETTINGS="$repo/mtproxyl/settings.conf" \\
+    HAPROXY_CONFIG="$repo/mtproxyl/haproxy-custom.cfg" HAPROXY_BIN="$repo/bin/haproxy" \\
+    bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 11 ]] || ! grep -Fq "Unreviewed MTProxyL installer path" <<< "$output"; then
+    printf 'FAIL unreviewed installer rejection: exit=%s\\n%s\\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
 run_partial_footprint_case() {
   local tmp repo mtproxyl output status
   tmp="$(mktemp -d)"
@@ -188,5 +211,7 @@ run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable 
 
 run_partial_footprint_case
 run_resume_start_case
+
+run_unreviewed_installer_case
 
 printf 'Combined MTProxyL bootstrap orchestration tests passed.\n'
