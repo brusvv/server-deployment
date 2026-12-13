@@ -31,23 +31,42 @@ def asset(name, digest, size=100, tag=None):
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
-    def test_resolve_version_retries_atom_fallback_when_rest_metadata_is_incomplete(self):
+    def test_resolve_version_uses_reviewed_registry_without_live_github_metadata(self):
         commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
-        blocked_rest = [{
-            "version": "1.8.24", "status": "blocked",
-            "reason": "REST asset digest unavailable",
-        }]
-        verified_fallback = [{
-            "version": "1.8.24", "status": "verified",
-            "release_commit": commit, "digest": "sha256:" + "a" * 64,
-        }]
+        registry = {
+            "schema_version": 1,
+            "upstream": "Liafanx/MTProxyL",
+            "versions": {
+                "1.8.24": {
+                    "status": "verified",
+                    "commit": commit,
+                    "installer_blob": release_discovery.BOOTSTRAP_INSTALLER_BLOB,
+                    "archive_sha256": "a" * 64,
+                    "web_source_blobs": {
+                        "mtproxyl.sh": "1" * 40,
+                        "lib/front.sh": "2" * 40,
+                        "lib/web.sh": "3" * 40,
+                        "lib/web_hosts.sh": "4" * 40,
+                        "lib/selfmask.sh": "5" * 40,
+                        "lib/settings.sh": "6" * 40,
+                    },
+                    "topology": "reviewed",
+                }
+            },
+        }
         stdout = io.StringIO()
-        with patch.object(release_discovery, "discover", return_value=blocked_rest), \
-             patch.object(release_discovery, "_discover_from_feed", return_value=verified_fallback), \
+        with patch.object(release_discovery, "load_registry", return_value=registry), \
+             patch.object(release_discovery, "discover", side_effect=AssertionError("network discovery must not run")), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--resolve-version", "1.8.24"])
         self.assertEqual(result, 0)
         self.assertEqual(stdout.getvalue().strip(), commit + " " + "a" * 64)
+
+    def test_resolve_version_rejects_versions_absent_from_reviewed_registry(self):
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "9.9.9"])
+        self.assertEqual(result, 2)
 
     def test_api_rate_limit_falls_back_to_atom_git_and_checksum_sidecar(self):
         commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
