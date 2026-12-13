@@ -42,11 +42,12 @@ The preflight result is not evidence of an installer code defect or a successful
 
 ## Immediate next actions
 
-1. Reconcile the actual repository root (`pwd -P`, `git rev-parse --show-toplevel`) and use that path consistently. Pull the newly added handoff commit before continuing. Inspect the repository's example/configuration documentation and determine the complete required schema for `config/domains.env` and any other required environment files. Do not guess variable names or values.
-2. Ask the operator only for the minimum non-secret values required to prepare the clean-install configuration. Never request or print API tokens, passwords, private keys, UUID credentials or other secrets in chat/logs.
-3. Review the installer help and preflight code path to establish exactly what `--check` validates and whether it is read-only.
-4. Populate configuration only after the operator supplies/approves the required values; preserve a backup of any existing local config file. Do not commit machine-specific domains or secrets.
-5. Re-run `sudo ./install.sh --check` and capture the complete output. Resolve each blocker before starting installation.
+1. Reconcile the actual repository root (`pwd -P`, `git rev-parse --show-toplevel`) and use that path consistently. Pull the latest branch commit before continuing. The prior diagnostic referenced `/root/server-deployment/lib/config.sh`, so do not assume `/opt/server-deployment` is the active checkout.
+2. The authoritative template is `config/domains.env.example`. The interactive wizard in `installer/domain-wizard.sh` requires **five distinct hostnames**: `PANEL_DOMAIN`, `SUBSCRIPTION_DOMAIN`, `SELFSTEAL_DOMAIN`, `SELFMASK_DOMAIN`, and `WEB_DOMAIN`. It builds `REMNAWAVE_SNI_DOMAINS` from the first three plus optional extra Xray SNI names. `HTTP_REDIRECT_DOMAINS` is optional. `SELFMASK_DOMAIN` must be distinct from WEB and all Remnawave SNI names. Use domains controlled by the operator; do not use example.com placeholders for a live install.
+3. Ask the operator for those five non-secret hostnames and whether HTTP redirect should remain disabled or use an explicit allowlist / `all`. Never request or print API tokens, passwords, private keys, UUID credentials or other secrets in chat/logs.
+4. Review the installer help and preflight path. `--check` runs OS, domain and port checks; it does not install components. The current blocker comes from `require_domains` because `WEB_DOMAIN` is absent.
+5. Prepare `config/domains.env` locally only after the operator approves the values; preserve a backup if the file exists, keep permissions root-only (0600), and never commit machine-specific domains or secrets.
+6. Re-run `sudo ./install.sh --check` and capture the complete output. Resolve each blocker before starting installation.
 6. Before the first mutating installer run, inspect and summarize the selected profile/stages, package/service/Docker changes, firewall changes, public listeners, and rollback path. Obtain explicit operator approval.
 7. Run the normal installer once approved. Capture its complete log and verify each expected artifact independently:
    - selected MTProxyL engine release/source and installed executable;
@@ -77,6 +78,6 @@ The preflight result is not evidence of an installer code defect or a successful
 
 ## Current status
 
-**Next action: inspect required configuration schema, then complete preflight.**
+**Next action: reconcile checkout path and collect the five distinct operator-owned hostnames; then prepare `config/domains.env` and rerun preflight.**
 
 Installation, MTProxyL runtime acceptance, HAProxy handover, PROXY Protocol end-to-end acceptance, WEB/Selfmask, ACME and public SNI cutover are all **NOT_RUN** on this clean VPS.
