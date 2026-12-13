@@ -105,38 +105,19 @@ validate_archive() {
 }
 
 restore_backup() {
-  local archive="${1:-}" safe_archive pre_restore_backup
+  local archive="${1:-}"
   [[ -n "$archive" && -f "$archive" && ! -L "$archive" ]] || die "$(sd_msg "Usage: $0 restore /path/to/archive.tar.gz" "Использование: $0 restore /путь/к/архиву.tar.gz")"
   validate_backup_directories
   local -a allowed_roots=()
   allowed_roots=("$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config")
-  install -d -m 0700 "$BACKUP_DIR"
-  safe_archive="$(mktemp "$BACKUP_DIR/.restore.XXXXXX")"
-  chmod 0600 "$safe_archive"
-  cp -- "$archive" "$safe_archive"
-  RESTORE_TEMP="$safe_archive"
-  trap 'rm -f -- "${RESTORE_TEMP:-}"' EXIT
 
-  python3 "$SD_ROOT/lib/backup_archive.py" "$safe_archive" "${allowed_roots[@]}" || die "$(sd_msg "Backup archive failed safety validation; nothing was restored." "Архив не прошёл проверку безопасности. Восстановление не выполнялось.")"
+  python3 "$SD_ROOT/lib/backup_archive.py" "$archive" "${allowed_roots[@]}" || die "$(sd_msg "Backup archive failed safety validation; nothing was restored." "Архив не прошёл проверку безопасности. Восстановление не выполнялось.")"
 
   # Direct extraction into / is not transaction-safe: a path can change after
   # validation and a failed extraction can leave a partially restored system.
   # Keep restore fail-closed until staged, no-follow, journaled apply/rollback
   # is implemented and covered by fault-injection tests.
   die "$(sd_msg "Restore is temporarily disabled: safe staged and rollback-capable restore is not implemented. No files were changed." "Восстановление временно отключено: безопасное применение через staging с защитой от symlink и откатом ещё не реализовано. Файлы не изменены.")"
-
-  warn "$(sd_msg "Restore extracts files only. It does not restore Docker volumes/database data, restart services or validate application health." "Восстановление возвращает только файлы. Оно не восстанавливает Docker volumes и данные базы, не перезапускает службы и не проверяет работоспособность приложения.")"
-  confirm "$(sd_msg "Restore validated archive '$archive'? Existing files inside configured backup roots may be overwritten." "Восстановить проверенный архив '$archive'? Существующие файлы внутри настроенных каталогов могут быть перезаписаны.")" || exit 0
-
-  info "$(sd_msg "Creating a pre-restore safety backup." "Создаётся дополнительная резервная копия перед восстановлением.")"
-  create_backup "pre-restore"
-  pre_restore_backup="$LAST_BACKUP"
-  if ! tar --numeric-owner --no-same-owner --no-same-permissions --no-overwrite-dir -xzf "$safe_archive" -C /; then
-    err "$(sd_msg "Restore extraction failed. The pre-restore backup is retained at: $pre_restore_backup" "Не удалось распаковать архив. Резервная копия перед восстановлением сохранена здесь: $pre_restore_backup")"
-    err "$(sd_msg "The live filesystem may be partially restored; manual recovery from the pre-restore archive is required." "Файловая система могла восстановиться частично. Требуется ручное восстановление из резервной копии, созданной перед этой операцией.")"
-    exit 1
-  fi
-  info "$(sd_msg "Restore completed from: $archive" "Восстановление из архива завершено: $archive")"
 }
 
 action="${1:-create}"
