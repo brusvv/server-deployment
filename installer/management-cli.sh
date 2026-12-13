@@ -12,11 +12,14 @@ Server Deployment management CLI
 
 Usage:
   manage.sh --help
+  manage.sh status --json
   manage.sh routing status --json
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect
 
 Commands:
+  status --json
+      Read-only host and deployment overview snapshot (JSON; partial v1).
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   ingress haproxy-bootstrap status [--json]
@@ -55,6 +58,11 @@ case "$1" in
     (($# == 1)) || fail_usage "--help does not accept additional arguments"
     usage
     exit 0
+    ;;
+  status)
+    [[ "$2" == --json && $# -eq 2 ]] || fail_usage "expected: status --json"
+    source "$ROOT_DIR/installer/management-actions.sh"
+    management_action system.overview.inspect --json
     ;;
   routing)
     [[ "${2:-}" == status ]] || fail_usage "expected: routing status --json"
