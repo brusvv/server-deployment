@@ -119,7 +119,8 @@ grep -q "MTProxyL bootstrap port 24443 is already occupied" "$tmp/bootstrap-busy
 # Check-only delegates to the reviewed wrapper's --check mode and must not run install.
 marker="$tmp/wrapper-check-called"
 installer_marker="$tmp/installer-ran"
-check_installer="$tmp/check-installer.sh"
+check_installer="$fixture/scripts/mtproxyl-1.8.21-pinned-wrapper.sh"
+mkdir -p "$fixture/scripts"
 cat > "$check_installer" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--check" ]]; then
