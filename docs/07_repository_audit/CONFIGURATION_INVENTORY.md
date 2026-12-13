@@ -49,7 +49,7 @@ Only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT` have active bridge consumers. The 
 | Key | Example value | Target type / validation intent |
 |---|---|---|
 | `REMNAWAVE_DIR` | `/opt/remnawave` | Absolute path |
-| `MTPROXYL_DIR` | `/opt/mtproxyl` | Absolute path |
+| `MTProxyL_DIR` | `/opt/mtproxyl` | Absolute path; mixed-case environment name is consumed by the HAProxy modules |
 | `MTPROXYL_SETTINGS` | `/opt/mtproxyl/settings.conf` | Absolute file path |
 | `MTPROXYL_BOOTSTRAP_PORT` | `24443` | Integer TCP port |
 | `HAPROXY_CONFIG` | `/opt/mtproxyl/haproxy-custom.cfg` | Absolute file path |
