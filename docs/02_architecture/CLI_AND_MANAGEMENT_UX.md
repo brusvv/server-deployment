@@ -426,14 +426,18 @@ read-only slice:
 
 Root `manage.sh` dispatches explicit arguments to
 `installer/management-cli.sh`; no arguments preserve the current interactive
-menu path. The TUI remains TTY-only. The new CLI adapter does not expose
-mutations, does not reimplement inspector logic and does not change installer
-profile execution.
+menu path. Both adapters now invoke the same allow-listed
+`installer/management-actions.sh` dispatcher for the three implemented action
+IDs: `routing.status.inspect`, `haproxy.bootstrap.inspect`, and
+`mtproxyl.runtime.inspect`. The TUI remains TTY-only. The CLI adapter does not
+expose mutations, does not reimplement inspector logic and does not change
+installer profile execution.
 
 The first regression suite, `tests/management-cli.sh`, verifies command
 routing with a disposable fixture and a fake Python executable. It is
 registered in `tests/ci-fast.sh` and `tests/test-manifest.json`.
 
-This is not yet a unified Action Registry: the three routes are an initial
-compatibility seam. The next step is to define typed action metadata and
-gradually bind TUI actions and CLI routes to the same stable IDs.
+The dispatcher is the first executable action registry, currently expressed
+as an explicit Bash allow-list. It is intentionally not yet a complete typed
+Action Registry: action metadata (input schema, safety class, capabilities,
+preconditions, ownership gates and result contract) remains the next step.
