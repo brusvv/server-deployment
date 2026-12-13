@@ -159,3 +159,18 @@ For every executable file/function inspect:
 The repository has a substantial modular structure and an established regression suite, but it has accumulated lifecycle logic across Bash, Python, environment files, service managers, Docker Compose and active configuration files. The immediate priority is not cosmetic cleanup: it is destructive-operation safety, state/evidence consistency, backup/restore guarantees, and complete runtime acceptance.
 
 This is an initial audit snapshot, not a declaration that all 262 tracked paths have been reviewed. The next audit pass should inspect each high-risk area and update this document with exact findings and line ranges.
+
+
+### AUD-007 — File restore is validated but not transactional
+
+**Severity:** P1 / recovery reliability gap  
+**Files:** `modules/07-backup.sh`, `lib/backup_archive.py`
+
+The restore workflow validates archive structure and destination paths, creates a pre-restore file backup, then extracts directly into `/`. If extraction fails, the script explicitly reports that the live filesystem may be partially restored and requires manual recovery. The current backup is file-only and does not restore PostgreSQL/Docker volumes or restart/health-check services.
+
+This is a documented limitation rather than an undisclosed behavior, but it means restore is not an atomic recovery transaction.
+
+**Required behavior:** stage files in a controlled temporary root, build a per-file apply plan, verify the pre-restore backup, and use atomic replacement where possible. For multi-file restore, journal applied entries and provide deterministic recovery/rollback. If full transactional semantics cannot be guaranteed for a path class, label the operation accordingly and require a stronger confirmation. Keep DB/volume restore as a separate, explicitly supported workflow.
+
+**Additional audit item:** inspect archive/destination race windows between validation and privileged extraction; ensure the implementation cannot follow a symlink introduced or changed after validation.
+
