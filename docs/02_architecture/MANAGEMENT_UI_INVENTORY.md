@@ -138,7 +138,7 @@ Implemented read-only routes. The CLI adapter and the matching TUI menu entries 
 | `manage.sh ingress haproxy-bootstrap status [--json]` | `haproxy.bootstrap.inspect` | `lib/haproxy_bootstrap_manager.py status` |
 | `manage.sh ingress mtproxyl inspect` | `mtproxyl.runtime.inspect` | `checks/mtproxyl-runtime-inspect.py` |
 
-`manage.sh --help` documents only the implemented routes. The shared dispatcher is an initial action registry, not yet a full typed metadata contract. Mutating CLI actions
+`manage.sh --help` documents only the implemented routes. The shared dispatcher is backed by `config/management-actions.json`; CI verifies metadata, dispatcher IDs and TUI/CLI callsite parity. It is an initial typed metadata contract, not yet the complete ActionDefinition schema. Mutating CLI actions
 are intentionally not exposed yet. The initial route test uses a disposable
 checkout and a fake `python3` executable; it does not touch host services.
 
@@ -146,3 +146,5 @@ Important correction: `installer/manage.sh` is the interactive TUI, while
 root `manage.sh` is the stable operator entrypoint and now dispatches explicit
 arguments to the non-interactive CLI adapter. `installer/main.sh` remains the
 top-level install/manage selector.
+
+The canonical initial action metadata is stored in `config/management-actions.json`; the allow-listed implementation is `installer/management-actions.sh`. `tests/management-actions-contract.py` checks that every registered action is implemented and exposed consistently.
