@@ -70,3 +70,197 @@ High/critical findings have documented dispositions; destructive operations are 
 5. Never run destructive tests against production or a live user VPS.
 6. CI is necessary but not sufficient for production readiness.
 7. Record assumptions and unresolved questions explicitly.
+
+
+---
+
+# Re-audit snapshot — 2026-12-13
+
+Audited branch HEAD: `e2cc3005a356894f583e0e01a5ba84b7ba258fa0`.
+
+The branch is 14 commits ahead of the original audit-plan commit `e4dfb25d2806bf0bbf87dd0e4fefc1debe9de8d5`. The current review covers the MTProxyL bootstrap/release path, SNI lifecycle manager, HAProxy candidate generation, WEB preflight/offline renderer, proxy-stack orchestration, uninstall, and the current CI result. This is a focused deep audit of the feature's critical paths, not yet a line-by-line audit of all 307 repository paths.
+
+## Current evidence and status
+
+- PR #18 remains Draft/open; head is `e2cc3005...`.
+- Latest checked PR workflow run: [49101694608](https://github.com/brusvv/server-deployment/actions/runs/49101694608).
+- Integration/filesystem job passed.
+- Fast/static job failed in `test_resolve_version_retries_atom_fallback_when_rest_metadata_is_incomplete`.
+- Failure is a real runtime defect, not a flaky ShellCheck or environment failure: `scripts/mtproxyl_release_discovery.py::main()` calls `_discover_from_feed(fetch)`, but `fetch` is not defined in that scope. The failing line is in the current HEAD. The latest commit's test-import adjustment did not resolve this.
+- The integration suite passing does not cover this release-resolver path; CI currently has a split result and must not be summarized as green.
+
+## Confirmed findings
+
+### P0 — Release resolver can fail during fallback
+
+**Evidence:** `scripts/mtproxyl_release_discovery.py::main`, `--resolve-version` branch; `tests/test_mtproxyl_release_discovery.py::test_resolve_version_retries_atom_fallback_when_rest_metadata_is_incomplete`.
+
+When REST metadata is incomplete, the install-time resolver enters the Atom fallback and raises `NameError: name 'fetch' is not defined`. This breaks the path between selecting a release and resolving its immutable commit/archive digest whenever REST returns an incomplete/blocked record but Atom fallback could verify it.
+
+**Fix:** make the fetch dependency explicit and injectable. For example, have `main(argv=None, fetch=None)` choose `fetcher = fetch or _default_fetch`, call `discover(fetcher)`, and call `_discover_from_feed(fetcher)`. Keep one fetcher for both attempts. Add a CLI-level regression proving fallback success and fallback failure behavior. Do not mask unexpected programming exceptions as an empty release list.
+
+### P0 — Uninstall continues after service stop/disable failure
+
+**Evidence:** `modules/09-uninstall-components.sh`.
+
+The service loop uses `systemctl disable --now "$unit" || warn ...`, then proceeds to remove the unit file and later delete configured component/state directories. A failed stop is therefore downgraded to a warning even though the process may still be using files that are about to be removed.
+
+**Fix:** make stop/disable a hard precondition for removing that service's unit or owned files. If a service cannot be stopped, record it as retained, skip its unit and dependent paths, and return a non-zero/partial status. Never delete a running service's executable/config/data. Add tests for stop failure, disable failure, unit-file removal failure, and mixed success across multiple services.
+
+### P0 — Uninstall resource scope is broader than component ownership
+
+**Evidence:** `modules/09-uninstall-components.sh`.
+
+The one-shot component-removal action can remove Remnawave Compose data, MTProxyL/HAProxy directories, WARP state and the complete configured `STATE_DIR`. It runs Compose down with `--rmi all --volumes --remove-orphans`; this intentionally destroys project volumes and may remove image tags shared by other Compose projects. The prompt documents the destructive behavior, but the operation still couples unrelated products and their state into one confirmation.
+
+**Fix:** split removal into independent actions and resource manifests: Server Deployment state, MTProxyL/Telemt, HAProxy integration, WARP, and Remnawave. Require a per-component preview and confirmation. Before deleting Docker images/volumes, inspect project labels and references from other containers/projects; remove only resources proven to be owned and unused. Preserve shared state and unrelated Remnawave data by default.
+
+### P1 — SNI status can overstate runtime correctness
+
+**Evidence:** `lib/haproxy_bootstrap_manager.py::get_status()`.
+
+The manager reports ACTIVE when the managed markers are present, the configured port has a listener whose `ss` output contains the word `haproxy`, the service is active, and both PROXY flags are `1`. This does not independently prove that the listener belongs to the configured systemd unit, that the unit uses the configured HAProxy binary/config, that the running process loaded the candidate config, or that the Xray receiver still accepts PROXY protocol. The READY prompt is explicitly an operator attestation and is not checked through the Panel API.
+
+**Fix:** expose separate facts in status: config-marker state, unit identity, process/cgroup ownership, listener ownership, candidate syntax, runtime route/backend checks, Xray receiver attestation age/source, and end-to-end PROXY source-IP verification. Use ACTIVE only when all required machine-verifiable checks pass; otherwise use READY_WITH_ATTESTATION or DEGRADED. Do not represent a human confirmation flag as a runtime observation.
+
+### P1 — Release compatibility policy has multiple sources of truth
+
+**Evidence:** `config/mtproxyl-compatibility.json`, `scripts/mtproxyl_compatibility.py`, `checks/mtproxyl-web-preflight.py`, and `checks/mtproxyl-offline-render.py`.
+
+The compatibility registry lists verified releases 1.8.21–1.8.24 and is consumed by the WEB preflight. The offline renderer separately hardcodes version 1.8.21, its commit and source blob hashes. Release discovery can select newer verified releases, but the offline renderer's compatibility assumptions remain fixed to the baseline. This creates a policy mismatch that can make a release appear installable/preflight-compatible while the later offline render rejects its source snapshot.
+
+**Fix:** choose one explicit policy. Preferred: pass the installed version/commit into a shared compatibility loader and obtain all source pins/topology constraints from the registry; have both WEB preflight and offline renderer consume the same verified entry. If the renderer is intentionally baseline-only, enforce that restriction before install/cutover and say so in the compatibility matrix. Add one integration test per verified release proving the same decision across discovery, preflight and render.
+
+### P1 — Lifecycle state and config mutation are not one transaction boundary
+
+**Evidence:** `lib/haproxy_bootstrap_manager.py`, `modules/13-haproxy-bootstrap.sh`, `modules/14-haproxy-bootstrap-disable.sh`.
+
+The manager owns the two PROXY guard flags while the shell stages own HAProxy candidate replacement/reload. This separation is reasonable, but correctness depends on a multi-step protocol spanning two processes and two files. The manager backs up and writes flags before applying the HAProxy stage, then restores flags on failure. The disable path removes the listener first and resets flags afterward. A crash, power loss, concurrent invocation, or manual edit between these operations can leave flags, config markers and runtime listener in different states. No explicit cross-process lifecycle lock is evident in the manager.
+
+**Fix:** introduce a single lifecycle transaction coordinator with an exclusive lock and durable operation journal. Model states such as PREPARING, APPLYING, VERIFYING, ACTIVE, ROLLING_BACK, DEGRADED. Record original config hash, candidate hash, backup paths, flag snapshot, operation ID and last completed step. On startup, detect incomplete transactions and offer deterministic recovery; never infer success from flags alone.
+
+### P1 — The HAProxy feature has several parallel parsers/renderers
+
+**Evidence:** `lib/haproxy_config.py`, `lib/haproxy_bootstrap_config.py`, `checks/mtproxyl-offline-render.py`, `checks/mtproxyl-readiness.py`, `checks/mtproxyl-runtime-inspect.py`.
+
+These tools each parse subsets of MTProxyL settings and HAProxy sections with their own regex/line scanners and topology assumptions. They serve different workflows, but duplicated parsing rules can drift: a config accepted by one checker may be interpreted differently by another. The offline renderer is particularly large (about 58 KB) and combines source verification, settings parsing, runtime inspection, candidate rendering, topology checks and reporting.
+
+**Fix:** do not merge them into one giant inspector. Extract small shared primitives: strict settings parser with duplicate-key detection; HAProxy section/endpoint model; domain/port validators; systemd unit identity; listener ownership; candidate validation. Keep scenario-specific policies separate. Renderers should return candidate bytes + structured diagnostics and never write active files. Inspectors should consume the same normalized snapshot and remain read-only.
+
+### P2 — Runtime probes and state are not yet a shared snapshot
+
+**Evidence:** `modules/05-haproxy.sh`, `modules/13-haproxy-bootstrap.sh`, `modules/14-haproxy-bootstrap-disable.sh`, `lib/haproxy_bootstrap_manager.py`, and the MTProxyL runtime inspector.
+
+Port ownership, service status, process hints, settings and unit identity are checked repeatedly in separate stages. Rechecking before mutation is correct, but repeated ad-hoc probes increase code and create subtly different definitions of "the same" fact.
+
+**Fix:** create a per-operation immutable inspection snapshot with timestamp, command exit status, raw evidence and normalized facts. Revalidate only facts that can change between preflight and apply (especially listener ownership and service identity). Never reuse stale observations across separate invocations.
+
+### P2 — CI currently proves mock behavior, not deployed topology
+
+**Evidence:** `tests/ci-fast.sh`, `tests/ci-integration.sh`, the feature acceptance plan and PR #18 validation notes.
+
+The suites provide useful static, PTY, mocked filesystem and config-render coverage. They do not prove the actual MTProxyL release's behavior on a disposable VPS, the live systemd unit/process ownership, PROXY source-IP preservation, public :443 handover, ACME transitions or rollback after a real HAProxy reload failure. The PR itself correctly states that no live VPS/client acceptance is claimed.
+
+**Fix:** retain CI as the fast safety net and add a disposable-VM acceptance lane with explicit topology fixtures and fault injection. Separate "mocked contract passed" from "upstream source reviewed" and "runtime acceptance passed" in the status report.
+
+## Refined target architecture
+
+Use a **Ports-and-Adapters + explicit state machine** design, not a broad rewrite and not a generic "server manager" abstraction.
+
+1. **Domain model / policy**
+   - Supported topologies: `bootstrap_mtproto_only`, `shared_web_native_haproxy`, and (only if supported) `external_haproxy_nginx`.
+   - Each topology declares listeners, backends, SNI routing precedence, PROXY sender/receiver contracts, required certificates, ports, service owner and allowed transitions.
+   - A release compatibility record maps release version + immutable commit to supported topologies and exact source pins.
+
+2. **Read-only inspection adapters**
+   - `SystemdInspector`, `SocketInspector`, `ProcessOwnerInspector`, `DockerInspector`, `FilesystemInspector`, `XrayConfigInspector`, `HAProxyRuntimeInspector`.
+   - Return a common result envelope: `status`, `observed_at`, `source`, `value`, `evidence`, `warnings`, `errors`.
+   - No adapter writes config, restarts services or changes firewall.
+
+3. **Pure policy + render layer**
+   - Validate desired topology against one normalized snapshot.
+   - Render deterministic candidate config (bytes + SHA-256 + diff + ownership metadata).
+   - Run exact installed HAProxy binary in config-test mode.
+   - No active-file mutation and no lifecycle commands from this layer.
+
+4. **Lifecycle transaction service**
+   - Exclusive lock, durable journal, private backup, candidate staging, ownership/mode preservation, atomic replace, reload, runtime verification, rollback.
+   - One operation ID links logs, backup, journal, config hash and post-check evidence.
+   - Resource ownership manifest prevents touching upstream/user-managed resources.
+
+5. **Workflow orchestrators**
+   - `InstallBootstrapWorkflow`: clean install only; release verification; installer hand-off; verify CLI/settings/binary/config/service/Telemt; report installed-but-not-routed distinctly.
+   - `EnableSniWorkflow`: Xray inbound attestation; PROXY receiver confirmation; candidate route; apply; end-to-end source-IP check.
+   - `DisableSniWorkflow`: remove only managed block; verify Xray/Telemt/public listeners remain; reset flags after verified apply.
+   - `EnableSharedWebWorkflow`: quiesce bootstrap, verify version/topology/cert/DNS/port handoff, perform the upstream mutating WEB operation under a separate explicit confirmation, render/validate, apply and rollback.
+   - `UninstallComponentWorkflow`: isolated ownership-scoped cleanup.
+
+## Recommended refactoring sequence
+
+### Phase 0 — Stabilize and establish evidence (do first)
+1. Fix the undefined `fetch` in release resolver and add the CLI-level fallback regression.
+2. Get both Fast/static and Integration/filesystem jobs green on the exact same HEAD.
+3. Reconcile compatibility registry vs offline-renderer version policy.
+4. Add a regression for stop failure proving uninstall retains service files and data.
+5. Freeze destructive changes until the ownership matrix and disposable fixtures exist.
+
+### Phase 1 — Define contracts without behavior changes
+1. Add topology schema and transition matrix.
+2. Add common `InspectionResult` and normalized port/service/process models.
+3. Add a resource ownership manifest (path, service, config, Docker resource, state, owner, cleanup policy).
+4. Document source-of-truth precedence for `ports.env`, `services.env`, `domains.env`, MTProxyL `settings.conf`, HAProxy config and observed runtime state.
+5. Add architecture/dependency graph and call graph for modules 04/05/13/14/15.
+
+### Phase 2 — Consolidate read-only inspection
+1. Extract settings parser, domain/port validation and HAProxy section parsing.
+2. Make runtime inspector and bootstrap manager use common unit/process/listener evidence.
+3. Keep all probes read-only; return UNKNOWN on missing permission/tool/ambiguous ownership.
+4. Reuse a single snapshot within each invocation; revalidate before apply.
+
+### Phase 3 — Make lifecycle transactional
+1. Add lock + journal and recovery semantics.
+2. Unify candidate apply/rollback helpers for enable and disable.
+3. Treat flags as desired/operator-attested configuration only; derive observed state from actual files, processes and listeners.
+4. Add crash injection after every journal transition and before/after atomic replace/reload.
+
+### Phase 4 — Normalize release compatibility
+1. Make registry the sole release/topology compatibility policy.
+2. Pass immutable release identity into every preflight/renderer.
+3. Keep bootstrap installer blob pin and archive SHA verification; do not weaken either.
+4. Cache only discovery metadata with TTL; always revalidate selected tag/commit/digest immediately before install.
+5. Test malformed API/Atom payloads, rate-limit fallback, tag mismatch, duplicate semantic versions/assets and checksum mismatch.
+
+### Phase 5 — Isolate uninstall ownership
+1. Separate each component's preview, confirmation, stop, cleanup and post-check.
+2. Refuse cleanup on failed stop or ambiguous ownership.
+3. Canonicalize paths and reject symlinked ancestors/mount boundaries.
+4. Delete Docker resources only after proving exclusive ownership and no external references.
+5. Add preservation tests for unrelated containers, images, volumes, services, certificates and state.
+
+### Phase 6 — Disposable-VM acceptance and performance
+1. Run fresh install, rerun, partial recovery, upgrade, enable/disable, WEB transition and uninstall on disposable VMs.
+2. Verify public :443 owner and no interruption during staged bootstrap.
+3. Verify SNI precedence, MTProto fallback, WEB/Selfmask/ACME, Xray/Telemt health and PROXY source-IP preservation.
+4. Inject HAProxy syntax, reload, health, filesystem, systemd and process-owner failures.
+5. Measure wall-clock timings and command counts for installer, status and preflight; optimize only demonstrated hot paths.
+
+## Updated prioritization
+
+| Priority | Work item | Reason |
+|---|---|---|
+| P0 | Release resolver undefined variable | Current install-time fallback can crash; current Fast CI fails |
+| P0 | Uninstall stop-failure behavior | Can remove files while service may still be running |
+| P0 | Uninstall resource isolation | Couples unrelated state and destructive Docker resources |
+| P1 | Compatibility registry / offline renderer policy | Newer selectable releases may not match fixed renderer pins |
+| P1 | Runtime status evidence | ACTIVE can be inferred from weak process/flag checks |
+| P1 | Lifecycle lock + journal | Multi-file, multi-process transition can be left inconsistent |
+| P1 | Shared parser/inspection contracts | Prevents checker drift and duplicate logic |
+| P2 | Disposable VM acceptance | Required before production-readiness claim |
+| P2 | Profiling and probe optimization | No measured performance bottleneck yet |
+
+## Audit limitations
+
+- No live VPS, Remnawave Panel, Xray Config Profile, firewall, or production service was accessed or changed.
+- No performance benchmark was run; performance ratings remain unmeasured.
+- The full repository inventory contains 307 paths. This snapshot deeply reviews the critical MTProxyL/HAProxy paths and CI evidence, but does not claim a line-by-line audit of every unrelated module.
+- All findings above are source/CI observations; real network behavior still requires disposable-VM acceptance.
