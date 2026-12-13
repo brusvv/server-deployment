@@ -44,6 +44,19 @@ class RuntimeEvidenceTests(unittest.TestCase):
         self.assertEqual(result["capabilities"]["proxy_protocol_compatibility"], "UNKNOWN")
         self.assertEqual(result["capabilities"]["traffic_acceptance"], "UNKNOWN")
 
+    def test_static_proxy_directive_passes_do_not_prove_receiver_compatibility(self):
+        result = assess(report([
+            {"level": "PASS", "label": "HAProxy syntax", "detail": "valid"},
+            {"level": "PASS", "label": "backend TCP xray 127.0.0.1:1443", "detail": "connected"},
+            {"level": "PASS", "label": "Xray PROXY sender", "detail": "backend sends PROXY v1"},
+            {"level": "PASS", "label": "WEB TLS PROXY receiver", "detail": "accept-proxy configured"},
+            {"level": "WARN", "label": "PROXY Protocol negotiation", "detail": "no preamble handshake performed"},
+        ]))
+        self.assertEqual(result["capabilities"]["configuration_validity"], "PASS")
+        self.assertEqual(result["capabilities"]["backend_readiness"], "PASS")
+        self.assertEqual(result["capabilities"]["proxy_protocol_compatibility"], "UNKNOWN")
+        self.assertEqual(result["capabilities"]["traffic_acceptance"], "UNKNOWN")
+
     def test_blocked_syntax_and_backend_probe_are_blocked(self):
         result = assess(report([
             {"level": "BLOCK", "label": "HAProxy syntax", "detail": "invalid"},
