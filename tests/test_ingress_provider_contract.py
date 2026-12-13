@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timezone
 
 from lib.ingress.provider_contract import assess_providers
 
@@ -102,6 +103,7 @@ class ProviderContractTests(unittest.TestCase):
     def test_runtime_evidence_updates_only_managed_provider_capabilities(self):
         runtime = {
             "schema_version": 1, "inspector": "mtproxyl.runtime.inspect",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "status": "READY", "counts": {"PASS": 2, "WARN": 0, "BLOCK": 0},
             "checks": [
                 {"level": "PASS", "label": "HAProxy syntax", "detail": "valid"},
