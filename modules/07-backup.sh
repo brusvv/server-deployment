@@ -5,7 +5,6 @@ source "$SD_ROOT/lib/config.sh"
 # shellcheck disable=SC1090
 load_config
 require_root
-LAST_BACKUP=""
 BACKUP_SOURCE_DIR="${BACKUP_SOURCE_DIR:-$BACKUP_DIR}"
 
 validate_backup_directories() {
@@ -73,7 +72,6 @@ create_backup() {
     die "$(sd_msg "Refusing to overwrite existing backup: $archive" "Отказ от перезаписи существующей резервной копии: $archive")"
   fi
   rm -f -- "$tmp"
-  LAST_BACKUP="$archive"
   info "$(sd_msg "Backup created: $archive" "Резервная копия создана: $archive")"
 }
 
