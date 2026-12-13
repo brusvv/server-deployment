@@ -32,7 +32,8 @@ Work only on the feature branch. Do not modify production VPSs. Keep each batch 
 
 ### Phase 2 — Contracts and shared primitives
 
-- Define normalized configuration and precedence. The configuration target is now a strict single-document JSON contract with no legacy `.env` migration path; see [Configuration target architecture](CONFIGURATION_TARGET.md).
+- Define normalized configuration and precedence. The target is a strict single-document JSON contract with no legacy `.env` migration path; see [Configuration target architecture](CONFIGURATION_TARGET.md).
+- Configuration foundation added on the feature branch: typed schema v1, secure JSON reader, atomic writer, validation/export CLI and non-evaluating Bash adapter. It is not yet wired into runtime consumers; legacy env files remain active until the all-consumer cutover.
 - [x] Complete the tracked Bash/Python configuration key, reader, writer, override and test-fixture inventory; exclude four orphaned settings from the target schema.
 - [ ] Freeze provider-specific schema details after external HAProxy ownership and backend-only Telemt prerequisites are verified.
 - Define component/action IDs and lifecycle state vocabulary.
@@ -153,7 +154,7 @@ Avoid combining a behavior change, a large code move and menu redesign in one co
 
 Continue Phase 0 with the remaining high-risk areas in this order:
 1. backup/restore and archive path handling;
-2. config parsing and precedence (source inventory is complete; resolve the remaining provider contract, then implement the shared JSON loader/writer and safe Bash adapter against [the target contract](CONFIGURATION_TARGET.md));
+2. config parsing and precedence (source inventory and generic JSON foundation are complete; harden and validate the foundation, then migrate every reader/writer to it and remove legacy env files in the clean-install cutover);
 3. Remnawave API and secret persistence;
 4. MTProxyL release/pinned installer contracts;
 5. HAProxy runtime transaction;
