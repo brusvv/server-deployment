@@ -112,6 +112,28 @@ def _run_json_command(argv: list[str], timeout: float = INSPECTOR_TIMEOUT_SECOND
     return (value, None) if isinstance(value, dict) else (None, "invalid_json")
 
 
+def _run_json_report(argv: list[str], timeout: float = INSPECTOR_TIMEOUT_SECONDS) -> tuple[dict[str, Any] | None, str | None]:
+    """Read a JSON report whose documented BLOCKED result may exit with code 1."""
+    try:
+        result = subprocess.run(
+            argv, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, check=False, timeout=timeout,
+        )
+    except FileNotFoundError:
+        return None, "command_not_installed"
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except OSError:
+        return None, "execution_error"
+    if result.returncode not in {0, 1}:
+        return None, "command_failed"
+    try:
+        value = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError):
+        return None, "invalid_json"
+    return (value, None) if isinstance(value, dict) else (None, "invalid_json")
+
+
 def _remnawave_compose_probe(command_runner) -> tuple[dict[str, Any], dict[str, Any] | None]:
     output, error = command_runner([
         "docker", "ps", "-a", "--filter", "label=com.docker.compose.project",
@@ -224,7 +246,7 @@ def _haproxy_bootstrap_probe(runner=_run_json_command) -> tuple[dict[str, Any], 
     }
 
 
-def _mtproxyl_runtime_probe(runner=_run_json_command) -> tuple[dict[str, Any], dict[str, Any] | None]:
+def _mtproxyl_runtime_probe(runner=_run_json_report) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Compose the MTProxyL native shared-WEB runtime inspector without asserting provider ownership."""
     settings = os.environ.get("MTPROXYL_SETTINGS", "/opt/mtproxyl/settings.conf")
     config = os.environ.get("HAPROXY_CONFIG", "/opt/mtproxyl/haproxy-custom.cfg")
