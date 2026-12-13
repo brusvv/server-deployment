@@ -3,6 +3,46 @@
   "description": "Allow-listed management action metadata. Implementations live in installer/management-actions.sh; this registry defines stable IDs and entrypoint contracts.",
   "actions": [
     {
+      "id": "system.overview.inspect",
+      "domain": "system",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli"
+      ],
+      "cli": {
+        "argv": [
+          "status",
+          "--json"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "overview",
+        "translation_key": "manage_overview",
+        "purpose": "Read-only host and deployment overview snapshot"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/system_overview.py",
+        "argv": [
+          "--json"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "routing.status.inspect",
       "domain": "routing",
       "kind": "inspect",
