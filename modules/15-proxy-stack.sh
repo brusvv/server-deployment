@@ -222,7 +222,7 @@ if [[ ! -x "$MTPROXYL_CLI" || ! -f "$MTPROXYL_SETTINGS" || ! -x "$HAPROXY_BIN" |
   exit 11
 fi
 
-# MTProxyL 1.8.21 supports this lifecycle operation through its own CLI.
+# Reviewed MTProxyL releases support this lifecycle operation through their own CLI.
 # Do not edit settings.conf or manufacture a custom HAProxy config ourselves.
 if enable_custom_config; then
   :
