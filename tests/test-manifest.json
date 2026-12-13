@@ -128,7 +128,7 @@
       "area": "remnawave",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_compose_fixture",
+      "evidence_level": "local_fixture",
       "requires": [
         "python3"
       ],
