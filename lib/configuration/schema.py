@@ -186,8 +186,8 @@ def _port(value: Any, path: str, *, allow_null: bool = False) -> None:
 
 def _absolute_path(value: str, path: str) -> None:
     _check_string(value, path)
-    if not value.startswith("/") or value == "/":
-        raise ConfigurationError(f"{path} must be an absolute non-root path")
+    if not value.startswith("/") or value == "/" or ".." in value.split("/"):
+        raise ConfigurationError(f"{path} must be an absolute non-root path without parent traversal")
 
 
 def _process_hint(value: str | None, path: str) -> None:
@@ -200,10 +200,15 @@ def _process_hint(value: str | None, path: str) -> None:
 
 def _url(value: str, path: str, *, allow_local_http: bool = False) -> None:
     _check_string(value, path)
-    parsed = urlsplit(value)
-    if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        parsed.port  # Force validation of any explicit port.
+    except ValueError as exc:
+        raise ConfigurationError(f"{path} is malformed: {exc}") from exc
+    if not hostname or parsed.username or parsed.password or parsed.fragment:
         raise ConfigurationError(f"{path} must be a valid URL without credentials or fragment")
-    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    local = hostname in {"localhost", "127.0.0.1", "::1"}
     if parsed.scheme != "https" and not (allow_local_http and local and parsed.scheme == "http"):
         raise ConfigurationError(f"{path} must use HTTPS")
 
