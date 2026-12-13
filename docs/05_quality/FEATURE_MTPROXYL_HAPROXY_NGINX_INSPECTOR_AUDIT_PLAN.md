@@ -529,3 +529,8 @@ Regression coverage uses fake `systemctl`/`ss` outputs and temporary procfs data
 
 
 The discovery output also extracts the configured HAProxy binary and `-f` config paths from each systemd `ExecStart`. Port conflicts are evaluated across all addresses on a port (including wildcard/public binds overlapping loopback binds); conflict states are explicit and produce exit code 1. This is a discovery failure signal, not a cutover or repair action.
+
+
+### Explicit provider selection evaluation
+
+When `INGRESS_PROVIDER` is present, discovery compares that explicit value with candidate records and emits `selection_evaluation`: `CANDIDATE_PRESENT_NOT_ADOPTED`, `INACTIVE_CANDIDATE`, `NO_MATCHING_CANDIDATE`, or `AMBIGUOUS_CANDIDATES`. With no valid explicit setting it emits `UNCONFIGURED`. This is a consistency hint only: it never adopts a service, grants config ownership, or authorizes lifecycle actions. Regression tests cover each evaluation class.
