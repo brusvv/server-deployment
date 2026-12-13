@@ -1,0 +1,253 @@
+"""Root-owned, atomic persistence for the resource ownership ledger.
+
+The store persists provenance only. It never discovers resources or authorizes
+host mutations. The default trust boundary is root-owned runtime state.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import secrets
+import stat
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from .schema import OwnershipError, validate_ledger
+
+DEFAULT_LEDGER_DIRECTORY = Path("/var/lib/server-deployment/ownership")
+LEDGER_FILENAME = "ledger.json"
+LOCK_FILENAME = ".ledger.lock"
+MAX_LEDGER_BYTES = 8 * 1024 * 1024
+OWNER_UID = 0
+
+
+class LedgerStoreError(OwnershipError):
+    """Raised when the ledger cannot be read or safely persisted."""
+
+
+class LedgerNotFoundError(LedgerStoreError):
+    """Raised when no initialized ledger exists."""
+
+
+class LedgerConflictError(LedgerStoreError):
+    """Raised when a compare-and-swap write sees a stale or unexpected ledger."""
+
+
+def _object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise LedgerStoreError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value: str) -> None:
+    raise LedgerStoreError(f"non-standard JSON constant is not allowed: {value}")
+
+
+def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int]:
+    return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
+
+
+class OwnershipLedgerStore:
+    """Secure ledger store.
+
+    The _owner_uid argument is an internal test seam. Production callers must
+    use the default root owner. The directory must already exist; the store
+    never creates or repairs its trust boundary implicitly.
+    """
+
+    def __init__(
+        self,
+        directory: str | os.PathLike[str] = DEFAULT_LEDGER_DIRECTORY,
+        *,
+        _owner_uid: int = OWNER_UID,
+    ) -> None:
+        self.directory = Path(os.path.abspath(directory))
+        self._owner_uid = _owner_uid
+
+    @contextmanager
+    def _open_directory(self) -> Iterator[int]:
+        parent = self.directory.parent
+        if not self.directory.name or self.directory.name in {".", ".."}:
+            raise LedgerStoreError("ledger directory path must include a final directory name")
+        try:
+            parent_real = parent.resolve(strict=True)
+        except OSError as exc:
+            raise LedgerStoreError(f"ledger parent directory is unavailable: {exc}") from exc
+        if parent_real != parent:
+            raise LedgerStoreError("ledger parent path must not contain symlink components")
+
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            parent_fd = os.open(parent_real, flags)
+        except OSError as exc:
+            raise LedgerStoreError(f"cannot safely open ledger parent directory: {exc}") from exc
+
+        directory_fd = -1
+        try:
+            parent_stat = os.fstat(parent_fd)
+            if not stat.S_ISDIR(parent_stat.st_mode) or parent_stat.st_uid != self._owner_uid:
+                raise LedgerStoreError("ledger parent directory must be owned by the trusted owner")
+            if stat.S_IMODE(parent_stat.st_mode) & 0o022:
+                raise LedgerStoreError("ledger parent directory must not be group/world writable")
+
+            try:
+                directory_fd = os.open(self.directory.name, flags, dir_fd=parent_fd)
+            except OSError as exc:
+                raise LedgerStoreError(f"cannot safely open ledger directory: {exc}") from exc
+            directory_stat = os.fstat(directory_fd)
+            if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != self._owner_uid:
+                raise LedgerStoreError("ledger directory must be owned by the trusted owner")
+            if stat.S_IMODE(directory_stat.st_mode) & 0o077:
+                raise LedgerStoreError("ledger directory permissions must deny group/other access")
+            yield directory_fd
+        finally:
+            if directory_fd >= 0:
+                os.close(directory_fd)
+            os.close(parent_fd)
+
+    def _read_at(
+        self, directory_fd: int, *, missing_ok: bool = False
+    ) -> tuple[dict[str, Any], str, tuple[int, int, int, int, int]] | None:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(LEDGER_FILENAME, flags, dir_fd=directory_fd)
+        except FileNotFoundError:
+            if missing_ok:
+                return None
+            raise LedgerNotFoundError("ownership ledger is not initialized")
+        except OSError as exc:
+            raise LedgerStoreError(f"cannot safely open ownership ledger: {exc}") from exc
+
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != self._owner_uid or before.st_nlink != 1:
+                raise LedgerStoreError("ledger must be a single-link regular file owned by the trusted owner")
+            if stat.S_IMODE(before.st_mode) != 0o600:
+                raise LedgerStoreError("ledger file permissions must be exactly 0600")
+            if before.st_size > MAX_LEDGER_BYTES:
+                raise LedgerStoreError("ownership ledger exceeds the 8 MiB size limit")
+
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                payload = handle.read(MAX_LEDGER_BYTES + 1)
+            after = os.fstat(fd)
+            if _stat_identity(before) != _stat_identity(after):
+                raise LedgerStoreError("ownership ledger changed while it was being read")
+        finally:
+            os.close(fd)
+
+        if len(payload) > MAX_LEDGER_BYTES:
+            raise LedgerStoreError("ownership ledger exceeds the 8 MiB size limit")
+        try:
+            decoded = payload.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise LedgerStoreError("ownership ledger must be UTF-8") from exc
+        try:
+            document = json.loads(
+                decoded,
+                object_pairs_hook=_object_without_duplicates,
+                parse_constant=_reject_constant,
+            )
+        except json.JSONDecodeError as exc:
+            raise LedgerStoreError(
+                f"invalid ownership ledger JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+            ) from exc
+        validate_ledger(document)
+        return document, hashlib.sha256(payload).hexdigest(), _stat_identity(after)
+
+    @contextmanager
+    def _locked_directory(self) -> Iterator[int]:
+        with self._open_directory() as directory_fd:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                lock_fd = os.open(LOCK_FILENAME, flags, 0o600, dir_fd=directory_fd)
+            except OSError as exc:
+                raise LedgerStoreError(f"cannot safely open ownership ledger lock: {exc}") from exc
+            try:
+                lock_stat = os.fstat(lock_fd)
+                if (
+                    not stat.S_ISREG(lock_stat.st_mode)
+                    or lock_stat.st_uid != self._owner_uid
+                    or lock_stat.st_nlink != 1
+                    or stat.S_IMODE(lock_stat.st_mode) & 0o077
+                ):
+                    raise LedgerStoreError("ownership ledger lock has unsafe type, owner, links or permissions")
+                os.fchmod(lock_fd, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                yield directory_fd
+            finally:
+                os.close(lock_fd)
+
+    def load(self) -> tuple[dict[str, Any], str]:
+        """Return the validated document and its SHA-256 revision."""
+        with self._open_directory() as directory_fd:
+            result = self._read_at(directory_fd)
+            assert result is not None
+            document, digest, _identity = result
+            return document, digest
+
+    def save(self, document: Any, *, expected_digest: str | None) -> str:
+        """Atomically save with compare-and-swap; None means create-only.
+
+        Existing ledgers are never overwritten without the caller's current
+        SHA-256 revision. This prevents lost updates between cooperating writers.
+        """
+        validate_ledger(document)
+        payload = (json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        if len(payload) > MAX_LEDGER_BYTES:
+            raise LedgerStoreError("serialized ownership ledger exceeds the 8 MiB size limit")
+        if expected_digest is not None and (
+            not isinstance(expected_digest, str)
+            or len(expected_digest) != 64
+            or any(char not in "0123456789abcdef" for char in expected_digest)
+        ):
+            raise LedgerStoreError("expected_digest must be a lowercase SHA-256 hex digest or null")
+
+        with self._locked_directory() as directory_fd:
+            current = self._read_at(directory_fd, missing_ok=True)
+            if expected_digest is None:
+                if current is not None:
+                    raise LedgerConflictError("ownership ledger already exists; create-only write refused")
+            elif current is None or current[1] != expected_digest:
+                raise LedgerConflictError("ownership ledger revision changed; reload before writing")
+
+            temp_name = f".ledger.{secrets.token_hex(12)}.tmp"
+            temp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                temp_fd = os.open(temp_name, temp_flags, 0o600, dir_fd=directory_fd)
+            except OSError as exc:
+                raise LedgerStoreError(f"cannot create temporary ownership ledger: {exc}") from exc
+
+            try:
+                os.fchmod(temp_fd, 0o600)
+                with os.fdopen(temp_fd, "wb", closefd=False) as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            finally:
+                os.close(temp_fd)
+
+            try:
+                current_after = self._read_at(directory_fd, missing_ok=True)
+                if current is None:
+                    if current_after is not None:
+                        raise LedgerConflictError("ownership ledger appeared during create")
+                elif current_after is None or current_after[2] != current[2]:
+                    raise LedgerConflictError("ownership ledger changed during write")
+
+                os.replace(temp_name, LEDGER_FILENAME, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+                temp_name = ""
+                os.fsync(directory_fd)
+            finally:
+                if temp_name:
+                    try:
+                        os.unlink(temp_name, dir_fd=directory_fd)
+                    except OSError:
+                        pass
+
+        return hashlib.sha256(payload).hexdigest()
