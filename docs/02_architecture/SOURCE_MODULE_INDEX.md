@@ -5,9 +5,11 @@
 | Файл | Назначение |
 |---|---|
 | `install.sh` | Bootstrap и CLI |
-| `manage.sh` | Wrapper интерактивного управления |
-| `installer/menu.sh` | Меню установки |
-| `installer/main.sh` | Запуск выбранного профиля |
+| `manage.sh` | Stable management entrypoint: no args opens TUI; explicit args dispatch to read-only CLI |
+| `installer/management-cli.sh` | Non-interactive management command adapter; current read-only routes only |
+| `installer/manage.sh` | Interactive management TUI facade and current menu/action wiring |
+| `installer/menu.sh` | Shared installer/menu presentation primitives and profile selection |
+| `installer/main.sh` | Interactive install/manage selector and profile stage orchestration |
 
 ## Profiles
 
@@ -56,7 +58,7 @@
 
 ## Management menu
 
-`installer/manage.sh` uses seven top-level groups in operator order: **Backups** (create/list; restore is currently disabled), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Data Transfer & Migration**, **shared Remnawave API credentials**, **Network Services** (WARP/MASQUE and Shadowsocks Bridge), and **Uninstall** last. Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu exposes an eGamesAPI-aligned Response Rules manager (Clients & Browsers, Strict, Allow All), HWID limit, JSON-at-base, extra-path access, private backup/list/restore, read-only delivery map, Xray template inspector, all-five Client Whitelist preview, Response Rules-aware selected-format protection preview and a separately confirmed selected-format apply. The latter uses a dedicated `subscription-settings` token to derive formats and the Client Whitelist token to render/update only those templates. If extra paths are accessible, scope widens conservatively to all five formats. Unresolved Response Rule template overrides, template-resolution modifiers and unknown response types also widen the preview to all five, but block automatic apply until manually mapped. Server Xray RU Guard remains a separate Config Profile protection layer. Host-level Xray JSON selection, per-user External Squad overrides and real-client compatibility still require live acceptance.
+`installer/manage.sh` currently renders eight top-level groups in operator order: **Backups** (create/list; restore is currently disabled), **Diagnostics & Audit** (server/cascade audit and configuration preflight), **Routing & Protection**, **Network Services** (WARP/MASQUE, Shadowsocks Bridge, MTProxyL and HAProxy), **Data Transfer & Migration**, **shared Remnawave API credentials**, **External management panels**, and **Uninstall** last. Root `manage.sh` preserves this TUI with no arguments; explicit arguments route to the initial read-only `installer/management-cli.sh` commands (`routing status --json`, `ingress haproxy-bootstrap status [--json]`, `ingress mtproxyl inspect`). Route Inspector API credentials are nested under Routing & Protection. The Client Subscriptions menu exposes an eGamesAPI-aligned Response Rules manager (Clients & Browsers, Strict, Allow All), HWID limit, JSON-at-base, extra-path access, private backup/list/restore, read-only delivery map, Xray template inspector, all-five Client Whitelist preview, Response Rules-aware selected-format protection preview and a separately confirmed selected-format apply. The latter uses a dedicated `subscription-settings` token to derive formats and the Client Whitelist token to render/update only those templates. If extra paths are accessible, scope widens conservatively to all five formats. Unresolved Response Rule template overrides, template-resolution modifiers and unknown response types also widen the preview to all five, but block automatic apply until manually mapped. Server Xray RU Guard remains a separate Config Profile protection layer. Host-level Xray JSON selection, per-user External Squad overrides and real-client compatibility still require live acceptance.
 
 ## Routing configuration
 
@@ -110,6 +112,7 @@
 | `tests/orchestration/profiles.py` | Standard/Extended/Cascade profile PTY flows and stage failures |
 | `tests/orchestration/language_selector.py` | Language selection persistence and permissions |
 | `tests/orchestration/management_menu.py` | English/Russian management menu smoke tests |
+| `tests/management-cli.sh` | Disposable-fixture tests for root CLI dispatch, read-only command routing, help, invalid commands and non-TTY refusal |
 | `tests/orchestration/bridge_wizard.py` | Bridge wizard configuration and dry-run |
 | `tests/port-discovery.sh`, `tests/ports-validation.sh`, `tests/domain-validation.sh` | Port discovery and domain/port validation |
 | `tests/egamesapi-bridge-integration.sh` | eGamesAPI bridge integration |
