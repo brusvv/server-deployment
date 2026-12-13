@@ -142,15 +142,15 @@ def main() -> None:
         adapter = ROOT / "lib" / "configuration.sh"
         command = (
             'set -e; source "$1"; sd_configuration_load "$2"; '
-            'printf "%s|%s|%s|%s" "$PUBLIC_HTTP_PORT" "$SS_BRIDGE_ENABLED" '
-            '"$INGRESS_PROVIDER" "$HTTP_REDIRECT_DOMAINS"'
+            'printf "%s|%s|%s|%s|%s" "$PUBLIC_HTTP_PORT" "$SS_BRIDGE_ENABLED" '
+            '"$INGRESS_PROVIDER" "$HTTP_REDIRECT_DOMAINS" "$MTProxyL_DIR"'
         )
         result = subprocess.run(
             ["bash", "-c", command, "configuration-adapter-test", str(adapter), str(adapter_config)],
             text=True, capture_output=True, check=False, env=env,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "80|1|MTPROXYL_MANAGED|panel.example.com,sub.example.com", result.stdout
+        assert result.stdout == "80|1|MTPROXYL_MANAGED|panel.example.com,sub.example.com|/opt/mtproxyl", result.stdout
 
         invalid_config = Path(tmp) / "invalid.json"
         write_secure(invalid_config, '{"schema_version":1,"bad":true}')
@@ -167,6 +167,7 @@ def main() -> None:
         key, encoded = line.split("\t", 1)
         records[key] = base64.b64decode(encoded).decode("utf-8")
     assert records["PUBLIC_HTTP_PORT"] == "80"
+    assert records["MTProxyL_DIR"] == "/opt/mtproxyl"
     assert records["XRAY_LISTENER_REQUIRED"] == "1"
     assert records["SS_BRIDGE_ENABLED"] == "0"
     assert records["HTTP_REDIRECT_DOMAINS"] == ""
