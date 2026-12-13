@@ -137,7 +137,7 @@ def get_status(
     accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
     listener_present = bool(listener_output)
     listener_is_haproxy = "haproxy" in listener_output.lower()
-    listener_pids = sorted({int(pid) for pid in re.findall(r"\\bpid=(\\d+)\\b", listener_output)})
+    listener_pids = sorted({int(pid) for pid in re.findall(r"\bpid=(\d+)\b", listener_output)})
     listener_unit_verified = False
     if listener_present and listener_is_haproxy and unit_cgroup.startswith("/") and unit_cgroup != "/" and listener_pids:
         membership_ok = True
