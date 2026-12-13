@@ -374,3 +374,17 @@ Consequences:
 **Required behavior:** use the detailed [configuration source inventory](CONFIGURATION_INVENTORY.md) as the migration checklist. Every project-settings reader and writer must move to the shared validated loader/writer in the same cutover. Keep MTProxyL `settings.conf`, HAProxy config, routing YAML and the compatibility registry as separate domain-specific formats. Resolve the two path overrides explicitly; do not allow them to silently redirect the canonical configuration source.
 
 **Required tests:** static checks must fail if any production module sources project settings or reintroduces an independent project-settings parser. Exercise all writers through the shared atomic writer, verify clean-install creation and management reads, and prove that every subsystem sees the same canonical settings document.
+
+### AUD-019 — Three Shadowsocks bridge settings are dead configuration
+
+**Severity:** P2 / configuration surface and operator clarity  
+**Reviewed HEAD:** `6eae405b9748bd207943bf53ab74bff68f28b136`  
+**Evidence:** `config/ports.env`, `lib/config.sh::load_config`, `checks/egamesapi-bridge-integration.py`; exact-key scan of tracked production Bash/Python files under `modules/`, `installer/`, `scripts/`, `checks/` and `lib/`.
+
+`SS_BRIDGE_BIND`, `SS_BRIDGE_NETWORK` and `SS_BRIDGE_METHOD` are present in `config/ports.env` and receive fallback values in `lib/config.sh`, but no production consumer of these three keys was found. The active bridge adapter reads only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT`; those are also the only bridge settings updated by the installer wizard.
+
+These values currently imply that bind address, transport selection and cipher are configurable even though the project does not use them to configure or validate the bridge. This is misleading configuration surface and makes the schema look more complete than the implementation.
+
+**Required behavior:** do not carry the three unused keys into JSON schema v1 unless a concrete feature consumes them end-to-end. If bridge ownership is expanded later, add typed fields and validators together with the actual configuration writer, runtime consumer and tests. Retain only the currently active bridge settings in the initial schema.
+
+**Required tests:** assert the canonical schema contains no orphaned bridge fields and that bridge enable/port updates are reflected by every supported bridge consumer.
