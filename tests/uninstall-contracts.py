@@ -14,6 +14,8 @@ assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
 assert 'docker compose down --rmi all --volumes --remove-orphans' in components
 assert 'docker-compose down --rmi all --volumes --remove-orphans' in components
+assert 'docker system prune' not in components
+assert 'docker image prune' not in components
 assert 'Images belonging to other projects are not targeted.' in components
 assert 'Образы других проектов не затрагиваются.' in components
 assert 'Type the exact word REMOVE to permanently destroy' in components
