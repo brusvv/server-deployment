@@ -429,24 +429,22 @@ Do not commit live `.env` files, domain inventories that reveal infrastructure, 
 
 ## Backups
 
-Project backups are application/configuration file archives, not full VPS or database backups. The management menu and CLI support separate archive output and browse directories:
+Project backups are application/configuration file archives, not full VPS or database backups.
 
+Available commands:
 - Create archive: `sudo ./install.sh backup create`
-- List and validate archives: `sudo ./install.sh backup list`
-- Validate one archive without restoring: `sudo ./install.sh backup validate /path/to/archive.tar.gz`
-- Restore one archive: `sudo ./install.sh backup restore /path/to/archive.tar.gz`
-- Interactive management: `sudo ./manage.sh` → Create / List / Restore backup
+- List archives: `sudo ./install.sh backup list`
+- Validate an archive without applying it: `sudo ./install.sh backup validate /path/to/archive.tar.gz`
 
-Configure the directories in `config/services.env`:
+**Restore is temporarily disabled.** The previous direct extraction path could leave a partially restored system and did not provide transaction-safe rollback. The restore command now validates the archive and then fails closed without changing destination files. It will remain unavailable until staged no-follow application, a durable operation journal, rollback and fault-injection coverage are implemented.
 
-- `BACKUP_DIR` — destination for newly created archives and pre-restore safety copies.
-- `BACKUP_SOURCE_DIR` — directory scanned for archives to inspect and restore. It defaults to `BACKUP_DIR`; set it to a separate mount or archive repository when desired.
+Configure archive output and browse directories in the current `config/services.env`:
+- `BACKUP_DIR` — destination for newly created archives.
+- `BACKUP_SOURCE_DIR` — directory scanned for archives; defaults to `BACKUP_DIR`.
 
-The archive inventory reports number, filename, size, modification date (UTC), format and structural validation status. The manager displays the selected archive's metadata and validates it before offering a separate restore-confirmation step. Selecting an archive never starts extraction. The restore command validates it again immediately before the explicit confirmation.
+Creation uses unique names, restrictive directory/file permissions and validates archive paths and entry types before publishing. The validator rejects traversal, out-of-scope paths, duplicate entries, symbolic/hard links, special files, privileged permission bits and unsafe existing destination symlinks. Structural validation is not an application/database compatibility check.
 
-Creation uses unique names, restrictive directory/file permissions and deduplicates nested configured paths. Restore rejects traversal, out-of-scope paths, duplicate entries, unsafe symbolic/hard links, special files, privileged permission bits and unsafe existing destination symlinks. A pre-restore archive is created in `BACKUP_DIR` before extraction. Extraction does not restore archived ownership or privileged permission bits, restart services, restore Docker volumes or databases, or validate application health. If extraction fails, the pre-restore archive is retained for manual recovery; the filesystem may be partially restored.
-
-The default directories are both `/var/backups/server-deployment`. The backup scope is the configured Remnawave, MTProxyL/HAProxy and repository config paths. It excludes Docker named volumes, PostgreSQL/Valkey data, `/etc/letsencrypt`, full `/etc`, firewall state and the VPS disk. Maintain provider snapshots and independent database/volume backups, and perform restore drills on disposable VMs.
+The default directories are both `/var/backups/server-deployment`. The backup scope is the configured Remnawave, MTProxyL/HAProxy and repository config paths. It excludes Docker named volumes, PostgreSQL/Valkey data, `/etc/letsencrypt`, full `/etc`, firewall state and the VPS disk. Maintain provider snapshots and independent database/volume backups. Do not rely on project archives as a restore plan until transactional restore is re-enabled and rehearsed on disposable VMs.
 
 ## Single-VPS testing
 
