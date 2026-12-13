@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Read-only, provider-neutral discovery of HAProxy units and TCP listeners.
+
+Discovery is evidence collection only: it never selects/adopts a provider,
+changes a service, edits configuration, or transfers a public listener.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import subprocess
+from typing import Any
+
+SCHEMA_VERSION = 1
+PROPERTY_NAMES = ("LoadState", "ActiveState", "SubState", "MainPID", "ExecStart", "ControlGroup")
+UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]*haproxy[A-Za-z0-9_.@:-]*\.service$", re.I)
+PID_RE = re.compile(r"\bpid=(\d+)\b")
+PROCESS_RE = re.compile(r'users:\(\("([^"]+)"')
+
+
+def parse_properties(output: str) -> dict[str, str]:
+    result = {}
+    for line in output.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            result[key] = value
+    return result
+
+
+def parse_units(output: str) -> list[str]:
+    units = []
+    for line in output.splitlines():
+        fields = line.split()
+        if fields and UNIT_RE.fullmatch(fields[0]) and fields[0] not in units:
+            units.append(fields[0])
+    return sorted(units)
+
+
+def cgroup_memberships(text: str) -> set[str]:
+    paths = set()
+    for line in text.splitlines():
+        fields = line.split(":", 2)
+        if len(fields) == 3 and fields[2].startswith("/"):
+            paths.add(fields[2].rstrip("/") or "/")
+    return paths
+
+
+def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]:
+    exec_start = props.get("ExecStart", "")
+    cgroup = props.get("ControlGroup", "")
+    evidence = []
+    lowered = " ".join((unit, exec_start, cgroup)).lower()
+    executable_match = re.search(r"(?:path=|argv\[\]=)(/[^ ;}]+haproxy)", exec_start)
+    if executable_match:
+        evidence.append(f"ExecStart references {executable_match.group(1)}")
+    if cgroup:
+        evidence.append(f"systemd ControlGroup is {cgroup}")
+    if "/opt/mtproxyl" in lowered or unit.lower().startswith("mtproxyl-"):
+        evidence.append("unit or execution path contains MTProxyL-specific identity")
+        return "MTPROXYL_MANAGED_CANDIDATE", evidence
+    if executable_match:
+        evidence.append("HAProxy executable is identified outside known MTProxyL paths")
+        return "EXTERNAL_HAPROXY_CANDIDATE", evidence
+    evidence.append("insufficient evidence to classify provider")
+    return "UNKNOWN", evidence
+
+
+def read_selected_provider(path: pathlib.Path) -> dict[str, str]:
+    if not path.exists() or path.is_symlink() or not path.is_file():
+        return {"value": "UNKNOWN", "source": "not_configured"}
+    try:
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            match = re.fullmatch(r'\s*INGRESS_PROVIDER\s*=\s*["\']?([A-Za-z0-9_-]+)["\']?\s*(?:#.*)?', raw)
+            if match:
+                value = match.group(1).upper()
+                if value in {"MTPROXYL_MANAGED", "EXTERNAL_HAPROXY"}:
+                    return {"value": value, "source": str(path)}
+                return {"value": "UNKNOWN", "source": f"invalid_value:{value}"}
+    except (OSError, UnicodeError):
+        return {"value": "UNKNOWN", "source": "unreadable"}
+    return {"value": "UNKNOWN", "source": "not_configured"}
+
+
+def parse_listeners(output: str) -> list[dict[str, Any]]:
+    listeners = []
+    for raw in output.splitlines():
+        fields = raw.split(None, 5)
+        if len(fields) < 5 or fields[0] != "LISTEN":
+            continue
+        address = fields[3]
+        if address.startswith("[") and "]:" in address:
+            host, port_text = address[1:].rsplit("]:", 1)
+        elif ":" in address:
+            host, port_text = address.rsplit(":", 1)
+        else:
+            continue
+        if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            continue
+        tail = fields[5] if len(fields) > 5 else ""
+        listeners.append({
+            "host": host or "*",
+            "port": int(port_text),
+            "processes": sorted(set(PROCESS_RE.findall(tail))),
+            "pids": sorted({int(pid) for pid in PID_RE.findall(tail)}),
+        })
+    return listeners
+
+
+def run(argv: list[str], timeout: float) -> tuple[str | None, str | None]:
+    try:
+        result = subprocess.run(argv, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, check=False, timeout=timeout)
+    except FileNotFoundError:
+        return None, "command_not_installed"
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except OSError as exc:
+        return None, f"execution_error:{type(exc).__name__}"
+    if result.returncode:
+        return None, f"command_failed:{result.returncode}"
+    return result.stdout or "", None
+
+
+def discover(args: argparse.Namespace) -> dict[str, Any]:
+    warnings = []
+    units_output, units_error = run(
+        [args.systemctl, "list-units", "--all", "--type=service", "--no-legend", "--plain", "--no-pager"],
+        args.timeout,
+    )
+    if units_error:
+        warnings.append(f"systemd_unit_discovery_{units_error}")
+        units = []
+    else:
+        units = parse_units(units_output)
+
+    providers = []
+    unit_records = []
+    for unit in units:
+        output, error = run(
+            [args.systemctl, "show", unit, "--no-page"] +
+            [arg for name in PROPERTY_NAMES for arg in ("-p", name)],
+            args.timeout,
+        )
+        if error:
+            warnings.append(f"systemd_unit_show_{unit}_{error}")
+            continue
+        props = parse_properties(output or "")
+        classification, evidence = classify_provider(unit, props)
+        record = {
+            "unit": unit,
+            "load_state": props.get("LoadState", "UNKNOWN"),
+            "active_state": props.get("ActiveState", "UNKNOWN"),
+            "sub_state": props.get("SubState", "UNKNOWN"),
+            "main_pid": int(props["MainPID"]) if props.get("MainPID", "").isdigit() else None,
+            "exec_start": props.get("ExecStart", ""),
+            "control_group": props.get("ControlGroup", ""),
+            "provider_candidate": classification,
+            "evidence": evidence,
+        }
+        providers.append(record)
+        unit_records.append((unit, record))
+
+    ss_output, ss_error = run([args.ss, "-H", "-lntp"], args.timeout)
+    if ss_error:
+        warnings.append(f"listener_discovery_{ss_error}")
+        listeners = []
+    else:
+        listeners = parse_listeners(ss_output or "")
+
+    proc_root = pathlib.Path(args.proc_root)
+    for listener in listeners:
+        pid_memberships = {}
+        for pid in listener["pids"]:
+            try:
+                pid_memberships[str(pid)] = sorted(cgroup_memberships(
+                    (proc_root / str(pid) / "cgroup").read_text(encoding="utf-8")
+                ))
+            except (OSError, UnicodeError):
+                pid_memberships[str(pid)] = []
+        matched_units = []
+        for pid, memberships in pid_memberships.items():
+            for unit, record in unit_records:
+                cgroup = record["control_group"].rstrip("/")
+                if cgroup and any(path == cgroup or path.startswith(cgroup + "/")
+                                  for path in memberships):
+                    matched_units.append(unit)
+        matched_units = sorted(set(matched_units))
+        listener["pid_cgroups"] = pid_memberships
+        listener["owner_units"] = matched_units
+        if not listener["pids"] or any(not paths for paths in pid_memberships.values()):
+            listener["ownership_state"] = "UNKNOWN"
+        elif len(matched_units) == 1 and len(pid_memberships) and all(
+            any(path == next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "")
+                or path.startswith(next((r["control_group"].rstrip("/") for u, r in unit_records if u == matched_units[0]), "") + "/")
+                for path in paths)
+            for paths in pid_memberships.values()
+        ):
+            listener["ownership_state"] = "VERIFIED_SYSTEMD_CGROUP"
+        elif len(matched_units) > 1:
+            listener["ownership_state"] = "CONFLICT"
+        else:
+            listener["ownership_state"] = "UNMATCHED"
+
+    conflicts = []
+    by_port: dict[int, list[dict[str, Any]]] = {}
+    for listener in listeners:
+        if listener["host"] in {"*", "0.0.0.0", "::"} or listener["host"] not in {"127.0.0.1", "::1"}:
+            by_port.setdefault(listener["port"], []).append(listener)
+    for port, records in sorted(by_port.items()):
+        owners = sorted({unit for row in records for unit in row["owner_units"]})
+        if len(owners) > 1 or any(row["ownership_state"] in {"CONFLICT", "UNMATCHED"} for row in records):
+            conflicts.append({"port": port, "owner_units": owners, "reason": "multiple_or_unverified_listener_owners"})
+
+    selected = read_selected_provider(pathlib.Path(args.services_env))
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "inspector": "ingress.provider.discovery",
+        "status": "PARTIAL" if warnings else "DISCOVERED",
+        "selected_provider": selected,
+        "provider_candidates": providers,
+        "listeners": listeners,
+        "conflicts": conflicts,
+        "warnings": warnings,
+        "safety": {
+            "read_only": True,
+            "provider_adoption_performed": False,
+            "listener_changes_performed": False,
+            "provider_selection_inferred": False,
+        },
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--systemctl", default="systemctl")
+    parser.add_argument("--ss", default="ss")
+    parser.add_argument("--proc-root", default="/proc")
+    parser.add_argument("--services-env", default=str(pathlib.Path(__file__).resolve().parents[1] / "config/services.env"))
+    parser.add_argument("--timeout", type=float, default=2.0)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = discover(args)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(f"Ingress provider discovery: {result['status']}")
+        print(f"Selected provider: {result['selected_provider']['value']} ({result['selected_provider']['source']})")
+        for provider in result["provider_candidates"]:
+            print(f"[{provider['provider_candidate']}] {provider['unit']} "
+                  f"({provider['active_state']}/{provider['sub_state']})")
+        for listener in result["listeners"]:
+            print(f"[{listener['ownership_state']}] {listener['host']}:{listener['port']} "
+                  f"pids={listener['pids']} units={listener['owner_units']}")
+        for warning in result["warnings"]:
+            print(f"[WARN] {warning}")
+    return 0 if not result["warnings"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
