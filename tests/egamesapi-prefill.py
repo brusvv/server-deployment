@@ -69,7 +69,7 @@ def main() -> None:
         api_module = (root / "src" / "api" / "remnawave_api.sh").read_text(encoding="utf-8")
         assert "SECRET_KEY=\\\"$pubkey\\\"" not in api_module
         assert 'python3 "$SERVER_DEPLOYMENT_SECRET_HELPER" "$target_dir/docker-compose.yml"' in api_module
-        assert "SECRET_KEY helper is unavailable" in api_module
+        assert "Server Deployment Node secret helper is unavailable" in api_module
 
         # Both supported eGamesAPI backends provision the single scoped
         # Server Deployment token while the installer still holds its ADMIN JWT.
