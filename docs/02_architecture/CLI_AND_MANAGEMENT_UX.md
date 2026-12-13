@@ -93,15 +93,19 @@ operation. Their preconditions and rollback guarantees differ.
 Target command families:
 
 ```bash
+manage.sh --help
+manage.sh routing status --json
+manage.sh ingress haproxy-bootstrap status [--json]
+manage.sh ingress mtproxyl inspect
+
+# Planned command families (not yet implemented):
 manage.sh status [--json]
 manage.sh inspect [component] [--json]
 manage.sh doctor [--json]
 manage.sh operations list [--json]
 manage.sh backup create|list|validate
-manage.sh routing inspect
-manage.sh routing haproxy inspect|preview|apply
-manage.sh routing mtproxyl inspect|readiness
-manage.sh routing xray inspect|preview
+manage.sh ingress haproxy inspect|preview|apply
+manage.sh ingress xray inspect|preview
 manage.sh protection inspect|preview|apply
 manage.sh warp inspect|preview|apply
 manage.sh uninstall inspect|plan|apply
@@ -277,14 +281,20 @@ unnecessary terminal clearing for piped output or logs.
 
 Verified at branch HEAD `449ca9769d0dc95d19cceb50ede58ad45c2c9b7b`: 
 
-- `install.sh` is the installer entrypoint; `installer/main.sh` coordinates
+- `install.sh` is the installer/stage entrypoint; `installer/main.sh` coordinates
   language selection, profile selection, domain wizard and profile stages.
+- Root `manage.sh` preserves the interactive TUI when called without arguments;
+  explicit arguments now dispatch to `installer/management-cli.sh`.
+- `installer/management-cli.sh` currently exposes only read-only routes:
+  `routing status --json`, `ingress haproxy-bootstrap status [--json]`, and
+  `ingress mtproxyl inspect`. No mutating management CLI command is exposed yet.
 - `installer/menu.sh` owns install menu presentation, language loading,
   terminal input, profile selection and profile confirmation.
 - `installer/domain-wizard.sh` has separate prompt/render/validation logic.
 - `profiles/**/profile.sh` declare stage composition.
-- `installer/manage.sh` is the management TUI with many nested menu functions;
-  it calls modules, Python tools and external helpers through `manage_run`.
+- `installer/manage.sh` is the interactive management TUI with many nested
+  menu functions; it still owns menu navigation and calls modules, Python tools
+  and external helpers through `manage_run`.
 - top-level `manage.sh` is a thin launcher.
 - `lib/configuration/cli.py` is a focused CLI adapter for settings validate and
   export-env; it is not the whole-project management command router.
@@ -400,3 +410,30 @@ Do not perform production server operations as part of this refactor.
 - `docs/02_architecture/RESOURCE_OWNERSHIP_CONTRACT.md` — ownership/adoption.
 - `docs/07_repository_audit/TARGET_ARCHITECTURE.md` — repository-wide target.
 - `docs/02_architecture/CONFIGURATION_CONTRACT.md` — configuration sources.
+
+## 16. First implementation slice (current branch)
+
+The initial command adapter is implemented as a deliberately narrow,
+read-only slice:
+
+- `manage.sh --help` — documents the currently supported command grammar.
+- `manage.sh routing status --json` — delegates to the existing
+  `lib/routing/protection_manager.py status` report.
+- `manage.sh ingress haproxy-bootstrap status [--json]` — delegates to the
+  existing SNI bootstrap lifecycle inspector.
+- `manage.sh ingress mtproxyl inspect` — delegates to the existing
+  read-only MTProxyL/HAProxy runtime inspector.
+
+Root `manage.sh` dispatches explicit arguments to
+`installer/management-cli.sh`; no arguments preserve the current interactive
+menu path. The TUI remains TTY-only. The new CLI adapter does not expose
+mutations, does not reimplement inspector logic and does not change installer
+profile execution.
+
+The first regression suite, `tests/management-cli.sh`, verifies command
+routing with a disposable fixture and a fake Python executable. It is
+registered in `tests/ci-fast.sh` and `tests/test-manifest.json`.
+
+This is not yet a unified Action Registry: the three routes are an initial
+compatibility seam. The next step is to define typed action metadata and
+gradually bind TUI actions and CLI routes to the same stable IDs.
