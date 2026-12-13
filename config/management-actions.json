@@ -135,6 +135,52 @@
       }
     },
     {
+      "id": "routing.source_updates.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "updates",
+          "status"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_source_updates_menu",
+        "translation_key": "manage_routing_auto_status",
+        "purpose": "Read-only scheduled routing source-update state"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/source_auto_update.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "haproxy.bootstrap.inspect",
       "domain": "ingress.haproxy",
       "kind": "inspect",
