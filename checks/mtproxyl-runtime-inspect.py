@@ -140,22 +140,40 @@ def _localize_detail(detail: str) -> str:
 
 
 class Report:
-    def __init__(self):
+    def __init__(self, json_mode: bool = False):
         self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
+        self.json_mode = json_mode
+        self.checks: list[dict[str, str]] = []
 
     def add(self, level: str, label: str, detail: str):
         self.counts[level] += 1
-        rendered_label = _localize_label(label)
-        print(f"[{level}] {rendered_label}: {_localize_detail(detail)}")
+        self.checks.append({"level": level, "label": label, "detail": detail})
+        if not self.json_mode:
+            rendered_label = _localize_label(label)
+            print(f"[{level}] {rendered_label}: {_localize_detail(detail)}")
 
     def finish(self) -> int:
         blocked = self.counts["BLOCK"]
         warned = self.counts["WARN"]
         state = "BLOCKED" if blocked else ("READY WITH WARNINGS" if warned else "READY")
+        if self.json_mode:
+            print(json.dumps({
+                "schema_version": 1,
+                "inspector": "mtproxyl.runtime.inspect",
+                "status": state,
+                "counts": self.counts,
+                "checks": self.checks,
+            }, ensure_ascii=False, separators=(",", ":")))
+            return 1 if blocked else 0
+        rendered_state = state
         if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru"):
-            state = {"BLOCKED": "НЕ ГОТОВО", "READY WITH WARNINGS": "ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ", "READY": "ГОТОВО"}[state]
+            rendered_state = {
+                "BLOCKED": "НЕ ГОТОВО",
+                "READY WITH WARNINGS": "ГОТОВО С ПРЕДУПРЕЖДЕНИЯМИ",
+                "READY": "ГОТОВО",
+            }[state]
         print(_operator_text("MTProxyL runtime inspection", "Проверка состояния MTProxyL") + ": "
-              f"{state} ({self.counts['PASS']} PASS, {warned} WARN, {blocked} BLOCK)")
+              f"{rendered_state} ({self.counts['PASS']} PASS, {warned} WARN, {blocked} BLOCK)")
         return 1 if blocked else 0
 
 
@@ -305,7 +323,7 @@ def systemd_properties(text: str) -> dict[str, str]:
 
 
 def inspect(args) -> int:
-    report = Report()
+    report = Report(json_mode=getattr(args, "json", False))
     try:
         settings = read_settings(pathlib.Path(args.settings))
     except (OSError, UnicodeError) as exc:
@@ -655,6 +673,7 @@ def main() -> int:
     parser.add_argument("--xray-port", type=int, default=int(os.environ.get("XRAY_LOOPBACK_PORT", "1443")))
     parser.add_argument("--timeout", type=float, default=1.0)
     parser.add_argument("--allow-missing-xray", action="store_true")
+    parser.add_argument("--json", action="store_true", help="emit structured JSON report")
     args = parser.parse_args()
     if not 1 <= args.target_public_port <= 65535 or not 1 <= args.xray_port <= 65535:
         print(_operator_text("[BLOCK] invalid port range", "[BLOCK] некорректный диапазон портов"))
