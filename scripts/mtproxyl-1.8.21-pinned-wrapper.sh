@@ -6,6 +6,8 @@ set -Eeuo pipefail
 readonly UPSTREAM_COMMIT="10b789b29a079be295a3bf850660832716a8bb83"
 readonly UPSTREAM_BLOB_SHA="c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
 readonly UPSTREAM_VERSION="1.8.21"
+SELECTED_VERSION="${MTPROXYL_VERSION:-$UPSTREAM_VERSION}"
+[[ "$SELECTED_VERSION" == "$UPSTREAM_VERSION" ]] || { printf "Selected MTProxyL version has no matching pinned wrapper: %s\n" "$SELECTED_VERSION" >&2; exit 1; }
 
 die() {
   local message="$1"
