@@ -421,10 +421,21 @@ def test_self_removal() -> None:
                 privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
 
 
+def test_component_removal_fails_closed_without_ownership() -> None:
+    with tempfile.TemporaryDirectory(prefix="uninstall-no-ownership-") as tmp:
+        base = pathlib.Path(tmp)
+        env, targets, outside = make_component_fixture(base)
+        rendered, code = run_pty(COMPONENT_SCRIPT, b"y\\nREMOVE\\n", env)
+        log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
+        assert code != 0, (code, rendered)
+        assert "resource ownership cannot yet be proven" in rendered, rendered
+        assert all(path.exists() for path in targets), (targets, rendered)
+        assert outside.exists(), "unrelated fixture path was removed"
+        assert log == "", f"uninstall performed a side effect before ownership proof: {log}"
+
+
 def main() -> None:
-    test_component_removal()
-    test_service_stop_failure_preserves_everything()
-    test_compose_failure_preserves_project_files()
+    test_component_removal_fails_closed_without_ownership()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
 
