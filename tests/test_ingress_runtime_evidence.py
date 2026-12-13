@@ -42,6 +42,15 @@ class RuntimeEvidenceTests(unittest.TestCase):
         ]))
         self.assertEqual(result["capabilities"]["backend_readiness"], "UNKNOWN")
 
+
+    def test_failed_probe_is_not_hidden_by_unprobed_remote_backend(self):
+        result = assess_mtproxyl_runtime_report(report([
+            {"level": "PASS", "label": "HAProxy syntax", "detail": "valid"},
+            {"level": "BLOCK", "label": "backend TCP xray 127.0.0.1:1443", "detail": "refused"},
+            {"level": "WARN", "label": "backend TCP remote 192.0.2.1:443", "detail": "not probed"},
+        ]))
+        self.assertEqual(result["capabilities"]["backend_readiness"], "BLOCK")
+
     def test_invalid_identity_schema_and_counts_fail_closed(self):
         valid = report([{"level": "PASS", "label": "HAProxy syntax", "detail": "valid"}])
         for mutation in (
