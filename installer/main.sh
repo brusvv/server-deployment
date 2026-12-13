@@ -151,7 +151,7 @@ while true; do
     done
   else
     result=$?
-    if (( result == 2 )); then printf '\n%s\n' "$(_menu_t closed)"; exit 0; fi
+    if (( result == 2 )); then printf '\n%s\n' "$(_menu_t closed)"; exit 0; elif (( result == 130 )); then exit 130; fi
     printf '\n%s\n' "$(_menu_t management_start)"
     bash "$ROOT_DIR/installer/manage.sh"
   fi

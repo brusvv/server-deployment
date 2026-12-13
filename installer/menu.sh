@@ -98,7 +98,7 @@ _menu_warn() { _menu_style '1;33'; printf '  %s: %s\n' "$(_menu_t warning_prefix
 
 installer_menu_read() {
   local prompt="$1" answer status
-  [[ -r /dev/tty && -w /dev/tty ]] || return $?
+  [[ -r /dev/tty && -w /dev/tty ]] || return 2
   if read -e -r -p "$prompt" answer </dev/tty; then
     printf '%s' "$answer"
   else

@@ -99,7 +99,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         rendered = bytes(output).decode(errors="replace")
         assert status is not None, rendered
         exit_code = os.waitstatus_to_exitcode(status)
-        plain = re.sub(r"\\x1b\\[[0-9;]*m", "", rendered)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         if language is None:
             assert exit_code == 0, rendered
             assert "Select language" in plain, rendered
