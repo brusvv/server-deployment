@@ -125,6 +125,20 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             with self.assertRaises(LedgerStoreError):
                 store.load()
 
+    def test_fifo_ledger_is_rejected_without_blocking(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            store, directory = self.make_store(Path(tmp))
+            os.mkfifo(directory / "ledger.json", 0o600)
+            with self.assertRaises(LedgerStoreError):
+                store.load()
+
+    def test_fifo_lock_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            store, directory = self.make_store(Path(tmp))
+            os.mkfifo(directory / ".ledger.lock", 0o600)
+            with self.assertRaises(LedgerStoreError):
+                store.save(document(), expected_digest=None)
+
     def test_hardlinked_ledger_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             store, directory = self.make_store(Path(tmp))
