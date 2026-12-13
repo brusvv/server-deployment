@@ -147,16 +147,52 @@ def discover(fetch=None) -> list[dict[str, Any]]:
     return results
 
 
+
+def choose_verified_version(releases: list[dict[str, Any]], choice: str) -> str | None:
+    """Map a 1-based menu choice to a verified release; 0 cancels."""
+    if choice == "0":
+        return None
+    if not choice.isdigit():
+        raise ValueError("enter a menu number")
+    index = int(choice) - 1
+    if index < 0 or index >= len(releases):
+        raise ValueError("selection is out of range")
+    selected = releases[index]
+    if selected.get("status") != "verified":
+        raise ValueError("this release is blocked by the compatibility registry")
+    return str(selected["version"])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
+    parser.add_argument("--choose", action="store_true", help="interactively select a verified release; print only the selected version")
     args = parser.parse_args(argv)
     try:
         releases = discover()
     except DiscoveryError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    if args.choose:
+        if not sys.stdin.isatty():
+            print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
+            return 2
+        for index, item in enumerate(releases, 1):
+            status = "AVAILABLE" if item["status"] == "verified" else "BLOCKED"
+            reason = f" — {item['reason']}" if item.get("reason") else ""
+            print(f"  {index}. MTProxyL {item['version']} [{status}]{reason}", file=sys.stderr)
+        print("  0. Cancel", file=sys.stderr)
+        while True:
+            try:
+                choice = input("Select MTProxyL version: ").strip()
+                selected = choose_verified_version(releases, choice)
+                if selected is None:
+                    return 10
+                print(selected)
+                return 0
+            except ValueError as exc:
+                print(f"Invalid selection: {exc}", file=sys.stderr)
     if args.installable_only:
         releases = [item for item in releases if item["status"] == "verified"]
     if args.json:
