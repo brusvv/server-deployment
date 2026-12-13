@@ -779,7 +779,7 @@
         "python3",
         "socket"
       ],
-      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Models pinned MTProxyL 1.8.21 native FRONT_SERVER=haproxy shared-WEB topology. Verifies service state/ExecStart, HAProxy syntax, listener ownership, Remnawave-before-WEB SNI route order, exact WEB_TLS_PORT / WEB_MTPROXY_PORT / WEB_LISTEN_PORT mapping, send-proxy and accept-proxy agreement, Selfmask routing, WEB HTTP without PROXY, local backend reachability, fail-closed negative cases and no file changes. Does not prove actual HAProxy PROXY negotiation, live Xray/Telemt behavior, certificates, DNS, client-IP propagation or real client sessions."
+      "notes": "Mocks systemctl, ss and HAProxy while using real loopback TCP listeners. Models pinned MTProxyL 1.8.21 native FRONT_SERVER=haproxy shared-WEB topology. Verifies service state/ExecStart, HAProxy syntax, listener ownership, Remnawave-before-WEB SNI route order, exact WEB_TLS_PORT / WEB_MTPROXY_PORT / WEB_LISTEN_PORT mapping, send-proxy and accept-proxy agreement, Selfmask routing, WEB HTTP without PROXY, local backend reachability, fail-closed negative cases and no file changes. Does not prove actual HAProxy PROXY negotiation, live Xray/Telemt behavior, certificates, DNS, client-IP propagation or real client sessions. Includes machine-readable JSON report contract and preserves the existing RU/EN human output; all runtime commands use mocked executables and loopback fixtures."
     },
     {
       "id": "mtproxyl-offline-renderer",
