@@ -112,6 +112,11 @@ case "$1" in
     ;;
   disable)
     printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    exit "${TEST_SYSTEMCTL_DISABLE_EXIT:-0}"
+    ;;
+  is-active)
+    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    exit "${TEST_SYSTEMCTL_ACTIVE_EXIT:-1}"
     ;;
   show)
     printf '\\n'
@@ -235,12 +240,31 @@ def test_compose_failure_preserves_project_files() -> None:
         command_log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
 
         assert code != 0, (code, rendered)
-        assert "docker compose down --rmi all --volumes --remove-orphans" in command_log, command_log
+        assert "docker compose down" in command_log, command_log
         assert all(path.exists() for path in targets), (targets, rendered)
         assert outside.exists(), "unrelated fixture path was removed"
         assert "systemctl disable --now mtproxyl-haproxy.service" not in command_log, command_log
         assert "systemctl daemon-reload" not in command_log, command_log
 
+
+
+def test_service_stop_failure_preserves_everything() -> None:
+    for label, overrides in (
+        ("disable-failed", {"TEST_SYSTEMCTL_DISABLE_EXIT": "17"}),
+        ("still-active", {"TEST_SYSTEMCTL_ACTIVE_EXIT": "0"}),
+        ("state-unknown", {"TEST_SYSTEMCTL_ACTIVE_EXIT": "2"}),
+    ):
+        with tempfile.TemporaryDirectory(prefix=f"uninstall-service-{label}-") as tmp:
+            base = pathlib.Path(tmp)
+            env, targets, outside = make_component_fixture(base)
+            env.update(overrides)
+            rendered, code = run_pty(COMPONENT_SCRIPT, b"y\\nREMOVE\\n", env)
+            log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
+            assert code != 0, (label, code, rendered)
+            assert all(path.exists() for path in targets), (label, targets)
+            assert outside.exists(), label
+            assert "docker compose down" not in log, (label, log)
+            assert "systemctl daemon-reload" not in log, (label, log)
 
 def test_component_removal() -> None:
     cases = (
@@ -280,7 +304,9 @@ def test_component_removal() -> None:
             if should_delete:
                 assert all(not path.exists() for path in targets), (name, targets)
                 assert outside.exists(), f"{name}: unrelated fixture path was removed"
-                assert "docker compose down --rmi all --volumes --remove-orphans" in command_log, (name, command_log)
+                assert "docker compose down" in command_log, (name, command_log)
+                assert "--volumes" not in command_log and "--rmi" not in command_log, (name, command_log)
+                assert "systemctl is-active --quiet mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl daemon-reload" in command_log, (name, command_log)
                 assert "Removal cancelled" not in rendered and "Удаление отменено" not in rendered, (name, rendered)
@@ -395,6 +421,7 @@ def test_self_removal() -> None:
 
 def main() -> None:
     test_component_removal()
+    test_service_stop_failure_preserves_everything()
     test_compose_failure_preserves_project_files()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
