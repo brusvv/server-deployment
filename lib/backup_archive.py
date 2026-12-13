@@ -104,6 +104,7 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
         ))
     archive_size = archive_stat.st_size
     if archive_size > MAX_ARCHIVE_BYTES:
+        archive_file.close()
         raise ArchiveValidationError(_operator_text(
             "Backup archive exceeds the compressed size limit ({size} > {limit} bytes).",
             "Архив превышает ограничение сжатого размера ({size} > {limit} байт).",
@@ -112,7 +113,7 @@ def validate_archive(archive: str, allowed_roots: list[str], filesystem_root: st
 
     try:
         tf = tarfile.open(fileobj=archive_file, mode="r:gz")
-    except (OSError, tarfile.TarError) as exc:
+    except (OSError, tarfile.TarError, EOFError, zlib.error) as exc:
         archive_file.close()
         raise ArchiveValidationError(_operator_text("Cannot read backup archive: {error}", "Не удалось прочитать архив резервной копии: {error}", error=exc)) from exc
 
