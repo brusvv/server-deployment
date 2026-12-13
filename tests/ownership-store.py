@@ -205,6 +205,31 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
             self.assertEqual(store.load()[1], revision)
             self.assertEqual(list(directory.glob(".ledger.*.tmp")), [])
 
+    def test_temp_file_is_cleaned_when_file_fsync_fails(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            store, directory = self.make_store(Path(tmp))
+            revision = store.save(document(), expected_digest=None)
+            updated = copy.deepcopy(document())
+            updated["resources"][0]["lifecycle"] = "DECOMMISSIONING"
+            with mock.patch("ownership.store.os.fsync", side_effect=OSError("injected file fsync failure")):
+                with self.assertRaises(LedgerStoreError):
+                    store.save(updated, expected_digest=revision)
+            self.assertEqual(store.load()[1], revision)
+            self.assertEqual(list(directory.glob(".ledger.*.tmp")), [])
+
+    def test_directory_fsync_failure_requires_reload_after_replace(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            store, _ = self.make_store(Path(tmp))
+            revision = store.save(document(), expected_digest=None)
+            updated = copy.deepcopy(document())
+            updated["resources"][0]["lifecycle"] = "DECOMMISSIONING"
+            with mock.patch("ownership.store.os.fsync", side_effect=[None, OSError("injected directory fsync failure")]):
+                with self.assertRaises(LedgerStoreError):
+                    store.save(updated, expected_digest=revision)
+            loaded, new_revision = store.load()
+            self.assertEqual(loaded, updated)
+            self.assertNotEqual(new_revision, revision)
+
     def test_invalid_document_is_rejected_before_filesystem_access(self) -> None:
         store = OwnershipLedgerStore("/definitely/missing/ownership/path")
         with self.assertRaises(OwnershipError):
