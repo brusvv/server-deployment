@@ -122,7 +122,7 @@ fi
 grep -Fq 'SELFMASK_DOMAIN не должен совпадать с доменами SNI Remnawave' "$TMP/russian-error.out"
 sed -i 's/SELFMASK_DOMAIN="panel.example.com"/SELFMASK_DOMAIN="mask.example.com"/' "$fixture/config/domains.env"
 # The first install is MTProto-only on the temporary port; WEB stays disabled
-# until the separately gated final cutover because MTProxyL 1.8.21 WEB requires :443.
+# until the separately gated final cutover because the reviewed MTProxyL shared-WEB topology requires :443.
 grep -Fq -- '--proxy-mode mtproto' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
 grep -Fq -- '--web no' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"
 if grep -Fq -- '--web yes' "$fixture/scripts/mtproxyl-bootstrap-wrapper.sh"; then
