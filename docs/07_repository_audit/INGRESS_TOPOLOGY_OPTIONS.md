@@ -1,6 +1,6 @@
 # Ingress topology selection: external HAProxy vs MTProxyL-managed HAProxy
 
-**Status:** architecture proposal; not implemented.  
+**Status:** architecture proposal; read-only provider discovery slice implemented; provider selection/lifecycle not implemented.  
 **Reviewed branch HEAD:** `563ce2ce7f1ef634ef53d69c1d018d47c3a11721`  
 **Scope:** same VPS ingress for Remnawave/Xray, Telemt/MTProxyL, WEB/Selfmask and optional ACME.
 
@@ -167,3 +167,10 @@ Required disposable-VM acceptance: full fresh install and migration in both mode
 ## 10. Current recommendation
 
 Keep `MTPROXYL_MANAGED` as the only supported mode today. Design the provider boundary now, but do not advertise `EXTERNAL_HAPROXY` until the MTProxyL/Telemt backend-only capability and WEB/ACME ownership are proven. This avoids turning a desirable architecture option into a fragile unsupported installation path.
+
+
+## Implementation update — 2026-12-13
+
+A discovery-only first slice now exists at `checks/ingress-provider-discover.py`, exposed as `manage.sh ingress providers inspect [--json]`. It enumerates HAProxy-named systemd units and also resolves custom-named service units from the cgroup of an observed HAProxy listener PID. It reports provider candidates, listener PID/cgroup ownership evidence, non-loopback port conflicts, and explicit provider selection if `INGRESS_PROVIDER` is later configured. It does not modify the current `config/services.env`, select a provider, adopt an external service, or enable external mode.
+
+The current output labels are intentionally candidate labels. `EXTERNAL_HAPROXY_CANDIDATE` is not a statement that Server Deployment owns that unit or may rewrite its config. Provider selection remains `UNKNOWN` when no explicit operator setting exists. This slice is covered by mocked systemctl/ss/procfs unit tests and the fast CI suite. Remaining work: harden discovery against cgroup/process visibility gaps, add explicit selection schema and mismatch checks, define provider capability records, and only then introduce provider-specific render/apply lifecycle.
