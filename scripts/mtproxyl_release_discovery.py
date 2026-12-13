@@ -164,6 +164,18 @@ def choose_verified_version(releases: list[dict[str, Any]], choice: str) -> str 
     return str(selected["version"])
 
 
+def find_verified_version(releases: list[dict[str, Any]], version: str) -> str:
+    """Resolve a manually entered version only from verified discovered releases."""
+    parsed = _version(version if version.startswith("v") else f"v{version}")
+    if parsed is None:
+        raise ValueError("enter a stable version in X.Y.Z format")
+    normalized = ".".join(map(str, parsed))
+    matches = [item for item in releases if item["version"] == normalized]
+    if len(matches) != 1 or matches[0].get("status") != "verified":
+        raise ValueError("this version is not a verified stable release")
+    return normalized
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -187,17 +199,23 @@ def main(argv: list[str] | None = None) -> int:
         if not sys.stdin.isatty():
             print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
             return 2
-        for index, item in enumerate(releases, 1):
-            status = "AVAILABLE" if item["status"] == "verified" else "BLOCKED"
-            reason = f" — {item['reason']}" if item.get("reason") else ""
-            print(f"  {index}. MTProxyL {item['version']} [{status}]{reason}", file=sys.stderr)
+        verified = [item for item in releases if item["status"] == "verified"]
+        recent = verified[:5]
+        for index, item in enumerate(recent, 1):
+            print(f"  {index}. MTProxyL {item['version']}", file=sys.stderr)
+        manual_choice = len(recent) + 1
+        print(f"  {manual_choice}. Enter release version manually", file=sys.stderr)
         print("  0. Cancel", file=sys.stderr)
         while True:
             try:
                 choice = input("Select MTProxyL version: ").strip()
-                selected = choose_verified_version(releases, choice)
-                if selected is None:
+                if choice == "0":
                     return 10
+                if choice == str(manual_choice):
+                    version = input("Enter MTProxyL release version (X.Y.Z): ").strip()
+                    selected = find_verified_version(releases, version)
+                else:
+                    selected = choose_verified_version(recent, choice)
                 print(selected)
                 return 0
             except ValueError as exc:
