@@ -890,6 +890,18 @@
       "notes": "Tests root-owner policy through an isolated owner-UID seam, no-follow directory/file/lock handling, hard-link and permission rejection, strict JSON loading, create-only and compare-and-swap writes, atomic replace failure cleanup and missing-ledger behavior. Uses temporary directories only."
     },
     {
+      "id": "management-overview-provider",
+      "path": "tests/management-overview.py",
+      "area": "management",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the partial read-only overview schema, bounded command timeout semantics, UNKNOWN aggregation for inspectors not yet structured, and timezone-aware timestamps using injected fixtures; no host services are queried."
+    },
+    {
       "id": "management-cli-routing",
       "path": "tests/management-cli.sh",
       "area": "management",
