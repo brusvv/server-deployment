@@ -37,18 +37,20 @@ management_action() {
       python3 "$ROOT_DIR/lib/haproxy_bootstrap_manager.py" "${args[@]}"
       ;;
     mtproxyl.runtime.inspect)
-      (($# == 0)) || {
-        printf 'ERROR: mtproxyl.runtime.inspect does not accept arguments.\n' >&2
+      if (($# > 1)) || { (($# == 1)) && [[ "$1" != --json ]]; }; then
+        printf 'ERROR: mtproxyl.runtime.inspect accepts only optional --json.\n' >&2
         return 2
-      }
+      fi
+      local -a args=()
+      if (($# == 1)); then args+=(--json); fi
       python3 "$ROOT_DIR/checks/mtproxyl-runtime-inspect.py" \
         --settings "$MTPROXYL_SETTINGS" \
         --config "$HAPROXY_CONFIG" \
         --service "$HAPROXY_SERVICE" \
         --binary "$HAPROXY_BIN" \
-        --target-public-port "${PUBLIC_HTTPS_PORT:-443}"
-      ;;
-    *)
+        --target-public-port "${PUBLIC_HTTPS_PORT:-443}" \
+        "${args[@]}"
+      ;;    *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2
       ;;
