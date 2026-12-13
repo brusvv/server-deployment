@@ -78,6 +78,11 @@ grep -q -- "--settings" "$SD_TEST_CAPTURE"
 grep -q -- "--target-public-port" "$SD_TEST_CAPTURE"
 echo "[management-cli] mtproxyl inspect passed"
 
+"$TMP/manage.sh" ingress mtproxyl inspect --json > "$TMP/mtproxyl.json"
+grep -q "$TMP/checks/mtproxyl-runtime-inspect.py" "$SD_TEST_CAPTURE"
+grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] mtproxyl JSON inspect passed"
+
 set +e
 "$TMP/manage.sh" unknown > "$TMP/unknown.out" 2> "$TMP/unknown.err"
 unknown_status=$?
