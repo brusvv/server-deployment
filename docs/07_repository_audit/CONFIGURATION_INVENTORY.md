@@ -37,12 +37,12 @@ The sample values below are **current example/default candidates**, not a claim 
 | `SELFSTEAL_HOST` | `127.0.0.1` | IP address or constrained host |
 | `SELFSTEAL_PORT` | `8444` | Integer TCP port |
 | `SS_BRIDGE_ENABLED` | `0` | Boolean; current accepted text values are 0/1 |
-| `SS_BRIDGE_BIND` | `0.0.0.0` | IP address or constrained bind host |
+| `SS_BRIDGE_BIND` | `0.0.0.0` | **Orphaned:** only defaulted/exported by `lib/config.sh`; no production consumer found |
 | `SS_BRIDGE_PORT` | `9999` | Integer TCP/UDP port; 2222 is reserved by current validation |
-| `SS_BRIDGE_NETWORK` | `tcp,udp` | Enum/list; normalize to a JSON array of allowed transports |
-| `SS_BRIDGE_METHOD` | `chacha20-ietf-poly1305` | Enum constrained to supported Shadowsocks methods |
+| `SS_BRIDGE_NETWORK` | `tcp,udp` | **Orphaned:** only defaulted/exported by `lib/config.sh`; no production consumer found |
+| `SS_BRIDGE_METHOD` | `chacha20-ietf-poly1305` | **Orphaned:** only defaulted/exported by `lib/config.sh`; no production consumer found |
 
-The bridge has a second, narrower consumer: `checks/egamesapi-bridge-integration.py` reads only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT`, validates quoted assignments and duplicate counts, and emits a shell adapter that reads the same two values without sourcing the file. `install.sh::persist_bridge_settings` writes those two keys by rewriting `ports.env`.
+Only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT` have active bridge consumers. The other three bridge keys are currently dead configuration: they are assigned defaults and exported by the common loader, but no production reader uses them in the scanned `modules/`, `installer/`, `scripts/`, `checks/` or `lib/` source. Remove them from the target schema unless a concrete bridge feature is implemented that consumes and validates them. The bridge has a second, narrower consumer: `checks/egamesapi-bridge-integration.py` reads only `SS_BRIDGE_ENABLED` and `SS_BRIDGE_PORT`, validates quoted assignments and duplicate counts, and emits a shell adapter that reads the same two values without sourcing the file. `install.sh::persist_bridge_settings` writes those two keys by rewriting `ports.env`.
 
 ## 3. Key inventory: services.env
 
@@ -208,4 +208,4 @@ Two source-backed decisions remain open before the schema can be frozen:
 1. Verify the complete supported Shadowsocks cipher/method enum from the bridge implementation and its upstream dependency.
 2. Verify the exact external-HAProxy package, config path, service-unit and ownership contract. External mode must remain unavailable until this provider is implemented and passes disposable-VM acceptance.
 
-The source inventory itself is complete for the tracked Bash/Python files and current config examples, but final field validators still require those two confirmations. No runtime configuration code has been changed in this audit phase.
+The source inventory itself is complete for the tracked Bash/Python files and current config examples. Three of the 61 current keys are orphaned bridge settings and should not be carried into schema v1 without a real consumer. Final field validators still require the two confirmations above. No runtime configuration code has been changed in this audit phase.
