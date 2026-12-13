@@ -85,23 +85,19 @@ The adapter must preserve spaces, quotes, dollar signs, backticks, semicolons, n
 
 ## 6. Consumer migration inventory
 
-The source audit has already identified these consumers to consolidate:
+The detailed source-of-truth inventory is maintained in [CONFIGURATION_INVENTORY.md](CONFIGURATION_INVENTORY.md). It records all 62 keys from the current four env-file families, sample values and code defaults, semantic target types, runtime overrides, reader/writer paths and test fixtures.
 
-| Consumer | Current behavior | Target |
-|---|---|---|
-| `lib/config.sh::load_config` | Bash-sources ports/services/domains in sequence | Load validated normalized document via CLI |
-| `scripts/mtproxyl-bootstrap-wrapper.sh` | Independently sources env files | Use same adapter; no second parser |
-| `modules/10-uninstall-self.sh` | Loads project service paths through shared config | Same adapter; fail closed on invalid config |
-| `installer/domain-wizard.sh` | Greps first assignment and writes env text | Read/update domains through shared loader/writer |
-| `lib/haproxy_bootstrap_manager.py` | Own env parser | Shared loader |
-| `lib/haproxy_bootstrap_config.py` | Own env parser | Shared loader |
-| `checks/mtproxyl-offline-render.py` | Own env parser | Shared loader |
-| `checks/mtproxyl-web-preflight.py` | Own env parser | Shared loader |
-| `checks/mtproxyl-readiness.py` | Own env parser | Shared loader |
-| `lib/warp_masque.py::load_settings` | Separate permissive env parser | Shared loader |
-| Other shell/Python scripts, tests and docs | Still being inventoried | Must be found before deleting old files |
+The repository-wide Bash/Python source scan found additional bypasses and consumers beyond the initial list:
+- `modules/09-remnawave-user-migration.sh` and `modules/10-uninstall-self.sh` directly source `services.env`, bypassing the common loader.
+- `checks/egamesapi-bridge-integration.py` has a separate parser for the two Shadowsocks bridge settings and generates a safe shell adapter.
+- `install.sh::persist_bridge_settings` writes bridge values in `ports.env`.
+- `lib/haproxy_bootstrap_manager.py` writes the two coupled Xray PROXY flags in `services.env`.
+- `installer/domain-wizard.sh` is the domains writer and reads existing values with a first-match grep.
+- `SD_DOMAINS_FILE` and `SD_REMNAWAVE_API_STATE_FILE` are runtime path overrides, not persisted settings keys.
 
-Do not treat this list as exhaustive until a repository-wide search of reads, writes, direct path construction and test fixtures is complete.
+All project-settings readers and writers must use the shared loader/writer after the JSON cutover. MTProxyL's own `settings.conf`, HAProxy config, routing YAML and compatibility registry retain their separate domain-specific parsers. Do not treat those formats as installer settings.
+
+No legacy reader, env parser, dual-format support or generated shell config may remain after the clean-install cutover. The complete file-by-file mapping and current test fixture list are in the inventory document.
 
 ## 7. Validation and failure policy
 
@@ -128,8 +124,8 @@ Do not treat this list as exhaustive until a repository-wide search of reads, wr
 
 ## 9. Implementation order
 
-1. Finish repository-wide inventory of config reads/writes/defaults and key usage.
-2. Freeze the schema/key inventory and section ownership.
+1. Resolve the remaining schema decisions in CONFIGURATION_INVENTORY.md, including per-profile requiredness and environment override policy.
+2. Freeze the typed key inventory, section ownership, defaults and validators.
 3. Implement loader, schema, writer and CLI with unit tests only.
 4. Add Bash adapter and prove literal-value safety.
 5. Convert Python readers and checks.
