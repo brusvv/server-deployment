@@ -7,6 +7,7 @@ modified, and only loopback backend addresses are actively TCP-probed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from datetime import datetime, timezone
 import ipaddress
@@ -151,6 +152,7 @@ class Report:
         self.counts = {"PASS": 0, "WARN": 0, "BLOCK": 0}
         self.json_mode = json_mode
         self.checks: list[dict[str, str]] = []
+        self.config_binding: dict[str, str] | None = None
 
     def add(self, level: str, label: str, detail: str):
         self.counts[level] += 1
@@ -165,9 +167,10 @@ class Report:
         state = "BLOCKED" if blocked else ("READY WITH WARNINGS" if warned else "READY")
         if self.json_mode:
             print(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "inspector": "mtproxyl.runtime.inspect",
                 "generated_at": generated_at(),
+                "config_binding": self.config_binding,
                 "status": state,
                 "counts": self.counts,
                 "checks": self.checks,
@@ -389,6 +392,16 @@ def inspect(args) -> int:
         return report.finish()
     report.add("PASS", "Active HAProxy config", str(cfg))
     report.add("PASS", "HAProxy binary", str(binary))
+    try:
+        resolved_cfg = cfg.resolve(strict=True)
+        initial_config_sha256 = hashlib.sha256(cfg.read_bytes()).hexdigest()
+        report.config_binding = {
+            "path": str(resolved_cfg),
+            "sha256": initial_config_sha256,
+        }
+    except (OSError, RuntimeError) as exc:
+        report.add("BLOCK", "HAProxy config fingerprint", str(exc))
+        return report.finish()
 
     try:
         unit = command([
@@ -632,6 +645,16 @@ def inspect(args) -> int:
         report.add("BLOCK", "HAProxy syntax", str(exc))
 
     try:
+        current_config_sha256 = hashlib.sha256(cfg.read_bytes()).hexdigest()
+        if current_config_sha256 != initial_config_sha256:
+            report.add("BLOCK", "HAProxy config stability",
+                       "configuration changed during inspection; fingerprint discarded")
+            report.config_binding = None
+    except OSError as exc:
+        report.add("BLOCK", "HAProxy config stability", str(exc))
+        report.config_binding = None
+
+    try:
         ss_result = command([args.ss, "-H", "-lntp"], args.timeout)
         if ss_result.returncode:
             raise RuntimeError(ss_result.stdout.strip() or "ss failed")
@@ -744,7 +767,7 @@ def main() -> int:
     if not 1 <= args.target_public_port <= 65535 or not 1 <= args.xray_port <= 65535:
         if args.json:
             print(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "inspector": "mtproxyl.runtime.inspect",
                 "generated_at": generated_at(),
                 "status": "BLOCKED",
@@ -760,7 +783,7 @@ def main() -> int:
     except subprocess.TimeoutExpired as exc:
         if args.json:
             print(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "inspector": "mtproxyl.runtime.inspect",
                 "generated_at": generated_at(),
                 "status": "BLOCKED",
