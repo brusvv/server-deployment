@@ -35,6 +35,7 @@ source "$ROOT_DIR/lib/common.sh"
 source "$ROOT_DIR/lib/config.sh"
 export SD_MODE=run SD_DRY_RUN=0
 load_config
+source "$ROOT_DIR/installer/management-actions.sh"
 # Python API/WARP helpers resolve shared state through the same configured path.
 export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
 
@@ -559,7 +560,7 @@ manage_routing_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1–8/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_routing_status)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" status ;;
+      1) manage_run "$(_menu_t manage_routing_status)" management_action routing.status.inspect ;;
       2) manage_client_whitelist_menu ;;
       3) manage_server_protection_menu ;;
       4) manage_route_diagnostics_menu ;;
@@ -638,7 +639,7 @@ manage_haproxy_bootstrap_menu() {
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
     case "$state:$choice" in
       ACTIVE:1|OFF:1|DEGRADED:1|CONFLICT:1|UNKNOWN:1)
-        manage_run "$(_menu_t manage_haproxy_bootstrap_status)" python3 "$helper" "${manager_args[@]}" status ;;
+        manage_run "$(_menu_t manage_haproxy_bootstrap_status)" management_action haproxy.bootstrap.inspect ;;
       OFF:2)
         manage_run "$(_menu_t manage_haproxy_bootstrap_enable)" python3 "$helper" "${manager_args[@]}" enable ;;
       ACTIVE:2|DEGRADED:2)
@@ -666,7 +667,7 @@ manage_network_services_menu() {
     case "$choice" in
       1) manage_run "$(_menu_t manage_warp)" python3 "$ROOT_DIR/lib/warp_masque.py" menu ;;
       2) manage_run "$(_menu_t manage_bridge)" bash "$ROOT_DIR/install.sh" --configure-bridge ;;
-      3) manage_run "$(_menu_t manage_mtproxyl_runtime)" python3 "$ROOT_DIR/checks/mtproxyl-runtime-inspect.py" --settings "${MTPROXYL_SETTINGS:-$MTProxyL_DIR/settings.conf}" --config "$HAPROXY_CONFIG" --service "$HAPROXY_SERVICE" --binary "$HAPROXY_BIN" --target-public-port "${PUBLIC_HTTPS_PORT:-443}" ;;
+      3) manage_run "$(_menu_t manage_mtproxyl_runtime)" management_action mtproxyl.runtime.inspect ;;
       4) manage_haproxy_bootstrap_menu ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
