@@ -10,4 +10,11 @@ from .store import (
     OwnershipLedgerStore,
 )
 
-__all__ = [\n    "OwnershipError",\n    "validate_ledger",\n    "LedgerStoreError",\n    "LedgerNotFoundError",\n    "LedgerConflictError",\n    "OwnershipLedgerStore",\n]
+__all__ = [
+    "OwnershipError",
+    "validate_ledger",
+    "LedgerStoreError",
+    "LedgerNotFoundError",
+    "LedgerConflictError",
+    "OwnershipLedgerStore",
+]
