@@ -29,6 +29,24 @@ def asset(name, digest, size=100, tag=None):
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
+    def test_resolve_version_retries_atom_fallback_when_rest_metadata_is_incomplete(self):
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        blocked_rest = [{
+            "version": "1.8.24", "status": "blocked",
+            "reason": "REST asset digest unavailable",
+        }]
+        verified_fallback = [{
+            "version": "1.8.24", "status": "verified",
+            "release_commit": commit, "digest": "sha256:" + "a" * 64,
+        }]
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=blocked_rest), \
+             patch.object(release_discovery, "_discover_from_feed", return_value=verified_fallback), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "1.8.24"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + "a" * 64)
+
     def test_api_rate_limit_falls_back_to_atom_git_and_checksum_sidecar(self):
         commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
         tag = "v1.8.24"
