@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "description": "Allow-listed management action metadata. Implementations live in installer/management-actions.sh; this registry defines stable IDs and entrypoint contracts.",
+  "actions": [
+    {
+      "id": "routing.status.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "status",
+          "--json"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_routing_menu",
+        "translation_key": "manage_routing_status",
+        "purpose": "Read-only routing and protection status snapshot"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "haproxy.bootstrap.inspect",
+      "domain": "ingress.haproxy",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "haproxy-bootstrap",
+          "status"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_haproxy_bootstrap_menu",
+        "translation_key": "manage_haproxy_bootstrap_status",
+        "purpose": "Inspect managed SNI bootstrap lifecycle and listener state"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/haproxy_bootstrap_manager.py",
+        "argv": [
+          "status"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "mtproxyl.runtime.inspect",
+      "domain": "ingress.mtproxyl",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "mtproxyl",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_network_services_menu",
+        "translation_key": "manage_mtproxyl_runtime",
+        "purpose": "Inspect MTProxyL and HAProxy runtime topology"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "checks/mtproxyl-runtime-inspect.py",
+        "argv": [],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    }
+  ]
+}
