@@ -35,38 +35,56 @@ def _read_secure_file(path: Path) -> bytes:
         raise ConfigurationError(f"settings parent directory is unavailable: {exc}") from exc
     if parent_real != parent:
         raise ConfigurationError("settings parent path must not contain symlink components")
-    try:
-        before = path.lstat()
-    except OSError as exc:
-        raise ConfigurationError(f"cannot stat settings file: {exc}") from exc
-    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise ConfigurationError("settings path must be a regular, non-symlink file")
-    if before.st_uid != os.geteuid():
-        raise ConfigurationError("settings file must be owned by the effective user")
-    if stat.S_IMODE(before.st_mode) & 0o077:
-        raise ConfigurationError("settings file permissions must not grant group/other access")
-    if before.st_size > MAX_CONFIG_BYTES:
-        raise ConfigurationError("settings file exceeds the 1 MiB size limit")
+    if not path.name or path.name in {".", ".."}:
+        raise ConfigurationError("settings path must include a filename")
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(path, flags)
+        dir_fd = os.open(parent_real, dir_flags)
     except OSError as exc:
-        raise ConfigurationError(f"cannot safely open settings file: {exc}") from exc
+        raise ConfigurationError(f"cannot safely open settings directory: {exc}") from exc
+
     try:
-        after = os.fstat(fd)
-        if not stat.S_ISREG(after.st_mode) or (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
-            raise ConfigurationError("settings file changed while it was being opened")
-        if after.st_uid != os.geteuid() or stat.S_IMODE(after.st_mode) & 0o077:
-            raise ConfigurationError("settings file ownership or permissions changed during open")
-        with os.fdopen(fd, "rb", closefd=False) as handle:
-            payload = handle.read(MAX_CONFIG_BYTES + 1)
+        directory = os.fstat(dir_fd)
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid():
+            raise ConfigurationError("settings directory must be owned by the effective user")
+        if stat.S_IMODE(directory.st_mode) & 0o022:
+            raise ConfigurationError("settings directory must not be group/world writable")
+
+        try:
+            before = os.stat(path.name, dir_fd=dir_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise ConfigurationError(f"cannot stat settings file: {exc}") from exc
+        if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+            raise ConfigurationError("settings path must be a regular, non-symlink file")
+        if before.st_uid != os.geteuid():
+            raise ConfigurationError("settings file must be owned by the effective user")
+        if stat.S_IMODE(before.st_mode) & 0o077:
+            raise ConfigurationError("settings file permissions must not grant group/other access")
+        if before.st_size > MAX_CONFIG_BYTES:
+            raise ConfigurationError("settings file exceeds the 1 MiB size limit")
+
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(path.name, flags, dir_fd=dir_fd)
+        except OSError as exc:
+            raise ConfigurationError(f"cannot safely open settings file: {exc}") from exc
+        try:
+            after = os.fstat(fd)
+            if not stat.S_ISREG(after.st_mode) or (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
+                raise ConfigurationError("settings file changed while it was being opened")
+            if after.st_uid != os.geteuid() or stat.S_IMODE(after.st_mode) & 0o077:
+                raise ConfigurationError("settings file ownership or permissions changed during open")
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                payload = handle.read(MAX_CONFIG_BYTES + 1)
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(dir_fd)
+
     if len(payload) > MAX_CONFIG_BYTES:
         raise ConfigurationError("settings file exceeds the 1 MiB size limit")
     return payload
-
 
 def load_settings(path: str | os.PathLike[str] = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     """Load, strictly parse and validate the canonical settings document."""
