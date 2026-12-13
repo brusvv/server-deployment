@@ -92,82 +92,19 @@ manage_component_status_line() {
   esac
 }
 
-manage_backup_restore() {
-  local -a archives=()
-  local archive choice selected size modified validation i
-  shopt -s nullglob
-  for archive in "$BACKUP_SOURCE_DIR"/*.tar.gz; do
-    [[ -f "$archive" && ! -L "$archive" ]] && archives+=("$archive")
-  done
-  shopt -u nullglob
-  if (("${#archives[@]}" == 0)); then
-    _menu_warn "$(_menu_t manage_no_backups): $BACKUP_SOURCE_DIR"
-    manage_pause
-    return 0
-  fi
-
-  _menu_title "$(_menu_t manage_backup_select)"
-  printf '  %s: %s\n\n' "$(_menu_t manage_backup_source)" "$BACKUP_SOURCE_DIR"
-  printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "$(_menu_t backup_column_number)" "$(_menu_t backup_column_name)" "$(_menu_t backup_column_size)" "$(_menu_t backup_column_date)" "$(_menu_t backup_column_format)" "$(_menu_t manage_backup_check_short)"
-  for i in "${!archives[@]}"; do
-    archive="${archives[$i]}"
-    size="$(du -h -- "$archive" | awk '{print $1}')"
-    modified="$(date -u -r "$archive" '+%Y-%m-%d %H:%M:%S')"
-    if python3 "$ROOT_DIR/lib/backup_archive.py" "$archive" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config" >/dev/null 2>&1; then
-      validation="$(_menu_t manage_backup_valid)"
-    else
-      validation="$(_menu_t manage_backup_invalid)"
-    fi
-    printf '  %-4s %-42s %-9s %-19s %-9s %-10s\n' "$((i + 1))" "$(basename -- "$archive")" "$size" "$modified" "tar.gz" "$validation"
-  done
-  printf '  0. %s\n\n' "$(_menu_t back)"
-  choice="$(installer_menu_read "  $(_menu_t choice): ")" || return 0
-  [[ "$choice" =~ ^[0-9]+$ ]] || { _menu_warn "$(_menu_t manage_invalid)"; manage_pause; return 0; }
-  (( choice == 0 )) && return 0
-  (( choice >= 1 && choice <= ${#archives[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; manage_pause; return 0; }
-
-  selected="${archives[$((choice - 1))]}"
-  size="$(du -h -- "$selected" | awk '{print $1}')"
-  modified="$(date -u -r "$selected" '+%Y-%m-%d %H:%M:%S')"
-  _menu_title "$(_menu_t manage_backup_details)"
-  printf '  %s: %s\n  %s: %s\n  %s: %s\n  %s: tar.gz\n' \
-    "$(_menu_t backup_detail_name)" "$(basename -- "$selected")" \
-    "$(_menu_t backup_detail_size)" "$size" \
-    "$(_menu_t backup_detail_date)" "$modified" \
-    "$(_menu_t backup_detail_format)"
-  if python3 "$ROOT_DIR/lib/backup_archive.py" "$selected" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$ROOT_DIR/config"; then
-    validation="$(_menu_t manage_backup_valid)"
-  else
-    _menu_warn "$(_menu_t manage_backup_invalid)"
-    manage_pause
-    return 0
-  fi
-  printf '  %s: %s\n\n' "$(_menu_t manage_backup_validation)" "$validation"
-  printf '  %s\n' "$(_menu_t manage_backup_restore_notice)"
-  choice="$(installer_menu_read "  $(_menu_t manage_backup_continue) [1/0]: ")" || return 0
-  case "$choice" in
-    1) manage_run "$(_menu_t manage_backup_restore)" bash "$ROOT_DIR/modules/07-backup.sh" restore "$selected" ;;
-    0) return 0 ;;
-    *) _menu_warn "$(_menu_t manage_invalid)"; manage_pause ;;
-  esac
-}
-
-
 manage_backups_menu() {
   local choice
   while true; do
     _menu_title "$(_menu_t manage_backups)" "$(_menu_t manage_backups_notice)"
     _menu_option '1.' "$(_menu_t manage_backup_create)"
     _menu_option '2.' "$(_menu_t manage_backup_list)"
-    _menu_option '3.' "$(_menu_t manage_backup_restore)"
     printf '\n  ──────────────────────────────────────────────────────\n'
     _menu_option '0.' "$(_menu_t back)"
     printf '\n'
-    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/0]: ")" || return 0
+    choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
       1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
       2) manage_run "$(_menu_t manage_backup_list)" bash "$ROOT_DIR/modules/07-backup.sh" list ;;
-      3) manage_backup_restore ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
