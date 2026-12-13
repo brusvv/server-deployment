@@ -72,32 +72,40 @@ class OwnershipLedgerStore:
 
     @contextmanager
     def _open_directory(self) -> Iterator[int]:
-        parent = self.directory.parent
-        if not self.directory.name or self.directory.name in {".", ".."}:
-            raise LedgerStoreError("ledger directory path must include a final directory name")
-        try:
-            parent_real = parent.resolve(strict=True)
-        except OSError as exc:
-            raise LedgerStoreError(f"ledger parent directory is unavailable: {exc}") from exc
-        if parent_real != parent:
-            raise LedgerStoreError("ledger parent path must not contain symlink components")
+        parts = self.directory.parts
+        if not self.directory.is_absolute() or len(parts) < 2 or not parts[-1] or parts[-1] in {".", ".."}:
+            raise LedgerStoreError("ledger directory path must be an absolute non-root path")
 
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
         try:
-            parent_fd = os.open(parent_real, flags)
+            current_fd = os.open("/", flags)
         except OSError as exc:
-            raise LedgerStoreError(f"cannot safely open ledger parent directory: {exc}") from exc
+            raise LedgerStoreError(f"cannot open filesystem root: {exc}") from exc
 
         directory_fd = -1
         try:
-            parent_stat = os.fstat(parent_fd)
-            if not stat.S_ISDIR(parent_stat.st_mode) or parent_stat.st_uid != self._owner_uid:
-                raise LedgerStoreError("ledger parent directory must be owned by the trusted owner")
-            if stat.S_IMODE(parent_stat.st_mode) & 0o022:
-                raise LedgerStoreError("ledger parent directory must not be group/world writable")
+            # Walk every component with openat + O_NOFOLLOW. A writable
+            # ancestor would let another principal replace a later component.
+            for index, part in enumerate(parts[1:-1], start=1):
+                try:
+                    next_fd = os.open(part, flags, dir_fd=current_fd)
+                except OSError as exc:
+                    raise LedgerStoreError(f"cannot safely open ledger path component {part}: {exc}") from exc
+                component_stat = os.fstat(next_fd)
+                if not stat.S_ISDIR(component_stat.st_mode):
+                    os.close(next_fd)
+                    raise LedgerStoreError(f"ledger path component {part} is not a directory")
+                if stat.S_IMODE(component_stat.st_mode) & 0o022:
+                    os.close(next_fd)
+                    raise LedgerStoreError(f"ledger path component {part} is group/world writable")
+                if index == len(parts) - 2 and component_stat.st_uid != self._owner_uid:
+                    os.close(next_fd)
+                    raise LedgerStoreError("ledger parent directory must be owned by the trusted owner")
+                os.close(current_fd)
+                current_fd = next_fd
 
             try:
-                directory_fd = os.open(self.directory.name, flags, dir_fd=parent_fd)
+                directory_fd = os.open(parts[-1], flags, dir_fd=current_fd)
             except OSError as exc:
                 raise LedgerStoreError(f"cannot safely open ledger directory: {exc}") from exc
             directory_stat = os.fstat(directory_fd)
@@ -109,7 +117,7 @@ class OwnershipLedgerStore:
         finally:
             if directory_fd >= 0:
                 os.close(directory_fd)
-            os.close(parent_fd)
+            os.close(current_fd)
 
     def _read_at(
         self, directory_fd: int, *, missing_ok: bool = False
@@ -157,7 +165,10 @@ class OwnershipLedgerStore:
             raise LedgerStoreError(
                 f"invalid ownership ledger JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
             ) from exc
-        validate_ledger(document)
+        try:
+            validate_ledger(document)
+        except OwnershipError as exc:
+            raise LedgerStoreError(f"ownership ledger schema validation failed: {exc}") from exc
         return document, hashlib.sha256(payload).hexdigest(), _stat_identity(after)
 
     @contextmanager
@@ -240,9 +251,14 @@ class OwnershipLedgerStore:
                 elif current_after is None or current_after[2] != current[2]:
                     raise LedgerConflictError("ownership ledger changed during write")
 
-                os.replace(temp_name, LEDGER_FILENAME, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
-                temp_name = ""
-                os.fsync(directory_fd)
+                try:
+                    os.replace(temp_name, LEDGER_FILENAME, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+                    temp_name = ""
+                    os.fsync(directory_fd)
+                except OSError as exc:
+                    raise LedgerStoreError(
+                        f"ownership ledger replacement/durability failed; reload before retrying: {exc}"
+                    ) from exc
             finally:
                 if temp_name:
                     try:
