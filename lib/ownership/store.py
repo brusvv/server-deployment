@@ -228,22 +228,24 @@ class OwnershipLedgerStore:
                 raise LedgerConflictError("ownership ledger revision changed; reload before writing")
 
             temp_name = f".ledger.{secrets.token_hex(12)}.tmp"
-            temp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
             try:
-                temp_fd = os.open(temp_name, temp_flags, 0o600, dir_fd=directory_fd)
-            except OSError as exc:
-                raise LedgerStoreError(f"cannot create temporary ownership ledger: {exc}") from exc
+                temp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                try:
+                    temp_fd = os.open(temp_name, temp_flags, 0o600, dir_fd=directory_fd)
+                except OSError as exc:
+                    raise LedgerStoreError(f"cannot create temporary ownership ledger: {exc}") from exc
 
-            try:
-                os.fchmod(temp_fd, 0o600)
-                with os.fdopen(temp_fd, "wb", closefd=False) as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-            finally:
-                os.close(temp_fd)
+                try:
+                    os.fchmod(temp_fd, 0o600)
+                    with os.fdopen(temp_fd, "wb", closefd=False) as handle:
+                        handle.write(payload)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except OSError as exc:
+                    raise LedgerStoreError(f"cannot write temporary ownership ledger: {exc}") from exc
+                finally:
+                    os.close(temp_fd)
 
-            try:
                 current_after = self._read_at(directory_fd, missing_ok=True)
                 if current is None:
                     if current_after is not None:
