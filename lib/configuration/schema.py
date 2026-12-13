@@ -203,7 +203,7 @@ def _url(value: str, path: str, *, allow_local_http: bool = False) -> None:
     try:
         parsed = urlsplit(value)
         hostname = parsed.hostname
-        parsed.port  # Force validation of any explicit port.
+        _ = parsed.port  # Force validation of any explicit port.
     except ValueError as exc:
         raise ConfigurationError(f"{path} is malformed: {exc}") from exc
     if not hostname or parsed.username or parsed.password or parsed.fragment:
