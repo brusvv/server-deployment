@@ -4,12 +4,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 manage = (ROOT / "installer/manage.sh").read_text()
+management_ui = "\\n".join([manage, *[path.read_text() for path in sorted((ROOT / "installer/management/menus").glob("*.sh"))]])
 components = (ROOT / "modules/09-uninstall-components.sh").read_text()
 self_remove = (ROOT / "modules/10-uninstall-self.sh").read_text()
 
 assert "_menu_option '8.' \"$(_menu_t manage_uninstall)\"" in manage
 assert manage.index("_menu_option '4.' \"$(_menu_t manage_network_services)\"") < manage.index("_menu_option '8.' \"$(_menu_t manage_uninstall)\"")
-assert "manage_uninstall_menu()" in manage
+assert "manage_uninstall_menu()" in management_ui
 assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
 assert "Component removal is temporarily disabled: resource ownership cannot yet be proven." in components
