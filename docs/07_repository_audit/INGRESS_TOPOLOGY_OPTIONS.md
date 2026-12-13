@@ -30,6 +30,17 @@ Therefore **EXTERNAL_HAPROXY is not currently an available or tested deployment 
 
 The reviewed wrapper's hand-off is not provider-neutral: it invokes the pinned installer with `--engine binary --proxy-mode mtproto --web no --front haproxy`, and its operator-facing output explicitly describes the embedded HAProxy/Selfmask stack. The MTProxyL stage also requires public TCP/80 to be free and deliberately checks/retains the existing :443 owner during bootstrap. The vendored upstream snapshot in this branch is `vendor/mtproxyl/1.8.21/install.sh`; it is a bootstrap installer that loads a set of upstream modules, not a complete offline copy of every runtime module. These facts reinforce the current support boundary, but they do **not** prove that Telemt cannot run independently; that still requires inspection of the exact selected upstream release modules and a disposable-VM experiment.
 
+### Important distinction: upstream's partial WEB HAProxy modes are not a full external ingress provider
+
+The pinned MTProxyL 1.8.24 upstream source was inspected at commit `0a236e5ad68688972b5c752cd8ba736ffd065dfd`:
+
+- `FRONT_SERVER=haproxy` selects MTProxyL's own HAProxy holder. Upstream writes `/etc/systemd/system/mtproxyl-haproxy.service`, uses its own `/opt/mtproxyl-haproxy` binary/config paths and controls the unit lifecycle. Even when it reuses a system HAProxy binary, the service/config ownership remains MTProxyL-managed.
+- `WEB_FRONTEND=haproxy` and `WEB_FRONTEND=haproxy-nginx` are separate WEB integration modes. They generate a HAProxy config fragment for WEB and optionally MTProto. The generated fragment explicitly tells the operator to merge ACL/backend sections into an existing :443 frontend. The project does not install, inspect, validate, reload, back up or roll back that external HAProxy service/config.
+- `WEB_FRONTEND=haproxy-nginx` forwards traffic to MTProxyL's private nginx TLS listener with PROXY protocol. It does not provide the requested central routing contract for Xray VLESS/REALITY/XHTTP, WEB, Selfmask, ACME and Telemt as one managed ingress.
+- In the external WEB branch, disabling WEB leaves the HAProxy route unchanged and tells the operator to remove it manually.
+
+Therefore these upstream modes are useful implementation references, but they do not satisfy the proposed `EXTERNAL_HAPROXY` provider. They must not be surfaced as an equivalent managed provider or treated as proof that the full external topology is accepted.
+
 ## 3. Topology comparison
 
 | Concern | MTProxyL-managed | External HAProxy |
