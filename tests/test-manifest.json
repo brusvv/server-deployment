@@ -863,6 +863,18 @@
         "base64"
       ],
       "notes": "Tests strict schema typing, unknown/secret-like/duplicate keys, symlink and permission checks, atomic writes, default resolution, provider enum, legacy-key mapping parity and safe base64 Bash export. It does not yet test integration with live installer consumers or disposable-VM cutover."
+    },
+    {
+      "id": "ownership-ledger-schema",
+      "path": "tests/ownership-schema.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Pure schema contract tests for ownership ledger IDs, resource-specific identity, created/adopted provenance, evidence, lifecycle, duplicate detection and secret-field rejection. No host inspection or mutation."
     }
   ],
   "required_coverage": [
