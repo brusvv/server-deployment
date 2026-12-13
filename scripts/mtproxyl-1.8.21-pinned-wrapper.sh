@@ -167,39 +167,22 @@ if [[ -e /opt/mtproxyl/mtproxyl.sh || -e /opt/mtproxyl/settings.conf || -e /opt/
   die "$(ui_msg "An MTProxyL installation already exists. This bootstrap wrapper is for a clean first install only." "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки.")" "Установка MTProxyL уже существует. Этот bootstrap wrapper предназначен только для чистой первой установки."
 fi
 
-actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(ui_msg "Could not hash the vendored installer." "Не удалось вычислить хеш встроенного установщика.")" "Не удалось вычислить хеш встроенного установщика."
-[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "Vendored MTProxyL installer hash mismatch; restore the pinned file from Git." "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git.")" "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git."
-bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "Pinned upstream installer failed bash -n." "Закреплённый upstream-установщик не прошёл проверку bash -n.")" "Закреплённый upstream-установщик не прошёл проверку bash -n."
+actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(ui_msg "Could not hash the reviewed bootstrap installer." "Не удалось вычислить хеш проверенного bootstrap-установщика.")" "Не удалось вычислить хеш проверенного bootstrap-установщика."
+[[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "MTProxyL bootstrap installer hash mismatch; restore the reviewed file from Git." "Хеш bootstrap-установщика MTProxyL не совпадает. Восстанови проверенный файл из Git.")" "Хеш bootstrap-установщика MTProxyL не совпадает. Восстанови проверенный файл из Git."
+bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "MTProxyL bootstrap installer failed bash -n." "Bootstrap-установщик MTProxyL не прошёл проверку bash -n.")" "Bootstrap-установщик MTProxyL не прошёл проверку bash -n."
 
-# Resolve the archive digest from the same reviewed registry used by release discovery.
-PINNED_ARCHIVE_SHA256="$(python3 - "$SD_ROOT/config/mtproxyl-compatibility.json" "$UPSTREAM_VERSION" "$UPSTREAM_COMMIT" "$UPSTREAM_BLOB_SHA" <<'PY'
-import json, re, sys
-from pathlib import Path
-try:
-    registry = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    entry = registry["versions"][sys.argv[2]]
-    digest = entry["archive_sha256"]
-    valid = (
-        entry.get("status") == "verified"
-        and entry.get("commit") == sys.argv[3]
-        and entry.get("installer_blob") == sys.argv[4]
-        and isinstance(digest, str)
-        and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
-    )
-except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError):
-    valid = False
-if not valid:
-    raise SystemExit("compatibility registry does not contain the exact verified MTProxyL pin")
-print(digest)
-PY
-)" || die "$(ui_msg "Could not resolve the reviewed MTProxyL archive digest." "Не удалось получить закреплённую контрольную сумму архива MTProxyL.")" "Не удалось получить закреплённую контрольную сумму архива MTProxyL."
+if [[ "$MODE" != "--check" ]]; then
+  release_pin="$(python3 "$SD_ROOT/scripts/mtproxyl_release_discovery.py" --resolve-version "$SELECTED_VERSION")" || die "$(ui_msg "Could not verify selected MTProxyL release metadata." "Не удалось проверить метаданные выбранного релиза MTProxyL.")" "Не удалось проверить метаданные выбранного релиза MTProxyL."
+  read -r UPSTREAM_COMMIT PINNED_ARCHIVE_SHA256 <<< "$release_pin"
+  [[ "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ && "$PINNED_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "$(ui_msg "Selected release metadata is malformed." "Метаданные выбранного релиза имеют неверный формат.")" "Метаданные выбранного релиза имеют неверный формат."
+fi
 
 getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "$(ui_msg "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS." "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS.")" "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS."
 # WEB is intentionally disabled during bootstrap. Its DNS and :443 path are
 # checked by the later WEB/cutover preflight, not by this temporary MTProto leg.
 
 info "$(ui_msg "MTProxyL upstream version: $UPSTREAM_VERSION" "Версия upstream MTProxyL: $UPSTREAM_VERSION")" "Версия upstream MTProxyL: $UPSTREAM_VERSION"
-info "$(ui_msg "Pinned upstream commit: $UPSTREAM_COMMIT" "Закреплённый upstream commit: $UPSTREAM_COMMIT")" "Закреплённый upstream commit: $UPSTREAM_COMMIT"
+if [[ -n "$UPSTREAM_COMMIT" ]]; then info "$(ui_msg "Resolved upstream commit: $UPSTREAM_COMMIT" "Разрешённый upstream commit: $UPSTREAM_COMMIT")" "Разрешённый upstream commit: $UPSTREAM_COMMIT"; fi
 info "$(ui_msg "Bootstrap TCP port: $bootstrap_port" "Временный TCP-порт bootstrap: $bootstrap_port")" "Временный TCP-порт bootstrap: $bootstrap_port"
 info "$(ui_msg "Xray listeners: public :443 and loopback 127.0.0.1:$xray_port" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port")" "Listener Xray: публичный :443 и loopback 127.0.0.1:$xray_port"
 info "$(ui_msg "Selfmask DNS passed. WEB remains disabled during the :24443 bootstrap phase." "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443.")" "DNS Selfmask проверен. WEB остаётся выключенным на этапе bootstrap через :24443."
@@ -217,8 +200,8 @@ fi
 [[ -t 0 && -t 1 ]] || die "$(ui_msg "Interactive controlling TTY required. Run through the Server Deployment MTProxyL stage." "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment.")" "Требуется интерактивный управляющий TTY. Запусти через этап MTProxyL в Server Deployment."
 export MTPROXYL_BRANCH="$UPSTREAM_COMMIT"
 
-info "$(ui_msg "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
-PATCHED_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/mtproxyl-1.8.21-pinned.XXXXXX")" || die "$(ui_msg "Could not create a temporary pinned installer." "Не удалось создать временную копию закреплённого установщика.")" "Не удалось создать временную копию закреплённого установщика."
+info "$(ui_msg "Starting MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
+PATCHED_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/mtproxyl-${SELECTED_VERSION}-verified.XXXXXX")" || die "$(ui_msg "Could not create a temporary pinned installer." "Не удалось создать временную копию закреплённого установщика.")" "Не удалось создать временную копию закреплённого установщика."
 trap 'rm -f -- "${PATCHED_INSTALLER:-}"' EXIT
 python3 "$SD_ROOT/scripts/mtproxyl_pinned_installer.py" \
   --source "$UPSTREAM_INSTALLER" \
