@@ -339,3 +339,149 @@ Operation states: `INSPECTED → PLANNED → BACKED_UP → BACKUP_VERIFIED → A
 ### Priority update
 
 This capability becomes **P1 after the current P0 CI/uninstall blockers**, but before broad inspector consolidation: a supported, repeatable Panel update path is an operational lifecycle requirement. It must be designed as a separate workflow and share the transaction/backup primitives with HAProxy lifecycle only where ownership/contracts are genuinely common.
+
+
+---
+
+# Follow-up — Remnawave update provider and management-menu design (2026-12-13)
+
+## Fresh branch state
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`
+- Current HEAD checked during this follow-up: `afff185c4801103fe40fd2b11759998155142ecc`.
+- The previously recorded release-resolver `NameError` finding was addressed by commit `afff185c` ("Use default fetcher for MTProxyL resolver fallback").
+- Workflow run [49102246352](https://github.com/brusvv/server-deployment/actions/runs/49102246352) completed successfully.
+- PR #18 remains open, Draft, and mergeable at the time checked.
+- The earlier re-audit snapshot at `e2cc3005` is historical evidence; do not treat its CI failure as the current branch result. Re-run both CI jobs after every subsequent change.
+
+## Source implementation study: Remnawave update
+
+Source repository: [server-manager-1, fix/beta-1-install-update-safety](https://github.com/brusvv/server-manager-1/tree/fix/beta-1-install-update-safety).
+
+Two operations in that repository must not be conflated:
+1. Updating the server-manager Git checkout itself: canonical origin/branch checks, clean worktree check, fetch, fast-forward-only merge, no destructive reset.
+2. Updating the installed Remnawave Panel: `panel_update_installed()` calls the installed management script's `backup`, applies the version-specific Remnawave v2 .env migration, then invokes its `update` command.
+
+The actual standalone Panel management script implements:
+- PostgreSQL `pg_dump` with a non-empty-file and PostgreSQL completion-marker check.
+- A separate archive of `.env`, Compose file, and Nginx/Caddy config, followed by archive readability validation.
+- SHA-256 files for successful DB/config artifacts and restrictive backup directory permissions.
+- A version-specific .env migration for legacy Remnawave versions (notably the `JWT_AUTH_SECRET` to `APP_SECRET` transition and removal of obsolete keys).
+- Compose image pull, down, and up, followed by image pruning.
+
+### Source gaps that Server Deployment must improve, not copy
+
+The source is useful as a reference for operation order and migration tests, but it is not a sufficient safety contract:
+- The wrapper treats backup failure as a warning and continues to migration/update.
+- The standalone update path gates only on the DB backup flag; it does not require the config archive to have succeeded and been verified.
+- Compose pull/down/up are backgrounded for spinner display; the sequence does not robustly propagate each child exit status.
+- The function prints "updated" after the commands without a strict post-update health gate for every required service.
+- It does not create a complete transaction manifest containing old/new image digests, database/config checksums, migration IDs, and verification results.
+- The v2 .env transformation is specific to a known legacy schema. It must not be applied to arbitrary Panel versions or copied into Server Deployment without explicit version detection and pre/postconditions.
+- The cleanup command `docker image prune -f` is less destructive than volume pruning, but still must be outside the critical update transaction and must never be required for update success.
+
+### Required Server Deployment update transaction
+
+The Remnawave update feature must be implemented as an independent provider-backed workflow, not as a raw menu call to a shell command:
+1. **Inspect:** discover install owner/path, Compose project and services, Panel/Node/subscription-page versions, image IDs/digests, DB health, ingress topology, current config hashes, disk space, API/eGamesAPI updater capabilities, and whether local files diverge from managed baselines.
+2. **Resolve target:** show current and target versions, source/provider, release channel, compatibility constraints, and exact image changes. Never silently switch release channels.
+3. **Plan migrations:** identify the exact migration set from current schema/version to target. Each migration declares supported from/to versions, preconditions, backup requirements, transformation, postconditions, and idempotency behavior. Unknown migration paths block the update.
+4. **Backup:** create a consistent database backup plus all required configuration/secrets and a manifest. Record checksums, ownership/modes, Compose files, service inventory, image IDs/digests, timestamps, current/target versions, migration plan, and topology. Verify every required artifact by reading it back and checking hashes; verify DB dump completeness and preferably perform a disposable restore test.
+5. **Apply:** use the supported eGamesAPI/upstream update contract through a versioned provider adapter. Pull images and update only the owned Compose project/services. Do not use `docker compose down -v`, `docker system prune`, reinstall, or remove volumes in a normal update.
+6. **Verify:** wait for container health with bounded timeouts; verify DB/schema readiness, Panel API, subscription page, local/remote Node connectivity, Xray, and the active ingress/web stack. Compare protected configuration hashes and confirm public ports, SNI, PROXY Protocol, Selfmask, WEB/ACME, and MTProxyL/HAProxy topology remain unchanged unless the operator explicitly approved a separate change.
+7. **Commit or recover:** write a durable transaction result. On failure, stop forward progress and offer a verified recovery path. Restore the consistent DB/config snapshot where necessary; do not assume a DB downgrade or old image alone is a safe rollback.
+
+State machine:
+`INSPECTED → PLANNED → BACKED_UP → BACKUP_VERIFIED → APPLYING → VERIFYING → SUCCEEDED`.
+Failure states: `BLOCKED`, `FAILED_SAFE`, `ROLLBACK_REQUIRED`, `RESTORING`, `RESTORED`, `DEGRADED`.
+
+The update must not, by default, alter Config Profiles, Hosts, SNI, Xray inbound settings, PROXY Protocol flags, firewall rules, shared API tokens, certificates, or public :443 ownership. A shared API token must not be re-minted or revoked as a side effect of a Panel update.
+
+Suggested responsibility split:
+- `lib/remnawave/update_inspector.py`: read-only inventory and compatibility evidence.
+- `lib/remnawave/update_plan.py`: deterministic target/migration plan and preview.
+- `lib/remnawave/backup.py`: DB/config backup, manifest, checksum and restore verification.
+- `lib/remnawave/update_transaction.py`: lock, journal, apply, health gate and recovery.
+- `lib/remnawave/providers/egamesapi.py`: explicit supported eGamesAPI updater contract and version adapter.
+- Thin Bash menu/orchestration only; no migration logic duplicated in menu code.
+
+## Management-menu audit
+
+Current entrypoint structure:
+- `installer/menu.sh` provides language selection, install/manage entrypoint, profile selection, and profile confirmation.
+- `installer/manage.sh` owns the interactive management menus and dispatches operations.
+- `installer/lang/{ru,en}.sh` owns labels.
+- `tests/orchestration/management_menu.py` exercises visible menu paths in both languages.
+
+The current menu already has useful foundations: separate install/manage entrypoints, localized labels, read-only status categories, preview/apply distinctions for several protection operations, explicit restore confirmation, and a dedicated external-menu boundary. However, the management root currently mixes backups, diagnostics, routing, network services, migration, API-token setup, external panels, and uninstall. Remnawave lifecycle/update is not a first-class management area. The nesting and number of options have grown organically; adding update, ingress cutover, and lifecycle recovery as more unrelated top-level options would make discoverability worse.
+
+### Proposed information architecture
+
+Keep the existing first screen with **Установка** and **Управление сервером**. Reorganize the management area around user goals and owned domains, not implementation modules:
+
+1. **Обзор и состояние** — compact health summary; verified/unknown/degraded states; last operation and recovery-required notices; read-only first.
+2. **Remnawave** — Panel/Node/subscription-page status; version and update; backup/restore; API integration; supported Panel maintenance operations.
+3. **Входящий трафик и сетевые компоненты** — MTProxyL/Telemt, HAProxy, WEB/Selfmask, SNI ingress, port ownership, PROXY Protocol contract, certificates/ACME. Keep temporary bootstrap ingress distinct from public :443 cutover.
+4. **Маршрутизация и защита** — Client Whitelist, Xray Server Guard, nftables Guard, routing sources, response rules and subscription templates.
+5. **Резервное копирование и восстановление** — project backups, Remnawave DB/config backups, component-scoped recovery, backup verification.
+6. **Обновления** — Server Deployment self-update (if supported), Remnawave update, MTProxyL release update, routing/DLC source update. Each provider remains isolated and exposes its own compatibility and transaction details.
+7. **Диагностика и журналы** — system audit, component diagnostics, route inspector, logs, health checks; strictly read-only unless an explicit repair action is selected.
+8. **Перенос и миграция** — user migration and supported data transfer workflows.
+9. **Внешние инструменты и интеграции** — open eGamesAPI/Remnawave and MTProxyL native menus; label them as external tools and state when control leaves Server Deployment.
+10. **Удаление компонентов** — component-scoped uninstall, with detected ownership/resources previewed before confirmation.
+
+Avoid duplicating the same operation in multiple menus. A context-specific shortcut may link to the canonical action, but must dispatch to the same workflow and display the same state.
+
+### Contextual menu behavior
+
+Menus should be state-driven, with stable internal action IDs and localized presentation labels. Do not use translated display text as the operation identifier.
+
+For each component, show:
+- observed state: `ACTIVE`, `INACTIVE`, `UNKNOWN`, `DEGRADED`, `CONFLICT`, `RECOVERY_REQUIRED`, `UNTRACKED_ACTIVE`;
+- evidence summary and last inspection time;
+- installed and target versions where relevant;
+- available actions, filtered by verified prerequisites.
+
+State/action policy:
+- `UNKNOWN`: inspection, logs, and diagnostics only; no automatic apply/disable/uninstall.
+- `CONFLICT` or `UNTRACKED_ACTIVE`: show evidence and manual recovery guidance; block destructive automation.
+- `DEGRADED`: offer inspect, repair preview, and recovery; no blind enable/disable toggle.
+- `ACTIVE`: status, preview change, update, and explicit disable; do not show Enable.
+- `INACTIVE`: status, preflight, preview, and enable; do not show Disable.
+- `RECOVERY_REQUIRED`: show transaction/journal/backup and a dedicated recovery workflow; block unrelated writes to the affected resource.
+
+### Interaction contract
+
+Every mutating workflow follows a predictable pattern:
+1. Inspect current state (read-only).
+2. Show prerequisites and blockers.
+3. Build a preview: exact resources, files, ports, services, versions, migrations, and expected downtime.
+4. Show backup/recovery availability.
+5. Ask for explicit confirmation scoped to this operation.
+6. Apply through the lifecycle transaction.
+7. Verify runtime behavior and show the final observed state.
+8. If verification fails, report whether rollback succeeded and whether the system is degraded.
+
+Do not ask users to toggle low-level environment variables or remember shell commands. Translate intent into validated operations. Keep advanced overrides under a separate **Дополнительные параметры** section and require validation; never silently accept arbitrary values.
+
+Menu quality requirements:
+- Keep the main management menu to roughly 8–10 goal-oriented entries; deeper menus should usually have no more than 5–7 choices.
+- Use one consistent navigation contract: `0 — Назад`, a distinct exit action at the root, and no ambiguous reuse of numbers within one screen.
+- Show a short description for high-impact actions and explicit read-only labels.
+- Use the same state vocabulary and color semantics everywhere; color must never be the only state indicator.
+- Show progress by named transaction stages, not an unbounded spinner that hides exit status.
+- Preserve RU/EN parity and test both languages, invalid input, EOF/non-TTY, cancellation, and nested back navigation.
+- Keep menu rendering separate from workflow logic; menu functions collect intent and invoke stable action IDs.
+- The menu must never imply success merely because a subprocess was launched; only the workflow's verified result is success.
+
+### Menu implementation/test backlog
+
+1. Add a machine-readable action registry (stable action ID, label key, category, read-only/mutating classification, required state, prerequisites, confirmation class, handler).
+2. Add a single status snapshot provider so menus do not each implement ad-hoc detection or infer state from config markers alone.
+3. Add first-class Remnawave menu and update submenu with inspect/plan/backup verification/apply/health/recovery.
+4. Add component-scoped network ingress menu with explicit distinction between bootstrap SNI and public HTTPS cutover.
+5. Split uninstall into ownership-scoped component workflows before exposing more uninstall options.
+6. Add menu snapshot tests for RU/EN, per-state action visibility, confirmation and cancellation, and external-menu return/failure.
+7. Add PTY integration tests proving EOF and non-TTY never start a mutating action and that every nested menu returns to its parent correctly.
+
+Acceptance tests for Remnawave update must include: no backup artifact / invalid checksum / incomplete DB dump; insufficient disk space; malformed or unknown .env schema; migration precondition/postcondition failure; pull failure; partial container recreation; API/DB/Node health timeout; unexpected image digest; concurrent update lock; process crash/restart recovery; and proof that protected ingress/SNI/PROXY/API-token configuration did not change.
