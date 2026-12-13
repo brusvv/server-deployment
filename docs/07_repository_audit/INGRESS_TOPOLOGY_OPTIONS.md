@@ -28,7 +28,7 @@ Therefore **EXTERNAL_HAPROXY is not currently an available or tested deployment 
 
 ### Source-level constraint from the pinned bootstrap path
 
-The reviewed wrapper's hand-off is not provider-neutral: it invokes the pinned installer with `--engine binary --proxy-mode mtproto --web no --front haproxy`, and its operator-facing output explicitly describes the embedded HAProxy/Selfmask stack. The MTProxyL stage also requires public TCP/80 to be free and deliberately checks/retains the existing :443 owner during bootstrap. The vendored upstream snapshot in this branch is `vendor/mtproxyl/1.8.21/install.sh`; it is a bootstrap installer that loads a set of upstream modules, not a complete offline copy of every runtime module. These facts reinforce the current support boundary, but they do **not** prove that Telemt cannot run independently; that still requires inspection of the exact selected upstream release modules and a disposable-VM experiment.
+The reviewed wrapper's hand-off is not provider-neutral: it invokes the pinned installer with `--engine binary --proxy-mode mtproto --web no --front haproxy`, and its operator-facing output explicitly describes the embedded HAProxy/Selfmask stack. That is the current project's chosen topology, not proof that Telemt intrinsically requires HAProxy. The MTProxyL stage also requires public TCP/80 to be free and deliberately checks/retains the existing :443 owner during bootstrap. The vendored upstream snapshot in this branch is `vendor/mtproxyl/1.8.21/install.sh`; it is a bootstrap installer that loads a set of upstream modules, not a complete offline copy of every runtime module.
 
 ### Important distinction: upstream's partial WEB HAProxy modes are not a full external ingress provider
 
@@ -71,17 +71,18 @@ MTPROXYL_HAPROXY_SERVICE="mtproxyl-haproxy.service"
 EXTERNAL_HAPROXY_CONFIG="/etc/haproxy/haproxy.cfg"
 EXTERNAL_HAPROXY_BIN="/usr/sbin/haproxy"
 EXTERNAL_HAPROXY_SERVICE="haproxy.service"
+EXTERNAL_HAPROXY_PACKAGE="haproxy"
 ```
 
 Do not preserve ambiguous generic keys if their meaning changes by mode. A normalized internal object may expose `config_path`, `binary_path`, `service_unit`, `owner`, and `capabilities`, but it must retain the selected provider identity.
 
-The selected mode must be persisted and included in backup/operation manifests. Changing modes is a dedicated migration/cutover workflow, never a side effect of install/update.
+For a clean install, the external provider may install the distro HAProxy package and own the complete `/etc/haproxy/haproxy.cfg` file. If an active service or non-default config already exists, read-only inspect and block; explicit adoption is a separate workflow and must not overwrite operator config implicitly. Verify the actual unit ExecStart/config path before every apply. The selected mode must be persisted and included in backup/operation manifests. Changing modes is a dedicated migration/cutover workflow, never a side effect of install/update.
 
 ## 5. Required external-mode proof before implementation
 
 External mode remains **BLOCKED / NOT SUPPORTED** until all of these are proven on a disposable VM:
 
-1. MTProxyL's Telemt engine can be installed and run without its embedded HAProxy binding public :80/:443 or being required for Telemt operation.
+1. Install Telemt with `FRONT_SERVER=nginx` (not `haproxy`) and prove that no `mtproxyl-haproxy.service` is created/started; verify Telemt remains healthy while external HAProxy owns public :80/:443 and MTProxyL Nginx remains a private Selfmask/WEB backend.
 2. The exact supported Telemt listener address/port and protocol are discovered from the installed version, not guessed from a default.
 3. WEB and Selfmask can be served without relying on MTProxyL's generated HAProxy frontend. Decide whether external HAProxy owns these routes or a separate web server does.
 4. ACME HTTP-01 has one explicit :80 owner and a tested challenge route.
