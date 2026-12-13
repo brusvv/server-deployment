@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
@@ -72,6 +73,33 @@ def expect_rejected(archive: pathlib.Path, roots: list[str], filesystem_root: pa
     except ArchiveValidationError:
         return
     raise AssertionError(f"Unsafe archive unexpectedly accepted: {archive.name}")
+
+
+
+def test_resource_limits(folder: pathlib.Path) -> None:
+    import backup_archive
+
+    small = folder / "resource-small.tar.gz"
+    make_archive(small, [("opt/remnawave/a", b"1234", "file")])
+    with mock.patch.object(backup_archive, "MAX_ARCHIVE_BYTES", small.stat().st_size - 1):
+        expect_rejected(small, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_SINGLE_FILE_BYTES", 3):
+        expect_rejected(small, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_TOTAL_FILE_BYTES", 3):
+        expect_rejected(small, ["/opt/remnawave"])
+
+    multiple = folder / "resource-members.tar.gz"
+    make_archive(multiple, [
+        ("opt/remnawave/a", b"a", "file"),
+        ("opt/remnawave/b", b"b", "file"),
+    ])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_COUNT", 1):
+        expect_rejected(multiple, ["/opt/remnawave"])
+
+    long_path = folder / "resource-path.tar.gz"
+    make_archive(long_path, [("opt/remnawave/long-name", b"x", "file")])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_PATH_BYTES", 8):
+        expect_rejected(long_path, ["/opt/remnawave"])
 
 
 def main() -> None:
@@ -162,6 +190,8 @@ def main() -> None:
             archive = folder / f"symlink-{index}.tar.gz"
             make_archive(archive, [("opt/remnawave/link", target.encode(), "symlink")])
             expect_rejected(archive, ["/opt/remnawave"])
+
+        test_resource_limits(folder)
 
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
