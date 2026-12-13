@@ -12,6 +12,8 @@ assert manage.index("_menu_option '4.' \"$(_menu_t manage_network_services)\"") 
 assert "manage_uninstall_menu()" in manage
 assert "_menu_option '1.' \"$(_menu_t manage_uninstall_components)\"" in manage
 assert "_menu_option '2.' \"$(_menu_t manage_uninstall_self)\"" in manage
+assert "Component removal is temporarily disabled: resource ownership cannot yet be proven." in components
+assert components.index("resource ownership cannot yet be proven") < components.index("systemctl disable --now")
 assert 'docker compose down)' in components
 assert 'docker-compose down)' in components
 assert '--volumes' not in components and '--rmi' not in components
