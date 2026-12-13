@@ -102,12 +102,13 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
         if inputs.startswith(b"1"):
             backup_actions = (
-                ["Create a backup", "List backups", "Restore from backup"]
+                ["Create a backup", "List backups"]
                 if language == "en"
-                else ["Создать резервную копию", "Список резервных копий", "Восстановить из резервной копии"]
+                else ["Создать резервную копию", "Список резервных копий"]
             )
             assert all(label in plain for label in backup_actions), plain
-            assert "[1/2/3/0]" in plain, plain
+            assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+            assert "[1/2/0]" in plain, plain
         if inputs.startswith(b"2"):
             diagnostic_actions = (
                 ["Server / cascade audit", "Configuration and preflight checks"]
