@@ -875,6 +875,19 @@
         "python3"
       ],
       "notes": "Pure schema contract tests for ownership ledger IDs, resource-specific identity, created/adopted provenance, evidence, lifecycle, duplicate detection and secret-field rejection. No host inspection or mutation."
+    },
+    {
+      "id": "ownership-ledger-store",
+      "path": "tests/ownership-store.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "python3",
+        "symlink_support"
+      ],
+      "notes": "Tests root-owner policy through an isolated owner-UID seam, no-follow directory/file/lock handling, hard-link and permission rejection, strict JSON loading, create-only and compare-and-swap writes, atomic replace failure cleanup and missing-ledger behavior. Uses temporary directories only."
     }
   ],
   "required_coverage": [
