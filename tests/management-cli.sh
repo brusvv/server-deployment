@@ -34,13 +34,16 @@ export SD_LANGUAGE=en
 grep -Fq "source \"\$ROOT_DIR/installer/management-actions.sh\"" "$ROOT/installer/manage.sh"
 grep -q 'management_action system.overview.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/manage.sh"
+grep -q 'management_action routing.sources.list' "$ROOT/installer/manage.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/manage.sh"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/management-cli.sh"
+grep -q 'management_action routing.sources.list' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/management-cli.sh"
 grep -q '^    system.overview.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
+grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
 grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "$ROOT/installer/manage.sh"
@@ -48,6 +51,7 @@ grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "$ROOT/i
 help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
 grep -q "routing status --json" <<<"$help"
+grep -q "routing sources --json" <<<"$help"
 grep -q "status --json" <<<"$help"
 echo "[management-cli] help passed"
 
@@ -62,6 +66,12 @@ grep -q '"status":"ACTIVE"' "$TMP/status.json"
 grep -q "$TMP/lib/routing/protection_manager.py" "$SD_TEST_CAPTURE"
 grep -qx "status" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] routing status passed"
+
+"$TMP/manage.sh" routing sources --json > "$TMP/sources.json"
+grep -q '"status":"ACTIVE"' "$TMP/sources.json"
+grep -q "$TMP/lib/routing/protection_manager.py" "$SD_TEST_CAPTURE"
+grep -qx "sources-show" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] routing sources passed"
 
 "$TMP/manage.sh" ingress haproxy-bootstrap status --json > "$TMP/haproxy.json"
 grep -q "$TMP/lib/haproxy_bootstrap_manager.py" "$SD_TEST_CAPTURE"
