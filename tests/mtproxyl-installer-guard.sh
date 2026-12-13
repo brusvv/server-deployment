@@ -136,4 +136,27 @@ WRAPPER_CHECK_MARKER="$marker" INSTALLER_MARKER="$installer_marker" \
 grep -Fq -- '--check' "$marker" || { echo "Wrapper was not called with --check" >&2; exit 1; }
 [[ ! -e "$installer_marker" ]] || { echo "Installer ran during check-only mode" >&2; exit 1; }
 
+
+# Arbitrary absolute paths must be rejected before the supplied script can run,
+# including in check-only mode.
+for mode in run check; do
+  marker="$tmp/unreviewed-$mode-ran"
+  arbitrary="$tmp/arbitrary-$mode.sh"
+  printf '#!/usr/bin/env bash\ntouch "%s"\n' "$marker" > "$arbitrary"
+  chmod 0700 "$arbitrary"
+  set +e
+  PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" SD_MODE="$mode" SD_DRY_RUN=0 \
+    MTPROXYL_BOOTSTRAP_PORT=24443 MTPROXYL_INSTALLER_LOCAL="$arbitrary" \
+    bash "$fixture/mtproxyl.sh" >"$tmp/unreviewed-$mode.out" 2>&1
+  status=$?
+  set -e
+  [[ "$status" -ne 0 ]] || { echo "Unreviewed installer unexpectedly passed in $mode mode" >&2; exit 1; }
+  [[ ! -e "$marker" ]] || { echo "Unreviewed installer executed in $mode mode" >&2; exit 1; }
+  grep -q "Only the repository's pinned MTProxyL 1.8.21 wrapper is accepted" "$tmp/unreviewed-$mode.out" || {
+    cat "$tmp/unreviewed-$mode.out" >&2
+    echo "Expected pinned-wrapper rejection was not reported in $mode mode" >&2
+    exit 1
+  }
+done
+
 echo "MTProxyL local installer guard tests passed."
