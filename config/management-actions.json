@@ -312,6 +312,57 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.domain.inspect.quick",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "all_inbounds",
+          "flag": "--all-inbounds",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "tui": {
+        "screen": "manage_quick_checks_menu",
+        "translation_key": "manage_quick_route",
+        "purpose": "Run a read-only quick domain route inspection"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/domain_route_inspector.py",
+        "argv": [
+          "--quick"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
