@@ -1,0 +1,81 @@
+# Clean VPS installation acceptance — handoff
+
+Date: 2026-12-14
+Repository: `brusvv/server-deployment`
+Working branch: `feature/mtproxyl-haproxy-nginx-inspector`
+Operator checkout observed HEAD: `5d86e1f` (`docs: define HAProxy to Xray PROXY CI evidence boundary`)
+Related plan: [MTProxyL / HAProxy / Nginx Inspector audit plan](./FEATURE_MTPROXYL_HAPROXY_NGINX_INSPECTOR_AUDIT_PLAN.md)
+
+## Purpose
+
+Track the live, clean-VPS acceptance from its actual starting point. This is a fresh-install validation, not a production cutover. The immediate objective is to prove that the normal installer really installs and starts the selected MTProxyL engine and its required integration, rather than merely recording provider selection or generating configuration.
+
+## Operator-confirmed starting state
+
+The operator confirmed that the VPS is clean and has no existing deployment to preserve.
+
+Read-only snapshot supplied by the operator:
+- Ubuntu kernel: `6.8.0-111-generic`, x86_64.
+- No matching systemd units were listed for MTProxyL, HAProxy, Xray, Nginx, Telemt or Remnawave.
+- No TCP listeners other than SSH on port 22; no listeners on 80/443.
+- `docker ps` returned no containers.
+- The initial `/opt/server-deployment` lookup produced no output because the repository had not yet been cloned.
+
+Repository was then cloned to `/opt/server-deployment` on branch `feature/mtproxyl-haproxy-nginx-inspector`. Operator confirmed:
+- branch: `feature/mtproxyl-haproxy-nginx-inspector`
+- HEAD: `5d86e1f`
+- tracking ref: `origin/feature/mtproxyl-haproxy-nginx-inspector`
+- working tree: clean
+
+## Checks completed
+
+| Check | Result | Evidence / interpretation |
+|---|---|---|
+| Clean VPS baseline | CONFIRMED | Operator-provided read-only system, service, listener and Docker snapshot |
+| Branch checkout | PASS | Correct branch and expected short commit |
+| Working tree | PASS | `git status --short` was empty |
+| `manage.sh --help` | PASS | Help rendered; read-only inspection commands are exposed |
+| `install.sh --check` | BLOCKED_BY_CONFIGURATION | Preflight stopped at `lib/config.sh:43`: `WEB_DOMAIN: Set WEB_DOMAIN in config/domains.env` |
+
+The preflight result is not evidence of an installer code defect or a successful preflight. It only establishes that the required domain configuration has not yet been supplied. No installation was started.
+
+## Immediate next actions
+
+1. Inspect the repository's example/configuration documentation and determine the complete required schema for `config/domains.env` and any other required environment files. Do not guess variable names or values.
+2. Ask the operator only for the minimum non-secret values required to prepare the clean-install configuration. Never request or print API tokens, passwords, private keys, UUID credentials or other secrets in chat/logs.
+3. Review the installer help and preflight code path to establish exactly what `--check` validates and whether it is read-only.
+4. Populate configuration only after the operator supplies/approves the required values; preserve a backup of any existing local config file. Do not commit machine-specific domains or secrets.
+5. Re-run `sudo ./install.sh --check` and capture the complete output. Resolve each blocker before starting installation.
+6. Before the first mutating installer run, inspect and summarize the selected profile/stages, package/service/Docker changes, firewall changes, public listeners, and rollback path. Obtain explicit operator approval.
+7. Run the normal installer once approved. Capture its complete log and verify each expected artifact independently:
+   - selected MTProxyL engine release/source and installed executable;
+   - generated settings/configuration and ownership/permissions;
+   - systemd unit or container definition actually created;
+   - service/container state and restart count;
+   - process identity and listening sockets;
+   - HAProxy integration/provider state;
+   - whether MTProxyL is installed, configured, started, and traffic-ready as distinct states.
+8. Run the read-only management inspections after installation:
+   - `sudo ./manage.sh status --json`
+   - `sudo ./manage.sh ingress mtproxyl inspect --json`
+   - `sudo ./manage.sh ingress providers inspect --json`
+   Record the exact outputs and classify each fact as PASS, BLOCK, or UNKNOWN.
+9. Only after install-stage checks pass, plan isolated protocol/runtime acceptance. Do not enable WEB, alter public :80/:443 routing, apply firewall protection, or perform SNI cutover as part of this initial install check.
+
+## Mandatory safety boundaries
+
+- No VPS mutation until the preflight configuration is understood and the operator explicitly approves the install.
+- Do not enable WEB or perform public listener/Host reassignment during initial installation acceptance.
+- Do not change firewall policy or enable routing protection during this phase.
+- Do not restart or stop unrelated services.
+- Do not pin MTProxyL to a fixed version; use the repository's supported release-discovery/verification flow.
+- Do not impose a verified-installation-only restriction on MTProxyL.
+- Keep the PR Draft; do not merge as part of this VPS exercise.
+- Static config validity, TCP readiness, PROXY Protocol sender/receiver compatibility, source-IP preservation and real client traffic are separate evidence levels. Never report traffic acceptance PASS from a config test or open TCP port alone.
+- A successful installer exit is not sufficient: verify that the MTProxyL binary, service/container and runtime listener really exist.
+
+## Current status
+
+**Next action: inspect required configuration schema, then complete preflight.**
+
+Installation, MTProxyL runtime acceptance, HAProxy handover, PROXY Protocol end-to-end acceptance, WEB/Selfmask, ACME and public SNI cutover are all **NOT_RUN** on this clean VPS.
