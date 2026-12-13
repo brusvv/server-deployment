@@ -2,54 +2,109 @@
 
 **Baseline:** `c5c0fc580fc78c82b4b6386fec4ef601cd96fabb`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Status:** implementation plan only; no runtime behavior changed in this audit pass.
+**Implementation checkpoint:** `fef65406193c43d922f914d0dcfbd39ebec7d47e`  
+**Status:** Batch A implemented; Batch B implemented with CI evidence; Batch C remains open. No production VPS validation has been performed.
 
-## Findings confirmed on current HEAD
+## Findings and current disposition
 
-### AUD-001 — Uninstall continues after service stop failure
-`modules/09-uninstall-components.sh` currently downgrades `systemctl disable --now` errors to warnings and proceeds to remove unit files and component directories. Required behavior: stop/disable must be successful, `systemctl is-active` must confirm inactivity, and any uncertainty blocks deletion.
+### AUD-001 — Uninstall must fail closed when service stop cannot be proven
 
-### AUD-002 — Docker cleanup lacks per-resource exclusive ownership proof
-The current Compose operation uses `down --rmi all --volumes --remove-orphans`. Compose project membership alone does not establish that an image tag or volume is exclusively owned. Required behavior: separate component removal from data destruction; preserve volumes and images by default; inspect labels and all references before any optional deletion. Never globally prune.
+**Status: implemented; CI-covered.**
 
-### AUD-007 / AUD-009 / AUD-011 — Restore is not transaction-safe
-`modules/07-backup.sh` copies an archive to a temporary file, validates it and then extracts directly into `/`. The validation checks paths and symlinks before extraction but does not pin destination directories against replacement. `lib/backup_archive.py` performs lexical symlink target checks and can accept a link whose target traverses an already existing symlink to an outside path.
+`modules/09-uninstall-components.sh` now aborts before deleting managed files when `systemctl disable --now` fails, when `systemctl is-active` still reports active, or when service state cannot be established. Unit files are removed only after stop checks and conservative Compose teardown succeed. Compose cleanup no longer requests volume/image deletion or orphan removal; there is no global prune.
+
+**Limit:** this does not prove exclusive ownership of every Docker resource. Images, volumes and orphan resources are deliberately preserved rather than aggressively cleaned.
+
+### AUD-002 — Docker cleanup must not destroy resources without exclusive ownership proof
+
+**Status: destructive behavior removed from the default uninstall path; full ownership-aware cleanup deferred.**
+
+The default path uses conservative `docker compose down` and does not pass `--rmi`, `--volumes` or `--remove-orphans`. No optional destructive resource cleanup is implemented in this batch.
+
+### AUD-007 / AUD-009 / AUD-011 — Backup/restore must resist malicious archives and partial application
+
+**Status: partially mitigated; restore is not yet transaction-safe.**
+
+Batch B changes in `lib/backup_archive.py`:
+
+- Reject symbolic links, hard links, FIFO/device/other unsupported archive entries.
+- Reject special permission bits, absolute/empty/traversal paths and duplicate entries.
+- Reject regular-file ancestor collisions.
+- Check existing destination path components with `lstat`, refusing symlink traversal and non-directory parents.
+- Validate a newly created archive before publishing it, so the backup workflow does not knowingly publish archives that its own validator rejects.
+
+The symlink policy is intentionally conservative. Existing backups containing symlink members are rejected; regenerate them from a source tree that does not contain symlinks. Existing symlinks anywhere along the checked destination path can also make validation fail closed.
+
+**Critical remaining defect:** `modules/07-backup.sh::restore_backup` still invokes `tar -xzf ... -C /` after validation. Validation and extraction are separate operations, so path components can change between them (TOCTOU). A failed extraction can leave a partially restored filesystem. A pre-restore archive is created, but it is not automatically applied as rollback. Therefore Batch B is not a safe transactional restore and must not be described as one.
 
 ## Implementation batches
 
-### Batch A — Make uninstall fail closed
-1. Replace warning-only service stop handling with a blocking failure.
-2. Confirm inactive state after stop; inability to inspect state is a blocker.
-3. Do not remove any unit file or managed path until all services relevant to that path are confirmed inactive.
-4. Split Docker teardown from filesystem component removal.
-5. Default to preserving named volumes and images; destructive data purge is a separately scoped workflow.
-6. Verify container, network and volume ownership via Compose project labels and exact resource IDs. Check shared image references before removing any image.
-7. Add mocked-systemctl and fake-Docker tests for stop failure, active-after-stop, unknown state, shared image, foreign volume/network and partial Docker command failure.
-8. Update `tests/uninstall-contracts.py`: it must assert safe semantics rather than assert the current destructive command exists.
+### Batch A — Fail-closed uninstall
 
-### Batch B — Harden archive validation
-1. Reject archive symlink members initially unless there is a concrete compatibility requirement to preserve them.
-2. If symlinks remain supported, resolve targets with no-follow component walking against the destination filesystem; reject links traversing existing symlinks and all dangling/ambiguous targets.
-3. Add fixtures for existing in-root symlink -> outside root, nested symlink chains, dangling targets and path collisions.
+**Implemented at the current checkpoint; CI passed on exact HEAD.**
+
+1. Stop/disable failures block deletion.
+2. Inactive service state must be confirmed; unknown state blocks deletion.
+3. Docker teardown is conservative and preserves images, volumes and orphans.
+4. Mocked systemd and static contracts cover the fail-closed behavior.
+
+### Batch B — Archive validation
+
+**Implemented at the current checkpoint; CI passed on exact HEAD.**
+
+1. Reject archive symlink members rather than attempting to preserve them.
+2. Reject hardlinks and unsupported special entry types.
+3. Reject unsafe paths, duplicates, permission special bits and file/directory collisions.
+4. Inspect existing destination components without intentionally following symlinks.
+5. Validate generated archives before publishing them.
+6. Cover malicious archive and symlink fixtures in the regression suite.
 
 ### Batch C — Stage and apply restore safely
-1. Extract only into a private, root-owned staging directory on the same filesystem as the target roots.
-2. Validate the staged tree, including file types, modes, links, ownership policy and allowed roots.
-3. Verify a pre-restore backup exists and passes archive validation before apply.
-4. Apply via a dedicated path-safe helper using directory file descriptors and no-follow operations; do not call `tar -xzf ... -C /`.
-5. Journal each applied path and retain a deterministic recovery/rollback path. If full transaction guarantees are impossible, report the partial semantics and block default restore.
-6. Add failure injection after each apply boundary, destination replacement/symlink race tests and interruption tests.
+
+**Not implemented. This is the next required engineering batch.**
+
+1. Extract only into a private, root-owned staging directory with restrictive permissions. Do not extract an untrusted archive directly into `/`.
+2. Validate the staged tree independently of the archive metadata: expected roots, file types, modes, ownership policy, path collisions and total resource limits.
+3. Verify that a pre-restore backup exists, is readable, passes the same archive validation and is stored outside every target tree.
+4. Apply staged content using a dedicated path-safe helper based on directory file descriptors and no-follow operations (for example `openat`/ `renameat` with `O_NOFOLLOW`); do not rely on a prior pathname check followed by ordinary path-based writes.
+5. Define replacement semantics for files, directories, existing symlinks, permissions and absent paths. Never recursively follow a destination symlink.
+6. Journal each replacement before mutation, including the original state needed for rollback. Persist and fsync journal updates so process termination does not erase recovery state.
+7. On failure, roll back completed operations in reverse order. If rollback cannot be proven complete, stop further writes and leave a durable recovery journal with an explicit manual-recovery instruction.
+8. Add fault injection before and after each apply/rename/journal boundary, including simulated process interruption, symlink replacement races, pre-existing files/directories and rollback failure.
+9. Do not claim whole-filesystem atomicity. If a safe bounded transaction cannot be implemented for the configured roots, disable restore by default rather than retaining direct extraction.
+10. Keep Docker volumes, database data, certificates, firewall state and full-disk restore explicitly out of scope unless separately designed and tested.
+
+### Batch D — Disposable-VM lifecycle acceptance
+
+1. Test create/list/validate/restore on a disposable VM with representative installation layouts.
+2. Test uninstall stop failures, repeated execution and resource preservation.
+3. Verify backup compatibility and document the symlink restriction.
+4. Capture before/after service, filesystem and container state.
+5. Do not use the production VPS for acceptance.
+
+## CI evidence at checkpoint
+
+For exact HEAD `fef65406193c43d922f914d0dcfbd39ebec7d47e`:
+
+- Push Shell checks run [49113528124](https://github.com/brusvv/server-deployment/actions/runs/49113528124): Fast/static and Integration/filesystem jobs passed.
+- Pull-request Shell checks run [49113532720](https://github.com/brusvv/server-deployment/actions/runs/49113532720): Fast/static and Integration/filesystem jobs passed.
+- Remnawave migration fixtures run [49113532797](https://github.com/brusvv/server-deployment/actions/runs/49113532797): migration API fixture job passed.
+
+These results establish CI coverage only. They do not establish transactional restore correctness or live runtime acceptance.
 
 ## Exit gates
-- Failed service stop leaves all associated files and directories untouched.
-- No image, volume or network is deleted without exact verified ownership and explicit scope.
-- Malicious archive fixtures cannot write outside configured roots.
-- Mid-restore failure either rolls back deterministically or leaves a durable recovery journal and blocks further writes.
-- Full Fast/static and Integration/filesystem CI pass on the exact resulting HEAD.
-- No production VPS is used for these tests; runtime acceptance is only on a disposable VM.
 
-## Non-goals of this batch
-- No JSON runtime-consumer migration.
+- Failed service stop leaves associated files and directories untouched.
+- Default uninstall does not delete Docker volumes, images or orphan resources.
+- Malicious archive fixtures cannot write outside configured roots.
+- Restore never extracts an untrusted archive directly into `/`.
+- Mid-restore failure rolls back deterministically, or leaves a durable recovery journal and blocks further writes.
+- Full Fast/static and Integration/filesystem CI pass on the exact resulting HEAD.
+- Runtime acceptance is performed only on a disposable VM; no production VPS is used.
+
+## Non-goals
+
+- No JSON runtime-consumer migration in this batch.
 - No external HAProxy provider implementation.
 - No menu redesign.
 - No production VPS changes.
