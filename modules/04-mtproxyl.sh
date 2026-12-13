@@ -55,9 +55,9 @@ bootstrap_port="${MTPROXYL_BOOTSTRAP_PORT:-}"
 if [[ -z "${MTPROXYL_INSTALLER_LOCAL:-}" ]]; then
  warn "$(sd_msg "Set MTPROXYL_INSTALLER_LOCAL to enable this optional hand-off." "Чтобы включить этот необязательный этап, задай MTPROXYL_INSTALLER_LOCAL.")"; exit 10
 fi
-[[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "$(sd_msg "MTPROXYL_INSTALLER_LOCAL must be an absolute path." "MTPROXYL_INSTALLER_LOCAL должен содержать абсолютный путь.")"
-[[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Installer must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
-bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
+[[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "Only the repository's pinned MTProxyL 1.8.21 wrapper is accepted." "Допускается только закреплённый wrapper MTProxyL 1.8.21 из репозитория.")"
+[[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]]
+bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Pinned MTProxyL wrapper failed Bash syntax validation." "Закреплённый wrapper MTProxyL не прошёл проверку синтаксиса Bash.")"
 
 assert_bootstrap_ports_safe
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
