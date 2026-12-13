@@ -342,15 +342,17 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             conflicts.append({"port": port, "owner_units": owners, "reason": "multiple_or_unverified_listener_owners"})
 
     selected = read_selected_provider(pathlib.Path(args.services_env))
+    runtime_config_binding = None
+    if runtime_report is not None:
+        runtime_config_binding, runtime_config_binding_error = current_mtproxyl_config_binding(providers)
+        if runtime_config_binding_error:
+            warnings.append(runtime_config_binding_error)
     status = (
         "PARTIAL_WITH_CONFLICTS" if warnings and conflicts else
         "PARTIAL" if warnings else
         "CONFLICTS_DETECTED" if conflicts else
         "DISCOVERED"
     )
-    runtime_config_binding, runtime_config_binding_error = current_mtproxyl_config_binding(providers)
-    if runtime_report is not None and runtime_config_binding_error:
-        warnings.append(runtime_config_binding_error)
 
     return {
         "schema_version": SCHEMA_VERSION,
