@@ -24,7 +24,7 @@ def fixture(tmp: pathlib.Path):
     # The fixture uses the exact pinned-wrapper path required by the module,
     # but substitutes a harmless fake installer so no upstream code runs.
     (root / "scripts").mkdir()
-    installer = root / "scripts" / "mtproxyl-1.8.21-pinned-wrapper.sh"
+    installer = root / "scripts" / "mtproxyl-bootstrap-wrapper.sh"
     installer.write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
