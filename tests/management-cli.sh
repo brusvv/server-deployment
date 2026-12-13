@@ -56,6 +56,7 @@ grep -q "Server Deployment management CLI" <<<"$help"
 grep -q "routing status --json" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
+grep -q "ingress providers inspect" <<<"$help"
 grep -q "status --json" <<<"$help"
 echo "[management-cli] help passed"
 
