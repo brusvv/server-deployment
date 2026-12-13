@@ -949,6 +949,18 @@
         "python3"
       ],
       "notes": "Exercises provider candidate classification, explicit selection handling, HAProxy listener parsing and systemd cgroup ownership mapping with mocked systemctl/ss and a temporary procfs fixture. Read-only discovery; no service or listener changes."
+    },
+    {
+      "id": "ingress-provider-contract",
+      "path": "tests/test_ingress_provider_contract.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates provider-neutral configured/detected/ownership separation, explicit capability evidence, UNKNOWN end-to-end readiness and non-adopting candidate ambiguity. Pure fixtures; no host services or listeners are changed."
     }
   ],
   "required_coverage": [
