@@ -286,6 +286,21 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.resolve_version:
         selected = next((item for item in releases if item["version"] == args.resolve_version), None)
+        # The menu and the install-time resolver are separate invocations. GitHub
+        # can return a REST payload without an asset digest after the menu was
+        # populated through the Atom fallback. Retry the same independent
+        # verification path here before rejecting a version already selected.
+        if selected is None or selected.get("status") != "verified":
+            try:
+                fallback = _discover_from_feed(fetch)
+            except DiscoveryError:
+                fallback = []
+            fallback_selected = next(
+                (item for item in fallback if item["version"] == args.resolve_version),
+                None,
+            )
+            if fallback_selected and fallback_selected.get("status") == "verified":
+                selected = fallback_selected
         if selected is None or selected.get("status") != "verified":
             print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable stable release", file=sys.stderr)
             return 2
