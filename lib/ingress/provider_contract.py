@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Provider-neutral, read-only ingress provider assessment contract.
+
+This module evaluates discovery evidence only. It never adopts a provider,
+changes a service, validates a live backend, or claims traffic acceptance.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+PROVIDER_IDS = ("MTPROXYL_MANAGED", "EXTERNAL_HAPROXY")
+
+
+class IngressProvider:
+    """Base adapter that maps generic discovery evidence to a stable contract."""
+
+    provider_id = ""
+
+    def candidate_kind(self) -> str:
+        return f"{self.provider_id}_CANDIDATE"
+
+    def inspect(
+        self,
+        selected_provider: dict[str, str],
+        candidates: list[dict[str, Any]],
+        listeners: list[dict[str, Any]],
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        matches = [row for row in candidates if row.get("provider_candidate") == self.candidate_kind()]
+        units = {row.get("unit") for row in matches}
+        owned_listeners = [
+            row for row in listeners
+            if units.intersection(row.get("owner_units", []))
+        ]
+        configured = selected_provider.get("value") == self.provider_id
+        detected = bool(matches)
+        active = [row for row in matches if row.get("active_state") == "active"]
+
+        if len(matches) > 1:
+            status = "AMBIGUOUS_CANDIDATES"
+        elif not matches:
+            status = "NOT_DETECTED"
+        elif not active:
+            status = "INACTIVE_CANDIDATE"
+        else:
+            status = "CANDIDATE_PRESENT_NOT_ADOPTED"
+
+        if not owned_listeners:
+            ownership = "UNKNOWN"
+        elif all(row.get("ownership_state") == "VERIFIED_SYSTEMD_CGROUP" for row in owned_listeners):
+            ownership = "VERIFIED_SYSTEMD_CGROUP"
+        elif any(row.get("ownership_state") == "CONFLICT" for row in owned_listeners):
+            ownership = "CONFLICT"
+        else:
+            ownership = "UNVERIFIED"
+
+        listener_probe_ok = not any(item.startswith("listener_discovery_") for item in warnings)
+        unit_probe_ok = not any(item.startswith("systemd_unit_discovery_") for item in warnings)
+        cgroup_evidence = (
+            "PASS" if ownership == "VERIFIED_SYSTEMD_CGROUP"
+            else "WARN" if ownership in {"CONFLICT", "UNVERIFIED"}
+            else "UNKNOWN"
+        )
+        capabilities = {
+            "process_discovery": "PASS" if unit_probe_ok else "UNKNOWN",
+            "listener_discovery": "PASS" if listener_probe_ok else "UNKNOWN",
+            "systemd_cgroup_ownership": cgroup_evidence,
+            # Discovery alone cannot prove these end-to-end properties.
+            "configuration_validity": "UNKNOWN",
+            "backend_readiness": "UNKNOWN",
+            "proxy_protocol_compatibility": "UNKNOWN",
+            "traffic_acceptance": "UNKNOWN",
+        }
+        evidence = []
+        for candidate in matches:
+            evidence.extend(candidate.get("evidence", []))
+        if owned_listeners:
+            evidence.extend(
+                f"listener {row.get('host')}:{row.get('port')} ownership={row.get('ownership_state')}"
+                for row in owned_listeners
+            )
+        if not detected:
+            evidence.append("no matching provider candidate was discovered")
+        if not listener_probe_ok or not unit_probe_ok:
+            evidence.extend(item for item in warnings if item.startswith(("listener_discovery_", "systemd_unit_discovery_")))
+        evidence.append("configuration, backend, PROXY Protocol and traffic acceptance are not inferred")
+
+        return {
+            "provider_id": self.provider_id,
+            "configured": configured,
+            "detected": detected,
+            "ownership": ownership,
+            "capabilities": capabilities,
+            "evidence": sorted(set(evidence)),
+            "status": status,
+            "adoption": "NOT_PERFORMED",
+            "candidate_units": sorted(units),
+        }
+
+
+class MtproxylManagedIngressProvider(IngressProvider):
+    provider_id = "MTPROXYL_MANAGED"
+
+
+class ExternalHaproxyProvider(IngressProvider):
+    provider_id = "EXTERNAL_HAPROXY"
+
+
+def assess_providers(
+    selected_provider: dict[str, str],
+    candidates: list[dict[str, Any]],
+    listeners: list[dict[str, Any]],
+    warnings: list[str],
+) -> list[dict[str, Any]]:
+    adapters = (MtproxylManagedIngressProvider(), ExternalHaproxyProvider())
+    return [
+        adapter.inspect(selected_provider, candidates, listeners, warnings)
+        for adapter in adapters
+    ]
