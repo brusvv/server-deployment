@@ -51,6 +51,12 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
         self.assertEqual(rows[1]["host"], "::1")
         self.assertEqual(rows[1]["port"], 8443)
 
+    def test_public_bind_detection_handles_loopback_ranges_and_wildcards(self):
+        self.assertFalse(MODULE.is_public_bind("127.0.0.2"))
+        self.assertFalse(MODULE.is_public_bind("::1"))
+        self.assertTrue(MODULE.is_public_bind("0.0.0.0"))
+        self.assertTrue(MODULE.is_public_bind("192.0.2.10"))
+
     def test_selection_is_unknown_until_explicitly_configured(self):
         with tempfile.TemporaryDirectory() as temp:
             path = pathlib.Path(temp) / "services.env"
