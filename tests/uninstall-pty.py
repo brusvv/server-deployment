@@ -258,7 +258,7 @@ def test_service_stop_failure_preserves_everything() -> None:
             base = pathlib.Path(tmp)
             env, targets, outside = make_component_fixture(base)
             env.update(overrides)
-            rendered, code = run_pty(COMPONENT_SCRIPT, b"y\\nREMOVE\\n", env)
+            rendered, code = run_pty(COMPONENT_SCRIPT, b"y\nREMOVE\n", env)
             log = pathlib.Path(env["TEST_COMMAND_LOG"]).read_text(encoding="utf-8")
             assert code != 0, (label, code, rendered)
             assert all(path.exists() for path in targets), (label, targets)
