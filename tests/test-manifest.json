@@ -849,6 +849,18 @@
         "python3"
       ],
       "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs."
+    },
+    {
+      "id": "configuration-contract",
+      "path": "tests/configuration-contract.py",
+      "area": "configuration",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit_and_local_filesystem",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests strict schema typing, unknown/duplicate keys, secret rejection, symlink/permission checks, atomic writes, default resolution, provider enum and safe base64 export. It does not yet test integration with live installer consumers or disposable-VM cutover."
     }
   ],
   "required_coverage": [
