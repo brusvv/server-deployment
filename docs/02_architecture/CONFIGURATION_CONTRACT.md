@@ -30,3 +30,10 @@
 - Не коммитить реальные env-файлы.
 - Не помещать API tokens, passwords, private keys, subscription UUIDs и MTProxy secrets в документацию.
 - Примеры использовать только с фиктивными значениями.
+
+
+## Target contract
+
+The current `.env` file layout above describes the existing implementation only. It is not the target architecture. The repository audit has selected a strict single-document JSON source of truth at `config/settings.json`, with one shared Python loader/writer and a non-executable Bash adapter. No legacy `.env` migration or backward-compatible parser is planned because the operator will reinstall cleanly.
+
+See [Configuration target architecture](../07_repository_audit/CONFIGURATION_TARGET.md) for the target schema shape, safe Bash boundary, consumer inventory, validation rules and acceptance tests. Until implementation is complete, the existing `.env` files remain the current runtime contract; do not assume the JSON target is already implemented.
