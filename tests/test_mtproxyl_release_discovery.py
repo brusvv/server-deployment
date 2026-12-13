@@ -216,6 +216,46 @@ class PinnedInstallerPatchTests(unittest.TestCase):
             checked = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
 
+    def test_patched_installer_rejects_archive_digest_mismatch_at_runtime(self):
+        import hashlib
+        import os
+        import subprocess
+        from scripts.mtproxyl_pinned_installer import ANCHOR, patch_installer
+        source = """#!/usr/bin/env bash
+install_from_archive() {
+    local tmp="$1" sum="$2" got
+""" + ANCHOR + """
+    [ "$got" = "$sum" ] || { echo sidecar-mismatch >&2; return 2; }
+    echo ARCHIVE_ACCEPTED
+}
+install_from_archive "$TEST_TMP" "$TEST_SUM"
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            archive_dir = pathlib.Path(directory) / "archive"
+            archive_dir.mkdir()
+            archive = archive_dir / "a.tar.gz"
+            archive.write_bytes(b"test archive bytes")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            script = pathlib.Path(directory) / "installer.sh"
+            script.write_text(patch_installer(source, digest), encoding="utf-8")
+            env = os.environ.copy()
+            env["TEST_TMP"] = str(archive_dir)
+            env["TEST_SUM"] = digest
+            env["MTPROXYL_EXPECTED_ARCHIVE_SHA256"] = "0" * 64
+            rejected = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+            self.assertNotIn("ARCHIVE_ACCEPTED", rejected.stdout)
+            self.assertIn("archive does not match the reviewed MTProxyL SHA-256 pin", rejected.stderr)
+
+            accepted_dir = pathlib.Path(directory) / "archive-accepted"
+            accepted_dir.mkdir()
+            (accepted_dir / "a.tar.gz").write_bytes(b"test archive bytes")
+            env["TEST_TMP"] = str(accepted_dir)
+            env["MTPROXYL_EXPECTED_ARCHIVE_SHA256"] = digest
+            accepted = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+            self.assertIn("ARCHIVE_ACCEPTED", accepted.stdout)
+
     def test_patch_rejects_missing_or_ambiguous_anchor(self):
         from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_installer, ANCHOR
         with self.assertRaises(InstallerPatchError):
