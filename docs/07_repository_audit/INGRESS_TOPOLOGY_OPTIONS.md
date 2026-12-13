@@ -1,0 +1,153 @@
+# Ingress topology selection: external HAProxy vs MTProxyL-managed HAProxy
+
+**Status:** architecture proposal; not implemented.  
+**Reviewed branch HEAD:** `563ce2ce7f1ef634ef53d69c1d018d47c3a11721`  
+**Scope:** same VPS ingress for Remnawave/Xray, Telemt/MTProxyL, WEB/Selfmask and optional ACME.
+
+## 1. Decision to support
+
+The installer/management UI should eventually let the operator choose one ingress ownership mode:
+
+- `MTPROXYL_MANAGED` — use the HAProxy instance installed and managed by MTProxyL. This is the topology the current feature path assumes.
+- `EXTERNAL_HAPROXY` — use a separately installed host-level HAProxy service, with Server Deployment owning its configuration and lifecycle while MTProxyL/Telemt supplies only its proxy engine/backend.
+- `AUTO` is explicitly not recommended: automatic selection based on which binary or service happens to exist can silently transfer public-port ownership.
+
+This is a choice of **resource ownership and lifecycle**, not merely a config template toggle.
+
+## 2. What the current code actually supports
+
+The current branch is coupled to the MTProxyL-managed instance:
+
+- `config/services.env` points `HAPROXY_CONFIG` to `/opt/mtproxyl/haproxy-custom.cfg`, `HAPROXY_BIN` to `/opt/mtproxyl-haproxy/sbin/haproxy`, and `HAPROXY_SERVICE` to `mtproxyl-haproxy.service`.
+- `modules/05-haproxy.sh` reads MTProxyL settings and requires `FRONT_SERVER='haproxy'` and `NGINX_CUSTOM_ENABLED='true'`. It verifies that the MTProxyL service unit references the configured binary and active config, then patches that active config.
+- The readiness/offline/runtime inspectors are built around MTProxyL's generated configuration and its frontend/backend names.
+- `modules/04-mtproxyl.sh` hands off to the pinned MTProxyL installer. Its bootstrap flow describes MTProxyL installing Telemt and the embedded HAProxy/Selfmask stack.
+- The current SNI bootstrap manager hardcodes the MTProxyL HAProxy config and service paths. It is not a generic external-HAProxy manager.
+
+Therefore **EXTERNAL_HAPROXY is not currently an available or tested deployment mode**. Do not expose it in the menu as if it already works.
+
+## 3. Topology comparison
+
+| Concern | MTProxyL-managed | External HAProxy |
+|---|---|---|
+| HAProxy binary/config/service | MTProxyL installation owns them; Server Deployment applies a constrained custom-config patch | Separate host HAProxy installation and unit; Server Deployment must own or explicitly adopt its config |
+| Telemt/MTProxy engine | Installed through MTProxyL | Must be proven to run as a backend independently of MTProxyL's embedded HAProxy |
+| WEB/Selfmask | Uses the MTProxyL-generated frontend/backend layout | Must be recreated as explicit external HAProxy routes/backends or supplied by another owned web server |
+| :80 / ACME HTTP-01 | Current MTProxyL bootstrap expects its HTTP frontend and checks port 80 | External mode must define who owns :80 and how ACME challenge reaches the certificate client |
+| Public :443 | One MTProxyL HAProxy service after staged cutover | One external HAProxy service after staged cutover |
+| Config update | Narrow patch to MTProxyL active custom config | Render complete candidate config, validate, atomically install, reload and verify |
+| Upgrade compatibility | Coupled to MTProxyL release compatibility | HAProxy version/config contract is independent of MTProxyL release |
+| Uninstall | Must not remove shared/external HAProxy resources | Must not remove MTProxyL or Telemt backend resources |
+| Operational complexity | Lower initial integration cost, higher coupling to MTProxyL internals | Cleaner independent ingress boundary, more ownership and compatibility work |
+
+## 4. Proposed configuration contract
+
+Replace hardcoded assumptions with an explicit topology contract. Suggested keys (names are provisional):
+
+```dotenv
+INGRESS_MODE="MTPROXYL_MANAGED" # or EXTERNAL_HAPROXY
+
+# Used only by MTPROXYL_MANAGED
+MTPROXYL_HAPROXY_CONFIG="/opt/mtproxyl/haproxy-custom.cfg"
+MTPROXYL_HAPROXY_BIN="/opt/mtproxyl-haproxy/sbin/haproxy"
+MTPROXYL_HAPROXY_SERVICE="mtproxyl-haproxy.service"
+
+# Used only by EXTERNAL_HAPROXY
+EXTERNAL_HAPROXY_CONFIG="/etc/haproxy/haproxy.cfg"
+EXTERNAL_HAPROXY_BIN="/usr/sbin/haproxy"
+EXTERNAL_HAPROXY_SERVICE="haproxy.service"
+```
+
+Do not preserve ambiguous generic keys if their meaning changes by mode. A normalized internal object may expose `config_path`, `binary_path`, `service_unit`, `owner`, and `capabilities`, but it must retain the selected provider identity.
+
+The selected mode must be persisted and included in backup/operation manifests. Changing modes is a dedicated migration/cutover workflow, never a side effect of install/update.
+
+## 5. Required external-mode proof before implementation
+
+External mode remains **BLOCKED / NOT SUPPORTED** until all of these are proven on a disposable VM:
+
+1. MTProxyL's Telemt engine can be installed and run without its embedded HAProxy binding public :80/:443 or being required for Telemt operation.
+2. The exact supported Telemt listener address/port and protocol are discovered from the installed version, not guessed from a default.
+3. WEB and Selfmask can be served without relying on MTProxyL's generated HAProxy frontend. Decide whether external HAProxy owns these routes or a separate web server does.
+4. ACME HTTP-01 has one explicit :80 owner and a tested challenge route.
+5. The external HAProxy package/version is pinned or constrained, and the candidate config passes that exact binary's `-c` validation.
+6. Remnawave/Xray backend, PROXY protocol sender/receiver, source-IP preservation and REALITY traffic pass end-to-end.
+7. MTProto, WEB, Selfmask, ACME renewal and restart/reboot behavior pass.
+8. No second process attempts to bind :80 or :443. Port ownership is checked before and after each transition.
+9. Rollback restores the previous listener/config/service state without relying on an interactive shell.
+10. Uninstall/update affects only resources owned by the selected ingress provider.
+
+If MTProxyL cannot operate without its bundled HAProxy, external mode must be implemented as a supported MTProxyL upstream configuration or rejected; do not fight the upstream installer by killing/disabling services behind its back.
+
+## 6. Shared architecture and provider boundary
+
+Use one common ingress contract with two provider adapters, not two copies of the entire application:
+
+- `IngressProvider.inspect()`: read-only binary, unit, config, listeners, owner, version and capabilities.
+- `IngressProvider.render(plan)`: produce candidate config without activation.
+- `IngressProvider.validate(candidate)`: validate with the exact selected binary/version.
+- `IngressProvider.apply(candidate)`: backup, atomic replace, reload/restart as supported, verify and rollback.
+- `IngressProvider.disable()/uninstall()`: act only on resources with verified ownership.
+
+Provider implementations:
+
+- `MtproxylManagedIngressProvider`: knows MTProxyL config structure and constrained managed blocks.
+- `ExternalHaproxyProvider`: owns a standalone HAProxy service and a complete Server Deployment-managed config (or an explicitly adopted config with managed include boundary).
+
+Keep domain routing policy shared where possible: Remnawave SNI routes, Xray backend, Telemt backend, WEB/Selfmask and ACME route intent. Keep provider-specific rendering and lifecycle separate. Never make one parser pretend that MTProxyL-generated config and a standalone HAProxy config have identical ownership semantics.
+
+## 7. State and conflict rules
+
+The inspector must report at least:
+
+- selected mode and persisted source;
+- detected HAProxy instances (binary, unit, config, version);
+- listener owners for TCP :80 and :443;
+- Telemt process/listener and backend protocol;
+- WEB/Selfmask/ACME backend readiness;
+- Xray listener and PROXY Protocol contract;
+- config checksum and last successful transaction;
+- conflicts, untracked instances and unknown evidence.
+
+Block apply/cutover when:
+- both providers claim the same public bind;
+- selected provider does not match the detected active owner;
+- an untracked HAProxy is already active;
+- backend protocol/port is unknown;
+- config or service ownership cannot be established;
+- prior transaction is in `RECOVERY_REQUIRED`.
+
+Never stop an existing :443 owner just to make installation proceed.
+
+## 8. Menu and migration UX
+
+The install flow should ask for ingress mode only after read-only preflight and explain the ownership difference in plain language. The default may remain `MTPROXYL_MANAGED` for existing supported installs; do not silently change existing installations.
+
+For an existing deployment, show:
+
+1. current detected mode/owner;
+2. target mode;
+3. exact ports, services, config files and backends that will change;
+4. expected downtime and certificate implications;
+5. verified backup and rollback plan;
+6. a separate explicit confirmation for public :443 cutover.
+
+A mode switch must be staged: prepare the new provider on a temporary high port, test all traffic classes, then transfer :443, verify, and only afterwards disable the old provider. Do not run both providers on the same public port.
+
+## 9. Implementation sequence and acceptance gates
+
+- [ ] **I0 — Current-mode contract:** replace hardcoded paths with a typed selected-provider config while preserving existing behavior.
+- [ ] **I1 — Provider interface:** move current MTProxyL-specific operations behind `MtproxylManagedIngressProvider`; no behavior change.
+- [ ] **I2 — Capability discovery:** inspect MTProxyL installer/settings/upstream version to determine whether standalone Telemt backend mode is supported.
+- [ ] **I3 — External provider:** implement only after I2 proves a viable backend-only MTProxyL topology.
+- [ ] **I4 — Isolated bootstrap:** external HAProxy on a temporary port, full route and protocol tests.
+- [ ] **I5 — Cutover/rollback:** transactional public :443 transfer with failure injection.
+- [ ] **I6 — Lifecycle/menu:** mode-aware install, inspect, update, disable, backup/restore and component-scoped uninstall.
+
+Required automated tests: provider selection, wrong-mode config rejection, untracked listener conflict, duplicate :80/:443 ownership, missing backend, wrong PROXY protocol state, candidate validation failure, reload failure, health-check failure, rollback failure, reboot persistence, mode migration and uninstall ownership.
+
+Required disposable-VM acceptance: full fresh install and migration in both modes, real VLESS/REALITY, MTProto, WEB, Selfmask, ACME issuance/renewal, source-IP preservation, reboot, upgrade, restore and uninstall. No live VPS test substitutes for a repeatable disposable environment.
+
+## 10. Current recommendation
+
+Keep `MTPROXYL_MANAGED` as the only supported mode today. Design the provider boundary now, but do not advertise `EXTERNAL_HAPROXY` until the MTProxyL/Telemt backend-only capability and WEB/ACME ownership are proven. This avoids turning a desirable architecture option into a fragile unsupported installation path.
