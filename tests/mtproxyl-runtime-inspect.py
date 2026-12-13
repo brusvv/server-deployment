@@ -36,6 +36,11 @@ def main():
         bindir.mkdir()
         settings, config = root / "settings.conf", root / "haproxy.cfg"
         haproxy, systemctl, ss = bindir / "haproxy", bindir / "systemctl", bindir / "ss"
+        proc_root = root / "proc"
+        (proc_root / "501").mkdir(parents=True)
+        (proc_root / "501" / "cgroup").write_text(
+            "0::/system.slice/mtproxyl-haproxy.service\n", encoding="utf-8"
+        )
         sockets, ports = [], {}
         for name in ("mtproto", "web_tls", "web_http", "site", "xray"):
             sock, port = listener()
@@ -96,6 +101,7 @@ def main():
             "LoadState=loaded\nActiveState=active\nSubState=running\n"
             "UnitFileState=enabled\nMainPID=234\n"
             f"ExecStart={{ path={haproxy} ; argv[]={haproxy} -Ws -f {config} ; pid=234 }}\n"
+            "ControlGroup=/system.slice/mtproxyl-haproxy.service\n"
             "EOF\nexit 0\n",
             encoding="utf-8",
         )
@@ -122,7 +128,7 @@ def main():
         command = [
             sys.executable, str(INSPECTOR), "--settings", str(settings), "--config", str(config),
             "--service", "mtproxyl-haproxy.service", "--binary", str(haproxy),
-            "--systemctl", str(systemctl), "--ss", str(ss),
+            "--systemctl", str(systemctl), "--ss", str(ss), "--proc-root", str(proc_root),
             "--xray-host", "127.0.0.1", "--xray-port", str(ports["xray"]),
         ]
         before = {p: p.read_bytes() for p in (settings, config, haproxy, systemctl, ss)}
@@ -141,6 +147,31 @@ def main():
         good = run(command)
         assert good.returncode == 0, good.stdout + good.stderr
         assert "READY WITH WARNINGS" in good.stdout
+        assert "cgroup PID 501" in good.stdout
+
+        # A HAProxy-named listener outside the selected systemd unit is not
+        # accepted as owned by MTProxyL, even when ExecStart matches.
+        proc_cgroup = proc_root / "501" / "cgroup"
+        proc_cgroup.write_text("0::/system.slice/foreign-haproxy.service\n", encoding="utf-8")
+        foreign_cgroup = run(command)
+        assert foreign_cgroup.returncode == 1
+        assert "cgroup PID 501" in foreign_cgroup.stdout
+        assert "outside /system.slice/mtproxyl-haproxy.service" in foreign_cgroup.stdout
+        proc_cgroup.write_text(
+            "0::/system.slice/mtproxyl-haproxy.service\n", encoding="utf-8"
+        )
+
+        # If ss cannot expose the listener PID, process-name evidence alone
+        # must not pass the ownership gate.
+        original_ss = ss.read_text(encoding="utf-8")
+        ss.write_text(
+            original_ss.replace('("haproxy",pid=501,fd=8)', '("haproxy",fd=8)'),
+            encoding="utf-8",
+        )
+        no_listener_pid = run(command)
+        assert no_listener_pid.returncode == 1
+        assert "ss did not expose a PID" in no_listener_pid.stdout
+        ss.write_text(original_ss, encoding="utf-8")
 
         structured = run(command + ["--json"])
         assert structured.returncode == 0, structured.stdout + structured.stderr
