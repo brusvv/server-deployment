@@ -313,3 +313,23 @@ This means the same saved configuration can produce different effective dictiona
 This finding is related to AUD-008 and AUD-014 but is distinct: AUD-008 records the shell/Python grammar split, AUD-014 records the SNI manager's silent-skip/default-port failure mode, while AUD-015 records the additional disagreement among multiple Python consumers of the shared configuration files.
 
 **Required behavior:** introduce one shared, tested parser for data-only configuration files and make all Python consumers use it. Define comments, blank lines, whitespace, quoting, empty values, duplicate-key policy, and malformed-line behavior explicitly. Reject unsupported non-empty lines with file and line number; never silently skip them. Add parity tests that feed identical fixtures to every consumer and assert identical parsed values or identical rejection. Keep trusted shell sourcing isolated until a compatibility-safe migration to the shared data format is complete.
+
+### AUD-016 — Domain wizard reads the first assignment while runtime configuration uses the last assignment
+
+**Severity:** P2 / configuration editing correctness  
+**Reviewed HEAD:** `d480c80ad88b0414a2dfba1109ba53f70a651acf`  
+**Evidence:** `installer/domain-wizard.sh::_domain_wizard_read_value`, `lib/config.sh::load_config`, `scripts/mtproxyl-bootstrap-wrapper.sh`.
+
+The domain wizard reads an existing value with:
+
+```bash
+grep -m1 "^$key=" "$file"
+```
+
+It therefore takes the **first** matching assignment. The main loader and MTProxyL bootstrap wrapper source the file as Bash, where a later assignment to the same variable takes effect. No duplicate-key validation is performed by the shell loader before sourcing.
+
+If a manually edited or migrated `domains.env` contains duplicate keys, the value shown as the wizard's current/default value can differ from the effective runtime value. Saving the wizard can then rewrite the file based on the first value, changing the effective configuration even if the operator intended to retain the active value. This is separate from the Python duplicate-policy disagreement in AUD-015: it is a writer/editor versus runtime-reader mismatch.
+
+The normal wizard-generated file writes one assignment per managed key, so this finding concerns pre-existing, manually edited, or legacy configuration files rather than the standard clean output.
+
+**Required behavior:** validate the existing file before presenting defaults; reject duplicate managed keys with filename and line numbers, or use one shared parser with an explicit duplicate policy. The wizard must never silently choose a different assignment than the runtime loader. Add a regression fixture with duplicate `PANEL_DOMAIN` and `REMNAWAVE_SNI_DOMAINS` assignments and assert that the wizard blocks without rewriting the file.
