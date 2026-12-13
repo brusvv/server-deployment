@@ -88,8 +88,8 @@ manage_quick_checks_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
-      1) manage_run "$(_menu_t manage_quick_route)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" --quick ;;
-      2) manage_run "$(_menu_t manage_quick_route_all)" python3 "$ROOT_DIR/lib/domain_route_inspector.py" --quick --all-inbounds ;;
+      1) manage_run "$(_menu_t manage_quick_route)" management_action routing.domain.inspect.quick ;;
+      2) manage_run "$(_menu_t manage_quick_route_all)" management_action routing.domain.inspect.quick --all-inbounds ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
