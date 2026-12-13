@@ -746,12 +746,9 @@ manage_overview_screen() {
   _menu_status_value "$(_menu_t os)" "${os:-UNKNOWN}"
   _menu_status_value "$(_menu_t manage_overview_uptime)" "${uptime:-UNKNOWN}"
   printf '\n  %s\n' "$(_menu_t manage_overview_components)"
-  for component in host.systemd runtime.docker runtime.docker_compose remnawave.compose ingress protection; do
-    # Components are located by ID, not array order, in the snapshot contract.
-    health="$(python3 -c 'import json,sys; d=json.load(sys.stdin); c=next((x for x in d.get("components",[]) if x.get("component_id")==sys.argv[1]),{}); print(c.get("health","UNKNOWN"))' <<<"$data" 2>/dev/null || true)"
-    observed="$(python3 -c 'import json,sys; d=json.load(sys.stdin); c=next((x for x in d.get("components",[]) if x.get("component_id")==sys.argv[1]),{}); print(c.get("observed_state","UNKNOWN"))' <<<"$data" 2>/dev/null || true)"
-    printf '  %-24s %s / %s\n' "$component" "${health:-UNKNOWN}" "${observed:-UNKNOWN}"
-  done
+  while IFS='|' read -r component health observed; do
+    printf '  %-24s %s / %s\\n' "$component" "${health:-UNKNOWN}" "${observed:-UNKNOWN}"
+  done < <(python3 -c 'import json,sys; d=json.load(sys.stdin); ids=("host.systemd","runtime.docker","runtime.docker_compose","remnawave.compose","ingress","protection"); [print("{}|{}|{}".format(i, next((c.get("health","UNKNOWN") for c in d.get("components",[]) if c.get("component_id")==i),"UNKNOWN"), next((c.get("observed_state","UNKNOWN") for c in d.get("components",[]) if c.get("component_id")==i),"UNKNOWN"))) for i in ids]' <<<"$data" 2>/dev/null)
   _menu_status_value "$(_menu_t manage_overview_warnings)" "${warning_count:-?}"
   printf '\n  %s\n' "$(_menu_t manage_overview_partial_notice)"
   manage_pause
