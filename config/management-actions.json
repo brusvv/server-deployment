@@ -3,6 +3,49 @@
   "description": "Allow-listed management action metadata. Implementations live in installer/management-actions.sh; this registry defines stable IDs and entrypoint contracts.",
   "actions": [
     {
+      "id": "system.validate",
+      "domain": "system",
+      "kind": "preflight",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "preflight",
+          "config"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_diagnostics_menu",
+        "translation_key": "manage_validate",
+        "purpose": "Run the existing read-only installer configuration preflight"
+      },
+      "adapter": {
+        "type": "shell_command",
+        "path": "install.sh",
+        "argv": [
+          "--check"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "system.overview.inspect",
       "domain": "system",
       "kind": "inspect",
