@@ -260,7 +260,7 @@ def test_component_removal() -> None:
             if should_delete:
                 assert all(not path.exists() for path in targets), (name, targets)
                 assert outside.exists(), f"{name}: unrelated fixture path was removed"
-                assert "docker compose down --volumes --remove-orphans" in command_log, (name, command_log)
+                assert "docker compose down --rmi all --volumes --remove-orphans" in command_log, (name, command_log)
                 assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, (name, command_log)
                 assert "systemctl daemon-reload" in command_log, (name, command_log)
                 assert "Removal cancelled" not in rendered and "Удаление отменено" not in rendered, (name, rendered)
