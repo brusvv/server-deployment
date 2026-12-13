@@ -49,10 +49,10 @@ def cgroup_memberships(text: str) -> set[str]:
 
 
 def extract_execstart_paths(exec_start: str) -> tuple[str | None, list[str]]:
-    binary_match = re.search(r"(?:path=|argv\\[\\]=)(/[^ ;}]+)", exec_start)
+    binary_match = re.search(r"(?:path=|argv\[\]=)(/[^ ;}]+)", exec_start)
     binary = binary_match.group(1) if binary_match else None
     configs = []
-    for match in re.finditer(r'(?:^|\\s)-f\\s+("[^"]+"|[^ ;}]+)', exec_start):
+    for match in re.finditer(r'(?:^|\s)-f\s+("[^"]+"|[^ ;}]+)', exec_start):
         configs.append(match.group(1).strip('"'))
     return binary, sorted(set(configs))
 
@@ -62,9 +62,11 @@ def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]
     cgroup = props.get("ControlGroup", "")
     evidence = []
     lowered = " ".join((unit, exec_start, cgroup)).lower()
-    executable_match = re.search(r"(?:path=|argv\[\]=)(/[^ ;}]+haproxy)", exec_start)
-    if executable_match:
-        evidence.append(f"ExecStart references {executable_match.group(1)}")
+    binary_path, config_paths = extract_execstart_paths(exec_start)
+    if binary_path and pathlib.PurePosixPath(binary_path).name == "haproxy":
+        evidence.append(f"ExecStart references {binary_path}")
+    if config_paths:
+        evidence.append("ExecStart config paths: " + ", ".join(config_paths))
     if cgroup:
         evidence.append(f"systemd ControlGroup is {cgroup}")
     if "/opt/mtproxyl" in lowered or unit.lower().startswith("mtproxyl-"):
@@ -75,7 +77,6 @@ def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]
         return "EXTERNAL_HAPROXY_CANDIDATE", evidence
     evidence.append("insufficient evidence to classify provider")
     return "UNKNOWN", evidence
-
 
 def read_selected_provider(path: pathlib.Path) -> dict[str, str]:
     if not path.exists() or path.is_symlink() or not path.is_file():
