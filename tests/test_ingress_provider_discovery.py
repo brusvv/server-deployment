@@ -73,8 +73,18 @@ class IngressProviderDiscoveryTests(unittest.TestCase):
         self.assertEqual(missing["state"], "NO_MATCHING_CANDIDATE")
         ambiguous = MODULE.evaluate_selection(selected, providers * 2)
         self.assertEqual(ambiguous["state"], "AMBIGUOUS_CANDIDATES")
-        unconfigured = MODULE.evaluate_selection({"value": "UNKNOWN"}, providers)
+        unconfigured = MODULE.evaluate_selection(
+            {"value": "UNKNOWN", "source": "not_configured"}, providers
+        )
         self.assertEqual(unconfigured["state"], "UNCONFIGURED")
+        invalid = MODULE.evaluate_selection(
+            {"value": "UNKNOWN", "source": "invalid_value:AUTOMATIC"}, providers
+        )
+        self.assertEqual(invalid["state"], "INVALID_SELECTION")
+        unreadable = MODULE.evaluate_selection(
+            {"value": "UNKNOWN", "source": "unreadable"}, providers
+        )
+        self.assertEqual(unreadable["state"], "CONFIG_UNREADABLE")
 
     def test_public_bind_detection_handles_loopback_ranges_and_wildcards(self):
         self.assertFalse(MODULE.is_public_bind("127.0.0.2"))
