@@ -118,17 +118,17 @@ run_unreviewed_installer_case() {
   repo="$tmp/repo"
   make_common "$repo"
   mkdir -p "$repo/scripts"
-  printf '#!/usr/bin/env bash\\necho unreviewed\\n' > "$tmp/unreviewed.sh"
+  printf '#!/usr/bin/env bash\necho unreviewed\n' > "$tmp/unreviewed.sh"
   chmod 0700 "$tmp/unreviewed.sh"
   set +e
-  output="$(SD_ROOT="$repo" SD_MODE=run MTPROXYL_INSTALLER_LOCAL="$tmp/unreviewed.sh" \\
-    MTProxyL_DIR="$repo/mtproxyl" MTPROXYL_SETTINGS="$repo/mtproxyl/settings.conf" \\
-    HAPROXY_CONFIG="$repo/mtproxyl/haproxy-custom.cfg" HAPROXY_BIN="$repo/bin/haproxy" \\
+  output="$(SD_ROOT="$repo" SD_MODE=run MTPROXYL_INSTALLER_LOCAL="$tmp/unreviewed.sh" \
+    MTProxyL_DIR="$repo/mtproxyl" MTPROXYL_SETTINGS="$repo/mtproxyl/settings.conf" \
+    HAPROXY_CONFIG="$repo/mtproxyl/haproxy-custom.cfg" HAPROXY_BIN="$repo/bin/haproxy" \
     bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
   if [[ "$status" -ne 11 ]] || ! grep -Fq "Unreviewed MTProxyL installer path" <<< "$output"; then
-    printf 'FAIL unreviewed installer rejection: exit=%s\\n%s\\n' "$status" "$output" >&2
+    printf 'FAIL unreviewed installer rejection: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
