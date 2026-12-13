@@ -888,6 +888,19 @@
         "symlink_support"
       ],
       "notes": "Tests root-owner policy through an isolated owner-UID seam, no-follow directory/file/lock handling, hard-link and permission rejection, strict JSON loading, create-only and compare-and-swap writes, atomic replace failure cleanup and missing-ledger behavior. Uses temporary directories only."
+    },
+    {
+      "id": "management-cli-routing",
+      "path": "tests/management-cli.sh",
+      "area": "management",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "isolated_fixture_and_command_shims",
+      "requires": [
+        "bash",
+        "python3"
+      ],
+      "notes": "Tests the root manage.sh non-interactive dispatch, help, routing status JSON route, HAProxy bootstrap status route, MTProxyL read-only inspection route, invalid-command exit and no-TTY refusal using a disposable checkout fixture and fake python3; no VPS services, files or APIs are touched."
     }
   ],
   "required_coverage": [
