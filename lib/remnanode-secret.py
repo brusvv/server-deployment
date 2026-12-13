@@ -2,6 +2,8 @@
 """Safely inject the Remnawave-generated Node SECRET_KEY into eGamesAPI Compose."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import pathlib
@@ -13,6 +15,22 @@ from datetime import datetime, timezone
 
 
 PLACEHOLDER = 'PUBLIC KEY FROM REMNAWAVE-PANEL'
+
+
+def validate_secret_key(secret: str) -> None:
+    """Remnawave returns SECRET_KEY as base64-encoded JSON, not raw JSON."""
+    try:
+        decoded = base64.b64decode(secret, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("SECRET_KEY must be valid Base64.") from exc
+
+    try:
+        payload = json.loads(decoded.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("SECRET_KEY Base64 payload must contain valid UTF-8 JSON.") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError("SECRET_KEY decoded JSON must be an object.")
 
 
 def main() -> int:
@@ -30,19 +48,16 @@ def main() -> int:
         print("SECRET_KEY input is empty.", file=sys.stderr)
         return 2
     try:
-        parsed = json.loads(secret)
-    except json.JSONDecodeError as exc:
-        print(f"SECRET_KEY must be valid JSON (line {exc.lineno}, column {exc.colno}).", file=sys.stderr)
-        return 2
-    if not isinstance(parsed, dict):
-        print("SECRET_KEY JSON must be an object copied from the Remnawave Node form.", file=sys.stderr)
+        validate_secret_key(secret)
+    except ValueError as exc:
+        print(f"{exc}", file=sys.stderr)
         return 2
 
     original = compose.read_text(encoding="utf-8")
     lines = original.splitlines()
     matches = [
         i for i, line in enumerate(lines)
-        if re.match(r"^\s*-\s*SECRET_KEY\s*=", line)
+        if re.match(r"^\\s*-\\s*SECRET_KEY\\s*=", line)
     ]
     if len(matches) != 1:
         print(f"Expected exactly one SECRET_KEY environment entry; found {len(matches)}.", file=sys.stderr)
@@ -53,11 +68,12 @@ def main() -> int:
         print("Existing SECRET_KEY entry is not the expected eGamesAPI placeholder.", file=sys.stderr)
         return 2
 
-    # JSON string quoting is also valid YAML double-quoted scalar syntax.
-    lines[index] = re.match(r"^(\s*-\s*)", lines[index]).group(1) + json.dumps(
+    # Preserve the exact Base64 string returned by Remnawave. JSON quoting
+    # also produces a YAML-safe double-quoted scalar for the Compose list item.
+    lines[index] = re.match(r"^(\\s*-\\s*)", lines[index]).group(1) + json.dumps(
         "SECRET_KEY=" + secret, ensure_ascii=False
     )
-    updated = "\n".join(lines) + ("\n" if original.endswith("\n") else "")
+    updated = "\\n".join(lines) + ("\\n" if original.endswith("\\n") else "")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = compose.with_name(compose.name + f".before-secret-key.{stamp}")
