@@ -205,6 +205,6 @@ The following baseline decisions are captured in [CONFIGURATION_TARGET.md](CONFI
 
 Candidate external provider defaults are now defined in the target architecture: package `haproxy`, binary `/usr/sbin/haproxy`, config `/etc/haproxy/haproxy.cfg`, service `haproxy.service`. Runtime discovery must verify the actual unit ExecStart/config path and block implicit takeover of pre-existing non-default config. External mode remains unavailable until provider implementation and disposable-VM acceptance.
 
-The Shadowsocks bind/network/method settings are not carried forward because no production consumer exists; the current bridge contract actively consumes only enabled + port.
+The Shadowsocks bind/network/method settings are not carried forward because no production consumer exists; the current bridge contract actively consumes only enabled + port. The export map now has a parity regression: all 57 active legacy keys (including the case-sensitive `MTProxyL_DIR`) map to exactly one allowlisted export; the four orphaned keys are excluded, and six new target fields cover provider selection, external HAProxy paths and the WARP opt-in flag.
 
 The source inventory itself is complete for the tracked Bash/Python files and current config examples. Four of the 61 current keys are orphaned: `SELFSTEAL_HOST` and the three unused Shadowsocks bridge fields. They should not be carried into schema v1 without a real consumer. Final field validators still require the two confirmations above. No runtime configuration code has been changed in this audit phase.
