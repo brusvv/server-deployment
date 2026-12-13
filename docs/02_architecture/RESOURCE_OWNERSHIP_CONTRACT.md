@@ -146,12 +146,14 @@ For Uninstall specifically, an unknown resource is never stopped as a preliminar
 
 ## 8. Current implementation status
 
-At the time this contract is introduced:
+The first side-effect-free ownership schema slice is now implemented:
 
-- `modules/09-uninstall-components.sh` still performs read-only discovery by systemd name pattern and configured path existence so it can explain what would have been affected.
-- It now exits before confirmation, service stop, Compose shutdown, unit-file removal or path deletion because no durable ownership ledger is wired into those paths.
-- The legacy destructive implementation remains below the fail-closed guard as dormant code; it is not reachable through the current component-removal entrypoint.
-- The guard is a temporary safety mitigation, not an ownership implementation. Component removal is unavailable until ledger validation and resource creation/adoption recording are implemented.
-- The safe implementation sequence is to add ledger primitives, instrument resource creation/adoption points, add read-only inventory and conflict reporting, then authorize narrowly scoped removal.
+- `lib/ownership/schema.py` validates ledger schema v1, canonical installation/resource/operation IDs, closed resource types, resource-specific identity fields, creation/adoption provenance, UTC timestamps, evidence shape, lifecycle values, duplicate IDs/identities and secret-like field names.
+- `tests/ownership-schema.py` covers the pure schema contract. It is included in the fast CI suite and test manifest.
+- Schema validation is deliberately not treated as ownership proof. It does not inspect systemd, Docker, filesystem objects or remote APIs.
+- No durable ledger reader/writer, lock, journal, installation identity bootstrap, resource creation hooks or adoption workflow exists yet.
+- `modules/09-uninstall-components.sh` performs read-only discovery and exits before confirmation or mutation. Its former destructive implementation has been removed. Component removal remains unavailable.
+
+Next implementation sequence: secure root-only ledger persistence with no-follow directory/file handling and atomic writes; read-only resource inspectors; creation/adoption recording; then a plan-only uninstall workflow. Destructive removal must remain disabled until those pieces and fault-injection tests are complete.
 
 Until that work is complete, preserve resources whose ownership cannot be proven. Do not add a blanket compatibility restriction that prevents inspection of unverified MTProxyL installations; compatibility and ownership remain separate dimensions.
