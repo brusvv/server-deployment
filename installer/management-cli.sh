@@ -15,6 +15,7 @@ Usage:
   manage.sh status --json
   manage.sh preflight config
   manage.sh routing status --json
+  manage.sh routing inspect [--all-inbounds]
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -26,6 +27,8 @@ Commands:
       Run the read-only installer configuration preflight (human-readable output).
   status --json
       Read-only host and deployment overview snapshot (JSON; partial v1).
+  routing inspect [--all-inbounds]
+      Run a read-only quick domain route inspection.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
@@ -83,6 +86,14 @@ case "$1" in
     ;;
   routing)
     case "${2:-}" in
+      inspect)
+        if (($# > 2)) || { (($# == 2)) && [[ "$2" != --all-inbounds ]]; }; then
+          fail_usage "expected: routing inspect [--all-inbounds]"
+        fi
+        source "$ROOT_DIR/installer/management-actions.sh"
+        if (($# == 2)); then management_action routing.domain.inspect.quick --all-inbounds
+        else management_action routing.domain.inspect.quick; fi
+        ;;
       status)
         [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing status currently requires --json"
         source "$ROOT_DIR/installer/management-actions.sh"
