@@ -175,6 +175,12 @@ def main():
         assert invalid_range.returncode == 1
         assert "[BLOCK] некорректный диапазон портов" in invalid_range.stdout
 
+        invalid_range_json = run(command + ["--target-public-port", "70000", "--json"])
+        assert invalid_range_json.returncode == 1
+        invalid_report = json.loads(invalid_range_json.stdout)
+        assert invalid_report["status"] == "BLOCKED"
+        assert invalid_report["counts"]["BLOCK"] == 1
+
         # The inspector is strictly read-only.
         for path, value in before.items():
             assert path.read_bytes() == value, f"inspector modified {path}"
