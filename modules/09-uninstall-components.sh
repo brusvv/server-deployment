@@ -63,8 +63,8 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'NOTICE'
 
 ВНИМАНИЕ: это необратимое действие. Будут удалены контейнеры Remnawave,
-Compose-сети и именованные тома. Данные базы, хранящиеся в этих томах, будут
-уничтожены. Также будут удалены каталоги MTProxyL/HAProxy и состояние
+Compose-сети, именованные тома и образы, используемые сервисами этого Compose-проекта.
+Данные базы, хранящиеся в томах, будут уничтожены. Образы других проектов не затрагиваются. Также будут удалены каталоги MTProxyL/HAProxy и состояние
 Server Deployment (включая ключи регистрации WARP и общий API-токен Remnawave).
 Резервная копия файлов проекта НЕ содержит Docker volumes и базу данных.
 
@@ -79,7 +79,7 @@ else
 cat <<'NOTICE'
 
 WARNING: This is destructive. Remnawave containers, Compose networks and named
-volumes are removed. Database contents stored in those volumes are destroyed.
+volumes and images used by this Compose project are removed. Database contents stored in those volumes are destroyed. Images belonging to other projects are not targeted.
 Configured MTProxyL/HAProxy directories and Server Deployment state (including
 WARP registration keys and the shared Remnawave API token) are also removed.
 A project file backup does NOT contain Docker volumes/database.
@@ -97,9 +97,9 @@ fi
 for compose in "${compose_files[@]}"; do
   dir="$(dirname -- "$compose")"
   if docker compose version >/dev/null 2>&1; then
-    (cd "$dir" && docker compose down --volumes --remove-orphans)
+    (cd "$dir" && docker compose down --rmi all --volumes --remove-orphans)
   elif docker-compose version >/dev/null 2>&1; then
-    (cd "$dir" && docker-compose down --volumes --remove-orphans)
+    (cd "$dir" && docker-compose down --rmi all --volumes --remove-orphans)
   else
     die "$(_sd_msg "Compose file found but Docker Compose is unavailable; refusing to remove files while containers may still run." "Найден Compose-файл, но Docker Compose недоступен. Отказ от удаления файлов, пока контейнеры могут работать.")"
   fi
