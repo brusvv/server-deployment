@@ -646,14 +646,15 @@ def inspect(args) -> int:
             owners = {owner for item in found for owner in item.owners}
             if "haproxy" in owners:
                 report.add("PASS", label, "HAProxy process name reported by ss")
-                if not item.pids:
+                listener_pids = sorted({pid for listener in found for pid in listener.pids})
+                if not listener_pids:
                     report.add("BLOCK", f"{label} cgroup",
                                "ss did not expose a PID; unit ownership cannot be verified")
                 elif not cgroup_valid:
                     report.add("BLOCK", f"{label} cgroup",
                                "systemd ControlGroup is unavailable or unscoped")
                 else:
-                    for listener_pid in item.pids:
+                    for listener_pid in listener_pids:
                         belongs, evidence = pid_in_unit_cgroup(
                             listener_pid, unit_cgroup, pathlib.Path(args.proc_root)
                         )
