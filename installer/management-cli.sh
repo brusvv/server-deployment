@@ -85,7 +85,7 @@ case "$1" in
       updates)
         [[ "${3:-}" == status && "${4:-}" == --json && $# -eq 4 ]] || fail_usage "expected: routing updates status --json"
         source "$ROOT_DIR/installer/management-actions.sh"
-        management_action routing.source_updates.inspect --json
+        management_action routing.sourceupdates.inspect --json
         ;;
       *)
         fail_usage "expected: routing status --json, routing sources --json, or routing updates status --json"
