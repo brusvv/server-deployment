@@ -1,6 +1,6 @@
 # Management Navigation and Overview Contract
 
-> Status: target contract for the management UI and CLI.
+> Status: target contract; initial partial provider and shared `status --json` / TUI Overview entry are implemented.
 > Scope: day-2 management only. Installer/profile selection remains a separate surface.
 
 ## 1. Navigation is not an action
@@ -89,6 +89,10 @@ The first Overview implementation should be deliberately small:
 Do not make Overview fail completely because one component is missing or times out. Each provider has a bounded timeout and returns an explicit UNKNOWN/DEGRADED result. Aggregate status is derived from component statuses and criticality, with the underlying component details always available.
 
 Do not query remote APIs or perform network mutations just to render Overview. API connectivity is a separate capability with explicit timeout and redaction.
+
+### 3.2 Initial implementation boundary (partial v1)
+
+`lib/system_overview.py` currently provides host identity, OS/kernel and uptime, a bounded local Docker daemon/Compose CLI probe, and a typed component envelope. It intentionally reports aggregate status `UNKNOWN` because Remnawave Compose health, ingress topology and protection inspectors are not yet composed as structured providers. A missing or timed-out Docker probe is not presented as healthy. Ownership remains `UNKNOWN` throughout this initial slice. The `manage.sh status --json` CLI and the TUI Overview screen invoke the same `system.overview.inspect` action ID. The TUI entry is temporarily appended as option 9; top-level navigation reordering remains deferred until the action inventory migration is further along.
 
 ## 4. Overview presentation
 
