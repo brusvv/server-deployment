@@ -15,7 +15,7 @@ Usage:
   manage.sh status --json
   manage.sh routing status --json
   manage.sh ingress haproxy-bootstrap status [--json]
-  manage.sh ingress mtproxyl inspect
+  manage.sh ingress mtproxyl inspect [--json]
 
 Commands:
   status --json
@@ -24,7 +24,7 @@ Commands:
       Read-only routing/protection status snapshot (JSON).
   ingress haproxy-bootstrap status [--json]
       Read-only status of the managed SNI bootstrap lifecycle.
-  ingress mtproxyl inspect
+  ingress mtproxyl inspect [--json]
       Read-only inspection of MTProxyL and its HAProxy runtime.
 
 With no arguments, manage.sh opens the interactive management menu.
@@ -85,9 +85,14 @@ case "$1" in
         fi
         ;;
       mtproxyl)
-        [[ "${3:-}" == inspect && $# -eq 3 ]] || fail_usage "expected: ingress mtproxyl inspect"
+        [[ "${3:-}" == inspect && $# -ge 3 && $# -le 4 ]] || fail_usage "expected: ingress mtproxyl inspect [--json]"
+        if (($# == 4)) && [[ "$4" != --json ]]; then fail_usage "expected optional --json only"; fi
         load_runtime_config
-        management_action mtproxyl.runtime.inspect
+        if (($# == 4)); then
+          management_action mtproxyl.runtime.inspect --json
+        else
+          management_action mtproxyl.runtime.inspect
+        fi
         ;;
       *)
         fail_usage "unknown ingress command: ${2:-<missing>}"
