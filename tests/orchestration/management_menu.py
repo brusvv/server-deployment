@@ -102,7 +102,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
         if language is None:
             assert exit_code == 0, rendered
-            assert "Select language" in plain, rendered
+            assert "LANGUAGE SELECTION" in plain, rendered
             assert "SERVER MANAGEMENT" not in plain, rendered
             return
         assert exit_code == 0, rendered
