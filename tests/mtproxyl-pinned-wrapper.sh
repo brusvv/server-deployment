@@ -158,4 +158,4 @@ expect_failure "Unresolvable Selfmask domain" "SELFMASK_DOMAIN has no resolvable
 printf '\n# tampered\n' >> "$fixture/vendor/mtproxyl/1.8.21/install.sh"
 expect_failure "Tampered vendor entrypoint" "Vendored MTProxyL installer hash mismatch" "$fixture"
 
-echo "Pinned MTProxyL wrapper preflight tests passed."
+echo "MTProxyL bootstrap wrapper preflight tests passed."
