@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from lib.ingress.runtime_evidence import assess_mtproxyl_runtime_report
+
 PROVIDER_IDS = ("MTPROXYL_MANAGED", "EXTERNAL_HAPROXY")
 
 
@@ -25,6 +27,7 @@ class IngressProvider:
         candidates: list[dict[str, Any]],
         listeners: list[dict[str, Any]],
         warnings: list[str],
+        runtime_report: Any = None,
     ) -> dict[str, Any]:
         matches = [row for row in candidates if row.get("provider_candidate") == self.candidate_kind()]
         units = {row.get("unit") for row in matches}
@@ -84,7 +87,15 @@ class IngressProvider:
             "proxy_protocol_compatibility": "UNKNOWN",
             "traffic_acceptance": "UNKNOWN",
         }
+        runtime_evidence = None
+        if self.provider_id == "MTPROXYL_MANAGED" and runtime_report is not None:
+            runtime_evidence = assess_mtproxyl_runtime_report(runtime_report)
+            if runtime_evidence["valid"]:
+                capabilities.update(runtime_evidence["capabilities"])
+
         evidence = []
+        if runtime_evidence is not None:
+            evidence.extend(runtime_evidence["evidence"])
         for candidate in matches:
             evidence.extend(candidate.get("evidence", []))
         if owned_listeners:
@@ -109,6 +120,7 @@ class IngressProvider:
             "status": status,
             "adoption": "NOT_PERFORMED",
             "candidate_units": sorted(units),
+            "runtime_evidence_valid": bool(runtime_evidence and runtime_evidence["valid"]),
         }
 
 
@@ -125,9 +137,10 @@ def assess_providers(
     candidates: list[dict[str, Any]],
     listeners: list[dict[str, Any]],
     warnings: list[str],
+    runtime_report: Any = None,
 ) -> list[dict[str, Any]]:
     adapters = (MtproxylManagedIngressProvider(), ExternalHaproxyProvider())
     return [
-        adapter.inspect(selected_provider, candidates, listeners, warnings)
+        adapter.inspect(selected_provider, candidates, listeners, warnings, runtime_report)
         for adapter in adapters
     ]
