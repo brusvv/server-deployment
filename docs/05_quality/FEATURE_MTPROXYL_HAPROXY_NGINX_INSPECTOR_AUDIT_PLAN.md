@@ -526,3 +526,6 @@ The first discovery contract reports:
 A custom-named service is discoverable when an observed HAProxy listener PID maps through procfs to its service cgroup; it is not required to be named `haproxy.service`. The external classification is only a candidate label, not proof that Server Deployment owns or may modify that service. The command does not install packages, adopt configuration, alter listeners, or set a provider. The existing `services.env` remains unchanged and provider selection remains UNKNOWN until a later explicit configuration workflow is designed.
 
 Regression coverage uses fake `systemctl`/`ss` outputs and temporary procfs data, including a custom-named external unit. The command is registered in the non-interactive CLI and fast CI. No TUI selection, provider lifecycle, config rendering, cutover, or automatic adoption is implemented in this stage.
+
+
+The discovery output also extracts the configured HAProxy binary and `-f` config paths from each systemd `ExecStart`. Port conflicts are evaluated across all addresses on a port (including wildcard/public binds overlapping loopback binds); conflict states are explicit and produce exit code 1. This is a discovery failure signal, not a cutover or repair action.
