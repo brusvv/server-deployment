@@ -60,7 +60,7 @@ case "$1" in
     exit 0
     ;;
   status)
-    [[ "$2" == --json && $# -eq 2 ]] || fail_usage "expected: status --json"
+    [[ "${2:-}" == --json && $# -eq 2 ]] || fail_usage "expected: status --json"
     source "$ROOT_DIR/installer/management-actions.sh"
     management_action system.overview.inspect --json
     ;;
