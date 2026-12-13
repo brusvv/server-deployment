@@ -13,11 +13,12 @@ def release(tag, assets, **extra):
     return {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets, **extra}
 
 
-def asset(name, digest, size=100):
+def asset(name, digest, size=100, tag=None):
     version = name.removeprefix("mtproxyl-").removesuffix(".tar.gz")
+    release_tag = tag or f"v{version}"
     return {"name": name, "digest": digest, "size": size,
             "browser_download_url": (
-                f"https://github.com/Liafanx/MTProxyL/releases/download/v{version}/{name}"
+                f"https://github.com/Liafanx/MTProxyL/releases/download/{release_tag}/{name}"
             )}
 
 
@@ -79,7 +80,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
     def test_unprefixed_release_tag_is_resolved_as_itself(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
         fetch, seen = self.fetch_payload([release("1.8.21", [
-            asset("mtproxyl-1.8.21.tar.gz", digest)
+            asset("mtproxyl-1.8.21.tar.gz", digest, tag="1.8.21")
         ])])
         result = discover(fetch)
         self.assertIn("https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/1.8.21", seen)
