@@ -95,7 +95,33 @@ def get_status(
         marker_valid = begin_count == 1 and end_count == 1 and config_text.index(MANAGED_BEGIN) < config_text.index(MANAGED_END)
         if marker_present and not marker_valid:
             details.append(_operator_text("Managed HAProxy markers are incomplete or duplicated.", "Маркеры управляемого блока HAProxy отсутствуют, дублируются или расположены неверно."))
-        service_active = runner(["systemctl", "is-active", "--quiet", service]).returncode == 0
+        unit = runner([
+            "systemctl", "show", service, "--no-page",
+            "-p", "ActiveState", "-p", "MainPID", "-p", "ExecStart",
+        ])
+        if unit.returncode != 0:
+            details.append(_operator_text("Could not inspect the configured HAProxy systemd unit.",
+                                          "Не удалось проверить настроенный systemd unit HAProxy."))
+            inspection_ok = False
+            unit_properties = {}
+        else:
+            unit_properties = {}
+            for line in (unit.stdout or "").splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    unit_properties[key] = value
+        service_active = unit_properties.get("ActiveState") == "active"
+        main_pid = unit_properties.get("MainPID", "")
+        unit_exec_start = unit_properties.get("ExecStart", "")
+        unit_identity_verified = (
+            main_pid.isdigit() and int(main_pid) > 1
+            and str(config) in unit_exec_start
+        )
+        if not unit_identity_verified:
+            details.append(_operator_text(
+                "The selected systemd unit does not prove a running HAProxy process using the configured file.",
+                "Выбранный systemd unit не подтверждает работающий процесс HAProxy с указанным конфигом."
+            ))
         ss = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
         if ss.returncode not in (0, 1):
             details.append(_operator_text("Could not inspect the bootstrap listener with ss.", "Не удалось проверить bootstrap listener с помощью ss."))
@@ -114,7 +140,7 @@ def get_status(
     elif not marker_valid and marker_present:
         state = "UNKNOWN"
     elif marker_present and marker_valid:
-        if listener_present and listener_is_haproxy and service_active and send_proxy == "1" and accept_confirmed == "1":
+        if listener_present and listener_is_haproxy and service_active and unit_identity_verified and send_proxy == "1" and accept_confirmed == "1":
             state = "ACTIVE"
         else:
             state = "DEGRADED"
@@ -139,6 +165,7 @@ def get_status(
         "listener_present": listener_present,
         "listener_is_haproxy": listener_is_haproxy,
         "service_active": service_active,
+        "unit_identity_verified": locals().get("unit_identity_verified", False),
         "xray_send_proxy": send_proxy,
         "xray_accept_proxy_protocol_confirmed": accept_confirmed,
         "listener": listener_output,
