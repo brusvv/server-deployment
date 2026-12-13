@@ -32,7 +32,16 @@ class IngressProvider:
             row for row in listeners
             if units.intersection(row.get("owner_units", []))
         ]
-        configured = selected_provider.get("value") == self.provider_id
+        selection_source = selected_provider.get("source", "not_configured")
+        if selection_source.startswith("invalid_value:"):
+            selection_state = "INVALID_SELECTION"
+        elif selection_source == "unreadable":
+            selection_state = "CONFIG_UNREADABLE"
+        elif selected_provider.get("value") not in PROVIDER_IDS:
+            selection_state = "UNCONFIGURED"
+        else:
+            selection_state = "CONFIGURED"
+        configured = selection_state == "CONFIGURED" and selected_provider.get("value") == self.provider_id
         detected = bool(matches)
         active = [row for row in matches if row.get("active_state") == "active"]
 
@@ -42,6 +51,8 @@ class IngressProvider:
             status = "NOT_DETECTED"
         elif not active:
             status = "INACTIVE_CANDIDATE"
+        elif selection_state in {"INVALID_SELECTION", "CONFIG_UNREADABLE"}:
+            status = selection_state
         elif not configured:
             status = "DETECTED_NOT_SELECTED"
         else:
@@ -90,6 +101,7 @@ class IngressProvider:
         return {
             "provider_id": self.provider_id,
             "configured": configured,
+            "selection_state": selection_state,
             "detected": detected,
             "ownership": ownership,
             "capabilities": capabilities,
