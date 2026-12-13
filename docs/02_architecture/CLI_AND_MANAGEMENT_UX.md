@@ -95,6 +95,7 @@ Target command families:
 ```bash
 manage.sh --help
 manage.sh routing status --json
+manage.sh routing sources --json
 manage.sh ingress haproxy-bootstrap status [--json]
 manage.sh ingress mtproxyl inspect [--json]
 
@@ -430,7 +431,7 @@ Root `manage.sh` dispatches explicit arguments to
 `installer/management-cli.sh`; no arguments preserve the current interactive
 menu path. Both adapters now invoke the same allow-listed
 `installer/management-actions.sh` dispatcher for the implemented action
-IDs: `system.overview.inspect`, `routing.status.inspect`,
+IDs: `system.overview.inspect`, `routing.status.inspect`, `routing.sources.list`,
 `haproxy.bootstrap.inspect`, and `mtproxyl.runtime.inspect`. The Overview TUI
 screen and `status --json` CLI both invoke `system.overview.inspect`. The TUI remains TTY-only. The CLI adapter does not
 expose mutations, does not reimplement inspector logic and does not change
