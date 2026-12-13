@@ -7,13 +7,15 @@
 
 ## Findings and current disposition
 
-### AUD-001 — Uninstall must fail closed when service stop cannot be proven
+### AUD-001 — Uninstall must fail closed when ownership and service state cannot be proven
 
-**Status: implemented; CI-covered.**
+**Status: ownership risk mitigated by disabling component removal; full ownership implementation pending.**
 
-`modules/09-uninstall-components.sh` now aborts before deleting managed files when `systemctl disable --now` fails, when `systemctl is-active` still reports active, or when service state cannot be established. Unit files are removed only after stop checks and conservative Compose teardown succeed. Compose cleanup no longer requests volume/image deletion or orphan removal; there is no global prune.
+The previous stop-state checks were insufficient: service names, configured paths and Compose file locations are discovery signals, not proof of ownership. The component-removal entrypoint now displays the discovered inventory and exits before confirmation or any mutation. It does not stop systemd units, run Compose down, remove unit files or delete component/state paths.
 
-**Limit:** this does not prove exclusive ownership of every Docker resource. Images, volumes and orphan resources are deliberately preserved rather than aggressively cleaned.
+This intentionally makes component removal unavailable until the ownership ledger, resource-creation records and explicit adoption workflow exist. The old destructive implementation remains unreachable behind the fail-closed guard and must not be re-enabled by removing the guard alone.
+
+The separate self-removal action is unchanged.
 
 ### AUD-002 — Docker cleanup must not destroy resources without exclusive ownership proof
 
@@ -41,12 +43,12 @@ The symlink policy is intentionally conservative. Existing backups containing sy
 
 ### Batch A — Fail-closed uninstall
 
-**Implemented at the current checkpoint; CI passed on exact HEAD.**
+**Temporary mitigation implemented; ownership-aware removal remains blocked.**
 
-1. Stop/disable failures block deletion.
-2. Inactive service state must be confirmed; unknown state blocks deletion.
-3. Docker teardown is conservative and preserves images, volumes and orphans.
-4. Mocked systemd and static contracts cover the fail-closed behavior.
+1. Component removal reports discovered resources, then exits before confirmation or side effects.
+2. No discovered service is stopped and no Compose project or configured path is deleted.
+3. The separate self-removal workflow remains independent.
+4. PTY acceptance asserts that unknown resources remain untouched and no mocked systemctl/Docker mutation occurs.
 
 ### Batch B — Archive validation
 
