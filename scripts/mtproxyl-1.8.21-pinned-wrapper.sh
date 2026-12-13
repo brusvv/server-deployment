@@ -76,6 +76,7 @@ shift || true
 command -v ss >/dev/null 2>&1 || die "$(ui_msg "ss (iproute2) is required." "Требуется ss (iproute2).")" "Требуется ss (iproute2)."
 command -v git >/dev/null 2>&1 || die "$(ui_msg "git is required to verify the vendored upstream file." "Для проверки встроенного файла upstream требуется git.")" "Для проверки встроенного файла upstream требуется git."
 command -v getent >/dev/null 2>&1 || die "$(ui_msg "getent is required for DNS preflight." "Для предварительной проверки DNS требуется getent.")" "Для предварительной проверки DNS требуется getent."
+command -v python3 >/dev/null 2>&1 || die "$(ui_msg "python3 is required for pinned release verification." "Для проверки закреплённого релиза требуется python3.")" "Для проверки закреплённого релиза требуется python3."
 
 # These are trusted local project configuration files, also sourced by Server Deployment.
 set -a
@@ -169,6 +170,29 @@ actual_blob="$(git -C "$SD_ROOT" hash-object "$UPSTREAM_INSTALLER")" || die "$(u
 [[ "$actual_blob" == "$UPSTREAM_BLOB_SHA" ]] || die "$(ui_msg "Vendored MTProxyL installer hash mismatch; restore the pinned file from Git." "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git.")" "Хеш встроенного установщика MTProxyL не совпадает. Восстанови закреплённый файл из Git."
 bash -n "$UPSTREAM_INSTALLER" || die "$(ui_msg "Pinned upstream installer failed bash -n." "Закреплённый upstream-установщик не прошёл проверку bash -n.")" "Закреплённый upstream-установщик не прошёл проверку bash -n."
 
+# Resolve the archive digest from the same reviewed registry used by release discovery.
+PINNED_ARCHIVE_SHA256="$(python3 - "$SD_ROOT/config/mtproxyl-compatibility.json" "$UPSTREAM_VERSION" "$UPSTREAM_COMMIT" "$UPSTREAM_BLOB_SHA" <<'PY'
+import json, re, sys
+from pathlib import Path
+try:
+    registry = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    entry = registry["versions"][sys.argv[2]]
+    digest = entry["archive_sha256"]
+    valid = (
+        entry.get("status") == "verified"
+        and entry.get("commit") == sys.argv[3]
+        and entry.get("installer_blob") == sys.argv[4]
+        and isinstance(digest, str)
+        and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
+    )
+except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError):
+    valid = False
+if not valid:
+    raise SystemExit("compatibility registry does not contain the exact verified MTProxyL pin")
+print(digest)
+PY
+)" || die "$(ui_msg "Could not resolve the reviewed MTProxyL archive digest." "Не удалось получить закреплённую контрольную сумму архива MTProxyL.")" "Не удалось получить закреплённую контрольную сумму архива MTProxyL."
+
 getent ahostsv4 "$SELFMASK_DOMAIN" >/dev/null 2>&1 || die "$(ui_msg "SELFMASK_DOMAIN has no resolvable IPv4 A record from this VPS." "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS.")" "Для SELFMASK_DOMAIN не найдена разрешаемая IPv4 A-запись с этого VPS."
 # WEB is intentionally disabled during bootstrap. Its DNS and :443 path are
 # checked by the later WEB/cutover preflight, not by this temporary MTProto leg.
@@ -193,7 +217,15 @@ fi
 export MTPROXYL_BRANCH="$UPSTREAM_COMMIT"
 
 info "$(ui_msg "Starting pinned MTProxyL bootstrap (Manager / binary Telemt / MTProto only / embedded HAProxy / WEB disabled)." "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен).")" "Запуск закреплённого bootstrap MTProxyL (Manager / binary Telemt / только MTProto / встроенный HAProxy / WEB выключен)."
-exec bash "$UPSTREAM_INSTALLER" -- \
+PATCHED_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/mtproxyl-1.8.21-pinned.XXXXXX")" || die "$(ui_msg "Could not create a temporary pinned installer." "Не удалось создать временную копию закреплённого установщика.")" "Не удалось создать временную копию закреплённого установщика."
+trap 'rm -f -- "${PATCHED_INSTALLER:-}"' EXIT
+python3 "$SD_ROOT/scripts/mtproxyl_pinned_installer.py" \
+  --source "$UPSTREAM_INSTALLER" \
+  --destination "$PATCHED_INSTALLER" \
+  --expected-sha256 "$PINNED_ARCHIVE_SHA256" || die "$(ui_msg "Could not add the immutable archive digest check to the pinned installer." "Не удалось добавить проверку закреплённой суммы архива в установщик.")" "Не удалось добавить проверку закреплённой суммы архива в установщик."
+chmod 0700 "$PATCHED_INSTALLER"
+export MTPROXYL_EXPECTED_ARCHIVE_SHA256="$PINNED_ARCHIVE_SHA256"
+bash "$PATCHED_INSTALLER" -- \
   --mode manager \
   --engine binary \
   --proxy-mode mtproto \
