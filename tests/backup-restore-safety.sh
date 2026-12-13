@@ -54,8 +54,12 @@ grep -q "VALID" <<<"$list_output"
 grep -q "tar.gz" <<<"$list_output"
 
 printf 'modified\n' > "$tmp/remnawave/marker"
-run_backup restore "$tmp/archive-source/imported.tar.gz"
-grep -qx 'original' "$tmp/remnawave/marker" || { echo "Restore did not recover original file" >&2; exit 1; }
+if run_backup restore "$tmp/archive-source/imported.tar.gz" >"$tmp/restore-disabled.out" 2>&1; then
+  echo "Unsafe non-transactional restore was unexpectedly allowed" >&2
+  exit 1
+fi
+grep -q "Restore is temporarily disabled" "$tmp/restore-disabled.out"
+grep -qx 'modified' "$tmp/remnawave/marker" || { echo "Disabled restore changed the destination file" >&2; exit 1; }
 
 # A backup containing symlink members must fail before publishing an unusable archive.
 ln -s "$tmp/outside-target" "$tmp/remnawave/unsafe-link"
@@ -68,10 +72,10 @@ after_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-dep
 [[ "$before_count" -eq "$after_count" ]] || { echo "Rejected symlink backup left a published archive" >&2; exit 1; }
 rm -- "$tmp/remnawave/unsafe-link"
 
-as_root find "$tmp/backups" -maxdepth 1 -type f -name 'pre-restore-*.tar.gz' | grep -q . || {
-  echo "Restore did not create a pre-restore safety backup" >&2
+if as_root find "$tmp/backups" -maxdepth 1 -type f -name 'pre-restore-*.tar.gz' | grep -q .; then
+  echo "Disabled restore unexpectedly started a pre-restore operation" >&2
   exit 1
-}
+fi
 [[ "$(as_root stat -c '%a' "$tmp/backups")" == "700" ]] || { echo "Backup directory permissions are not 0700" >&2; exit 1; }
 
 write_services_config <<EOF
