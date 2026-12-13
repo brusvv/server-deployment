@@ -18,7 +18,7 @@ from lib.configuration.schema import ConfigurationError
 
 EXPORTS: dict[str, tuple[str, ...]] = {
     "INGRESS_PROVIDER": ("ingress", "provider"),
-    "MTPROXYL_DIR": ("ingress", "mtproxyl_managed", "mtproxyl_dir"),
+    "MTProxyL_DIR": ("ingress", "mtproxyl_managed", "mtproxyl_dir"),
     "MTPROXYL_SETTINGS": ("ingress", "mtproxyl_managed", "settings_path"),
     "MTPROXYL_BOOTSTRAP_PORT": ("ingress", "mtproxyl_managed", "bootstrap_port"),
     "HAPROXY_CONFIG": ("ingress", "mtproxyl_managed", "haproxy_config"),
