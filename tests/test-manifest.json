@@ -913,6 +913,18 @@
         "python3"
       ],
       "notes": "Validates stable action IDs, safety metadata, adapter paths, result exit codes, RU/EN message keys and parity between the registry, allow-listed dispatcher, management CLI and TUI callsites."
+    },
+    {
+      "id": "management-menu-catalog",
+      "path": "tests/management-menu-catalog.py",
+      "area": "management",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Checks every manage_run menu label against the machine-readable catalog, validates safety metadata and ensures only explicitly migrated actions are marked as shared-dispatcher actions."
     }
   ],
   "required_coverage": [
