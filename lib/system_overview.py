@@ -13,11 +13,22 @@ import json
 import pathlib
 import platform
 import subprocess
+import os
 import sys
 from typing import Any
 
 SCHEMA_VERSION = 1
 COMMAND_TIMEOUT_SECONDS = 2.0
+INSPECTOR_TIMEOUT_SECONDS = 4.0
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+REMNAWAVE_CONTAINERS = {
+    "remnawave-db": True,
+    "remnawave-redis": True,
+    "remnawave": True,
+    "remnawave-nginx": False,
+    "remnawave-subscription-page": False,
+    "remnanode": False,
+}
 
 
 def _read_os_release(path: pathlib.Path = pathlib.Path("/etc/os-release")) -> str | None:
@@ -77,6 +88,149 @@ def _component(
         "warnings": warnings or [],
         "last_operation_id": None,
     }
+
+
+
+def _run_json_command(argv: list[str], timeout: float = INSPECTOR_TIMEOUT_SECONDS) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        result = subprocess.run(
+            argv, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, check=False, timeout=timeout,
+        )
+    except FileNotFoundError:
+        return None, "command_not_installed"
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except OSError:
+        return None, "execution_error"
+    if result.returncode:
+        return None, "command_failed"
+    try:
+        value = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError):
+        return None, "invalid_json"
+    return (value, None) if isinstance(value, dict) else (None, "invalid_json")
+
+
+def _remnawave_compose_probe(command_runner) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    output, error = command_runner([
+        "docker", "ps", "-a", "--filter", "label=com.docker.compose.project",
+        "--format", "{{json .}}",
+    ])
+    if error:
+        return _component(
+            "remnawave.compose", "UNKNOWN", "UNKNOWN", [],
+            [f"compose_container_probe_{error}"],
+        ), None
+
+    containers: dict[str, dict[str, str]] = {}
+    try:
+        for line in (output or "").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("Names") or "").lstrip("/")
+            if name in REMNAWAVE_CONTAINERS:
+                containers[name] = {
+                    "state": str(row.get("State") or "").lower(),
+                    "status": str(row.get("Status") or "").lower(),
+                }
+    except (TypeError, json.JSONDecodeError):
+        return _component(
+            "remnawave.compose", "UNKNOWN", "UNKNOWN", [],
+            ["compose_container_probe_invalid_json"],
+        ), None
+
+    if not containers:
+        return _component(
+            "remnawave.compose", "UNKNOWN", "UNKNOWN", [],
+            ["known_remnawave_compose_containers_not_detected"],
+        ), {"detected": 0, "expected": len(REMNAWAVE_CONTAINERS)}
+
+    missing = sorted(set(REMNAWAVE_CONTAINERS) - set(containers))
+    stopped = sorted(name for name, row in containers.items() if row["state"] != "running")
+    unhealthy = sorted(
+        name for name, row in containers.items()
+        if REMNAWAVE_CONTAINERS[name] and "(unhealthy)" in row["status"]
+    )
+    health_unknown = sorted(
+        name for name, row in containers.items()
+        if REMNAWAVE_CONTAINERS[name]
+        and "(healthy)" not in row["status"]
+        and "(unhealthy)" not in row["status"]
+    )
+    evidence = [
+        f"compose_container:{name}:{row['state'] or 'unknown'}"
+        for name, row in sorted(containers.items())
+    ]
+    warnings = []
+    if missing:
+        warnings.append("remnawave_compose_containers_missing:" + ",".join(missing))
+    if stopped:
+        warnings.append("remnawave_compose_containers_not_running:" + ",".join(stopped))
+    if unhealthy:
+        warnings.append("remnawave_compose_health_unhealthy:" + ",".join(unhealthy))
+    if health_unknown:
+        warnings.append("remnawave_compose_health_unknown:" + ",".join(health_unknown))
+
+    complete = not missing
+    running = not stopped
+    observed = "ACTIVE" if complete and running else "DEGRADED"
+    if stopped or unhealthy:
+        health = "DEGRADED"
+    elif complete and running and not health_unknown:
+        health = "HEALTHY"
+    else:
+        health = "UNKNOWN"
+    return _component("remnawave.compose", observed, health, evidence, warnings), {
+        "detected": len(containers), "expected": len(REMNAWAVE_CONTAINERS),
+        "missing": missing, "stopped": stopped, "unhealthy": unhealthy,
+        "health_unknown": health_unknown,
+    }
+
+
+def _haproxy_bootstrap_probe() -> tuple[dict[str, Any], dict[str, Any] | None]:
+    services_env = ROOT / "config" / "services.env"
+    config = os.environ.get("HAPROXY_CONFIG", "/opt/mtproxyl/haproxy-custom.cfg")
+    service = os.environ.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
+    payload, error = _run_json_command([
+        sys.executable, str(ROOT / "lib" / "haproxy_bootstrap_manager.py"),
+        "--services-env", str(services_env), "--config", config,
+        "--service", service, "status", "--json",
+    ])
+    if error:
+        return _component(
+            "ingress.haproxy_bootstrap", "UNKNOWN", "UNKNOWN", [],
+            [f"haproxy_bootstrap_inspector_{error}"],
+        ), None
+    state = str(payload.get("state") or "UNKNOWN").upper()
+    observed = {"ACTIVE": "ACTIVE", "OFF": "INACTIVE", "DEGRADED": "DEGRADED", "CONFLICT": "CONFLICT"}.get(state, "UNKNOWN")
+    health = {"ACTIVE": "HEALTHY", "OFF": "UNKNOWN", "DEGRADED": "DEGRADED", "CONFLICT": "DEGRADED"}.get(state, "UNKNOWN")
+    evidence = [
+        f"bootstrap_state:{state}",
+        f"managed_block:{bool(payload.get('managed_block'))}",
+        f"listener_present:{bool(payload.get('listener_present'))}",
+        f"service_active:{bool(payload.get('service_active'))}",
+    ]
+    warnings = [str(item) for item in payload.get("details", []) if isinstance(item, str)]
+    return _component("ingress.haproxy_bootstrap", observed, health, evidence, warnings), {
+        "state": state,
+        "bootstrap_port": payload.get("bootstrap_port"),
+        "managed_block": payload.get("managed_block"),
+        "listener_present": payload.get("listener_present"),
+        "service_active": payload.get("service_active"),
+    }
+
+
+def _protection_readiness_probe() -> tuple[dict[str, Any] | None, str | None]:
+    payload, error = _run_json_command([
+        sys.executable, str(ROOT / "lib" / "routing" / "protection_manager.py"), "status",
+    ])
+    if error:
+        return None, error
+    return payload, None
 
 
 def build_snapshot(
