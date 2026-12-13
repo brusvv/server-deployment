@@ -174,3 +174,35 @@ This is a documented limitation rather than an undisclosed behavior, but it mean
 
 **Additional audit item:** inspect archive/destination race windows between validation and privileged extraction; ensure the implementation cannot follow a symlink introduced or changed after validation.
 
+
+
+### AUD-008 — Shell and Python readers do not share one configuration grammar
+
+**Severity:** P1 / configuration correctness and security boundary  
+**Evidence:** `lib/config.sh::load_config`, `lib/haproxy_bootstrap_manager.py::parse_env`, `scripts/mtproxyl-bootstrap-wrapper.sh`, `config/services.env`.
+
+The primary shell loader sources `ports.env`, `services.env`, and `domains.env` as Bash programs. The MTProxyL bootstrap wrapper independently sources the same files. In contrast, the Python bootstrap manager parses `services.env` with a restricted KEY=value regular expression, rejects duplicate keys, and silently skips lines that do not match its grammar.
+
+These are materially different contracts: shell sourcing supports shell expansions/commands and later assignments override earlier ones; the Python parser supports only a subset and treats duplicates as errors. A file can therefore be accepted with one meaning by Bash and another meaning (or be partially ignored) by Python. The current config is trusted operator input, so this is not by itself proof of an exploitable remote-input vulnerability; it is a real source-of-truth and correctness risk.
+
+**Required behavior:** define one documented env grammar and precedence contract. Either constrain config files to a strict data-only format and parse them consistently, or explicitly separate trusted shell config from machine-readable state/config. Reject malformed and duplicate keys consistently; do not silently skip malformed non-comment lines. Add cross-parser contract tests for quoting, whitespace, comments, duplicate keys, empty values, variable expansion, malformed lines and precedence. Do not remove shell sourcing until migration compatibility is tested.
+
+### AUD-009 — Archive destination validation has a time-of-check/time-of-use window
+
+**Severity:** P1 / privileged restore path safety  
+**Files:** `lib/backup_archive.py::validate_archive`, `modules/07-backup.sh::restore_backup`.
+
+The validator checks destination parent components and existing destination symlinks before extraction. Restore then invokes a separate privileged `tar -xzf ... -C /` process. The validation and extraction do not hold directory file descriptors or otherwise pin the checked path components, so a privileged/local actor able to replace a destination directory with a symlink between the check and extraction may change where extraction writes. The archive is copied to a root-owned temporary file before validation, which reduces archive-substitution risk, but it does not close the destination-path race.
+
+This is a TOCTOU hardening gap, not evidence that an unprivileged remote attacker can currently trigger it under the expected single-operator model.
+
+**Required behavior:** extract into a private staging root; validate the staged tree; apply through a path-safe helper that pins directory descriptors and refuses symlink traversal (or use an equivalent carefully reviewed mechanism). Add a race-oriented test/harness where feasible. Keep direct extraction into `/` blocked until the hardened apply path is implemented.
+
+### AUD-010 — HAProxy integration currently assumes MTProxyL owns the HAProxy instance
+
+**Severity:** P1 / feature-scope and architecture constraint  
+**Evidence:** `config/services.env`, `modules/05-haproxy.sh`, `modules/04-mtproxyl.sh`, `lib/haproxy_bootstrap_manager.py`, MTProxyL readiness/runtime inspectors.
+
+The active configuration path, binary, service unit, settings checks and SNI lifecycle manager are all tied to the MTProxyL installation (`/opt/mtproxyl/haproxy-custom.cfg`, `/opt/mtproxyl-haproxy/sbin/haproxy`, `mtproxyl-haproxy.service`). The HAProxy stage requires MTProxyL's `FRONT_SERVER=haproxy` and custom-config mode. This is a valid current topology, but there is no provider abstraction or evidence that a standalone HAProxy can operate with MTProxyL/Telemt as an independent backend.
+
+**Required behavior:** keep the existing MTProxyL-managed mode as the only supported mode until a disposable-VM study proves Telemt can run without the bundled HAProxy and defines WEB/Selfmask/ACME ownership. Design explicit provider ownership and a staged migration contract before exposing an external-HAProxy option. See `INGRESS_TOPOLOGY_OPTIONS.md`.
