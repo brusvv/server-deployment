@@ -97,6 +97,28 @@ def read_selected_provider(path: pathlib.Path) -> dict[str, str]:
     return {"value": "UNKNOWN", "source": "not_configured"}
 
 
+def evaluate_selection(selected: dict[str, str], providers: list[dict[str, Any]]) -> dict[str, Any]:
+    value = selected.get("value", "UNKNOWN")
+    if value not in {"MTPROXYL_MANAGED", "EXTERNAL_HAPROXY"}:
+        return {"state": "UNCONFIGURED", "matching_units": [], "adoption": "NOT_PERFORMED"}
+    candidate = f"{value}_CANDIDATE"
+    matches = [row for row in providers if row["provider_candidate"] == candidate]
+    active = [row for row in matches if row["active_state"] == "active"]
+    if not matches:
+        state = "NO_MATCHING_CANDIDATE"
+    elif len(matches) > 1:
+        state = "AMBIGUOUS_CANDIDATES"
+    elif not active:
+        state = "INACTIVE_CANDIDATE"
+    else:
+        state = "CANDIDATE_PRESENT_NOT_ADOPTED"
+    return {
+        "state": state,
+        "matching_units": sorted(row["unit"] for row in matches),
+        "adoption": "NOT_PERFORMED",
+    }
+
+
 def is_public_bind(host: str) -> bool:
     if host in {"", "*", "0.0.0.0", "::"}:
         return True
@@ -273,6 +295,7 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
         "inspector": "ingress.provider.discovery",
         "status": status,
         "selected_provider": selected,
+        "selection_evaluation": evaluate_selection(selected, providers),
         "provider_candidates": providers,
         "listeners": listeners,
         "conflicts": conflicts,
