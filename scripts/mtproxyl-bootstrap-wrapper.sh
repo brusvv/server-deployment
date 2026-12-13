@@ -209,7 +209,7 @@ trap 'rm -f -- "${PATCHED_INSTALLER:-}"' EXIT
 python3 "$SD_ROOT/scripts/mtproxyl_pinned_installer.py" \
   --source "$UPSTREAM_INSTALLER" \
   --destination "$PATCHED_INSTALLER" \
-  --expected-sha256 "$PINNED_ARCHIVE_SHA256" \\
+  --expected-sha256 "$PINNED_ARCHIVE_SHA256" \
   --bootstrap || die "$(ui_msg "Could not add the immutable archive digest check to the pinned installer." "Не удалось добавить проверку закреплённой суммы архива в установщик.")" "Не удалось добавить проверку закреплённой суммы архива в установщик."
 chmod 0700 "$PATCHED_INSTALLER"
 export MTPROXYL_EXPECTED_ARCHIVE_SHA256="$PINNED_ARCHIVE_SHA256"
