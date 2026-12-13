@@ -50,7 +50,7 @@ manage_diagnostics_menu() {
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || return 0
     case "$choice" in
       1) manage_audit ;;
-      2) manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check ;;
+      2) manage_run "$(_menu_t manage_validate)" management_action system.validate ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
