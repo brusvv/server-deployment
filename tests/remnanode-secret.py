@@ -25,9 +25,9 @@ def run(compose: pathlib.Path, secret: str) -> subprocess.CompletedProcess[str]:
 
 def compose_fixture(path: pathlib.Path) -> None:
     path.write_text(
-        "services:\\n  remnanode:\\n    environment:\\n"
-        '      - NODE_PORT=2222\\n'
-        '      - SECRET_KEY="PUBLIC KEY FROM REMNAWAVE-PANEL"\\n',
+        "services:\n  remnanode:\n    environment:\n"
+        '      - NODE_PORT=2222\n'
+        '      - SECRET_KEY="PUBLIC KEY FROM REMNAWAVE-PANEL"\n',
         encoding="utf-8",
     )
 
