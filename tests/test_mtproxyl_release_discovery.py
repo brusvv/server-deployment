@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 import json
+import pathlib
+import tempfile
 import unittest
+
+from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
 
 from scripts.mtproxyl_release_discovery import API_URL, discover, DiscoveryError
 
@@ -104,6 +108,30 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         ]
         fetch, _ = self.fetch_payload(payload)
         self.assertEqual(discover(fetch), [])
+
+    def test_shared_registry_contains_only_reviewed_baseline(self):
+        registry = load_registry()
+        self.assertEqual(list(registry["versions"]), ["1.8.21"])
+        self.assertEqual(verified_version("1.8.21", registry)["commit"],
+                         "10b789b29a079be295a3bf850660832716a8bb83")
+        with self.assertRaises(CompatibilityRegistryError):
+            verified_version("1.8.24", registry)
+
+    def test_malformed_registry_schema_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "registry.json"
+            path.write_text(json.dumps({"schema_version": 99}), encoding="utf-8")
+            with self.assertRaises(CompatibilityRegistryError):
+                load_registry(path)
+
+    def test_verified_entry_requires_complete_source_pin_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "registry.json"
+            payload = load_registry()
+            del payload["versions"]["1.8.21"]["web_source_blobs"]["lib/front.sh"]
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(CompatibilityRegistryError):
+                load_registry(path)
 
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):
