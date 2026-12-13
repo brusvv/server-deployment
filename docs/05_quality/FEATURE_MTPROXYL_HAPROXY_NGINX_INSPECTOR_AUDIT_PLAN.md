@@ -534,3 +534,18 @@ The discovery output also extracts the configured HAProxy binary and `-f` config
 ### Explicit provider selection evaluation
 
 When `INGRESS_PROVIDER` is present, discovery compares that explicit value with candidate records and emits `selection_evaluation`: `CANDIDATE_PRESENT_NOT_ADOPTED`, `INACTIVE_CANDIDATE`, `NO_MATCHING_CANDIDATE`, or `AMBIGUOUS_CANDIDATES`. With no valid explicit setting it emits `UNCONFIGURED`. This is a consistency hint only: it never adopts a service, grants config ownership, or authorizes lifecycle actions. Regression tests cover each evaluation class.
+
+
+## Runtime evidence freshness and configuration binding — 2026-12-13
+
+The operator-supplied MTProxyL runtime report is now schema v2. In addition to its UTC `generated_at` timestamp, it carries `config_binding.path` and `config_binding.sha256` for the exact HAProxy config inspected. The inspector hashes the file before its checks and confirms the bytes remain unchanged before emitting a usable binding.
+
+When `--runtime-report` is supplied, provider discovery remains read-only and does not execute the runtime inspector. It derives the current binding only when exactly one MTProxyL-managed candidate and exactly one regular, non-symlink config path are discoverable from that unit's `ExecStart`. The report is applied only when both the resolved path and SHA-256 match.
+
+- `FRESH + MATCH`: evidence may be applied to `MTPROXYL_MANAGED`.
+- `STALE`: report is structurally valid but not applied.
+- `CONFIG_MISMATCH`: config path or content differs; not applied.
+- `UNVERIFIED`: current config cannot be established unambiguously; not applied.
+- Unsupported schema, malformed timestamp, or malformed fingerprint: fail closed.
+
+Schema v1 reports are intentionally rejected by the v2 adapter. Re-run the read-only inspector to create a current v2 report. This evidence still does not establish PROXY Protocol negotiation or end-to-end client traffic acceptance; both capabilities remain `UNKNOWN`.
