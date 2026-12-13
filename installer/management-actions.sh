@@ -8,6 +8,15 @@ management_action() {
   (($# > 0)) && shift
 
   case "$action_id" in
+    routing.domain.inspect.quick)
+      if (($# > 1)) || { (($# == 1)) && [[ "$1" != --all-inbounds ]]; }; then
+        printf 'ERROR: routing.domain.inspect.quick accepts only optional --all-inbounds.\\n' >&2
+        return 2
+      fi
+      local -a args=(--quick)
+      if (($# == 1)); then args+=(--all-inbounds); fi
+      python3 "$ROOT_DIR/lib/domain_route_inspector.py" "${args[@]}"
+      ;;
     system.validate)
       (($# == 0)) || {
         printf 'ERROR: system.validate does not accept arguments.\n' >&2
