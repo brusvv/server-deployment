@@ -19,6 +19,12 @@ find . -type f -name '*.sh' -print0 | while IFS= read -r -d '' file; do
 done
 
 python3 -m py_compile \
+  lib/configuration/__init__.py \
+  lib/configuration/schema.py \
+  lib/configuration/loader.py \
+  lib/configuration/writer.py \
+  lib/configuration/cli.py \
+  tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
   lib/haproxy_bootstrap_config.py \
