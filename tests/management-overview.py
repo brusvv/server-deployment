@@ -134,6 +134,19 @@ class OverviewProviderTests(unittest.TestCase):
         self.assertEqual(component["ownership_state"], "UNKNOWN")
         self.assertEqual(summary["state"], "UNAVAILABLE")
 
+
+    def test_valid_ownership_ledger_does_not_attest_live_resource_ownership(self):
+        class ValidStore:
+            def load(self):
+                return {"schema_version": 1, "installation_id": "fixture", "resources": []}, "a" * 64
+
+        component, summary = system_overview._ownership_ledger_probe(lambda: ValidStore())
+        self.assertEqual(component["observed_state"], "ACTIVE")
+        self.assertEqual(component["health"], "HEALTHY")
+        self.assertEqual(component["ownership_state"], "UNKNOWN")
+        self.assertEqual(summary, {"state": "VALID", "resource_count": 0})
+        self.assertTrue(any("does_not_attest_live_resource_state" in item for item in component["warnings"]))
+
     def test_command_timeout_is_not_reported_as_healthy_or_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
