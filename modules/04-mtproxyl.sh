@@ -44,9 +44,9 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   warn "$(sd_msg "MTPROXYL_INSTALLER_LOCAL is not set; optional proxy-stack installer preflight was skipped." "MTPROXYL_INSTALLER_LOCAL не задан. Предварительная проверка необязательного этапа прокси пропущена.")"
   exit 10
  fi
- [[ "$MTPROXYL_INSTALLER_LOCAL" == /* ]] || die "$(sd_msg "MTPROXYL_INSTALLER_LOCAL must be an absolute path." "MTPROXYL_INSTALLER_LOCAL должен содержать абсолютный путь.")"
- [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Installer must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
- bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "MTProxyL installer failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
+ [[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-1.8.21-pinned-wrapper.sh" ]] || die "$(sd_msg "MTPROXYL_INSTALLER_LOCAL must be an absolute path." "MTPROXYL_INSTALLER_LOCAL должен содержать абсолютный путь.")"
+ [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Pinned wrapper must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
+ bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Pinned MTProxyL wrapper failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
  bash "$MTPROXYL_INSTALLER_LOCAL" --check
  info "$(sd_msg "Read-only MTProxyL bootstrap preflight complete; no installer or service was started." "Предварительная проверка MTProxyL bootstrap завершена. Установщик и службы не запускались.")"
  exit 0
