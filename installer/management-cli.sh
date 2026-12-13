@@ -39,6 +39,7 @@ load_runtime_config() {
   source "$ROOT_DIR/lib/common.sh"
   source "$ROOT_DIR/lib/config.sh"
   load_config
+  source "$ROOT_DIR/installer/management-actions.sh"
 }
 
 if (($# == 0)); then
@@ -58,7 +59,8 @@ case "$1" in
   routing)
     [[ "${2:-}" == status ]] || fail_usage "expected: routing status --json"
     [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing status currently requires --json"
-    exec python3 "$ROOT_DIR/lib/routing/protection_manager.py" status
+    source "$ROOT_DIR/installer/management-actions.sh"
+    management_action routing.status.inspect --json
     ;;
   ingress)
     case "${2:-}" in
@@ -68,24 +70,16 @@ case "$1" in
           fail_usage "unexpected haproxy-bootstrap status arguments"
         fi
         load_runtime_config
-        args=(
-          --services-env "$ROOT_DIR/config/services.env"
-          --config "$HAPROXY_CONFIG"
-          --service "$HAPROXY_SERVICE"
-          status
-        )
-        if (($# == 4)); then args+=(--json); fi
-        exec python3 "$ROOT_DIR/lib/haproxy_bootstrap_manager.py" "${args[@]}"
+        if (($# == 4)); then
+          management_action haproxy.bootstrap.inspect --json
+        else
+          management_action haproxy.bootstrap.inspect
+        fi
         ;;
       mtproxyl)
         [[ "${3:-}" == inspect && $# -eq 3 ]] || fail_usage "expected: ingress mtproxyl inspect"
         load_runtime_config
-        exec python3 "$ROOT_DIR/checks/mtproxyl-runtime-inspect.py" \
-          --settings "$MTPROXYL_SETTINGS" \
-          --config "$HAPROXY_CONFIG" \
-          --service "$HAPROXY_SERVICE" \
-          --binary "$HAPROXY_BIN" \
-          --target-public-port "${PUBLIC_HTTPS_PORT:-443}"
+        management_action mtproxyl.runtime.inspect
         ;;
       *)
         fail_usage "unknown ingress command: ${2:-<missing>}"
