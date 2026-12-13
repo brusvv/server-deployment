@@ -140,6 +140,9 @@ config/routing/**/*.yaml, domain/CIDR lists и source provenance — routing pol
 Состояние содержит evidence list и reason codes. Один bool не моделирует сложный компонент.
 
 ### Ownership ledger
+
+The detailed normative contract is [RESOURCE_OWNERSHIP_CONTRACT.md](../02_architecture/RESOURCE_OWNERSHIP_CONTRACT.md). It defines ledger identity, evidence, explicit adoption, and revalidation immediately before mutation.
+
 Перед управлением ресурсом фиксировать resource type + stable identity, owning component/provider, creation/adoption operation ID, exact managed path/unit/container labels/API object ID, expected config hash/marker, ownership confidence и lifecycle state.
 
 Правила:
