@@ -408,7 +408,45 @@ def main() -> int:
                "required source files exist" if not missing else "missing or symlinked: " + ", ".join(missing))
     if not missing:
         cli_text = cli.read_text(encoding="utf-8")
-        version_match = re.search(r'^VERSION="([^"]+)"    for key, expected in (
+        version_match = re.search(r'^VERSION="([^"]+)"$', cli_text, re.MULTILINE)
+        installed_version = version_match.group(1) if version_match else ""
+        try:
+            registry = load_registry()
+            compatibility = verified_version(installed_version, registry)
+            registry_error = ""
+        except CompatibilityRegistryError as exc:
+            compatibility = None
+            registry_error = str(exc)
+        report.add("PASS" if compatibility else "BLOCK", "MTProxyL compatibility registry",
+                   f"{installed_version}: Verified" if compatibility else
+                   (registry_error or "VERSION marker not found; no compatibility decision available"))
+        report.add("PASS" if compatibility else "BLOCK", "MTProxyL version",
+                   installed_version if compatibility else (installed_version or "VERSION marker not found"))
+        try:
+            branch = branch_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            branch = ""
+        expected_commit = compatibility["commit"] if compatibility else ""
+        report.add("PASS" if expected_commit and branch == expected_commit else "BLOCK",
+                   "MTProxyL commit marker",
+                   branch or ("missing .branch marker; expected " + expected_commit if expected_commit else
+                              "no Verified commit is registered for this version"))
+        expected_sources = compatibility["web_source_blobs"] if compatibility else {}
+        required_sources = {"mtproxyl.sh", "lib/front.sh", "lib/web.sh", "lib/web_hosts.sh", "lib/selfmask.sh", "lib/settings.sh"}
+        for relative in sorted(required_sources):
+            expected_blob = expected_sources.get(relative)
+            if not expected_blob:
+                report.add("BLOCK", f"MTProxyL source integrity {relative}", "no Verified source pin is registered for this version")
+                continue
+            try:
+                digest = run([args.git_command, "-C", str(args.mtproxyl_dir), "hash-object", "--", relative])
+                actual_blob = digest.stdout.strip() if digest.returncode == 0 else ""
+                matches = actual_blob == expected_blob
+                detail = f"expected {expected_blob}, found {actual_blob or digest.stdout.strip() or 'hash failed'}"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                matches, detail = False, str(exc)
+            report.add("PASS" if matches else "BLOCK", f"MTProxyL source integrity {relative}",
+                       "matches reviewed upstream blob" if matches else detail)
         ("FRONT_SERVER", "haproxy"),
         ("NGINX_CUSTOM_ENABLED", "true"),
         ("SELFMASK_ENABLED", "true"),
