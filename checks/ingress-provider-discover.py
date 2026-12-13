@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lib.ingress.provider_contract import assess_providers
+from lib.ingress.runtime_evidence import assess_mtproxyl_runtime_report
 
 SCHEMA_VERSION = 1
 PROPERTY_NAMES = ("LoadState", "ActiveState", "SubState", "MainPID", "ExecStart", "ControlGroup")
@@ -345,9 +346,7 @@ def discover(args: argparse.Namespace) -> dict[str, Any]:
             "applied_to": (
                 "MTPROXYL_MANAGED"
                 if runtime_report is not None
-                and assess_providers(
-                    selected, providers, listeners, warnings, runtime_report=runtime_report
-                )[0]["runtime_evidence_valid"]
+                and assess_mtproxyl_runtime_report(runtime_report)["valid"]
                 else None
             ),
         },

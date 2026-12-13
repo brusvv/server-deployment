@@ -108,7 +108,7 @@ echo "[management-cli] mtproxyl JSON inspect passed"
 grep -q "$TMP/checks/ingress-provider-discover.py" "$SD_TEST_CAPTURE"
 grep -q -- "--services-env" "$SD_TEST_CAPTURE"
 grep -q -- "--runtime-report" "$SD_TEST_CAPTURE"
-grep -qx "$TMP/runtime.json" <(tail -n 2 "$SD_TEST_CAPTURE" | head -n 1)
+grep -qx "$TMP/runtime.json" <(grep -A1 -- "--runtime-report" "$SD_TEST_CAPTURE" | tail -n 1)
 grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] ingress provider discovery with explicit runtime report passed"
 
