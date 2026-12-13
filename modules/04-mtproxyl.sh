@@ -45,7 +45,7 @@ if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   exit 10
  fi
  [[ "$MTPROXYL_INSTALLER_LOCAL" == "$SD_ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" ]] || die "$(sd_msg "Only the repository's reviewed MTProxyL bootstrap wrapper is accepted." "Допускается только проверенный bootstrap-wrapper MTProxyL из репозитория.")"
- [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Pinned wrapper must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
+ [[ -f "$MTPROXYL_INSTALLER_LOCAL" && ! -L "$MTPROXYL_INSTALLER_LOCAL" ]] || die "$(sd_msg "Reviewed bootstrap wrapper must be a regular, non-symlink file." "Установщик должен быть обычным файлом, а не символической ссылкой.")"
  bash -n "$MTPROXYL_INSTALLER_LOCAL" || die "$(sd_msg "Reviewed MTProxyL bootstrap wrapper failed Bash syntax validation." "Установщик MTProxyL не прошёл проверку синтаксиса Bash.")"
  bash "$MTPROXYL_INSTALLER_LOCAL" --check
  info "$(sd_msg "Read-only MTProxyL bootstrap preflight complete; no installer or service was started." "Предварительная проверка MTProxyL bootstrap завершена. Установщик и службы не запускались.")"
