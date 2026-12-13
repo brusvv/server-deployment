@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -130,7 +131,12 @@ def main() -> None:
         assert load_settings(settings_path)["backup"]["source_directory"] == str(custom_backup)
 
     with tempfile.TemporaryDirectory(prefix="settings-adapter-") as tmp:
-        adapter_config = Path(tmp) / "settings.json"
+        fake_root = Path(tmp)
+        (fake_root / "config").mkdir(mode=0o755)
+        (fake_root / "lib").mkdir(mode=0o755)
+        shutil.copytree(ROOT / "lib" / "configuration", fake_root / "lib" / "configuration")
+        shutil.copy2(ROOT / "lib" / "configuration.sh", fake_root / "lib" / "configuration.sh")
+        adapter_config = fake_root / "config" / "settings.json"
         save_settings(adapter_config, {
             "schema_version": 1,
             "cascade": {"shadowsocks_bridge": {"enabled": True, "port": 10001}},
@@ -139,24 +145,23 @@ def main() -> None:
             },
         })
         env = os.environ.copy()
-        env["SD_ROOT"] = str(ROOT)
-        adapter = ROOT / "lib" / "configuration.sh"
+        env["SD_ROOT"] = str(fake_root)
+        adapter = fake_root / "lib" / "configuration.sh"
         command = (
-            'set -e; source "$1"; sd_configuration_load "$2"; '
+            'set -e; source "$1"; sd_configuration_load; '
             'printf "%s|%s|%s|%s|%s" "$PUBLIC_HTTP_PORT" "$SS_BRIDGE_ENABLED" '
             '"$INGRESS_PROVIDER" "$HTTP_REDIRECT_DOMAINS" "$MTProxyL_DIR"'
         )
         result = subprocess.run(
-            ["bash", "-c", command, "configuration-adapter-test", str(adapter), str(adapter_config)],
+            ["bash", "-c", command, "configuration-adapter-test", str(adapter)],
             text=True, capture_output=True, check=False, env=env,
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout == "80|1|MTPROXYL_MANAGED|panel.example.com,sub.example.com|/opt/mtproxyl", result.stdout
 
-        invalid_config = Path(tmp) / "invalid.json"
-        write_secure(invalid_config, '{"schema_version":1,"bad":true}')
+        write_secure(adapter_config, '{"schema_version":1,"bad":true}')
         failed = subprocess.run(
-            ["bash", "-c", command, "configuration-adapter-test", str(adapter), str(invalid_config)],
+            ["bash", "-c", command, "configuration-adapter-test", str(adapter)],
             text=True, capture_output=True, check=False, env=env,
         )
         assert failed.returncode != 0
