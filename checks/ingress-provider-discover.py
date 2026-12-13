@@ -71,7 +71,10 @@ def classify_provider(unit: str, props: dict[str, str]) -> tuple[str, list[str]]
         evidence.append(f"systemd ControlGroup is {cgroup}")
     if "/opt/mtproxyl" in lowered or unit.lower().startswith("mtproxyl-"):
         evidence.append("unit or execution path contains MTProxyL-specific identity")
-        return "MTPROXYL_MANAGED_CANDIDATE", evidence
+        if binary_path and pathlib.PurePosixPath(binary_path).name == "haproxy":
+            return "MTPROXYL_MANAGED_CANDIDATE", evidence
+        evidence.append("MTProxyL identity exists, but HAProxy executable is not proven")
+        return "UNKNOWN", evidence
     if binary_path and pathlib.PurePosixPath(binary_path).name == "haproxy":
         evidence.append("HAProxy executable is identified outside known MTProxyL paths")
         return "EXTERNAL_HAPROXY_CANDIDATE", evidence
