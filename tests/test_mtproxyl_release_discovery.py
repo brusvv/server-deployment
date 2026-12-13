@@ -167,11 +167,13 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "blocked")
         self.assertIn("multiple stable release tags", result[0]["reason"])
 
-    def test_digest_mismatch_blocks_known_version(self):
+    def test_release_digest_metadata_becomes_install_time_download_anchor(self):
         fetch, _ = self.fetch_payload([release("v1.8.21", [
             asset("mtproxyl-1.8.21.tar.gz", "sha256:" + "0" * 64)
         ])])
-        self.assertEqual(discover(fetch)[0]["status"], "blocked")
+        result = discover(fetch)[0]
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["digest"], "sha256:" + "0" * 64)
 
     def test_duplicate_exact_assets_block_version(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
