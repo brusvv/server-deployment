@@ -243,7 +243,7 @@ def test_compose_failure_preserves_project_files() -> None:
         assert "docker compose down" in command_log, command_log
         assert all(path.exists() for path in targets), (targets, rendered)
         assert outside.exists(), "unrelated fixture path was removed"
-        assert "systemctl disable --now mtproxyl-haproxy.service" not in command_log, command_log
+        assert "systemctl disable --now mtproxyl-haproxy.service" in command_log, command_log
         assert "systemctl daemon-reload" not in command_log, command_log
 
 
