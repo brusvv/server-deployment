@@ -19,6 +19,7 @@ Usage:
   manage.sh routing diagnostics
   manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]
   manage.sh routing protection xray-server-guard allowlist-status
+  manage.sh routing protection nftables-guard preview
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -38,6 +39,8 @@ Commands:
       Read-only Server RU Guard inspection, plan/rollback preview, or backup listing.
   routing protection xray-server-guard allowlist-status
       Read-only inspection of manually curated Server RU Guard allowlist entries.
+  routing protection nftables-guard preview
+      Read-only preview of nftables RU Guard rules and managed files.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
@@ -159,7 +162,12 @@ case "$1" in
               *) fail_usage "expected: routing protection xray-server-guard (inspect|preview|rollback-preview|backups|allowlist-status) ..." ;;
             esac
             ;;
-          *) fail_usage "expected: routing protection xray-server-guard ..." ;;
+          nftables-guard)
+            [[ "${4:-}" == preview && "$#" -eq 4 ]] || fail_usage "expected: routing protection nftables-guard preview"
+            source "$ROOT_DIR/installer/management-actions.sh"
+            management_action protection.nftables_guard.preview
+            ;;
+          *) fail_usage "expected: routing protection xray-server-guard ... or nftables-guard preview" ;;
         esac
         ;;
       *)
