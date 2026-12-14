@@ -1,7 +1,7 @@
 # Routing DLC prepare — action and resource lifecycle design
 
-**Date:** 2026-12-14  
-**Reviewed code HEAD:** `ad4abe0c908856d202c6e365c0d16d9e50052d5e`  
+**Date:** 2026-12-15  
+**Reviewed code HEAD:** `11b2999bca8b7e8cc932ad4619707df230368510`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Status:** resolver, secure config observations, both resource apply primitives and in-process orchestration implemented; dispatcher/menu migration and execution validation remain pending.
 
@@ -40,7 +40,7 @@ The code already has separate resource locks:
 - generation snapshot: `generation_source.py::_snapshot_lock()`, sibling lock outside the worktree;
 - DLC checkout: `protection_manager.py::_checkout_lock()`, sibling lock outside the worktree.
 
-The current DLC backend has exact-pin validation, clean-tree/origin checks, fast-forward-only update, rollback attempt for an existing checkout, and cleanup attempt for a newly cloned checkout. `DLCCheckoutRecoveryRequired` carries the exact checkout path. The current HEAD adds a read-only `ActionPlanV3` resolver and lock-time `locked_resource_revalidation()`, but does not yet provide the two resource apply operations or orchestration. The `prepare-dlc` CLI branch still follows the legacy path: `_load_generation_manifest()` can synchronize the generation snapshot before `ensure_pinned_dlc_checkout()` updates the DLC checkout; it returns a legacy JSON object on success and does not map failures into `ActionResult`.
+The legacy DLC backend has exact-pin validation, clean-tree/origin checks, fast-forward-only update, rollback attempts and cleanup for new clones. The new `lib/routing/dlc_prepare.py` path now adds a read-only `ActionPlanV3` resolver, secure single-FD config observations, lock-time revalidation, separate apply primitives for Generation and DLC, and an in-process orchestrator that returns typed `ActionResult` values with independent resource outcomes. Both resources hold their own sibling flock across fetch/checkout/verification. Both apply primitives fetch and verify the exact planned commit; existing checkouts must advance by fast-forward only. A failed operation attempts local rollback or new-clone cleanup and returns `recovery_required` with the affected path if recovery cannot be verified. The `prepare-dlc` CLI branch and TUI callsite are intentionally still on the legacy path; dispatcher integration is the next stage.
 
 ## 3. Resource model
 
@@ -155,7 +155,7 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 - `apply_generation_snapshot(plan)` applies only `checkout:generation` while the shared sibling lock remains held. It revalidates the plan/config and target under that lock, clones an absent snapshot using the planned branch only to obtain the repository, then fetches and checks out the immutable `desired_commit` even if the source branch advanced after planning; existing snapshots also fetch that exact SHA. It verifies final HEAD, origin, clean worktree and manifest presence. On failure it removes a newly-created partial checkout or attempts to restore the previous HEAD; failed cleanup/rollback returns a typed `recovery_required` resource outcome with the exact path.
 - `apply_dlc_checkout(plan)` applies only `checkout:dlc` under its independent sibling lock. It fetches and verifies the exact planned commit, requires a fast-forward from an existing checkout, checks out detached at that SHA, and verifies HEAD/origin/clean state. It removes an unverified new clone or attempts to restore the previous HEAD; ambiguous cleanup/rollback returns `recovery_required` with the checkout path.
 - `execute_routing_dlc_prepare(plan)` runs Generation first and DLC second, preserving both `ResourceOutcome` values. It stops after a Generation failure, returns `PARTIAL` (exit 3) if Generation succeeded but DLC failed, and returns `RECOVERY_REQUIRED` (exit 2) with the affected path when cleanup/rollback cannot be verified. It does not attempt cross-resource rollback.
-- Regression coverage now includes exact-SHA creation for both resources, Generation branch advancement after planning, DLC idempotent rerun from a freshly resolved plan, preservation of a successful Generation outcome when DLC fails, stopping after Generation recovery-required, DLC rollback success/failure injection, and a real second-open flock assertion that the DLC lock remains held during clone mutation. These tests have been added but have not yet been executed in this work session.
+- Regression coverage now includes exact-SHA creation for both resources, Generation branch advancement after planning, rejection of non-fast-forward Generation updates, DLC idempotent rerun from a freshly resolved plan, preservation of a successful Generation outcome when DLC fails, stopping after Generation recovery-required, DLC rollback success/failure injection, and second-open flock assertions that both Generation and DLC locks remain held during clone mutation. These tests are present in `tests/routing-dlc-prepare-resolver.py`; execution is being validated through the branch CI runs, not assumed from the presence of the tests.
 - This is still not a complete user-facing action: there is no durable journal, no TUI dispatcher/menu migration, no action registry entry, and no CLI boundary integration. The apply functions and orchestrator are domain primitives only.
 - `locked_resource_revalidation()` protects one resource at a time and revalidates every `ActionPlanV3` config-file fingerprint before yielding. Both resource apply primitives perform their fetch/checkout/verification inside their respective lock scopes. The orchestration preserves outcomes in memory only; there is no durable partial-result persistence.
 - `lib/routing/protection_manager.py` still uses the legacy `prepare-dlc` branch and `_load_generation_manifest()` / `ensure_pinned_dlc_checkout()` flow.
@@ -187,13 +187,13 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 
 ## 10. Implementation sequence
 
-1. Preserve and test `ActionPlanV3` and the secure resolver already present at HEAD.
-2. Generation snapshot apply primitive is present; continue hardening fault-injection coverage for lock lifetime, exact SHA, rollback and cleanup.
-3. Plan-bound DLC apply is present with exact SHA, independent lock, fast-forward guard, cleanup/rollback and recovery-required mapping.
-4. In-process orchestration is present with per-resource outcomes and honest `PARTIAL` semantics; it does not perform cross-resource rollback.
-5. Add fault injection around clone/fetch/checkout/verify/rollback/cleanup and process interruption; test both locks are held during mutation.
-6. Register `routing.dlc.prepare` as mutating, root-required, TTY-required and TUI-only; add shell dispatcher validation and backend independent validation.
-7. Migrate only the current menu callsite; keep the visible label/navigation unchanged and remove direct mutating CLI exposure.
-8. Update action inventory, roadmap and branch checkpoint; run Fast/static, Integration/filesystem and Migration/API on the exact resulting HEAD.
+1. Resolver and secure config observations are implemented; retain the v1/v2 action-plan compatibility guarantees and stale-plan rejection.
+2. Generation and DLC apply primitives are implemented with independent locks, exact-SHA fetch/checkout, fast-forward-only updates for existing checkouts, rollback/cleanup attempts and typed recovery outcomes.
+3. In-process orchestration is implemented with independent resource outcomes and honest `PARTIAL` semantics; no cross-resource rollback and no durable journal are claimed.
+4. Continue fault injection for fetch, checkout, final verification, rollback, cleanup and interruption. The current regression suite includes lock-lifetime checks for both resources.
+5. Register `routing.dlc.prepare` as mutating, root-required, TTY-required and TUI-only; add strict shell dispatcher argument/TTY/root validation and an independently enforced Python backend boundary.
+6. Migrate only the existing “Prepare pinned DLC” menu callsite; preserve its label/navigation and remove the legacy direct mutation path from that callsite.
+7. Update action inventory, roadmap and this checkpoint; run Fast/static, Integration/filesystem and Migration/API on the exact final code HEAD.
+8. Keep PR #18 Draft and unmerged; do not perform VPS or production changes.
 
 No implementation stage may add a mutating CLI route or combine artifact generation, Panel synchronization or firewall work into this action.
