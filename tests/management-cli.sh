@@ -35,6 +35,7 @@ PY
 chmod +x "$TMP/bin/python3"
 export PATH="$TMP/bin:$PATH"
 export SD_TEST_CAPTURE="$TMP/captured-args"
+export SD_TEST_CASCADE_CAPTURE="$TMP/cascade-captured-role"
 export SD_TEST_PREFLIGHT_CAPTURE="$TMP/preflight-args"
 cat > "$TMP/install.sh" <<'SH'
 #!/usr/bin/env bash
