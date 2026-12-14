@@ -93,7 +93,7 @@ def main() -> None:
     require("lib/domain_route_inspector.py", "testRoute", "Inspector must call the live Xray RoutingService TestRoute")
     require("lib/domain_route_inspector.py", "PublishResult: false", "Inspector must not publish synthetic routing statistics")
     require("lib/domain_route_inspector.py", "unix-abstract:///", "Inspector must use RemnaNode's local abstract socket, not an exposed TCP port")
-    require_ui('lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
+    require_ui("management_action routing.domain.inspect.full", "Domain Route Inspector must use the shared read-only action from Manage")
     require_order(
         "install.sh",
         ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh"],
