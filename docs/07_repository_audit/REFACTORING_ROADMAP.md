@@ -887,3 +887,35 @@ New implementation constraints:
 6. Existing DLC writer performs internal rollback on a failed update and may raise `DLCCheckoutRecoveryRequired` if restore/cleanup fails. Preserve that exact recovery path in the common result. Do not attempt a cross-resource rollback if generation snapshot succeeded before DLC failed.
 
 Required test sequence before TUI migration: lock contention with a single lease; stale typed config fingerprints; exact-commit application for absent and existing clean checkouts; dirty/mismatched-origin refusal; generation-success/DLC-failure partial outcome; DLC rollback failure → `RECOVERY_REQUIRED` with path; idempotent rerun; and independent resource locks. TUI/Dispatcher migration remains blocked until this passes. No production changes.
+
+
+---
+
+## Current roadmap refresh — source HEAD `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe` (2026-12-15)
+
+This section supersedes older immediate-next-step descriptions and action counts above.
+
+### Verified progress
+
+- All catalogued read-only management actions have moved to the shared dispatcher.
+- Three mutating actions have bounded typed lifecycles: `backup.create`, `routing.generation.source.select`, and `routing.sources.edit`.
+- The common result contract now supports `PARTIAL` and per-resource outcomes.
+- `ActionPlanV2` and the read-only `routing.dlc.prepare` planner have been added, including independent resource observations and lock-time stale-state checks.
+- Current action inventory: 28 registered actions (25 read-only, three mutating); 60 menu callsites (30 shared, 30 legacy); legacy-direct callsites comprise 29 mutating and one destructive.
+- Exact current HEAD CI is green: push shell checks run 49411179376, PR shell checks run 49411164396, migration fixtures run 49411179306.
+
+### Next implementation order
+
+1. Remove the duplicate `ResourceOutcome` definition and add a contract/static regression.
+2. Finish the DLC prepare plan/apply boundary: typed configuration fingerprints, safe lock lease ownership, lock-time config/manifest revalidation, exact-commit writer primitives, per-resource partial outcomes, and recovery-path preservation. Keep it out of the dispatcher until its fault matrix passes.
+3. Convert provider selection into a multi-file transactional workflow covering provider config and source overrides. Preserve existing prompts but add one combined plan, explicit confirmation, lock/CAS, staged publication, final verification and recovery handling.
+4. Continue migration of the remaining 29 mutating legacy callsites in bounded resource-lifecycle groups; do not bulk-route them.
+5. Define and implement a common TUI/CLI result renderer for verified, cancelled, failed, partial and recovery-required results. Keep mutating CLI routes disabled until each workflow has its own acceptance.
+6. Make action metadata reduce duplicated CLI/dispatcher definitions without dynamic evaluation or arbitrary function dispatch.
+7. Reconcile the complete navigation graph, visibility predicates, state probes and external-tool handoffs; then implement the target task-oriented menu.
+8. Continue P0 work on transactional restore and ownership-aware uninstall. Both remain fail-closed.
+9. Complete the remaining configuration, Remnawave API, MTProxyL/HAProxy, routing/firewall, migration, WARP/MASQUE and cascade lifecycle audits and disposable-VM/runtime acceptance.
+
+### Completion estimate
+
+Overall refactor is estimated at **45% complete (40–50% uncertainty)**. This is a weighted estimate, not a claim that 45% of the code or features are complete. Read-only management routing is substantially complete; mutating workflow migration, end-to-end UI/CLI contracts, target navigation and system lifecycle/runtime acceptance remain the major unfinished work.
