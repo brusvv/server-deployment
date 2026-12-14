@@ -423,7 +423,42 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         generation.os.replace = original_replace
     assert config_path.read_bytes() == before
-    assert not list(config_path.parent.glob("." + config_path.name + ".*"))
+    assert not [item for item in config_path.parent.glob("." + config_path.name + ".*") if item != lock_path]
+
+    # Two concurrent plans for the same old state serialize under flock; only one wins CAS.
+    import concurrent.futures
+    import threading
+    concurrent_path = root / "state" / "routing" / "concurrent-generation-source.yaml"
+    plan_a = generation.source_selection_plan("local", concurrent_path)
+    plan_b = generation.source_selection_plan("github", concurrent_path)
+    barrier = threading.Barrier(2)
+    def apply_racing_plan(plan):
+        barrier.wait(timeout=5)
+        try:
+            return generation.apply_source_selection(plan, concurrent_path).status.value
+        except generation.GenerationSourceStalePlan:
+            return "stale"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(apply_racing_plan, (plan_a, plan_b)))
+    assert sorted(outcomes) == ["stale", "verified"], outcomes
+
+    # A post-replacement read-back failure is surfaced as recovery-required.
+    recovery_path = root / "state" / "routing" / "recovery-generation-source.yaml"
+    recovery_plan = generation.source_selection_plan("github", recovery_path)
+    original_reader = generation.read_source_config
+    def fail_readback(path=None):
+        raise generation.GenerationSourceError("injected read-back failure")
+    generation.read_source_config = fail_readback
+    try:
+        try:
+            generation.apply_source_selection(recovery_plan, recovery_path)
+        except generation.GenerationSourceRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("post-replacement read-back failure was not marked recovery-required")
+    finally:
+        generation.read_source_config = original_reader
+    assert recovery_path.is_file()
     assert config_path.stat().st_mode & 0o777 == 0o600
     assert config_path.parent.stat().st_mode & 0o777 == 0o700
     try:

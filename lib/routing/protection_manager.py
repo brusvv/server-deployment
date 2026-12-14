@@ -71,7 +71,6 @@ from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
 from management.action_contracts import ActionResult, ActionStatus  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
-    CONFIG_FILE as GENERATION_SOURCE_CONFIG,
     GenerationSourceError,
     GenerationSourceStalePlan,
     GenerationSourceRecoveryRequired,
@@ -1012,6 +1011,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "generation-source-set":
             if not args.generation_source:
                 raise ProtectionManagerError(_operator_text("generation-source-set requires github or local.", "Для generation-source-set допустимы только github или local."))
+            if os.geteuid() != 0:
+                raise ProtectionManagerError(_operator_text(
+                    "generation-source-set requires root privileges.",
+                    "generation-source-set требует прав root."
+                ))
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ProtectionManagerError(_operator_text(
                     "generation-source-set requires an interactive TTY for explicit confirmation.",
@@ -1041,20 +1045,20 @@ def main(argv: list[str] | None = None) -> int:
                 result = ActionResult.build(
                     plan, ActionStatus.FAILED,
                     message_code="GENERATION_SOURCE_PLAN_STALE",
-                    message=str(exc),
+                    message="The generation-source configuration changed after preview; no changes were applied.",
                 )
             except GenerationSourceRecoveryRequired as exc:
                 result = ActionResult.build(
                     plan, ActionStatus.RECOVERY_REQUIRED,
                     message_code="GENERATION_SOURCE_RECOVERY_REQUIRED",
-                    message=str(exc), changed=True,
-                    recovery_reference=str(GENERATION_SOURCE_CONFIG),
+                    message="The configuration was replaced but final verification failed; manual inspection is required.", changed=True,
+                    recovery_reference="generation-source-config",
                 )
             except Exception as exc:
                 result = ActionResult.build(
                     plan, ActionStatus.FAILED,
                     message_code="GENERATION_SOURCE_APPLY_FAILED",
-                    message=str(exc),
+                    message="The generation-source configuration could not be updated; no successful verification is available.",
                 )
             print_json(result.to_dict())
             return result.exit_code
