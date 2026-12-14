@@ -240,7 +240,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC test"], check=True)
     subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-test@example.invalid"], check=True)
     (seed / "data").mkdir()
-    (seed / "data" / "youtube").write_text("domain:old.example.net\\n", encoding="utf-8")
+    (seed / "data" / "youtube").write_text("domain:old.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "old DLC"], check=True, capture_output=True)
     old_commit = subprocess.run(
@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
 
     (seed / "data" / "youtube").write_text(
-        "domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8"
+        "domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8"
     )
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "new DLC"], check=True, capture_output=True)
@@ -293,7 +293,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC lock test"], check=True)
     subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-lock@example.invalid"], check=True)
     (seed / "data").mkdir()
-    (seed / "data" / "youtube").write_text("domain:old.example.net\\n", encoding="utf-8")
+    (seed / "data" / "youtube").write_text("domain:old.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
     old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -302,7 +302,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
     subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
 
-    (seed / "data" / "youtube").write_text("domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8")
+    (seed / "data" / "youtube").write_text("domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
     new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -320,7 +320,7 @@ with tempfile.TemporaryDirectory() as temp:
             commands.append(command[command.index("-C") + 2:])
         return real_run(command, **kwargs)
 
-    with patch.object(pm, "load_source_manifest", return_value=newer_manifest), \\
+    with patch.object(pm, "load_source_manifest", return_value=newer_manifest),
          patch.object(pm.subprocess, "run", side_effect=record_git):
         data = pm.ensure_pinned_dlc_checkout(checkout)
 
@@ -344,7 +344,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC dirty test"], check=True)
     subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-dirty@example.invalid"], check=True)
     (seed / "data").mkdir()
-    (seed / "data" / "tag").write_text("domain:one.example.net\\n", encoding="utf-8")
+    (seed / "data" / "tag").write_text("domain:one.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "initial"], check=True, capture_output=True)
     pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -377,7 +377,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC recovery test"], check=True)
     subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-recovery@example.invalid"], check=True)
     (seed / "data").mkdir()
-    (seed / "data" / "tag").write_text("domain:old.example.net\\n", encoding="utf-8")
+    (seed / "data" / "tag").write_text("domain:old.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
     old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -385,7 +385,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
     subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
     subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
-    (seed / "data" / "tag").write_text("domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8")
+    (seed / "data" / "tag").write_text("domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
     new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -408,7 +408,7 @@ with tempfile.TemporaryDirectory() as temp:
                 return subprocess.CompletedProcess(command, 1, "", "injected restore failure")
         return original_run(command, **kwargs)
 
-    with patch.object(pm, "load_source_manifest", return_value=newer_manifest), \\
+    with patch.object(pm, "load_source_manifest", return_value=newer_manifest),
          patch.object(pm.subprocess, "run", side_effect=inject_checkout_failure):
         try:
             pm.ensure_pinned_dlc_checkout(checkout)
@@ -577,7 +577,7 @@ try:
             result = pm.select_domain_source_provider(input_fn=lambda prompt: "0")
         assert result["mode"] == "CANCELLED"
         assert expected_heading in menu_output.getvalue()
-        assert "\\nClient Whitelist" not in menu_output.getvalue()
+        assert "\nClient Whitelist" not in menu_output.getvalue()
 finally:
     if _original_language is None:
         pm.os.environ.pop("SD_LANGUAGE", None)
