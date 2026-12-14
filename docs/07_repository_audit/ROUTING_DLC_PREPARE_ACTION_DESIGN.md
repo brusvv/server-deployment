@@ -157,6 +157,7 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 - `installer/management/menus/routing-domain-sources.sh` still calls the Python `prepare-dlc` command directly.
 - `config/management-actions.json` has no `routing.dlc.prepare` registration; `installer/management-actions.sh` has no allow-listed dispatch case.
 - The current `ActionResult` model already defines `ResourceOutcome`, `PARTIAL` exit code 3 and recovery references. The implementation and this document must use those real codes.
+- `ActionResult` provides structured per-resource result output, but it does not persist progress across process interruption. Before executor implementation, decide whether durable recovery is necessary for Git worktree sync. At minimum, make each resource operation independently idempotent and ensure a subsequent plan accurately observes any completed first step; do not claim durable journal recovery unless a journal exists and is tested.
 - Do not claim `flock` is held unless the lock descriptor remains open through the mutation. The current context manager closes its FD on exit; executor must place the mutation inside the context.
 
 ### Fault matrix
