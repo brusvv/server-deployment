@@ -560,3 +560,24 @@ Reviewed the existing Domain Sources menu callsite and backend.
 Recommendation: split generation-source snapshot synchronization from DLC checkout preparation before dispatcher migration. Then add a plan binding provider/repository/commit/target/current HEAD, exclusive locking, revalidation and fault/concurrency acceptance. No implementation change was made to this action.
 
 Current branch inventory after the source-editor migration: 28 registered actions (25 read-only, three mutating); 60 menu entries / 56 distinct IDs; 30 shared-dispatcher / 30 legacy-direct entries. PR #18 remains Draft and unmerged.
+
+
+## Pinned routing checkouts — implementation checkpoint 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact branch HEAD: `9dfa3aacf6c7ad225d274fca4b46906a6b81545b`.
+
+Changes on this branch:
+- `17fb863`: generation-source snapshot sync now has its own exclusive sibling lock; checkout uses the fetched immutable commit SHA instead of mutable `FETCH_HEAD`.
+- `b2e384d`: DLC checkout has its own exclusive sibling lock; fetch precedes fast-forward ancestry validation; final checkout is pinned by exact SHA; failed restore or new-clone cleanup maps to `DLCCheckoutRecoveryRequired` with a concrete path.
+- `51a4926`: local bare-Git tests for fetch/ancestry order, exact SHA, lock mode and dirty-tree refusal.
+- `9dfa3aa`: fault-injection test for checkout failure followed by rollback failure.
+
+CI on exact HEAD:
+- Migration/API fixtures: **PASS**, run [49349835577](https://github.com/brusvv/server-deployment/actions/runs/49349835577).
+- Push Fast/static + Integration/filesystem: **PENDING**, run [49349823629](https://github.com/brusvv/server-deployment/actions/runs/49349823629).
+- PR Fast/static + Integration/filesystem: **PENDING**, run [49349835540](https://github.com/brusvv/server-deployment/actions/runs/49349835540).
+
+Do not treat this as complete `routing.dlc.prepare` transactionalization. Both checkouts are serialized independently, but common immutable plans/results, two-resource orchestration/partial-state handling, process-level concurrency and full fault matrix remain open. The existing Domain Sources menu still calls `prepare-dlc` directly; Dispatcher registration and CLI exposure have not been added.
+
+PR #18 remains open, Draft, unmerged. No production/VPS changes were made.

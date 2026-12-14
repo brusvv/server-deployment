@@ -660,3 +660,51 @@ Gaps and design concerns:
 Recommendation: do not migrate this as one opaque action. First define separate resource boundaries for generation-source snapshot synchronization and DLC checkout preparation. Then add a checkout plan that binds provider/repository/commit/target/current HEAD, an exclusive per-checkout lock, clean-tree/origin/fast-forward revalidation under lock, typed rollback/recovery outcomes and concurrency/fault tests. Keep Panel synchronization and firewall operations out of scope.
 
 The current implementation is only an audit candidate; no code migration has been made for `routing.dlc.prepare`.
+
+
+## 21. Pinned DLC and generation-source checkout lifecycle — 2026-12-14
+
+Implementation HEAD: `9dfa3aacf6c7ad225d274fca4b46906a6b81545b`.
+
+The two Git checkouts have been given separate resource-scoped locks. This is a backend-hardening increment; it is **not** yet the complete typed prepare workflow or Dispatcher migration.
+
+### Generation-source snapshot
+
+- `lib/routing/generation_source.py::_sync_snapshot()` acquires an exclusive lock at a sibling lock path outside the worktree.
+- The lock spans checkout validation, fetch/clone, checkout and final commit/manifest verification.
+- Existing checkout updates resolve `FETCH_HEAD^{commit}` once, validate the full SHA and checkout by that immutable SHA rather than referring to the mutable `FETCH_HEAD` name after fetch.
+- The installed repository checkout remains read-only; only the separate state-directory snapshot is synchronized.
+
+### Pinned DLC checkout
+
+- `lib/routing/protection_manager.py::ensure_pinned_dlc_checkout()` acquires a different sibling lock for the DLC target and holds it through validation, fetch, ancestry check, checkout, verification and recovery.
+- Origin, clean-tree and current HEAD checks now take place under the lock.
+- The target commit is fetched and verified **before** `merge-base --is-ancestor`; checkout is done by the exact manifest SHA.
+- Failed update attempts restore the previous detached commit and read back its SHA. If restore/read-back fails, `DLCCheckoutRecoveryRequired` includes the exact checkout path. Failure to clean an unverified newly cloned checkout is also recovery-required.
+- The locks are independent because the two checkouts are separate mutable resources.
+
+### Tests added
+
+- Real local bare-Git fixture verifies fetch-before-ancestry order, exact pinned checkout, and private 0600 sibling lock file.
+- Dirty/untracked existing checkout is refused without overwriting operator data.
+- Fault injection verifies that a failed checkout plus failed restore raises the typed recovery-required exception with a concrete checkout reference.
+- The existing `routing-protection-manager` test is already included in `tests/ci-fast.sh` and `tests/test-manifest.json`; no new runner entry was necessary.
+
+### Validation status at checkpoint
+
+- Commit: `9dfa3aacf6c7ad225d274fca4b46906a6b81545b`.
+- Remnawave user migration fixtures: **PASS**, PR workflow run [49349835577](https://github.com/brusvv/server-deployment/actions/runs/49349835577).
+- Push shell checks [49349823629](https://github.com/brusvv/server-deployment/actions/runs/49349823629): **pending** at checkpoint.
+- PR shell checks [49349835540](https://github.com/brusvv/server-deployment/actions/runs/49349835540): **pending** at checkpoint.
+- Do not mark the lifecycle batch accepted until both Fast/static and Integration/filesystem complete on this exact HEAD and the new local-Git/fault-injection scenarios are included in those successful runs.
+
+### Remaining work before Dispatcher migration
+
+1. Add immutable `ActionPlan` targets for each checkout resource, binding provider/repository/ref/commit/target path and the observed current HEAD (or explicit absent-state marker).
+2. Keep the two actions/resources separate: generation snapshot synchronization must not be hidden inside a DLC checkout transaction. Define the operator-visible orchestration and partial outcome when the first resource succeeds but the second fails.
+3. Normalize success, cancellation, failure and recovery-required as `ActionResult`; make CLI exit status and recovery reference unambiguous. The current DLC typed exception is backend-local and has not yet been mapped into the common action result.
+4. Add true concurrent-process tests for each per-checkout lock, plus fault injection for fetch, checkout, final verification, rollback and new-clone cleanup.
+5. Only after these gates pass, register a TUI-only `routing.dlc.prepare` action and migrate the existing menu callsite. Do not add a mutating CLI route.
+6. Keep artifact generation, Panel template synchronization and firewall changes outside this action.
+
+No VPS, Panel, node, service, firewall or production configuration was touched. PR #18 remains Draft and unmerged.
