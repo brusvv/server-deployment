@@ -478,3 +478,18 @@ Acceptance on exact HEAD:
 - Migration/API fixtures: **PASS**, run [49324792585](https://github.com/brusvv/server-deployment/actions/runs/49324792585).
 
 The dispatcher is still an allow-listed Bash case statement, not a generic mutation engine. The next refactoring step is a typed plan/result contract that preserves operation status, cancellation, recovery-required and verified outcomes without moving backend safety policy into menu code.
+
+
+## Typed action contracts — 2026-12-14
+
+Implementation HEAD: `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa` (CI validation pending).
+
+Added pure immutable models in `lib/management/action_contracts.py`:
+
+- `PlanTarget` records a concrete resource ID, ownership classification and optional expected-state fingerprint.
+- `ActionPlan` records action/operation IDs, UTC timestamp, targets, preconditions, expected effects, confirmation requirement and a deterministic SHA-256 digest.
+- `ActionResult` normalizes succeeded, verified, cancelled, failed and recovery-required outcomes, including stable message codes, verification checks, recovery reference and exit code.
+
+Contract tests are in `tests/management-action-contracts.py`, registered in `tests/test-manifest.json` and the Fast/static suite.
+
+This batch adds no new executable action, does not alter the dispatcher or menu, and does not persist generic plans/results. Backend safety checks, capability/ownership gates, confirmation, journaling and recovery remain outside the model. The next step is to audit actual mutating menu call graphs and choose one existing config-only workflow for a vertical-slice integration; no speculative action ID is assumed.

@@ -1,8 +1,8 @@
 # Refactoring roadmap
 
-**Latest implementation baseline:** `bc89fea235fddc7ee3e8781eaf93f16c989e4785` (2026-12-14; CI validation pending).  
+**Latest implementation baseline:** `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa` (2026-12-14; typed action-contract CI validation pending).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
+**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and `backup.create` use the shared dispatcher, while typed action contracts are currently pure models and are not yet consumed by an execution workflow. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
 ## 1. Execution policy
 
@@ -42,7 +42,7 @@ Current mitigation is intentionally fail-closed, not a finished uninstall/restor
 - Configuration foundation added on the feature branch: typed schema v1, secure JSON reader, atomic writer, validation/export CLI and non-evaluating Bash adapter. It is not yet wired into runtime consumers; legacy env files remain active until the all-consumer cutover.
 - [x] Complete the tracked Bash/Python configuration key, reader, writer, override and test-fixture inventory; exclude four orphaned settings from the target schema.
 - [ ] Freeze provider-specific schema details after external HAProxy ownership and backend-only Telemt prerequisites are verified.
-- Initial action metadata exists in `config/management-actions.json` (15 read-only actions); complete typed argument/result, capability and error contracts.
+- `config/management-actions.json` currently contains 26 actions (25 read-only, one TUI-only mutating backup action). A first typed `ActionPlan`/`ActionResult` contract now exists as a pure model; argument schemas, capability checks, structured errors and workflow integration remain incomplete.
 - Reconcile `management-actions.json`, `management-menu-actions.json`, the Bash dispatcher and CLI parser so they cannot drift.
 - Define component/resource/capability IDs and lifecycle state vocabulary.
 - Define structured inspection/evidence results, ownership records and workflow/transaction result contracts.
@@ -101,7 +101,7 @@ Read-only inspectors already exist for several areas, including ingress provider
 The first screen extraction has already happened: `installer/manage.sh` is now a 173-line entrypoint/home-menu module and task-area screens live under `installer/management/menus/`. This is not yet a presentation-only UI.
 
 - Complete the action registry contract and eliminate parallel hand-maintained mappings.
-- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 40 still marked `legacy_direct` (4 read-only, 35 mutating, 1 destructive).
+- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 35 still marked `legacy_direct` (34 mutating, 1 destructive). All read-only actions and `backup.create` are migrated.
 - Move domain-state calculation and visibility policy out of screen files into normalized inspectors/policies.
 - Keep the overview as a consumer of shared snapshots, not a separate source of state.
 - Separate update, backup/recovery, ingress, routing/security and diagnostics by operator task.
@@ -513,3 +513,30 @@ The Backups menu no longer invokes `modules/07-backup.sh create` directly. Its e
 Exact-HEAD push and PR Fast/static + Integration/filesystem checks passed, as did Migration/API fixtures. See [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) and [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md).
 
 Next: define a small typed plan/result contract for normalized success, cancellation, failure, recovery-required and verified outcomes. Do not build a generic rollback framework or expose mutating CLI routes. Then apply the contract to one config-only workflow, keeping its preconditions and file-ownership rules in the backend.
+
+
+## 17. Typed management action contracts — 2026-12-14
+
+Implementation HEAD: `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa` (CI validation pending).
+
+Added `lib/management/action_contracts.py` with immutable, versioned-by-serialization models:
+
+- `PlanTarget`: explicit resource identity, ownership classification and optional expected-state SHA-256.
+- `ActionPlan`: stable action/operation identity, UTC creation time, explicit targets, preconditions, expected effects, confirmation requirement and deterministic SHA-256 digest.
+- `ActionResult`: normalized `succeeded`, `verified`, `cancelled`, `failed` and `recovery_required` outcomes, stable message code, changed flag, verification checks, recovery reference and normalized process exit code.
+
+The contract rejects malformed identities, duplicate targets, non-UTC timestamps, mismatched plan digests, control characters and secret-like text. Direct construction is validated as well as factory construction.
+
+This is deliberately a data contract only. It does not execute commands, persist plans/results, perform confirmation, authorize capabilities, inspect ownership, apply changes, or implement generic rollback. Those remain backend/workflow responsibilities. The existing backup journal remains backup-specific and is not being replaced by a generic journal.
+
+Tests are registered in the fast suite and test manifest. The test matrix covers deterministic plan digests, changed-state digest drift, forged-plan rejection, normalized terminal outcomes and invalid/unsafe inputs.
+
+### Next bounded step
+
+1. Wait for Fast/static and Integration/filesystem CI on the exact contract HEAD.
+2. Audit the remaining mutating menu entries and their real backend call graphs. Do not assume a configuration action ID exists merely because it was proposed in conversation.
+3. Select one existing config-only workflow only after confirming its exact menu entry, file ownership, current backup/atomic-write behavior, reload semantics and rollback boundary.
+4. Adapt that workflow to produce and consume the typed plan/result without moving backend policy into TUI/CLI code.
+5. Add stale-plan, partial-write, post-check and recovery tests before migrating its menu callsite.
+
+No other mutating actions, restore path or mutating CLI routes are enabled by this contract-only change.

@@ -394,3 +394,19 @@ Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
 - Remaining next step: typed plan/result contract. Restore, mutating CLI and other mutating menu actions remain disabled/unmigrated.
 
 PR #18 remains Draft. No VPS or production state was touched.
+
+
+## Typed management action contract — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa`.
+
+- Added immutable `PlanTarget`, `ActionPlan` and `ActionResult` data models under `lib/management/action_contracts.py`.
+- Plans include explicit target resource IDs, ownership classification, optional expected-state SHA-256, preconditions, expected effects, confirmation requirement and deterministic digest.
+- Results normalize success, verified, cancellation, failure and recovery-required states with stable message codes and exit codes.
+- Direct model construction validates invariants and verifies the plan digest; secret-like text and malformed identities are rejected.
+- Added pure contract tests and registered them in the fast CI suite and test manifest.
+- This is not an execution engine or generic journal. No menu/CLI action was migrated in this batch; backup keeps its existing dedicated journal and lifecycle.
+- Fast/static and Integration/filesystem CI are pending for this exact HEAD at checkpoint creation.
+
+Next: after exact-HEAD CI passes, inspect the real call graphs of the remaining mutating menu entries and select one existing config-only workflow. Confirm file ownership, preconditions, atomic write, reload and recovery semantics before integrating the contract. Do not assume a proposed action ID exists. PR #18 remains Draft; no VPS or production state was touched.
