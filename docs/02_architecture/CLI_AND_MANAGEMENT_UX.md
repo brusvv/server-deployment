@@ -493,12 +493,13 @@ baseline below; it does not mark the UI/CLI refactor complete.
   domain sources (81), client whitelist/subscriptions (73), protection (135),
   source updates (59), and route diagnostics (24). The former 390-line
   routing screen is no longer a single maintenance unit.
-- `installer/management-cli.sh`: 173 lines. It still contains a manually
+- `installer/management-cli.sh`: 164 lines. It still contains a manually
   maintained nested `case` command router.
-- `installer/management-actions.sh`: 90 lines. It is an allow-listed Bash
+- `installer/management-actions.sh`: 128 lines. It is an allow-listed Bash
   `case` dispatcher, not yet a registry-driven application engine.
 - `config/management-actions.json`: ten stable read-only action definitions,
-  including the CLI-only `ingress.providers.inspect` route.
+  including the CLI-only `ingress.providers.inspect` route and the TUI/CLI
+  `routing.domain.inspect.full` action.
 - `config/management-menu-actions.json`: 60 catalog entries representing
   57 distinct action IDs. Nine entries are marked
   `shared_dispatcher`; 51 remain `legacy_direct`. These counts describe the
@@ -523,7 +524,7 @@ The routing split is a source-organization change only. It does not yet make
 screens presentation-only or remove direct Python/Bash calls from their
 handlers. Fast/static and Integration/filesystem regressions, plus migration
 API fixtures, passed on exact HEAD
-`24f02f08fec6009441f2e57d4baf4e2093f8597c`. This does not establish live VPS
+`629b44b0b88230826aa0731b91fdb6e36dd40eed`. This does not establish live VPS
 acceptance.
 
 ### 17.2 Confirmed remaining gaps
