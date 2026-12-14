@@ -20,7 +20,8 @@ Usage:
   manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]
   manage.sh routing protection xray-server-guard allowlist-status
   manage.sh routing protection nftables-guard preview
-  manage.sh routing protection client-whitelist status
+  manage.sh routing protection client-whitelist status|disable-preview
+  manage.sh routing protection client-protection preview
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -44,6 +45,10 @@ Commands:
       Read-only preview of nftables RU Guard rules and managed files.
   routing protection client-whitelist status
       Read-only lifecycle status of Client Whitelist template protection.
+  routing protection client-whitelist disable-preview
+      Read-only check of conflicts before restoring original client templates.
+  routing protection client-protection preview
+      Read-only preview of Response Rules scope and Client Whitelist template changes.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
@@ -165,10 +170,15 @@ case "$1" in
               *) fail_usage "expected: routing protection xray-server-guard (inspect|preview|rollback-preview|backups|allowlist-status) ..." ;;
             esac
             ;;
-          client-whitelist)
-            [[ "${4:-}" == status && "$#" -eq 4 ]] || fail_usage "expected: routing protection client-whitelist status"
+          client-protection)
+            [[ "${4:-}" == preview && "$#" -eq 4 ]] || fail_usage "expected: routing protection client-protection preview"
             source "$ROOT_DIR/installer/management-actions.sh"
-            management_action routing.clientwhitelist.inspect
+            management_action routing.clientprotection.preview
+            ;;
+          client-whitelist)
+            [[ ( "${4:-}" == status || "${4:-}" == disable-preview ) && "$#" -eq 4 ]] || fail_usage "expected: routing protection client-whitelist (status|disable-preview)"
+            source "$ROOT_DIR/installer/management-actions.sh"
+            if [[ "$4" == status ]]; then management_action routing.clientwhitelist.inspect; else management_action routing.clientwhitelist.disablepreview; fi
             ;;
           nftables-guard)
             [[ "${4:-}" == preview && "$#" -eq 4 ]] || fail_usage "expected: routing protection nftables-guard preview"
