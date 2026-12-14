@@ -2,7 +2,7 @@
 
 **Repository:** `brusvv/server-deployment`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Source baseline reviewed:** `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`  
+**Latest source baseline reviewed:** `b6703cd433dd08126b04babbf3a08dd8fec3c0f1`  
 **Source commit time:** 2026-12-13 23:51:30 UTC  
 **Purpose:** current-state handoff for repository architecture and refactoring work.
 
@@ -10,43 +10,49 @@ This is a checkpoint, not a declaration that the repository audit or target arch
 
 ## 1. Repository snapshot and CI evidence
 
-At source baseline `f61fa08`, the recursive Git tree contained:
+This refresh uses source HEAD `b6703cd433dd08126b04babbf3a08dd8fec3c0f1`.
+The historical `f61fa08` inventory counts (313 file blobs / 87 Markdown
+files / 364 tree entries) are retained only as historical measurements and
+are not asserted as current tree counts.
 
-- 313 tracked file blobs;
-- 87 Markdown files under `docs/`;
-- 364 tree entries including directories.
-
-The exact-HEAD CI evidence available at review time:
+Exact-HEAD CI evidence:
 
 | Workflow run | Jobs | Result |
 |---|---|---|
-| [49181267754](https://github.com/brusvv/server-deployment/actions/runs/49181267754) | Fast/static; Integration/filesystem | Both passed |
-| [49181264061](https://github.com/brusvv/server-deployment/actions/runs/49181264061) | Fast/static; Integration/filesystem | Both passed |
-| [49181267809](https://github.com/brusvv/server-deployment/actions/runs/49181267809) | Migration API fixtures | Passed |
+| [49183930682](https://github.com/brusvv/server-deployment/actions/runs/49183930682) | Fast/static; Integration/filesystem | Both passed (job IDs `151303040279`, `151303039875`) |
+| [49183930678](https://github.com/brusvv/server-deployment/actions/runs/49183930678) | Migration/API fixtures | Passed |
+| [49183925503](https://github.com/brusvv/server-deployment/actions/runs/49183925503) | Push shell-check workflow | Passed |
 
-These runs establish only the CI coverage in those workflows at source HEAD `f61fa08`. They do not prove live VPS behavior, external provider acceptance, end-to-end traffic acceptance or successful transactional restore. Documentation edits committed after `f61fa08` require their own CI check if the branch workflow is expected to validate documentation changes.
+These runs establish only the CI coverage listed above at `b6703cd`. They
+do not prove live VPS behaviour, Panel token creation/scope enforcement,
+external provider acceptance, end-to-end traffic, public :443 handover or
+transactional restore.
 
 ## 2. Current implementation facts
 
 ### 2.1 Management UI and CLI
 
-The management TUI has been partially decomposed:
+Verified at source HEAD `b6703cd`:
 
-- `installer/manage.sh` is 173 lines at the source baseline and owns the home menu, overview and shared presentation/run helpers.
-- Task-area screens are extracted into `installer/management/menus/system.sh`, `routing.sh`, `network.sh` and `integrations.sh`.
-- The home menu has nine numbered entries; the current prompt range is 1–9/0.
-- `installer/management-cli.sh` is 173 lines and keeps a hand-written nested command router.
-- `installer/management-actions.sh` is a 90-line allow-listed Bash dispatcher.
+- `installer/manage.sh` remains the TUI facade/home-menu entrypoint.
+- Task-area screens are split into System, Routing, Network and Integrations
+  modules; Routing is a facade plus five focused modules.
+- `config/management-actions.json` contains 10 registered read-only actions.
+- `config/management-menu-actions.json` contains 60 entries and 57 distinct
+  action IDs: 9 `shared_dispatcher`, 51 `legacy_direct`.
+- Of the 51 legacy entries: 15 are read-only, 35 mutating and 1 destructive.
+- `installer/management-actions.sh` is still a handwritten allow-listed Bash
+  `case` dispatcher; `installer/management-cli.sh` is still a separate
+  handwritten command router. JSON metadata is validated against these maps,
+  but is not yet the executable source of truth.
+- Screen handlers still contain state calculation and direct backend calls.
+  The menu catalog validates `manage_run` labels, not the complete
+  navigation/visibility/subprocess graph.
+- Mutating CLI operations remain intentionally unavailable.
 
-Action metadata is only partially unified:
-
-- `config/management-actions.json` contains eight unique read-only action definitions.
-- `config/management-menu-actions.json` contains 60 entries and 57 distinct action IDs.
-- Eight catalog entries use `shared_dispatcher`; 52 remain `legacy_direct`.
-- `manage.sh ingress providers inspect` directly invokes the read-only discovery script and is not yet a registered action.
-- `tests/management-menu-catalog.py` validates the catalog against `manage_run` callsites; it is not a complete graph of navigation, visibility rules, state probes and all process launches.
-
-Therefore the UI code extraction is real, but the action/workflow convergence is not complete. Mutating CLI actions remain unavailable by design.
+The exact remaining 15 read-only legacy entries and ordered migration work
+are recorded in [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md)
+and [Refactoring Roadmap](REFACTORING_ROADMAP.md).
 
 Canonical documents:
 - [CLI, Installer and Management UX](../02_architecture/CLI_AND_MANAGEMENT_UX.md)
@@ -140,3 +146,22 @@ Continue in the order and safety gates defined in [REFACTORING_ROADMAP.md](REFAC
 6. Implement provider mutation/cutover only after the external provider prerequisites and disposable-VM acceptance are proven.
 
 Do not treat the completion of a source-file split, a green CI run or a successful static inspector as completion of the broader architecture refactor.
+
+
+## 5. Current management UI/CLI continuation
+
+The detailed source-backed UI/action inventory is current at `b6703cd`.
+The next bounded batch is to move Server RU Guard read-only inspect/preview,
+rollback-preview, backup-list and allowlist inspection, plus nftables preview,
+through the common action boundary. This has **not** yet been implemented.
+Preserve existing behavior and parameters; CLI profile selection must be
+explicit, while the current TUI-only `StealConfig` default stays in the UI
+adapter. Do not route apply, update or rollback through the read-only actions.
+
+Before each migration, add argument validation, old/new argv parity tests,
+backend failure tests and assertions that the migrated screen callsite no
+longer invokes the backend directly. After this safe slice, proceed to
+structured action results and registry-derived command routing. Keep all
+mutating paths behind plan/approval/ownership/revalidation/journal/verify/
+recovery gates.
+
