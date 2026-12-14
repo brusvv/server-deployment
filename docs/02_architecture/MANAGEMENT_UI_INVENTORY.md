@@ -577,7 +577,7 @@ The remaining Domain Sources menu action `routing.dlc.prepare` is a possible nex
 
 Its current call graph is the menu → `protection_manager.py prepare-dlc` → `_load_generation_manifest()` → `prepare_generation_source()` (GitHub mode) → `ensure_pinned_dlc_checkout()`.
 
-It may mutate two separate local Git checkouts: the generation-source snapshot and the pinned DLC checkout. The DLC checkout implementation already rejects symlinks, mismatched origins, dirty trees and non-fast-forward updates; it verifies the exact pinned commit and attempts to restore the previous commit if post-checkout verification fails.
+It may mutate two separate local Git checkouts: the generation-source snapshot and the pinned DLC checkout. Both `_sync_snapshot()` and `ensure_pinned_dlc_checkout()` currently lack an exclusive lock spanning Git fetch/checkout. The DLC checkout implementation already rejects symlinks, mismatched origins, dirty trees and non-fast-forward updates; it verifies the exact pinned commit and attempts to restore the previous commit if post-checkout verification fails.
 
 Missing lifecycle guarantees include typed plan/confirmation, a lock spanning inspect/fetch/checkout, typed recovery-required handling if rollback fails, and separation of the two checkout resources. Recommendation: split generation snapshot sync from DLC checkout preparation, then bind provider/repository/commit/target/current HEAD into a typed plan and add lock/revalidation/fault tests before Dispatcher registration.
 

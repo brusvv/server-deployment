@@ -635,7 +635,7 @@ Call graph:
 Observed effects:
 
 - Resolves the active generation manifest.
-- If the generation source is GitHub, `prepare_generation_source()` may also synchronize the separate generation-source snapshot.
+- If the generation source is GitHub, `prepare_generation_source()` also synchronizes the separate generation-source snapshot through `_sync_snapshot()`; that path currently has no exclusive lock around fetch/checkout.
 - Creates the pinned DLC checkout when missing, or fetches and advances an existing checkout to the exact pinned commit.
 - Uses a detached checkout at the pinned commit.
 - Does not PATCH Panel templates or change firewall state.
@@ -652,7 +652,7 @@ Existing safeguards in `ensure_pinned_dlc_checkout()`:
 Gaps and design concerns:
 
 1. No typed `ActionPlan` or explicit confirmation binds the selected provider, repository, pinned commit, target path and current checkout state.
-2. No exclusive lock spans checkout inspection, clone/fetch and detached checkout; concurrent preparation can race.
+2. Neither `_sync_snapshot()` nor `ensure_pinned_dlc_checkout()` currently holds an exclusive lock across its Git fetch/checkout sequence; concurrent preparation can race on either checkout.
 3. Rollback failure is surfaced as a generic `ProtectionManagerError`, not a typed `recovery_required` outcome with a concrete checkout reference.
 4. The action mixes two potentially independent resources: generation-source snapshot synchronization and DLC checkout preparation. A GitHub-selected source may cause the former before the latter begins.
 5. The current menu action has no shared Dispatcher registration and no CLI route in the management CLI.

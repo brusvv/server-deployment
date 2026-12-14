@@ -554,7 +554,7 @@ Reviewed the existing Domain Sources menu callsite and backend.
 - Menu callsite: `manage_domain_sources_menu` invokes `protection_manager.py prepare-dlc` directly.
 - Backend: resolves the active manifest and calls `ensure_pinned_dlc_checkout()`.
 - Existing protections: symlink rejection, origin allowlist, clean-tree requirement, fast-forward-only update, exact pinned commit verification, rollback to the previous commit on verification failure, cleanup of a newly created clone on failure.
-- Main concern: when GitHub generation source is selected, `_load_generation_manifest()` may first synchronize the generation-source snapshot, then the same action prepares the separate DLC checkout.
+- Main concern: when GitHub generation source is selected, `_load_generation_manifest()` may first synchronize the generation-source snapshot via `_sync_snapshot()`, then the same action prepares the separate DLC checkout. Neither Git fetch/checkout path currently has an exclusive lock.
 - Missing lifecycle: typed plan/confirmation, lock over inspect/fetch/checkout, typed recovery-required result on rollback failure, and explicit resource boundaries for the two checkouts.
 
 Recommendation: split generation-source snapshot synchronization from DLC checkout preparation before dispatcher migration. Then add a plan binding provider/repository/commit/target/current HEAD, exclusive locking, revalidation and fault/concurrency acceptance. No implementation change was made to this action.
