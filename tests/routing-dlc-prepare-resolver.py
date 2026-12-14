@@ -15,12 +15,25 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing import dlc_prepare
-from management.action_contracts import ObservedResourceState
+from management.action_contracts import ObservedResourceState, action_plan_from_dict
 
 
 def git(path: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(path), *args], check=True,
                           capture_output=True, text=True).stdout.strip()
+
+
+
+def _revalidation_waiter(plan_payload, attempted, finished, outcome):
+    plan = action_plan_from_dict(plan_payload)
+    attempted.set()
+    try:
+        with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+            outcome.put("unexpectedly accepted stale observation")
+    except dlc_prepare.RoutingDLCPreparePlanError as exc:
+        outcome.put(str(exc))
+    finally:
+        finished.set()
 
 
 class ResolverTests(unittest.TestCase):
@@ -169,23 +182,16 @@ class ResolverTests(unittest.TestCase):
 
     def test_multiprocess_waiter_revalidates_after_lock_release(self):
         plan = self.build("local")
-        ctx = multiprocessing.get_context("fork")
+        ctx = multiprocessing.get_context("spawn")
         attempted = ctx.Event()
         finished = ctx.Event()
         outcome = ctx.Queue()
 
-        def waiter():
-            attempted.set()
-            try:
-                with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
-                    outcome.put("unexpectedly accepted stale observation")
-            except dlc_prepare.RoutingDLCPreparePlanError as exc:
-                outcome.put(str(exc))
-            finally:
-                finished.set()
-
         with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
-            process = ctx.Process(target=waiter)
+            process = ctx.Process(
+                target=_revalidation_waiter,
+                args=(plan.to_dict(), attempted, finished, outcome),
+            )
             process.start()
             self.assertTrue(attempted.wait(5), "child process did not start lock attempt")
             self.assertFalse(finished.wait(0.25), "child bypassed the resource lock")
