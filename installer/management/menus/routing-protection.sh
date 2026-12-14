@@ -11,7 +11,7 @@ manage_xray_server_guard_state() {
     case "$state" in READY_TO_ROLLBACK) printf ACTIVE; return ;; ALREADY_RESTORED) printf OFF; return ;; esac
   fi
   if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 0 )); then printf DRIFT; return; fi
-  preview="$(management_action protection.xray_server_guard.preview --profile-name "$profile" 2>/dev/null)" || preview=""
+  preview="$(management_action protection.xrayserverguard.preview --profile-name "$profile" 2>/dev/null)" || preview=""
   changed="$(manage_json_field "$preview" changed 2>/dev/null || true)"
   case "$changed" in true) printf OFF ;; false) printf UNTRACKED_ACTIVE ;; *) printf UNKNOWN ;; esac
 }
@@ -55,8 +55,8 @@ manage_xray_server_guard_menu() {
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     backup=""
     case "$state:$choice" in
-      ACTIVE:1|OFF:1|DRIFT:1|UNTRACKED_ACTIVE:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_server_guard_inspect)" management_action protection.xray_server_guard.inspect --profile-name "$profile" ;;
-      ACTIVE:2|OFF:2|DRIFT:2|UNTRACKED_ACTIVE:2|UNKNOWN:2) manage_run "$(_menu_t manage_routing_server_guard_preview)" management_action protection.xray_server_guard.preview --profile-name "$profile" ;;
+      ACTIVE:1|OFF:1|DRIFT:1|UNTRACKED_ACTIVE:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_server_guard_inspect)" management_action protection.xrayserverguard.inspect --profile-name "$profile" ;;
+      ACTIVE:2|OFF:2|DRIFT:2|UNTRACKED_ACTIVE:2|UNKNOWN:2) manage_run "$(_menu_t manage_routing_server_guard_preview)" management_action protection.xrayserverguard.preview --profile-name "$profile" ;;
       OFF:3) manage_run "$(_menu_t manage_routing_server_guard_apply)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:3) manage_run "$(_menu_t manage_routing_server_guard_update)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:4)
