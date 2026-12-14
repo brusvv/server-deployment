@@ -33,8 +33,10 @@ Commands:
       Run a read-only quick domain route inspection.
   routing diagnostics
       Run the full read-only domain route diagnostics report.
-  routing protection xray-server-guard (inspect|preview) --profile-name NAME
-      Read-only Server RU Guard profile inspection or plan preview.
+  routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]
+      Read-only Server RU Guard inspection, plan/rollback preview, or backup listing.
+  routing protection xray-server-guard allowlist-status
+      Read-only inspection of manually curated Server RU Guard allowlist entries.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
