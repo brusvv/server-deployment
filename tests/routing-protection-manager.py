@@ -404,15 +404,25 @@ with tempfile.TemporaryDirectory() as temp:
     newer_manifest["dlc"]["repository"] = str(upstream)
     newer_manifest["dlc"]["commit"] = new_pin
     original_run = subprocess.run
-    fail_new_checkout = {"remaining": 1}
+    injected_failures = {"new_checkout": 0, "restore": 0}
 
     def inject_checkout_failure(command, **kwargs):
-        if command[:3] == ["git", "-C", str(checkout)] and command[3:6] == ["checkout", "--quiet", "--detach"]:
-            target_commit = command[-1]
-            if target_commit == new_pin and fail_new_checkout["remaining"]:
-                fail_new_checkout["remaining"] -= 1
+        # Match the Git invocation structurally instead of relying on the
+        # exact spelling of the checkout path passed through the helper.
+        if (
+            isinstance(command, (list, tuple))
+            and len(command) >= 7
+            and command[0] == "git"
+            and command[1] == "-C"
+            and Path(command[2]).resolve() == checkout.resolve()
+            and command[3:6] == ["checkout", "--quiet", "--detach"]
+        ):
+            target_commit = command[6]
+            if target_commit == new_pin and injected_failures["new_checkout"] == 0:
+                injected_failures["new_checkout"] += 1
                 return subprocess.CompletedProcess(command, 1, "", "injected checkout failure")
             if target_commit == old_pin:
+                injected_failures["restore"] += 1
                 return subprocess.CompletedProcess(command, 1, "", "injected restore failure")
         return original_run(command, **kwargs)
 
@@ -427,6 +437,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert str(checkout) in str(exc)
         else:
             raise AssertionError("failed rollback did not require recovery")
+    assert injected_failures == {"new_checkout": 1, "restore": 1}, injected_failures
 
 # The manager CLI intentionally has no apply/disable action in this first increment.
 with contextlib.redirect_stderr(io.StringIO()):
