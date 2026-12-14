@@ -128,9 +128,9 @@ case "$1" in
                 [[ "${5:-}" == --profile-name && -n "${6:-}" && "$#" -eq 6 ]] || fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME"
                 source "$ROOT_DIR/installer/management-actions.sh"
                 if [[ "$4" == inspect ]]; then
-                  management_action protection.xray_server_guard.inspect --profile-name "$6"
+                  management_action protection.xrayserverguard.inspect --profile-name "$6"
                 else
-                  management_action protection.xray_server_guard.preview --profile-name "$6"
+                  management_action protection.xrayserverguard.preview --profile-name "$6"
                 fi
                 ;;
               *) fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME" ;;
