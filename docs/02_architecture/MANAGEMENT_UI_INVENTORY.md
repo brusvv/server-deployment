@@ -546,6 +546,8 @@ The config-only source editor has advanced from audit to a typed backend lifecyc
 
 Additional fault injection covers backup name collision, backup fsync failure, backup read-back failure with preservation, override replace failure and post-replace read-back I/O failure mapped to recovery-required.
 
-Exact implementation HEAD `12f8c040dd69bb96dfdfc78ff75440c333c02eab`: push Fast/static + Integration/filesystem **PASS** (run [49341595316](https://github.com/brusvv/server-deployment/actions/runs/49341595316)); PR Fast/static + Integration/filesystem **PASS** (run [49341611399](https://github.com/brusvv/server-deployment/actions/runs/49341611399)); PR Migration/API fixtures **PASS** (run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405)).
+Recovery-required results now carry the exact override file path and direct the operator to inspect the file and timestamped backup directory before retrying; no automatic rollback is attempted.
+
+Exact implementation HEAD `e0ac5b78d02e4820503f19dae5d95c6ad33bb8d8`: push Fast/static + Integration/filesystem **PASS** (run [49342501717](https://github.com/brusvv/server-deployment/actions/runs/49342501717)); PR Fast/static + Integration/filesystem **PASS** (run [49342526062](https://github.com/brusvv/server-deployment/actions/runs/49342526062)); PR Migration/API fixtures **PASS** (run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879)).
 
 Remaining acceptance before Dispatcher migration: backup collision/write/fsync/read-back fault injection, override replace/read-back fault injection, and actionable recovery guidance. Do not combine with provider switching, artifact generation/update, Panel synchronization or firewall changes.

@@ -569,7 +569,7 @@ No other mutating action was migrated in this increment.
 
 The second config-only mutation slice is being hardened before it is registered with the shared Dispatcher.
 
-Implementation HEAD: `12f8c040dd69bb96dfdfc78ff75440c333c02eab`.
+Implementation HEAD: `e0ac5b78d02e4820503f19dae5d95c6ad33bb8d8`.
 
 Implemented:
 
@@ -581,7 +581,7 @@ Implemented:
 - Backup publication uses an atomic no-overwrite hard link, fsyncs the backup directory, and verifies bytes, SHA-256 and mode 0600.
 - Override publication remains same-directory atomic replace and now fsyncs the parent directory and verifies final bytes, regular-file type and mode 0600.
 - Successful plan-driven saves return a typed `ActionResult(VERIFIED)`; decline returns `CANCELLED`; precondition/validation failures return `FAILED`.
-- If publication may have happened but final file/effective-manifest verification fails, the result is `RECOVERY_REQUIRED` with an operation-scoped recovery reference. The potentially changed file and backup are preserved.
+- If publication may have happened but final file/effective-manifest verification fails, the result is `RECOVERY_REQUIRED`; its recovery reference now identifies the exact override file path. The potentially changed file and backup are preserved. The operator message explicitly directs inspection of that file and the timestamped backup directory before retrying; no automatic rollback is attempted.
 - Saving changes only the local override and marks the generated artifact stale. It does not rebuild the artifact, PATCH Panel templates or change firewall state.
 
 Acceptance coverage added:
@@ -597,9 +597,9 @@ Acceptance coverage added:
 - Post-replace read-back I/O failure: classified as `recovery_required`, and the possibly published document is preserved.
 
 Exact implementation-HEAD CI:
-- Push Fast/static + Integration/filesystem: **PASS**, run [49341595316](https://github.com/brusvv/server-deployment/actions/runs/49341595316).
-- PR Fast/static + Integration/filesystem: **PASS**, run [49341611399](https://github.com/brusvv/server-deployment/actions/runs/49341611399).
-- PR Migration/API fixtures: **PASS**, run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405).
+- Push Fast/static + Integration/filesystem: **PASS**, run [49342501717](https://github.com/brusvv/server-deployment/actions/runs/49342501717).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49342526062](https://github.com/brusvv/server-deployment/actions/runs/49342526062).
+- PR Migration/API fixtures: **PASS**, run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879).
 
 Still required before Dispatcher registration:
 

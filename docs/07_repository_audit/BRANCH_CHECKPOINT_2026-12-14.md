@@ -509,3 +509,18 @@ Exact HEAD CI:
 - PR Migration/API fixtures: **PASS**, run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405).
 
 The mutation remains legacy-direct. Do not register it with the shared Dispatcher until the recovery-reference/operator guidance is made actionable and the full review is complete. PR #18 remains Draft and unmerged. No VPS or production state was touched.
+
+
+## Actionable source-editor recovery reference — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `e0ac5b78d02e4820503f19dae5d95c6ad33bb8d8`.
+
+The typed `RECOVERY_REQUIRED` result now carries the exact override file path as its recovery reference, rather than only an opaque operation identifier. The operator message directs inspection of that file and the timestamped domain-sources backup directory before any retry. The code deliberately does not attempt an automatic rollback when publication may already have occurred.
+
+Exact HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49342501717](https://github.com/brusvv/server-deployment/actions/runs/49342501717).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49342526062](https://github.com/brusvv/server-deployment/actions/runs/49342526062).
+- PR Migration/API fixtures: **PASS**, run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879).
+
+The action remains legacy-direct pending final review and TUI-only Dispatcher migration. PR #18 remains Draft and unmerged. No VPS, Panel, firewall or production configuration was touched.
