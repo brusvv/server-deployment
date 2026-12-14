@@ -171,6 +171,7 @@ class ResolverTests(unittest.TestCase):
         plan = self.build("local")
         ctx = multiprocessing.get_context("fork")
         attempted = ctx.Event()
+        finished = ctx.Event()
         outcome = ctx.Queue()
 
         def waiter():
@@ -180,11 +181,14 @@ class ResolverTests(unittest.TestCase):
                     outcome.put("unexpectedly accepted stale observation")
             except dlc_prepare.RoutingDLCPreparePlanError as exc:
                 outcome.put(str(exc))
+            finally:
+                finished.set()
 
         with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
             process = ctx.Process(target=waiter)
             process.start()
             self.assertTrue(attempted.wait(5), "child process did not start lock attempt")
+            self.assertFalse(finished.wait(0.25), "child bypassed the resource lock")
             # Simulate another actor changing the target while the waiter is blocked.
             self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
 
