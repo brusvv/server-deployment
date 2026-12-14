@@ -646,7 +646,7 @@ def save_domain_source_overrides(
                     current_raw = target.read_bytes()
                     current_digest = hashlib.sha256(current_raw).hexdigest()
                 except OSError:
-                    current_digest = None
+                    current_digest = "unreadable" if target.exists() else None
                 if action_plan is not None and current_digest != old_digest:
                     raise DomainSourceRecoveryRequired(
                         f"routing.sources.override:{action_plan.operation_id}",
