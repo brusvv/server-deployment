@@ -316,13 +316,14 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
                     check=True, capture_output=True, text=True, timeout=180,
                 )
                 os.chmod(target, 0o700)
-            else:
-                _git(target, "fetch", "--quiet", "--depth=1", "origin", expected.desired_commit,
-                     timeout=180)
-
             current_origin = _git(target, "remote", "get-url", "origin")
             if _canonical_remote(current_origin) != _canonical_remote(expected.repository):
                 raise RoutingDLCPreparePlanError("generation snapshot origin changed during apply")
+            _git(target, "fetch", "--quiet", "--depth=1", "origin", expected.desired_commit,
+                 timeout=180)
+            fetched_commit = _git(target, "rev-parse", "--verify", expected.desired_commit + "^{commit}")
+            if fetched_commit != expected.desired_commit:
+                raise RoutingDLCPreparePlanError("fetched generation object does not match the planned commit")
             current_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
             if current_head != expected.desired_commit:
                 mutation_started = True
