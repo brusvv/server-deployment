@@ -292,3 +292,28 @@ Remaining read-only legacy menu actions:
 5. `manage_users_audit`;
 
 Next: migrate the remaining five read-only legacy actions in bounded slices. Keep mutating and destructive actions out of this phase.
+
+
+## Source refresh — cascade audit migration (2026-12-14)
+
+Implementation HEAD: `bc89fea235fddc7ee3e8781eaf93f16c989e4785`.
+
+- Action registry: **21** registered read-only actions (20 are represented in the menu catalog; one remains CLI-only).
+- Menu catalog: **60** entries / **57** distinct action IDs.
+- Implementation mapping: **20** `shared_dispatcher` / **40** `legacy_direct`.
+- Legacy safety breakdown: **4 read-only**, **35 mutating**, **1 destructive**.
+- `manage_audit` now dispatches `diagnostics.cascade.audit`; the screen no longer calls `checks/cascade-audit.sh` directly.
+- The role is an explicit required argument, restricted to `A` or `B`. CLI: `manage.sh diagnostics cascade-audit --role A|B`.
+- The dispatcher preserves the existing read-only audit script and its role-specific output. It does not change services or firewall state and does not read secrets.
+- CLI tests cover both roles and reject missing, invalid, and extra arguments. Registry and menu-catalog tests enforce the shared action mapping.
+
+Remaining read-only legacy menu actions:
+
+1. `backup.list` (`manage_backup_list`);
+2. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+3. `routing.source_updates.report` (`manage_routing_auto_report`);
+4. `remnawave.users.audit` (`manage_users_audit`).
+
+### Next bounded slice
+
+Review and migrate `backup.list`. Preserve the existing root-only access boundary and archive validation semantics. The current listing validates every `.tar.gz` archive, so measure/retain that cost and do not silently downgrade it to filename-only listing. Keep create/restore out of the read-only action.
