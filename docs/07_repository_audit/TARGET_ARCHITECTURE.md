@@ -2,7 +2,8 @@
 
 **Статус:** проектное решение, не описание уже завершённой архитектуры.  
 **Проверенная ветка:** feature/mtproxyl-haproxy-nginx-inspector  
-**Основание:** рекурсивный Git tree и source review на HEAD 588ebb040ca1367a1f6907979353ddd242847c39.  
+**Историческое архитектурное основание:** source review на HEAD 588ebb040ca1367a1f6907979353ddd242847c39.  
+**Последний focused management/action audit:** implementation HEAD 4d9643bab9279ec14aecfe8054c1a86889c4ec26; current docs branch includes that audit and later source-editor candidate review.  
 **Production changes:** none.
 
 ## 1. Диагноз
@@ -309,4 +310,4 @@ These are concrete gaps observed in the current implementation, not claims that 
 7. **Generation-source is the first consumer of typed ActionPlan/ActionResult.** It uses plan, explicit TTY approval, flock, CAS, atomic replace, directory fsync and read-back, but has no durable journal or automatic rollback if verification fails after replacement.
 8. **The next config editor candidate is not yet safe to migrate.** routing.sources.edit has private staging and explicit SAVE, but lacks a lock spanning read/backup/replace, stale-plan CAS, no-overwrite backup publication, complete fsync/read-back verification and normalized recovery_required handling.
 
-The next architecture batch should resolve items 2–5 with focused tests and ADRs. It must not broaden into a mass rewrite.
+The next architecture batch should resolve items 2–5 and close the mutation-lifecycle gaps in items 7–8 with focused tests and ADRs. Treat the generation-source selector as a bounded first typed-workflow slice, not a generic transaction engine. Do not broaden into a mass rewrite.
