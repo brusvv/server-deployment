@@ -34,12 +34,32 @@ printf 'original\n' > "$tmp/remnawave/marker"
 printf 'haproxy\n' > "$tmp/mtproxyl/haproxy.cfg"
 
 run_backup() {
+  local quoted_args="" arg command
+  for arg in "$@"; do printf -v quoted_args '%s %q' "$quoted_args" "$arg"; done
+  command="env SD_ROOT=$(printf '%q' "$fixture") SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash $(printf '%q' "$fixture/backup.sh")$quoted_args"
   if [[ "$EUID" == 0 ]]; then
-    env SD_ROOT="$fixture" SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash "$fixture/backup.sh" "$@"
+    printf 'y\\n' | script -q -e -c "$command" /dev/null
   else
-    sudo -n env SD_ROOT="$fixture" SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash "$fixture/backup.sh" "$@"
+    printf 'y\\n' | sudo -n script -q -e -c "$command" /dev/null
   fi
 }
+
+run_backup_decline() {
+  local command
+  command="env SD_ROOT=$(printf '%q' "$fixture") SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash $(printf '%q' "$fixture/backup.sh") create"
+  if [[ "$EUID" == 0 ]]; then
+    printf 'n\\n' | script -q -e -c "$command" /dev/null
+  else
+    printf 'n\\n' | sudo -n script -q -e -c "$command" /dev/null
+  fi
+}
+
+# SD_ASSUME_YES must not bypass the backup-specific TTY confirmation.
+before_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' 2>/dev/null | wc -l)"
+run_backup_decline >"$tmp/declined-backup.out"
+grep -q "Backup creation cancelled" "$tmp/declined-backup.out"
+after_decline_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' 2>/dev/null | wc -l)"
+[[ "$before_count" -eq "$after_decline_count" ]] || { echo "Declined backup created an archive" >&2; exit 1; }
 
 run_backup create
 run_backup create
