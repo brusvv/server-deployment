@@ -365,6 +365,105 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
             resource_id, "failed", False, "GENERATION_SNAPSHOT_APPLY_FAILED",
         )
 
+
+def apply_dlc_checkout(plan: ActionPlanV3) -> ResourceOutcome:
+    """Apply only the pinned DLC checkout from a reviewed plan, under its lock."""
+    resource_id = "checkout:dlc"
+    expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
+    if expected is None:
+        raise RoutingDLCPreparePlanError("DLC checkout is not part of this plan")
+    owner = next((item.ownership for item in plan.targets if item.resource_id == resource_id), None)
+    if owner != "managed" or expected.resource_kind != "pinned_dlc":
+        raise RoutingDLCPreparePlanError("DLC resource is not an applicable managed checkout")
+    if not _SHA_RE.fullmatch(expected.desired_commit):
+        raise RoutingDLCPreparePlanError("DLC plan does not contain a full immutable commit SHA")
+
+    target = Path(expected.target_path)
+    previous_head = expected.observed_head
+    created = False
+    mutation_started = False
+    try:
+        with locked_resource_revalidation(plan, resource_id):
+            _safe_path(target.parent, "DLC checkout parent")
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if expected.observed_state == ObservedResourceState.ABSENT:
+                # A failed clone may leave a partial directory; claim cleanup
+                # responsibility before invoking Git.
+                created = True
+                subprocess.run(
+                    ["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout",
+                     "--no-tags", expected.repository, str(target)],
+                    check=True, capture_output=True, text=True, timeout=300,
+                )
+                os.chmod(target, 0o700)
+            else:
+                _git(target, "fetch", "--quiet", "origin", expected.desired_commit, timeout=300)
+
+            origin = _git(target, "remote", "get-url", "origin")
+            if _canonical_remote(origin) != _canonical_remote(expected.repository):
+                raise RoutingDLCPreparePlanError("DLC checkout origin changed during apply")
+
+            _git(target, "fetch", "--quiet", "origin", expected.desired_commit, timeout=300)
+            fetched = _git(target, "rev-parse", "--verify", expected.desired_commit + "^{commit}")
+            if fetched != expected.desired_commit:
+                raise RoutingDLCPreparePlanError("fetched DLC object does not match the planned commit")
+
+            if previous_head and previous_head != expected.desired_commit:
+                ancestor = subprocess.run(
+                    ["git", "-C", str(target), "merge-base", "--is-ancestor",
+                     previous_head, expected.desired_commit],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if ancestor.returncode != 0:
+                    raise RoutingDLCPreparePlanError(
+                        "planned DLC commit is not a fast-forward from the existing checkout"
+                    )
+
+            current_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}") if previous_head else None
+            if current_head != expected.desired_commit:
+                mutation_started = True
+                _git(target, "checkout", "--quiet", "--detach", expected.desired_commit, timeout=120)
+
+            final_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+            final_origin = _git(target, "remote", "get-url", "origin")
+            clean = not bool(_git(target, "status", "--porcelain", "--untracked-files=all"))
+            if (final_head != expected.desired_commit
+                    or _canonical_remote(final_origin) != _canonical_remote(expected.repository)
+                    or not clean):
+                raise RoutingDLCPreparePlanError("DLC checkout final-state verification failed")
+
+            return ResourceOutcome(
+                resource_id, "succeeded",
+                created or previous_head != expected.desired_commit,
+                "DLC_CHECKOUT_VERIFIED",
+            )
+    except Exception:
+        if created:
+            try:
+                if target.exists() and not target.is_symlink():
+                    shutil.rmtree(target)
+            except OSError:
+                return ResourceOutcome(
+                    resource_id, "recovery_required", True,
+                    "DLC_CHECKOUT_CLEANUP_FAILED", str(target),
+                )
+        elif previous_head and mutation_started:
+            try:
+                _git(target, "checkout", "--quiet", "--detach", previous_head, timeout=120)
+                restored = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+                clean = not bool(_git(target, "status", "--porcelain", "--untracked-files=all"))
+                if restored != previous_head or not clean:
+                    raise RoutingDLCPreparePlanError("DLC checkout rollback verification failed")
+            except Exception:
+                return ResourceOutcome(
+                    resource_id, "recovery_required", True,
+                    "DLC_CHECKOUT_ROLLBACK_FAILED", str(target),
+                )
+        return ResourceOutcome(
+            resource_id, "failed", False, "DLC_CHECKOUT_APPLY_FAILED",
+        )
+
+
 def build_routing_dlc_prepare_plan(
     *, generation_config_path: str | Path | None = None,
     generation_snapshot_path: str | Path | None = None,
