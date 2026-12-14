@@ -79,6 +79,15 @@ def main() -> None:
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
+        if action_id == "remnawave.client_templates.inspect":
+            assert adapter_type == "python_cli"
+            assert adapter_path == "lib/routing/whitelist/api.py"
+            assert adapter.get("argv") == ["inspect-client-xray"]
+            assert 'python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray' in dispatcher
+            assert "management_action remnawave.client_templates.inspect" in tui
+            assert "routing subscriptions inspect-xray-template" in cli
+            assert "inspect-client-xray" not in (ROOT / "installer" / "management" / "menus" / "routing-client-whitelist.sh").read_text(encoding="utf-8")
+
         if action_id == "backup.list":
             backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
             assert 'bash "$ROOT_DIR/modules/07-backup.sh" list' in dispatcher
