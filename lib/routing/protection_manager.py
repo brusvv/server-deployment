@@ -70,7 +70,7 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
-from management.action_contracts import ActionResult, ActionStatus  # noqa: E402
+from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
     GenerationSourceError,
@@ -108,6 +108,14 @@ ALLOWED_DLC_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
 
 class ProtectionManagerError(RuntimeError):
     """Routing & Protection preflight or preview failed."""
+
+
+class DomainSourceRecoveryRequired(ProtectionManagerError):
+    """The override may have been published, but final verification failed."""
+
+    def __init__(self, recovery_reference: str, message: str):
+        super().__init__(message)
+        self.recovery_reference = recovery_reference
 
 
 def _generation_source_details(context: dict[str, Any]) -> dict[str, Any]:
@@ -540,7 +548,8 @@ def save_domain_source_overrides(
     repo_dir: str | Path | None = None,
     backup_dir: str | Path | None = None,
     expected_old_digest: str | None | object = ...,
-) -> dict[str, Any]:
+    action_plan: ActionPlan | None = None,
+) -> dict[str, Any] | ActionResult:
     """Validate a complete source edit, verify pinned DLC tags and save privately."""
     if confirmed is not True:
         raise ProtectionManagerError(_operator_text("Saving domain source changes requires explicit confirmation.", "Для сохранения изменений источников доменов требуется явное подтверждение."))
@@ -548,6 +557,18 @@ def save_domain_source_overrides(
         validated = validate_domain_source_document(document)
     except DomainSourceError as exc:
         raise ProtectionManagerError(_operator_text(f"Invalid domain source document: {exc}", f"Некорректный документ источников доменов: {exc}")) from exc
+
+    candidate_bytes = yaml.safe_dump(
+        validated, allow_unicode=True, sort_keys=False, default_flow_style=False,
+    ).encode("utf-8")
+    candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+    if action_plan is not None:
+        if action_plan.action_id != "routing.sources.edit":
+            raise ProtectionManagerError("The supplied action plan does not authorize domain source editing.")
+        if f"candidate_document_sha256:{candidate_digest}" not in action_plan.preconditions:
+            raise ProtectionManagerError("The edited document does not match the confirmed action plan.")
+        if len(action_plan.targets) != 1 or action_plan.targets[0].resource_id != "routing.sources.override":
+            raise ProtectionManagerError("The confirmed action plan targets a different resource.")
 
     base_manifest, generation_context = _load_generation_manifest(overrides_path=None)
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(base_manifest)
@@ -585,6 +606,8 @@ def save_domain_source_overrides(
         with os.fdopen(os.dup(lock_fd), "r+") as lock_stream:
             fcntl.flock(lock_stream.fileno(), fcntl.LOCK_EX)
             old_override, old_digest = load_source_override(target)
+            if action_plan is not None and action_plan.targets[0].expected_state_sha256 != old_digest:
+                raise ProtectionManagerError("The confirmed action plan has an inconsistent original-state fingerprint.")
             if expected_old_digest is not ... and old_digest != expected_old_digest:
                 raise ProtectionManagerError(_operator_text(
                     "The source override changed while the editor was open; reopen it and review the current version.",
@@ -596,6 +619,12 @@ def save_domain_source_overrides(
             )
             canonical_after = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False)
             if canonical_before == canonical_after:
+                if action_plan is not None:
+                    return ActionResult.build(
+                        action_plan, ActionStatus.SUCCEEDED,
+                        message_code="DOMAIN_SOURCE_NO_CHANGE",
+                        message="The source document already matches the requested configuration.",
+                    )
                 return {
                     "mode": "NO_CHANGE",
                     "override_file": str(target),
@@ -613,11 +642,38 @@ def save_domain_source_overrides(
             try:
                 digest = write_source_override(validated, path=target)
             except DomainSourceError as exc:
+                _, current_digest = load_source_override(target)
+                if action_plan is not None and current_digest != old_digest:
+                    raise DomainSourceRecoveryRequired(
+                        f"routing.sources.override:{action_plan.operation_id}",
+                        "The override may have been replaced, but final file verification failed.",
+                    ) from exc
                 raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
 
-            effective, _ = _load_generation_manifest(overrides_path=target)
+            try:
+                effective, _ = _load_generation_manifest(overrides_path=target)
+            except Exception as exc:
+                if action_plan is not None:
+                    raise DomainSourceRecoveryRequired(
+                        f"routing.sources.override:{action_plan.operation_id}",
+                        "The override was replaced, but effective-manifest verification failed.",
+                    ) from exc
+                raise
     finally:
         os.close(lock_fd)
+    if action_plan is not None:
+        return ActionResult.build(
+            action_plan, ActionStatus.VERIFIED,
+            message_code="DOMAIN_SOURCE_OVERRIDE_VERIFIED",
+            message="The local source override was saved and verified; generated artifacts must be rebuilt separately.",
+            changed=True,
+            verified_checks=(
+                "override_sha256_read_back",
+                "override_file_mode_0600",
+                "effective_manifest_loaded",
+                "backup_published_and_verified" if backup else "no_previous_override_to_backup",
+            ),
+        )
     return {
         "mode": "DOMAIN_SOURCE_OVERRIDES_SAVED",
         "generation_source": _generation_source_details(generation_context),
@@ -719,25 +775,65 @@ def edit_domain_source_overrides(
             "\nThe editor changes only Client Whitelist domain sources (DLC tags, extra domains and IPv4 CIDRs). The pinned repository/commit is unchanged.",
             "\nРедактируются только источники Client Whitelist: DLC-теги, дополнительные домены и IPv4 CIDR. Закреплённый репозиторий и commit не меняются."
         ))
+        target = Path(override_file).expanduser().absolute()
+        candidate_bytes = yaml.safe_dump(
+            validate_domain_source_document(document),
+            allow_unicode=True, sort_keys=False, default_flow_style=False,
+        ).encode("utf-8")
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        plan = ActionPlan.build(
+            "routing.sources.edit",
+            targets=(PlanTarget(
+                resource_id="routing.sources.override",
+                ownership="managed",
+                expected_state_sha256=editor_expected_digest,
+            ),),
+            preconditions=(
+                f"candidate_document_sha256:{candidate_digest}",
+                "active_pinned_DLC_checkout_verified",
+                "original_override_fingerprint_matches",
+            ),
+            expected_effects=(
+                "Replace only the local Client Whitelist source override.",
+                "Mark the generated Client Whitelist artifact as requiring rebuild.",
+                "Do not modify Panel templates or firewall state.",
+            ),
+            confirmation_required=True,
+        )
+        print_json({"action_plan": plan.to_dict()})
         answer = input_fn(_operator_text(
-            "Type SAVE to persist these source changes: ",
-            "Введите SAVE для сохранения изменений: "
+            "Type SAVE to persist this exact source plan: ",
+            "Введите SAVE для применения именно этого плана: "
         )).strip()
         if answer != "SAVE":
-            return {
-                "mode": "CANCELLED",
-                "override_file": str(override_file),
-                "changes_saved": False,
-                "panel_changed": False,
-                "firewall_changed": False,
-            }
-        return save_domain_source_overrides(
-            document,
-            confirmed=True,
-            override_file=override_file,
-            repo_dir=selected_repo,
-            expected_old_digest=editor_expected_digest,
-        )
+            return ActionResult.build(
+                plan, ActionStatus.CANCELLED,
+                message_code="DOMAIN_SOURCE_EDIT_CANCELLED",
+                message="No changes were made.",
+            )
+        try:
+            return save_domain_source_overrides(
+                document,
+                confirmed=True,
+                override_file=override_file,
+                repo_dir=selected_repo,
+                expected_old_digest=editor_expected_digest,
+                action_plan=plan,
+            )
+        except DomainSourceRecoveryRequired as exc:
+            return ActionResult.build(
+                plan, ActionStatus.RECOVERY_REQUIRED,
+                message_code="DOMAIN_SOURCE_EDIT_RECOVERY_REQUIRED",
+                message="The override may have been replaced, but final verification is incomplete; inspect the referenced resource before retrying.",
+                changed=True,
+                recovery_reference=exc.recovery_reference,
+            )
+        except ProtectionManagerError:
+            return ActionResult.build(
+                plan, ActionStatus.FAILED,
+                message_code="DOMAIN_SOURCE_EDIT_FAILED",
+                message="The source override was not saved; review the reported precondition or validation error.",
+            )
     finally:
         try:
             temp_path.unlink()
@@ -1064,6 +1160,9 @@ def main(argv: list[str] | None = None) -> int:
             result = domain_source_summary()
         elif args.action == "sources-edit":
             result = edit_domain_source_overrides()
+            if isinstance(result, ActionResult):
+                print_json(result.to_dict())
+                return result.exit_code
         elif args.action == "source-provider-show":
             result = show_domain_source_provider()
         elif args.action == "source-provider-select":
