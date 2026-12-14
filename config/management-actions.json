@@ -966,6 +966,62 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "diagnostics.cascade.audit",
+      "domain": "diagnostics",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "diagnostics",
+          "cascade-audit"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "role",
+          "flag": "--role",
+          "type": "string",
+          "required": true,
+          "value_required": true,
+          "enum": [
+            "A",
+            "B"
+          ]
+        }
+      ],
+      "tui": {
+        "screen": "manage_diagnostics_menu",
+        "translation_key": "manage_audit",
+        "purpose": "Run the read-only cascade audit for the explicitly selected VPS role."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "checks/cascade-audit.sh",
+        "argv": [
+          "${role}"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
