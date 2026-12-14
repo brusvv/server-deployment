@@ -110,6 +110,7 @@ grep -q "routing subscriptions inspect-xray-template" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "client-whitelist-preview" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
+grep -q "routing updates report" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
 grep -q "status --json" <<<"$help"
 grep -q "preflight config" <<<"$help"
@@ -313,6 +314,14 @@ grep -q '"status":"ACTIVE"' "$TMP/updates.json"
 grep -q "$TMP/lib/routing/source_auto_update.py" "$SD_TEST_CAPTURE"
 grep -qx "status" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] routing updates status passed"
+"$TMP/manage.sh" routing updates report > "$TMP/source-update-report.out"
+grep -q "$TMP/lib/routing/source_auto_update.py" "$SD_TEST_CAPTURE"
+grep -qx "report" <(tail -n 1 "$SD_TEST_CAPTURE")
+set +e
+"$TMP/manage.sh" routing updates report extra > "$TMP/source-update-report-extra.out" 2> "$TMP/source-update-report-extra.err"; source_report_extra=$?
+set -e
+[[ "$source_report_extra" -eq 2 ]]
+echo "[management-cli] source-update report dispatch and argument validation passed"
 
 "$TMP/manage.sh" ingress haproxy-bootstrap status --json > "$TMP/haproxy.json"
 grep -q "$TMP/lib/haproxy_bootstrap_manager.py" "$SD_TEST_CAPTURE"
