@@ -482,16 +482,17 @@ This checkpoint is based on source review at branch HEAD
 `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`. It refreshes the measured
 baseline below; it does not mark the UI/CLI refactor complete.
 
-### 17.1 Measured current baseline
+### 17.1 Measured current baseline — 2026-12-14
 
-- `installer/manage.sh`: 173 lines and six functions. It is now a thin
-  management entrypoint/navigation module rather than the earlier large
-  screen monolith. It still owns the home menu, overview rendering, shared
-  run/pause helpers and some state presentation.
-- Task-area screens are extracted into four files:
-  `installer/management/menus/system.sh` (106 lines),
-  `routing.sh` (390),
-  `network.sh` (106), and `integrations.sh` (56).
+- `installer/manage.sh`: 173 lines and six functions. It is the management
+  entrypoint/home-menu module and still owns overview rendering plus shared
+  run/pause/status helpers.
+- Task-area screens are extracted into focused modules. System, network and
+  integrations remain separate; routing is now split into a navigation facade
+  (`routing.sh`, 39 lines) and five task modules:
+  domain sources (81), client whitelist/subscriptions (73), protection (135),
+  source updates (59), and route diagnostics (24). The former 390-line
+  routing screen is no longer a single maintenance unit.
 - `installer/management-cli.sh`: 173 lines. It still contains a manually
   maintained nested `case` command router.
 - `installer/management-actions.sh`: 90 lines. It is an allow-listed Bash
@@ -505,24 +506,22 @@ baseline below; it does not mark the UI/CLI refactor complete.
   tool launch.
 - Root `manage.sh` preserves the split: no arguments open TUI; explicit
   arguments enter the non-interactive CLI.
-- The current home menu has nine numbered entries (1–8 task areas and 9
-  Overview), plus 0 Back. The prompt range now advertises 1–9/0; the earlier
-  range mismatch is no longer present at this source checkpoint.
-- The CLI currently exposes read-only command families for preflight,
-  overview, routing inspection/status/sources/updates, SNI bootstrap status,
-  MTProxyL runtime inspection and provider discovery. The
-  `ingress providers inspect` route invokes
-  `checks/ingress-provider-discover.py` directly; it is not yet a registered
-  action handled by `management_action`.
+- The current home menu has nine numbered entries plus 0 Back. The prompt
+  advertises 1–9/0.
+- The CLI exposes read-only command families for preflight, overview, routing
+  inspection/status/sources/updates, SNI bootstrap status, MTProxyL runtime
+  inspection and provider discovery. The `ingress providers inspect` route
+  still invokes `checks/ingress-provider-discover.py` directly and is not
+  yet registered in `management_action`.
 - `tests/management-menu-catalog.py` validates the catalog against
-  `manage_run` callsites. It is intentionally a partial callsite catalog,
-  not a complete graph of navigation, visibility predicates, state probes,
-  nested external menus or all subprocess invocations.
+  `manage_run` callsites. It remains a partial callsite catalog, not a
+  complete graph of navigation, visibility predicates, state probes, nested
+  external menus or all subprocess invocations.
 
-CI evidence for the exact source baseline is recorded in
-[the branch checkpoint](../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md):
-Fast/static, Integration/filesystem and migration API fixture jobs passed.
-This does not establish live VPS acceptance.
+The routing split is a source-organization change only. It does not yet make
+screens presentation-only or remove direct Python/Bash calls from their
+handlers. CI must pass on the new exact HEAD before treating the split as
+validated. This does not establish live VPS acceptance.
 
 ### 17.2 Confirmed remaining gaps
 

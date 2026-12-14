@@ -1,7 +1,7 @@
 # Management UI Inventory and Action Mapping
 
 > Source inventory verified at branch checkpoint
-> `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d` (2026-12-14).
+> `f5a9f0ff1290b899bd5b0e5432b697461368f285` (2026-12-14).
 > This document records current source paths and implemented routes; it does
 > not claim that every menu action has a shared CLI implementation.
 
@@ -38,9 +38,21 @@ not present at this checkpoint.
 |---|---|---|
 | `installer/manage.sh` | `manage_menu`, `manage_overview_screen`, shared run/pause/status helpers | Home navigation and overview |
 | `installer/management/menus/system.sh` | `manage_backups_menu`, `manage_audit`, `manage_diagnostics_menu`, `manage_uninstall_menu`, `manage_quick_checks_menu` | Backup, diagnostics, uninstall, quick checks |
-| `installer/management/menus/routing.sh` | generation source, domain source, client whitelist, subscription settings, Server Guard, nftables Guard, source updates, route diagnostics, routing menu | Routing and protection |
+| `installer/management/menus/routing.sh` | `manage_routing_menu` | Routing navigation facade; sources the focused modules below |
+| `installer/management/menus/routing-domain-sources.sh` | generation source, domain source settings and domain sources menus | Domain-source provider selection and whitelist preparation |
+| `installer/management/menus/routing-client-whitelist.sh` | client whitelist and client subscriptions menus | Client protection state and subscription/template operations |
+| `installer/management/menus/routing-protection.sh` | Xray Server Guard state/menu, nftables Guard menu, server protection menu | Server protection workflows |
+| `installer/management/menus/routing-source-updates.sh` | source updates menu | Scheduled source update status and controls |
+| `installer/management/menus/routing-diagnostics.sh` | route diagnostics menu | Route inspection and diagnostics |
 | `installer/management/menus/network.sh` | `manage_data_transfer_menu`, `manage_haproxy_bootstrap_menu`, `manage_network_services_menu` | Migration, SNI bootstrap, network services |
 | `installer/management/menus/integrations.sh` | `manage_external_panels_menu` and external launch helper | eGamesAPI and MTProxyL external tools |
+
+
+The former 390-line routing screen has been split into a small navigation
+facade and five focused modules. This is a behavior-preserving source
+reorganization; it does not yet move state policy or direct operation calls
+out of the screen handlers. Existing source aggregation and PTY fixtures
+continue to include all sibling `menus/*.sh` files.
 
 The screen extraction is implemented. It does not mean screen files are
 presentation-only: many handlers still make direct Python, Bash and external
