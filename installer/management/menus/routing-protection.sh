@@ -78,7 +78,7 @@ manage_xray_server_guard_menu() {
 manage_nftables_guard_menu() {
   local choice data table rules hook state
   while true; do
-    data="$(management_action protection.nftables_guard.preview 2>/dev/null)" || data=""
+    data="$(management_action protection.nftablesguard.preview 2>/dev/null)" || data=""
     table="$(manage_json_field "$data" existing_table 2>/dev/null || true)"
     rules="$(manage_json_field "$data" rules_file_exists 2>/dev/null || true)"
     hook="$(manage_json_field "$data" hook_file_exists 2>/dev/null || true)"
@@ -105,7 +105,7 @@ manage_nftables_guard_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
-      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" management_action protection.nftables_guard.preview ;;
+      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" management_action protection.nftablesguard.preview ;;
       ACTIVE:2) manage_run "$(_menu_t manage_routing_nft_guard_update)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
       OFF:2) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
       *:0) return 0 ;;
