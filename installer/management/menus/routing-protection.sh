@@ -11,7 +11,7 @@ manage_xray_server_guard_state() {
     case "$state" in READY_TO_ROLLBACK) printf ACTIVE; return ;; ALREADY_RESTORED) printf OFF; return ;; esac
   fi
   if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 0 )); then printf DRIFT; return; fi
-  preview="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" preview --profile-name "$profile" 2>/dev/null)" || preview=""
+  preview="$(management_action protection.xray_server_guard.preview --profile-name "$profile" 2>/dev/null)" || preview=""
   changed="$(manage_json_field "$preview" changed 2>/dev/null || true)"
   case "$changed" in true) printf OFF ;; false) printf UNTRACKED_ACTIVE ;; *) printf UNKNOWN ;; esac
 }
