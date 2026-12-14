@@ -48,7 +48,7 @@ manage_source_updates_menu() {
       OFF:2) manage_run "$(_menu_t manage_routing_auto_enable_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly ;;
       OFF:3) manage_run "$(_menu_t manage_routing_auto_enable_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily ;;
       ACTIVE:4|OFF:4) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
-      ACTIVE:5|OFF:5|UNKNOWN:2) manage_run "$(_menu_t manage_routing_auto_report)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report ;;
+      ACTIVE:5|OFF:5|UNKNOWN:2) manage_run "$(_menu_t manage_routing_auto_report)" management_action routing.sourceupdates.report ;;
       ACTIVE:6|OFF:6) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
       ACTIVE:7|OFF:7) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
       *:0) return 0 ;;
