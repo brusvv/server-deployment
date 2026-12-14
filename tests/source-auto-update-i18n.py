@@ -2,8 +2,12 @@
 """Localization contract tests for the source auto-update CLI."""
 from __future__ import annotations
 
+import io
 import os
 import sys
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,4 +66,36 @@ assert "Routing source auto-update report" in en_report
 assert "Change summary" in en_report
 assert "Manual review required" in en_report
 assert "one.example" in en_report and "b" * 40 in en_report
+# The report command is strictly read-only, including missing and unsafe files.
+def run_report(report_path: Path):
+    stdout, stderr, persisted = io.StringIO(), io.StringIO(), []
+    with patch.object(updater, "REPORT", report_path), \
+         patch.object(updater, "persist", lambda result: persisted.append(result)), \
+         patch.object(sys, "argv", ["source_auto_update.py", "report"]), \
+         redirect_stdout(stdout), redirect_stderr(stderr):
+        code = updater.main()
+    return code, stdout.getvalue(), stderr.getvalue(), persisted
+
+
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    missing = root / "missing-report.md"
+    code, output, error, persisted = run_report(missing)
+    assert code == 0 and '"mode": "NO_REPORT"' in output and not error
+    assert not persisted
+
+    report_file = root / "report.md"
+    report_file.write_text("# Last update\\n", encoding="utf-8")
+    code, output, error, persisted = run_report(report_file)
+    assert code == 0 and output == "# Last update\\n" and not error
+    assert not persisted
+
+    target = root / "target.md"
+    target.write_text("external\\n", encoding="utf-8")
+    link = root / "report-link.md"
+    link.symlink_to(target)
+    code, output, error, persisted = run_report(link)
+    assert code == 1 and not output and "symlink" in error.lower()
+    assert not persisted
+
 print("Routing source auto-update localization tests passed.")
