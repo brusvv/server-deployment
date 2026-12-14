@@ -582,3 +582,29 @@ It may mutate two separate local Git checkouts: the generation-source snapshot a
 Missing lifecycle guarantees include typed plan/confirmation, a lock spanning inspect/fetch/checkout, typed recovery-required handling if rollback fails, and separation of the two checkout resources. Recommendation: split generation snapshot sync from DLC checkout preparation, then bind provider/repository/commit/target/current HEAD into a typed plan and add lock/revalidation/fault tests before Dispatcher registration.
 
 No code migration has been made for `routing.dlc.prepare`.
+
+
+---
+
+## Current management UI/action inventory — exact HEAD `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe` (2026-12-15)
+
+This source refresh supersedes the older inventory counts above.
+
+- Registry: 28 actions (25 read-only, three mutating).
+- Menu catalog: 60 callsites / 56 unique action IDs.
+- Shared dispatcher: 30 callsites.
+- Legacy direct: 30 callsites (29 mutating, one destructive).
+- All catalogued read-only actions use the shared dispatcher.
+- Mutating TUI-only pilots: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`.
+- Remaining notable legacy actions: `routing.sources.provider.select`, `routing.dlc.prepare`, Client Whitelist update/reconcile/apply/disable, Response Rules configuration, Xray Server Guard apply/update/rollback, nftables apply/update, source-update scheduling/execution/approval/rollback, HAProxy/Xray inbound configuration, WARP, Bridge, Remnawave API configuration and user migration.
+- The target top-level task-oriented menu is still not implemented. Current source navigation remains the older menu arrangement.
+- The catalog remains a callsite inventory, not a complete navigation graph, state-probe map or external-tool handoff contract.
+- CLI parsing and the shared dispatcher remain separately maintained handwritten Bash routers; JSON action metadata is not yet the executable source of truth.
+
+### New typed contracts and current DLC boundary
+
+`ActionPlanV2` binds typed resource observations; `ActionResult` supports partial per-resource outcomes. The new `lib/routing/dlc_prepare.py` currently resolves and validates a read-only plan for the generation snapshot and pinned DLC checkout. The TUI callsite still invokes the old `prepare-dlc` backend directly. Do not describe the DLC operation as migrated or transactionally complete.
+
+Provider selection also remains legacy-direct and performs separate writes to provider configuration and source overrides. It needs a combined multi-file mutation workflow before it can move to the shared dispatcher.
+
+The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Branch Checkpoint](../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md).
