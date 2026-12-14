@@ -119,6 +119,20 @@ management_action() {
       }
       python3 "$ROOT_DIR/lib/domain_route_inspector.py"
       ;;
+    protection.xray_server_guard.inspect)
+      if (($# != 2)) || [[ "$1" != --profile-name || -z "$2" || "$2" == --* ]]; then
+        printf 'ERROR: protection.xray_server_guard.inspect requires --profile-name NAME.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" inspect --profile-name "$2"
+      ;;
+    protection.xray_server_guard.preview)
+      if (($# != 2)) || [[ "$1" != --profile-name || -z "$2" || "$2" == --* ]]; then
+        printf 'ERROR: protection.xray_server_guard.preview requires --profile-name NAME.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" preview --profile-name "$2"
+      ;;
     *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2
