@@ -17,7 +17,7 @@ Usage:
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
   manage.sh routing diagnostics
-  manage.sh routing protection xray-server-guard (inspect|preview) --profile-name NAME
+  manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]\n  manage.sh routing protection xray-server-guard allowlist-status
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -124,23 +124,43 @@ case "$1" in
         case "${3:-}" in
           xray-server-guard)
             case "${4:-}" in
-              inspect|preview)
-                [[ "${5:-}" == --profile-name && -n "${6:-}" && "$#" -eq 6 ]] || fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME"
+              inspect|preview|backups)
+                [[ "${5:-}" == --profile-name && -n "${6:-}" && "$6" != --* ]] || fail_usage "expected: routing protection xray-server-guard $4 --profile-name NAME"
                 source "$ROOT_DIR/installer/management-actions.sh"
-                if [[ "$4" == inspect ]]; then
-                  management_action protection.xrayserverguard.inspect --profile-name "$6"
-                else
-                  management_action protection.xrayserverguard.preview --profile-name "$6"
-                fi
+                case "$4" in
+                  inspect)
+                    [[ "$#" -eq 6 ]] || fail_usage "unexpected inspect arguments"
+                    management_action protection.xrayserverguard.inspect --profile-name "$6" ;;
+                  preview)
+                    [[ "$#" -eq 6 ]] || fail_usage "unexpected preview arguments"
+                    management_action protection.xrayserverguard.preview --profile-name "$6" ;;
+                  backups)
+                    [[ "$#" -eq 6 ]] || fail_usage "unexpected backups arguments"
+                    management_action protection.xrayserverguard.backups.list --profile-name "$6" ;;
+                esac
                 ;;
-              *) fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME" ;;
+              rollback-preview)
+                [[ "${5:-}" == --profile-name && -n "${6:-}" && "$6" != --* ]] || fail_usage "expected: routing protection xray-server-guard rollback-preview --profile-name NAME [--backup PATH]"
+                source "$ROOT_DIR/installer/management-actions.sh"
+                if (($# == 6)); then
+                  management_action protection.xrayserverguard.rollbackpreview --profile-name "$6"
+                elif (($# == 8)) && [[ "$7" == --backup && -n "$8" && "$8" != --* ]]; then
+                  management_action protection.xrayserverguard.rollbackpreview --profile-name "$6" --backup "$8"
+                else fail_usage "unexpected rollback-preview arguments"; fi
+                ;;
+              allowlist-status)
+                [[ "$#" -eq 4 ]] || fail_usage "allowlist-status accepts no arguments"
+                source "$ROOT_DIR/installer/management-actions.sh"
+                management_action protection.xrayserverguard.allowlist.inspect
+                ;;
+              *) fail_usage "expected: routing protection xray-server-guard (inspect|preview|rollback-preview|backups|allowlist-status) ..." ;;
             esac
             ;;
           *) fail_usage "expected: routing protection xray-server-guard ..." ;;
         esac
         ;;
       *)
-        fail_usage "expected: routing diagnostics, routing status --json, routing sources --json, or routing updates status --json"
+        fail_usage "expected: routing diagnostics, routing status --json, routing sources --json, routing updates status --json, or routing protection ..."
         ;;
     esac
     ;;
