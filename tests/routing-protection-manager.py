@@ -280,6 +280,92 @@ with tempfile.TemporaryDirectory() as temp:
     assert "new.example.net" in (checkout / "data" / "youtube").read_text(encoding="utf-8")
 
 
+# Pinned DLC preparation serializes the checkout lifecycle and fetches the exact object
+# before the fast-forward ancestry check.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    commands = []
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC lock test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-lock@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "youtube").write_text("domain:old.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
+    old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+
+    (seed / "data" / "youtube").write_text("domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
+    new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "--no-checkout", str(upstream), str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", old_pin], check=True, capture_output=True)
+
+    newer_manifest = copy.deepcopy(MANIFEST)
+    newer_manifest["dlc"]["repository"] = str(upstream)
+    newer_manifest["dlc"]["commit"] = new_pin
+    real_run = subprocess.run
+
+    def record_git(command, **kwargs):
+        if command and command[0] == "git" and "-C" in command:
+            commands.append(command[command.index("-C") + 2:])
+        return real_run(command, **kwargs)
+
+    with patch.object(pm, "load_source_manifest", return_value=newer_manifest), \\
+         patch.object(pm.subprocess, "run", side_effect=record_git):
+        data = pm.ensure_pinned_dlc_checkout(checkout)
+
+    head = real_run(["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assert data == checkout / "data"
+    assert head == new_pin
+    assert commands.index(["fetch", "--quiet", "origin", new_pin]) < commands.index(["merge-base", "--is-ancestor", old_pin, new_pin])
+    assert ["checkout", "--quiet", "--detach", new_pin] in commands
+    lock_path = checkout.parent / ("." + checkout.name + ".lock")
+    assert lock_path.is_file()
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+
+# Dirty pinned DLC checkouts fail before any fetch/checkout and leave their files untouched.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC dirty test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-dirty@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "tag").write_text("domain:one.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "initial"], check=True, capture_output=True)
+    pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    subprocess.run(["git", "clone", str(upstream), str(checkout)], check=True, capture_output=True)
+    (checkout / "operator-change.txt").write_text("preserve me", encoding="utf-8")
+    dirty_manifest = copy.deepcopy(MANIFEST)
+    dirty_manifest["dlc"]["repository"] = str(upstream)
+    dirty_manifest["dlc"]["commit"] = "f" * 40
+    with patch.object(pm, "load_source_manifest", return_value=dirty_manifest):
+        try:
+            pm.ensure_pinned_dlc_checkout(checkout)
+        except pm.ProtectionManagerError as exc:
+            assert "local modifications" in str(exc)
+        else:
+            raise AssertionError("dirty DLC checkout unexpectedly accepted")
+    assert (checkout / "operator-change.txt").read_text(encoding="utf-8") == "preserve me"
+
 # The manager CLI intentionally has no apply/disable action in this first increment.
 with contextlib.redirect_stderr(io.StringIO()):
     try:
