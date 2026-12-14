@@ -184,3 +184,16 @@ Current catalog counts: 15 registered actions, 14 shared-dispatcher entries, 46 
 CI note: the first integration run after this batch failed because a PTY assertion still expected the old direct allowlist call. The assertion was corrected to require the dispatcher. The corrected workflow run must be checked before this batch is declared validated. The previous failure does not establish a backend/runtime regression, but the corrected run remains the required acceptance gate.
 
 Next bounded action: nftables Guard preview; then Client Whitelist read-only operations. No VPS changes, no merge, PR remains Draft.
+
+
+## 7. nftables Guard preview — source baseline `4844c03`
+
+- Added `protection.nftables_guard.preview` to the action registry.
+- TUI status probe and Preview selection now both call `management_action protection.nftables_guard.preview`.
+- Removed direct TUI calls to both `nft_guard.py preview` and `protection_manager.py nftables-guard-preview`.
+- Added CLI route `routing protection nftables-guard preview`.
+- Updated menu catalog, CLI fixture test and PTY boundary assertions.
+- Counts: 16 registered actions; 15 shared dispatcher; 45 legacy direct (9 read-only, 35 mutating, 1 destructive); menu catalog 60 / 57 distinct IDs.
+- CI: migration/API fixtures PASS; Fast/static and Integration/filesystem were running when this checkpoint was written. Recheck before treating the slice as validated.
+
+Next: Client Whitelist status/preview read-only migration. Preserve lifecycle state semantics; no apply, disable, update or reconcile actions in this batch. PR #18 remains Draft; no merge or VPS operations.
