@@ -29,7 +29,7 @@ write_services_config() {
 fixture="$tmp/fixture"
 mkdir -p "$fixture/lib" "$fixture/config" "$tmp/remnawave" "$tmp/mtproxyl" "$tmp/archive-source"
 cp "$ROOT/modules/07-backup.sh" "$fixture/backup.sh"
-cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/backup_archive.py" "$fixture/lib/"
+cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/backup_archive.py" "$ROOT/lib/backup_operation_journal.py" "$fixture/lib/"
 : > "$fixture/config/ports.env"
 write_services_config <<EOF
 REMNAWAVE_DIR="$tmp/remnawave"
@@ -70,11 +70,19 @@ grep -q "Backup creation cancelled" "$tmp/declined-backup.out"
 after_decline_count="$(count_backups)"
 [[ "$before_count" -eq "$after_decline_count" ]] || { echo "Declined backup created an archive" >&2; exit 1; }
 [[ ! -e "$tmp/backups" ]] || { echo "Declined backup unexpectedly created the backup directory" >&2; exit 1; }
+[[ ! -e "$tmp/state" ]] || { echo "Declined backup unexpectedly created operation state" >&2; exit 1; }
 
 run_backup create
 run_backup create
 archive_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
 [[ "$archive_count" -eq 2 ]] || { echo "Expected two uniquely named backups, found $archive_count" >&2; exit 1; }
+[[ "$(grep -c '"event":"verified"' "$tmp/state/backup-operations.jsonl")" -eq 2 ]] || { echo "Expected two verified journal operations" >&2; exit 1; }
+if as_root find "$tmp/backups" -maxdepth 1 -type f -name '.sd-backup-*.tmp' | grep -q .; then
+  echo "Successful backup left a staging artifact" >&2
+  exit 1
+fi
+[[ "$(as_root stat -c '%a' "$tmp/state")" == "700" ]] || { echo "Operation state directory permissions are not 0700" >&2; exit 1; }
+[[ "$(as_root stat -c '%a' "$tmp/state/backup-operations.jsonl")" == "600" ]] || { echo "Operation journal permissions are not 0600" >&2; exit 1; }
 archive="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | sort | head -n1)"
 as_root cp "$archive" "$tmp/archive-source/imported.tar.gz"
 list_output="$(run_backup list)"

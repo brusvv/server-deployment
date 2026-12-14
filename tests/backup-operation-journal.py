@@ -64,6 +64,9 @@ def main() -> None:
         backup = base / "backups"
         backup.mkdir(mode=0o700)
         state.mkdir(mode=0o700)
+        run("prepare", "--state-dir", str(state))
+        assert (state / "backup-create.lock").exists()
+        assert (state / "backup-create.lock").stat().st_mode & 0o777 == 0o600
         op = "1" * 32
         archive = backup / "server-deployment-test.tar.gz"
         staging = backup / f".sd-backup-{op}.tmp"
