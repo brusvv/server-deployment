@@ -81,6 +81,7 @@ grep -q "routing diagnostics" <<<"$help"
 grep -q "routing protection xray-server-guard" <<<"$help"
 grep -q "rollback-preview" <<<"$help"
 grep -q "allowlist-status" <<<"$help"
+grep -q "client-whitelist status" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
@@ -178,6 +179,19 @@ set +e
 set -e
 [[ "$nftables_invalid_status" -eq 2 ]]
 echo "[management-cli] nftables Guard CLI argument validation passed"
+
+"$TMP/manage.sh" routing protection client-whitelist status > "$TMP/client-whitelist-status.json"
+grep -q '"status":"ACTIVE"' "$TMP/client-whitelist-status.json"
+grep -q "$TMP/lib/routing/client_protection.py" "$SD_TEST_CAPTURE"
+grep -qx "status" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Client Whitelist status passed"
+
+set +e
+"$TMP/manage.sh" routing protection client-whitelist > "$TMP/client-whitelist-missing.out" 2> "$TMP/client-whitelist-missing.err"; client_whitelist_missing=$?
+"$TMP/manage.sh" routing protection client-whitelist status --unexpected > "$TMP/client-whitelist-extra.out" 2> "$TMP/client-whitelist-extra.err"; client_whitelist_extra=$?
+set -e
+[[ "$client_whitelist_missing" -eq 2 && "$client_whitelist_extra" -eq 2 ]]
+echo "[management-cli] Client Whitelist status argument validation passed"
 
 
 set +e
