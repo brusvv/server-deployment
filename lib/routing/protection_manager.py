@@ -642,7 +642,11 @@ def save_domain_source_overrides(
             try:
                 digest = write_source_override(validated, path=target)
             except DomainSourceError as exc:
-                _, current_digest = load_source_override(target)
+                try:
+                    current_raw = target.read_bytes()
+                    current_digest = hashlib.sha256(current_raw).hexdigest()
+                except OSError:
+                    current_digest = None
                 if action_plan is not None and current_digest != old_digest:
                     raise DomainSourceRecoveryRequired(
                         f"routing.sources.override:{action_plan.operation_id}",
