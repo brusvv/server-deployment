@@ -511,8 +511,9 @@ baseline below; it does not mark the UI/CLI refactor complete.
 - The CLI exposes read-only command families for preflight, overview, routing
   inspection/status/sources/updates, SNI bootstrap status, MTProxyL runtime
   inspection and provider discovery. The `ingress providers inspect` route
-  still invokes `checks/ingress-provider-discover.py` directly and is not
-  yet registered in `management_action`.
+  is now the CLI-only `ingress.providers.inspect` action and runs through
+  `management_action`; the CLI adapter no longer invokes its Python backend
+  directly.
 - `tests/management-menu-catalog.py` validates the catalog against
   `manage_run` callsites. It remains a partial callsite catalog, not a
   complete graph of navigation, visibility predicates, state probes, nested
@@ -520,8 +521,10 @@ baseline below; it does not mark the UI/CLI refactor complete.
 
 The routing split is a source-organization change only. It does not yet make
 screens presentation-only or remove direct Python/Bash calls from their
-handlers. CI must pass on the new exact HEAD before treating the split as
-validated. This does not establish live VPS acceptance.
+handlers. Fast/static and Integration/filesystem regressions, plus migration
+API fixtures, passed on exact HEAD
+`24f02f08fec6009441f2e57d4baf4e2093f8597c`. This does not establish live VPS
+acceptance.
 
 ### 17.2 Confirmed remaining gaps
 

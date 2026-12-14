@@ -1,7 +1,7 @@
 # Management UI Inventory and Action Mapping
 
 > Source inventory verified at branch checkpoint
-> `f5a9f0ff1290b899bd5b0e5432b697461368f285` (2026-12-14).
+> `24f02f08fec6009441f2e57d4baf4e2093f8597c` (2026-12-14).
 > This document records current source paths and implemented routes; it does
 > not claim that every menu action has a shared CLI implementation.
 
