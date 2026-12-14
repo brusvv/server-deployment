@@ -396,9 +396,6 @@ def apply_dlc_checkout(plan: ActionPlanV3) -> ResourceOutcome:
                     check=True, capture_output=True, text=True, timeout=300,
                 )
                 os.chmod(target, 0o700)
-            else:
-                _git(target, "fetch", "--quiet", "origin", expected.desired_commit, timeout=300)
-
             origin = _git(target, "remote", "get-url", "origin")
             if _canonical_remote(origin) != _canonical_remote(expected.repository):
                 raise RoutingDLCPreparePlanError("DLC checkout origin changed during apply")
