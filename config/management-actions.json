@@ -1153,6 +1153,50 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "remnawave.users.audit",
+      "domain": "remnawave",
+      "kind": "audit",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "remnawave",
+          "users",
+          "audit"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_data_transfer_menu",
+        "translation_key": "manage_users_audit",
+        "purpose": "Interactive read-only reconciliation audit of source users and referenced nodes against a target Remnawave Panel."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/09-remnawave-user-migration.sh",
+        "argv": [
+          "audit"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
