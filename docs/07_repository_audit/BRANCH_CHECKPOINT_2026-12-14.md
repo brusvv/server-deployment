@@ -211,3 +211,22 @@ Next: Client Whitelist status/preview read-only migration. Preserve lifecycle st
 - Current source preview slice HEAD is `957664d9bfaba8b763235118ae2e7aab72557b82`; its CI must be checked before acceptance.
 
 Next: validate the source-preview slice, then migrate backup listing and cascade audit. No VPS changes, no merge; PR #18 remains Draft.
+
+
+## 9. Cascade audit migration — implementation HEAD `bc89fea235fddc7ee3e8781eaf93f16c989e4785`
+
+- Registered `diagnostics.cascade.audit` as a read-only action.
+- Routed `manage_audit` through the shared dispatcher; no direct cascade script call remains in the TUI screen.
+- Added CLI route `diagnostics cascade-audit --role A|B`; role is mandatory and limited to A/B.
+- Kept the existing `checks/cascade-audit.sh` implementation and output. It remains read-only and does not inspect secrets.
+- Updated the action registry, menu catalog, dispatcher, TUI, CLI, CLI fixture tests and action-contract tests.
+- Current counts: 21 registered actions; 60 menu entries / 57 distinct IDs; 20 shared dispatcher / 40 legacy direct; legacy safety: 4 read-only, 35 mutating, 1 destructive.
+- Four read-only legacy menu actions remain: `backup.list`, `remnawave.client_templates.inspect`, `routing.source_updates.report`, and `remnawave.users.audit`.
+- First CI attempt caught a missing fixture environment variable; the follow-up caught a catalog action-ID mismatch. Both were corrected. The migration/API fixture run passed on `bc89fea`; Fast/static and Integration/filesystem checks for that exact code HEAD were pending at the time of this checkpoint update.
+- Documentation was refreshed in subsequent commits. Re-check CI on the latest documentation HEAD before treating the branch state as fully green.
+
+### Next action
+
+Review `backup.list` as the next read-only candidate. The existing module applies `require_root` and validates every archive during listing. Preserve both the access boundary and archive-validation semantics; do not silently make the list operation metadata-only. Keep backup creation and restore out of the read-only dispatcher migration.
+
+No VPS changes. PR #18 remains Draft and unmerged.
