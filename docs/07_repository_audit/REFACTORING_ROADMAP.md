@@ -442,3 +442,12 @@ The read-only migration batch is complete. Do not move the remaining 35 mutating
 6. Provide a bounded recovery/rollback path where technically safe; destructive operations must remain separately gated.
 
 Next implementation step: audit the remaining mutating action catalog and group it by resource lifecycle, then choose one bounded workflow to implement the plan/confirm/apply/verify contract end to end. Preserve the current menu as a stable interface until that lifecycle is proven.
+
+
+## Mutation inventory and first vertical slice — 2026-12-14
+
+The remaining legacy mutations have been grouped by resource family in [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md). This is an evidence-based implementation order, not a claim that the listed actions already satisfy a shared workflow.
+
+The first vertical slice is `backup.create`: it is local-only, has an existing archive validator, stages and publishes without overwriting, and has focused filesystem fixtures. Its plan/confirm/revalidate/apply/journal/verify/recovery contract is specified in the inventory. Restore remains disabled and no mutating CLI route is authorized by this decision.
+
+Do not start by wrapping every legacy call in a generic dispatcher. First prove the lifecycle end to end for backup creation, including interrupted-operation and ambiguous-result tests. Then extract only the reusable typed plan/result/journal primitives that the next config-only workflow actually needs.
