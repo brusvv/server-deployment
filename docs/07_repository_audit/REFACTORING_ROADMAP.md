@@ -534,9 +534,9 @@ Tests are registered in the fast suite and test manifest. The test matrix covers
 ### Next bounded step
 
 1. Wait for Fast/static and Integration/filesystem CI on the exact contract HEAD.
-2. Audit the remaining mutating menu entries and their real backend call graphs. Do not assume a configuration action ID exists merely because it was proposed in conversation.
-3. Select one existing config-only workflow only after confirming its exact menu entry, file ownership, current backup/atomic-write behavior, reload semantics and rollback boundary.
-4. Adapt that workflow to produce and consume the typed plan/result without moving backend policy into TUI/CLI code.
+2. The first config-only candidate is now source-confirmed: `routing.generation_source.select_local` / `routing.generation_source.select_github` in the menu catalog. Both currently call `protection_manager.py generation-source-set` directly; neither is registered in the action registry or shared dispatcher.
+3. Before migration, harden `lib/routing/generation_source.py::write_source_selection`: it currently writes a private YAML file through a temporary file and `os.replace`, but has no inter-process lock, compare-and-swap stale-plan check, post-write read-back, or explicit operation result. Its GitHub snapshot fetch is a separate later operation and must not be included in this selection transaction.
+4. Adapt source selection to produce and consume the typed plan/result without moving backend policy into TUI/CLI code. The explicit local/GitHub menu choice can be presented as the planned change; preserve a real TTY confirmation before writing.
 5. Add stale-plan, partial-write, post-check and recovery tests before migrating its menu callsite.
 
 No other mutating actions, restore path or mutating CLI routes are enabled by this contract-only change.

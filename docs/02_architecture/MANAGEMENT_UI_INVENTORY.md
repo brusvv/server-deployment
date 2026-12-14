@@ -493,3 +493,25 @@ Added pure immutable models in `lib/management/action_contracts.py`:
 Contract tests are in `tests/management-action-contracts.py`, registered in `tests/test-manifest.json` and the Fast/static suite.
 
 This batch adds no new executable action, does not alter the dispatcher or menu, and does not persist generic plans/results. Backend safety checks, capability/ownership gates, confirmation, journaling and recovery remain outside the model. The next step is to audit actual mutating menu call graphs and choose one existing config-only workflow for a vertical-slice integration; no speculative action ID is assumed.
+
+
+## First config-only mutation candidate audit — 2026-12-14
+
+The menu catalog contains two existing entries for source selection:
+
+- `routing.generation_source.select_local`
+- `routing.generation_source.select_github`
+
+Both are currently `legacy_direct` and call `python3 lib/routing/protection_manager.py generation-source-set local|github` from `installer/management/menus/routing-domain-sources.sh`. They are not registered in `config/management-actions.json` and do not use the shared dispatcher.
+
+Backend path: `protection_manager.py` → `generation_source.write_source_selection()` → `STATE_DIR/routing/generation-source.yaml`.
+
+Current behavior and boundary:
+
+- Selection writes only the source-choice YAML. It does not fetch or update the GitHub snapshot; snapshot synchronization occurs later in `prepare_generation_source()`.
+- The writer already uses a same-directory temporary file, fsync, atomic `os.replace`, mode 0600 for the file and 0700 for its parent.
+- Gaps before migration: no inter-process lock, no compare-and-swap check against the state previewed by the operator, no post-write read-back verification and no normalized typed result.
+- The current menu performs an explicit source choice but does not show a mutation plan or ask for a separate confirmation.
+- Existing tests in `tests/source-provider.py` cover basic source selection, permissions and later snapshot behavior, but not stale-plan rejection, writer concurrency, interrupted atomic replacement or normalized action results.
+
+This is the preferred first vertical slice for the typed contract because it changes one private configuration file and does not itself reload a service, change firewall state, call Panel APIs or synchronize the remote snapshot. It is not yet safe to migrate until the writer and tests cover the gaps above.

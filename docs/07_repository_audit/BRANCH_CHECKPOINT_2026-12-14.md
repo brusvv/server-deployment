@@ -410,3 +410,18 @@ Implementation HEAD: `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa`.
 - Fast/static and Integration/filesystem CI are pending for this exact HEAD at checkpoint creation.
 
 Next: after exact-HEAD CI passes, inspect the real call graphs of the remaining mutating menu entries and select one existing config-only workflow. Confirm file ownership, preconditions, atomic write, reload and recovery semantics before integrating the contract. Do not assume a proposed action ID exists. PR #18 remains Draft; no VPS or production state was touched.
+
+
+## Config-only workflow candidate audit — 2026-12-14
+
+Reviewed the actual menu and backend call graph for generation-source selection.
+
+- Existing menu action IDs: `routing.generation_source.select_local` and `routing.generation_source.select_github`.
+- TUI callsite: `installer/management/menus/routing-domain-sources.sh::manage_generation_source_menu`.
+- Backend: `lib/routing/protection_manager.py` dispatches `generation-source-set` to `lib/routing/generation_source.py::write_source_selection`.
+- Mutation target: `STATE_DIR/routing/generation-source.yaml`.
+- Existing atomicity: same-directory temp file, file fsync, atomic replace and private file/parent modes.
+- Missing lifecycle guarantees: inter-process lock, stale-plan compare-and-swap, read-back verification and typed result. The current menu does not display a plan or request a separate y/yes confirmation.
+- Selecting GitHub only changes the selected source. Remote snapshot synchronization happens later in `prepare_generation_source()` and is explicitly outside this config-only transaction.
+
+This is the selected candidate for the next vertical slice, subject to hardening and fault-injection tests. No menu/dispatcher migration has been made yet.
