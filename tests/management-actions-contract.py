@@ -50,17 +50,7 @@ def main() -> None:
             assert adapter_path == "install.sh" and adapter["argv"] == ["--check"], action_id
             assert (ROOT / adapter_path).is_file(), action_id
         else:
-            if action_id == "backup.list":
-            backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
-            assert 'bash "$ROOT_DIR/modules/07-backup.sh" list' in dispatcher
-            assert "management_action backup.list" in tui
-            assert "backup list" in cli
-            assert action.get("requires_root") is True
-            assert "require_root" in backup_module
-            assert 'python3 "$SD_ROOT/lib/backup_archive.py"' in backup_module
-            assert "client-source-preview" not in backup_module
-
-        if action_id == "diagnostics.cascade.audit":
+            if action_id == "diagnostics.cascade.audit":
                 assert adapter_path == "checks/cascade-audit.sh" and adapter["argv"] == ["${role}"], action_id
             elif action_id == "backup.list":
                 assert adapter_path == "modules/07-backup.sh" and adapter["argv"] == ["list"], action_id
@@ -89,6 +79,16 @@ def main() -> None:
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
+        if action_id == "backup.list":
+            backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
+            assert 'bash "$ROOT_DIR/modules/07-backup.sh" list' in dispatcher
+            assert "management_action backup.list" in tui
+            assert "backup list" in cli
+            assert action.get("requires_root") is True
+            assert "require_root" in backup_module
+            assert 'python3 "$SD_ROOT/lib/backup_archive.py"' in backup_module
+            assert "client-source-preview" not in backup_module
+
 
         if action_id == "diagnostics.cascade.audit":
             assert 'bash "$ROOT_DIR/checks/cascade-audit.sh" "$2"' in dispatcher
