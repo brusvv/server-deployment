@@ -325,6 +325,16 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
             if fetched_commit != expected.desired_commit:
                 raise RoutingDLCPreparePlanError("fetched generation object does not match the planned commit")
             current_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+            if previous_head and previous_head != expected.desired_commit:
+                ancestor = subprocess.run(
+                    ["git", "-C", str(target), "merge-base", "--is-ancestor",
+                     previous_head, expected.desired_commit],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if ancestor.returncode != 0:
+                    raise RoutingDLCPreparePlanError(
+                        "planned generation commit is not a fast-forward from the existing snapshot"
+                    )
             if current_head != expected.desired_commit:
                 mutation_started = True
                 _git(target, "checkout", "--quiet", "--detach", expected.desired_commit, timeout=120)
