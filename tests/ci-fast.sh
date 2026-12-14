@@ -20,6 +20,9 @@ done
 
 python3 -m py_compile \
   lib/system_overview.py \
+  lib/management/__init__.py \
+  lib/management/action_contracts.py \
+  tests/management-action-contracts.py \
   tests/management-overview.py \
   lib/configuration/__init__.py \
   lib/configuration/schema.py \
@@ -126,6 +129,7 @@ bash tests/installer-profiles.sh
 bash tests/management-cli.sh
 python3 tests/management-overview.py
 python3 tests/management-actions-contract.py
+python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
