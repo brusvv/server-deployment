@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest reviewed source baseline:** `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d` (2026-12-14).  
+**Latest reviewed source baseline:** `b6703cd433dd08126b04babbf3a08dd8fec3c0f1` (2026-12-14).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
@@ -224,3 +224,52 @@ The detailed sequence is in [P0_LIFECYCLE_SAFETY_PLAN.md](P0_LIFECYCLE_SAFETY_PL
 - AUD-007/AUD-009/AUD-011 remain open as a transactional restore problem. Archive validation is present; restore is disabled and performs no destination writes.
 - Latest exact-HEAD CI evidence is recorded in [the branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md). CI success does not replace disposable-VM lifecycle acceptance.
 - Do not enable uninstall/restore, broad runtime configuration cutover or destructive menu actions until the relevant P0 gates pass.
+
+
+## 10. Management UI/CLI continuation — verified at `b6703cd`
+
+The detailed action counts and remaining read-only list are maintained in
+[Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md).
+The current facts at this exact source head are:
+
+- 10 registered read-only actions in `config/management-actions.json`;
+- 60 menu catalog entries / 57 distinct action IDs;
+- 9 shared-dispatcher entries and 51 `legacy_direct` entries;
+- legacy safety breakdown: 15 read-only, 35 mutating, 1 destructive.
+
+The CLI and action dispatcher remain separate handwritten maps. The JSON
+registry is validated against them but does not yet execute them. The TUI
+screen split is not presentation-only: state calculations and some direct
+backend invocations remain in screen modules. Do not equate the catalog's
+`manage_run` coverage with a complete subprocess/navigation graph.
+
+### Ordered next slice
+
+1. Preserve all mutating/destructive legacy paths as TUI-only; do not expose
+   apply, update, disable, rollback, restore, uninstall or API mutation as
+   generic CLI actions.
+2. Finish the remaining safe read-only action migration, using the exact list
+   in `MANAGEMENT_UI_INVENTORY.md`. First candidate cluster is Server Guard
+   read-only operations and nftables preview. Keep typed `--profile-name`
+   input mandatory for CLI, preserve the current TUI default
+   `StealConfig` at the TUI adapter only, and allow optional backup selector
+   only for rollback-preview. Never give dispatcher defaults that make a CLI
+   request target an implicit profile.
+3. For each migrated action, test empty/missing/repeated/unknown arguments,
+   output/exit-code behavior, API or filesystem failure, and parity with the
+   previous argument vector. Add negative assertions that the screen no
+   longer calls the backend directly for that action.
+4. Only after safe read-only coverage is materially complete, introduce a
+   shared structured result model and move CLI/TUI rendering to adapters.
+5. Make the action schema the canonical command metadata source. Generate or
+   derive CLI grammar and dispatcher adapter invocation from it; eliminate
+   duplicated route tables, but do not use `eval` or construct arbitrary
+   function names from input.
+6. Reconcile navigation graph, visibility predicates and nested external
+   tool hand-offs separately from the executable action catalog.
+7. Begin mutating workflow support only after plan, typed confirmation,
+   capability/ownership gates, revalidation, journal, apply, verify and
+   recovery contracts are implemented and fault-tested.
+
+This is a work order, not a completion claim. The Server Guard and nftables
+items above have **not** been migrated by this documentation update.
