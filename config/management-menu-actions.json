@@ -385,7 +385,7 @@
     },
     {
       "menu_key": "manage_routing_nft_guard_preview",
-      "action_id": "protection.nftables_guard.preview",
+      "action_id": "protection.nftablesguard.preview",
       "domain": "protection",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
