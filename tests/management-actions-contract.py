@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "config" / "management-actions.json"
@@ -164,6 +165,20 @@ def main() -> None:
             assert "confirm_backup_plan" in backup_module
             assert "backup_operation_journal.py" in backup_module
             assert "final-path validation" in backup_module
+            no_tty = subprocess.run(
+                [
+                    "bash", "-c",
+                    'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action backup.create',
+                    "management-action-tty-test", str(ROOT),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
+            assert "requires an interactive TTY" in no_tty.stderr
 
         if action_id == "backup.list":
             backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
