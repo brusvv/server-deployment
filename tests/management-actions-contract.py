@@ -76,6 +76,12 @@ def main() -> None:
                 assert adapter_path == "checks/cascade-audit.sh" and adapter["argv"] == ["${role}"], action_id
             elif action_id == "backup.list":
                 assert adapter_path == "modules/07-backup.sh" and adapter["argv"] == ["list"], action_id
+            elif action_id == "backup.create":
+                assert adapter_path == "modules/07-backup.sh" and adapter["argv"] == ["create"], action_id
+                module = (ROOT / adapter_path).read_text(encoding="utf-8")
+                assert "require_root" in module
+                assert "confirm_backup_plan" in module
+                assert "backup_operation_journal.py" in module
             elif action_id == "remnawave.users.audit":
                 assert adapter_path == "modules/09-remnawave-user-migration.sh" and adapter["argv"] == ["audit"], action_id
                 module = (ROOT / adapter_path).read_text(encoding="utf-8")
