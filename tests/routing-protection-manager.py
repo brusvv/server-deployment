@@ -366,6 +366,58 @@ with tempfile.TemporaryDirectory() as temp:
             raise AssertionError("dirty DLC checkout unexpectedly accepted")
     assert (checkout / "operator-change.txt").read_text(encoding="utf-8") == "preserve me"
 
+# A failed checkout followed by a failed restore is surfaced as recovery-required.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC recovery test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-recovery@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "tag").write_text("domain:old.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
+    old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    (seed / "data" / "tag").write_text("domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
+    new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "--no-checkout", str(upstream), str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", old_pin], check=True, capture_output=True)
+    newer_manifest = copy.deepcopy(MANIFEST)
+    newer_manifest["dlc"]["repository"] = str(upstream)
+    newer_manifest["dlc"]["commit"] = new_pin
+    original_run = subprocess.run
+    fail_new_checkout = {"remaining": 1}
+
+    def inject_checkout_failure(command, **kwargs):
+        if command[:3] == ["git", "-C", str(checkout)] and command[3:6] == ["checkout", "--quiet", "--detach"]:
+            target_commit = command[-1]
+            if target_commit == new_pin and fail_new_checkout["remaining"]:
+                fail_new_checkout["remaining"] -= 1
+                return subprocess.CompletedProcess(command, 1, "", "injected checkout failure")
+            if target_commit == old_pin:
+                return subprocess.CompletedProcess(command, 1, "", "injected restore failure")
+        return original_run(command, **kwargs)
+
+    with patch.object(pm, "load_source_manifest", return_value=newer_manifest), \\
+         patch.object(pm.subprocess, "run", side_effect=inject_checkout_failure):
+        try:
+            pm.ensure_pinned_dlc_checkout(checkout)
+        except pm.DLCCheckoutRecoveryRequired as exc:
+            assert exc.recovery_reference == str(checkout)
+            assert str(checkout) in str(exc)
+        else:
+            raise AssertionError("failed rollback did not require recovery")
+
 # The manager CLI intentionally has no apply/disable action in this first increment.
 with contextlib.redirect_stderr(io.StringIO()):
     try:
