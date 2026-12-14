@@ -182,7 +182,7 @@ This refresh supersedes the older `f1ad689` and `b6703cd` inventory figures abov
   - `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
   - `routing.client_protection.preview` (`manage_client_protection_preview`);
   - `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
-  - `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+  - `remnawave.clienttemplates.inspect` (`manage_client_templates_inspect`);
   - `protection.xray_server_guard.rollback_preview` (`manage_routing_server_guard_rollback_preview`);
   - `protection.xray_server_guard.backups.list` (`manage_routing_server_guard_backups`);
   - `protection.xray_server_guard.allowlist.inspect` (`manage_routing_server_guard_allowlist_status`);
@@ -234,7 +234,7 @@ The remaining 10 read-only legacy entries are:
 4. `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
 5. `routing.client_protection.preview` (`manage_client_protection_preview`);
 6. `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
-7. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+7. `remnawave.clienttemplates.inspect` (`manage_client_templates_inspect`);
 8. `protection.nftablesguard.preview` (`manage_routing_nft_guard_preview`);
 9. `routing.source_updates.report` (`manage_routing_auto_report`);
 10. `remnawave.users.audit` (`manage_users_audit`).
@@ -265,7 +265,7 @@ Remaining read-only legacy menu actions:
 4. `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
 5. `routing.client_protection.preview` (`manage_client_protection_preview`);
 6. `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
-7. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+7. `remnawave.clienttemplates.inspect` (`manage_client_templates_inspect`);
 8. `routing.source_updates.report` (`manage_routing_auto_report`);
 9. `remnawave.users.audit` (`manage_users_audit`).
 
@@ -310,7 +310,7 @@ Implementation HEAD: `bc89fea235fddc7ee3e8781eaf93f16c989e4785`.
 Remaining read-only legacy menu actions:
 
 1. `backup.list` (`manage_backup_list`);
-2. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+2. `remnawave.clienttemplates.inspect` (`manage_client_templates_inspect`);
 3. `routing.source_updates.report` (`manage_routing_auto_report`);
 4. `remnawave.users.audit` (`manage_users_audit`).
 
@@ -334,7 +334,7 @@ Implementation HEAD: `13b66133ce971caeb02a1cc35007d87c791c9e23` (CI validation p
 
 Remaining read-only legacy menu actions:
 
-1. `remnawave.client_templates.inspect`;
+1. `remnawave.clienttemplates.inspect`;
 2. `routing.source_updates.report`;
 3. `remnawave.users.audit`.
 
@@ -359,7 +359,7 @@ Implementation HEAD: `bbfd076fdf697e723147ba0f220c8614dc0361a3` (CI validation p
 - Menu catalog: **60** entries / **57** distinct action IDs.
 - Implementation mapping: **22** `shared_dispatcher` / **38** `legacy_direct`.
 - Legacy safety breakdown: **2 read-only**, **35 mutating**, **1 destructive**.
-- `remnawave.client_templates.inspect` now dispatches through the shared action boundary from both TUI and CLI.
+- `remnawave.clienttemplates.inspect` now dispatches through the shared action boundary from both TUI and CLI.
 - CLI: `manage.sh routing subscriptions inspect-xray-template`. Missing and extra arguments are rejected.
 - The adapter preserves the existing `inspect-client-xray` backend and its output. It validates the shared API token's `subscription-templates` consumer scope; the Host-binding subcheck separately validates the `client-host-inspector` consumer scope against the same protected credential file.
 - Inspection remains read-only. It lists outbound tags and protocols, checks `addVirtualHostAsOutbound`, and reports Panel Host binding. User Squad access and the generated subscription's actual proxy outbound remain explicitly `NOT_VERIFIED`; no claim of end-to-end subscription validation is made.
