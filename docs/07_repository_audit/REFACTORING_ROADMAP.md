@@ -333,3 +333,18 @@ Current menu/action counts: 21 registered actions; 60 menu entries / 57 distinct
 A first fast/static run exposed a missing test-fixture environment variable; after fixing it, the next run exposed a stale menu-catalog action ID. Both were test/catalog integration issues, not audit backend failures. The catalog ID is now aligned with the registry. CI for the resulting exact HEAD is pending and must pass before this slice is accepted.
 
 Next: migrate backup listing only after preserving its root-only access and full archive-validation behavior. The list operation validates each archive and may be expensive for large archives; do not change this semantic to a metadata-only listing as part of the dispatcher migration. Backup create and restore remain outside the read-only action.
+
+
+## 15. Backup listing action migration — 2026-12-14
+
+Implementation HEAD: `13b66133ce971caeb02a1cc35007d87c791c9e23` (CI validation pending).
+
+The existing `backup.list` TUI call now goes through the shared dispatcher, with a matching CLI route `manage.sh backup list`. The action registry marks it read-only and `requires_root: true`; the underlying backup module still calls `require_root`, so the privileged access boundary is enforced by the backend rather than trusting UI metadata.
+
+The archive listing behavior was intentionally left unchanged: every `.tar.gz` archive is passed to `lib/backup_archive.py` and displayed as VALID/INVALID. This preserves the full structural and safety validation semantics; it may be CPU/IO-intensive for large archives. No metadata-only shortcut was introduced. Backup creation and restore are not exposed through this read-only action.
+
+Current catalog counts: 22 registered actions; 60 menu entries / 57 distinct IDs; 21 shared-dispatcher / 39 legacy-direct entries. Legacy-direct safety classes: 3 read-only, 35 mutating and 1 destructive. Three read-only legacy entries remain: client-template inspection, routing source-update report and Remnawave users audit.
+
+CLI and contract tests now check dispatch, argument rejection, root metadata/backend enforcement and archive-validator invocation. CI for the implementation HEAD is pending. Do not mark the slice accepted until Fast/static, Integration/filesystem and Migration/API fixtures all pass on the same HEAD.
+
+Next bounded slice: inspect `remnawave.client_templates.inspect` for secret-safe output and explicit API permission handling before migrating it.
