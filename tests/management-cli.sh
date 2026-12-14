@@ -168,6 +168,17 @@ echo "[management-cli] Server Guard backup listing passed"
 grep -qx "allowlist-status" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] Server Guard allowlist inspection passed"
 
+"$TMP/manage.sh" routing protection nftables-guard preview > "$TMP/nftables-guard-preview.json"
+grep -q "$TMP/lib/routing/protection_manager.py" "$SD_TEST_CAPTURE"
+grep -qx "nftables-guard-preview" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] nftables Guard preview passed"
+
+set +e
+"$TMP/manage.sh" routing protection nftables-guard apply > "$TMP/nftables-guard-invalid.out" 2> "$TMP/nftables-guard-invalid.err"; nftables_invalid_status=$?
+set -e
+[[ "$nftables_invalid_status" -eq 2 ]]
+echo "[management-cli] nftables Guard CLI argument validation passed"
+
 
 set +e
 "$TMP/manage.sh" routing protection xray-server-guard inspect > "$TMP/server-guard-missing.out" 2> "$TMP/server-guard-missing.err"; missing_profile_status=$?
