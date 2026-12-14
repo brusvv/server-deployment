@@ -63,7 +63,7 @@ grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.domain.inspect.quick)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.clientwhitelist.sourcespreview)' "$ROOT/installer/management-actions.sh"
-if grep -Fq 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview' "$ROOT/installer/management/menus/routing-domain-sources.sh"; then
+if grep -Fq "python3 \"\$ROOT_DIR/lib/routing/protection_manager.py\" client-source-preview" "$ROOT/installer/management/menus/routing-domain-sources.sh"; then
   echo "Client Whitelist source preview bypasses the shared dispatcher" >&2
   exit 1
 fi
