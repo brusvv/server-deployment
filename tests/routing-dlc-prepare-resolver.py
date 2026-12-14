@@ -119,6 +119,21 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
 
+    def test_dlc_checkout_apply_checks_out_exact_planned_commit(self):
+        self.manifest["dlc"]["repository"] = self.bare.as_uri()
+        self.manifest["dlc"]["commit"] = self.commit
+        plan = self.build("local")
+        outcome = dlc_prepare.apply_dlc_checkout(plan)
+
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertTrue(outcome.changed)
+        self.assertEqual(git(self.dlc_target, "rev-parse", "HEAD"), self.commit)
+        self.assertEqual(
+            git(self.dlc_target, "remote", "get-url", "origin"),
+            self.bare.as_uri(),
+        )
+        self.assertEqual(git(self.dlc_target, "status", "--porcelain"), "")
+
     def test_config_observation_binds_present_and_absent_files(self):
         import hashlib
         present = self.root / "settings.yaml"
