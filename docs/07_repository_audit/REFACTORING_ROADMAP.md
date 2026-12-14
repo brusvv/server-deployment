@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest reviewed source baseline:** `89fcaf0e55a477d95d5f62cec91de16e73c1b2ff` (2026-12-14).  
+**Latest implementation baseline:** `bc89fea235fddc7ee3e8781eaf93f16c989e4785` (2026-12-14; CI validation pending).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
@@ -101,7 +101,7 @@ Read-only inspectors already exist for several areas, including ingress provider
 The first screen extraction has already happened: `installer/manage.sh` is now a 173-line entrypoint/home-menu module and task-area screens live under `installer/management/menus/`. This is not yet a presentation-only UI.
 
 - Complete the action registry contract and eliminate parallel hand-maintained mappings.
-- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 46 still marked `legacy_direct`.
+- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 40 still marked `legacy_direct` (4 read-only, 35 mutating, 1 destructive).
 - Move domain-state calculation and visibility policy out of screen files into normalized inspectors/policies.
 - Keep the overview as a consumer of shared snapshots, not a separate source of state.
 - Separate update, backup/recovery, ingress, routing/security and diagnostics by operator task.
@@ -320,3 +320,16 @@ The source preview is exposed as `routing sources client-whitelist-preview`. It 
 Current inventory: 20 registered actions; 19 shared-dispatcher and 41 legacy-direct menu entries; 5 read-only, 35 mutating, and 1 destructive legacy entries. Five read-only legacy actions remain.
 
 Acceptance: Fast/static, Integration/filesystem, and migration/API fixtures must all pass on the same resulting HEAD. Next bounded candidates: backup listing and cascade audit. After the read-only migration, continue with structured action results and registry-derived CLI routing before designing mutating workflow orchestration.
+
+
+## 14. Cascade audit action migration — 2026-12-14
+
+Implementation HEAD: `bc89fea235fddc7ee3e8781eaf93f16c989e4785`.
+
+The read-only cascade audit is now registered as `diagnostics.cascade.audit` and dispatched through the common boundary from both TUI and CLI. Role selection is explicit and validated as A/B; the existing audit script and output are preserved. No service/firewall mutation or secret inspection was introduced.
+
+Current menu/action counts: 21 registered actions; 60 menu entries / 57 distinct IDs; 20 shared-dispatcher / 40 legacy-direct entries. Legacy-direct safety classes: 4 read-only, 35 mutating and 1 destructive. Four read-only legacy entries remain: backup listing, client-template inspection, routing source-update report and Remnawave users audit.
+
+A first fast/static run exposed a missing test-fixture environment variable; after fixing it, the next run exposed a stale menu-catalog action ID. Both were test/catalog integration issues, not audit backend failures. The catalog ID is now aligned with the registry. CI for the resulting exact HEAD is pending and must pass before this slice is accepted.
+
+Next: migrate backup listing only after preserving its root-only access and full archive-validation behavior. The list operation validates each archive and may be expensive for large archives; do not change this semantic to a metadata-only listing as part of the dispatcher migration. Backup create and restore remain outside the read-only action.
