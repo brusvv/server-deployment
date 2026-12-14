@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Discover, preview and transactionally apply Client Whitelist templates.
 
-This module uses a dedicated Server Deployment API token scoped only to
-Subscription Template list/detail/update operations. It never reuses the
-Config Profile token or eGamesAPI's Subscription Page token. It never
-creates/deletes Panel objects or VPN users. Template discovery is read-only;
-apply is a sequence of compensating PATCH/read-back operations, not a Panel
-transaction.
+This module uses the unified Server Deployment API token and validates the
+subscription-template consumer scope before making Panel requests. It never
+uses eGamesAPI-owned credentials. It never creates/deletes Panel objects or
+VPN users. Template discovery is read-only; apply is a sequence of
+compensating PATCH/read-back operations, not a Panel transaction.
 """
 from __future__ import annotations
 
