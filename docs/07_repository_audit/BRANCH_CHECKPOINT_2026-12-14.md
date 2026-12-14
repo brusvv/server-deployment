@@ -262,3 +262,21 @@ Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`.
 - Do not classify the integration suite as passed. Retry on the next HEAD. Preserve the official release checksum verification; do not pin a version or bypass verification.
 
 No VPS changes. PR #18 remains Draft and unmerged.
+
+
+## 12. Xray template inspection action migration — implementation HEAD `f860806ab0b12414a9761c048260c77229641cec`
+
+- Registered `remnawave.client_templates.inspect` as a read-only shared action.
+- Replaced the TUI's direct `api.py inspect-client-xray` call with `management_action remnawave.client_templates.inspect`.
+- Added CLI route `routing subscriptions inspect-xray-template`; missing and extra arguments are rejected.
+- Kept the existing backend and its read-only behavior. The shared API token is checked for `subscription-templates`; the Host-binding subcheck requires `client-host-inspector` on the same unified token.
+- Added registry/dispatcher/TUI/CLI contract assertions and CLI fixture coverage.
+- Added a fixture assertion that the inspection result does not serialize the API token or Authorization header.
+- Corrected the backend module docstring, which still described the retired dedicated-token model.
+- Counts: 23 registered actions; 60 menu entries / 57 distinct IDs; 22 shared dispatcher / 38 legacy direct; legacy safety: 2 read-only, 35 mutating, 1 destructive.
+- Remaining read-only legacy menu actions: `routing.source_updates.report` and `remnawave.users.audit`.
+- Exact-HEAD CI is pending. Recheck all three checks before accepting this slice.
+
+Next: migrate the routing source-update report only. Preserve report-only semantics; do not route source refresh or scheduler changes through the read-only action.
+
+No VPS changes. PR #18 remains Draft and unmerged.
