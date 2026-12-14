@@ -231,3 +231,43 @@ Do not migrate yet. Required work before Dispatcher registration:
 - Add stale-editor, concurrent-save, backup-collision, backup-write failure, replace failure and post-replace verification fault tests.
 
 Preserve the current editor/diff/`SAVE` interaction. Saving must only update the local override and mark the generated artifact stale; artifact generation and Panel synchronization remain separate actions.
+
+
+---
+
+## Current mutating-action baseline — exact HEAD `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe` (2026-12-15)
+
+The earlier counts in this inventory are historical. Recounted from the current action registry and menu catalog:
+
+| Metric | Current |
+|---|---:|
+| Registered actions | 28 |
+| Read-only registered actions | 25 |
+| Mutating registered actions | 3 |
+| Catalogued menu callsites | 60 |
+| Distinct action IDs | 56 |
+| Shared-dispatcher callsites | 30 |
+| Legacy-direct callsites | 30 |
+| Legacy mutating callsites | 29 |
+| Legacy destructive callsites | 1 |
+
+All catalogued read-only menu callsites use the shared dispatcher. Six mutating callsites are already on it: backup creation, four generation-source selection callsites and source-override editing. The remaining 29 mutating and one destructive callsites remain direct. Mutating CLI exposure remains disabled.
+
+### New mutation-contract work
+
+The shared result contract now has `ActionStatus.PARTIAL`, `ResourceOutcome`, and per-resource outcomes on `ActionResult`. The v2 plan contract binds resource observations to exact immutable commits and checkout identities. These are contract foundations, not proof that all mutation backends use them.
+
+### Priority candidates and gates
+
+1. **DLC prepare** — a read-only two-resource planner exists, but the current TUI still calls the legacy `prepare-dlc` backend directly. Before migration, finish typed config fingerprints, lock lease ownership, lock-time revalidation, exact-commit apply, partial outcomes, and recovery fault tests.
+2. **Provider selection** — still legacy-direct. It writes provider config and source overrides separately; treat them as one multi-file transaction before dispatcher migration.
+3. **Client whitelist update / protection apply** — separate artifact publication, Panel/template writes and protection lifecycle; do not bundle these into one generic mutation.
+4. **Server Guard / nftables / HAProxy / Xray / WARP / Bridge** — require capability and ownership evidence, preview, conflict detection, staged apply, runtime verification and workflow-specific recovery.
+5. **User migration and API configuration** — require secret-safe inputs, stable source/target identities, per-resource journal and resumable/idempotent behavior.
+6. **Component removal and restore** — remain fail-closed; do not expose them through the generic dispatcher until ownership and recovery gates pass.
+
+### Contract hygiene finding
+
+At this HEAD, `lib/management/action_contracts.py` defines `ResourceOutcome` twice (lines 516 and 550). The second definition shadows the first. Remove the duplicate before extending this public contract further.
+
+Exact-HEAD CI is green: [push shell checks](https://github.com/brusvv/server-deployment/actions/runs/49411179376), [PR shell checks](https://github.com/brusvv/server-deployment/actions/runs/49411164396), and [migration fixtures](https://github.com/brusvv/server-deployment/actions/runs/49411179306).
