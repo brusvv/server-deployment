@@ -134,6 +134,45 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.dlc_target, "status", "--porcelain"), "")
 
+    def test_orchestrator_preserves_generation_success_when_dlc_fails(self):
+        plan = self.build("local")
+        generation = dlc_prepare.ResourceOutcome(
+            "checkout:generation", "succeeded", True, "GENERATION_SNAPSHOT_VERIFIED"
+        )
+        dlc = dlc_prepare.ResourceOutcome(
+            "checkout:dlc", "failed", False, "DLC_CHECKOUT_APPLY_FAILED"
+        )
+        with mock.patch.object(dlc_prepare, "apply_generation_snapshot", return_value=generation), \
+             mock.patch.object(dlc_prepare, "apply_dlc_checkout", return_value=dlc):
+            result = dlc_prepare.execute_routing_dlc_prepare(plan)
+
+        self.assertEqual(result.status.value, "partial")
+        self.assertEqual(result.exit_code, 3)
+        self.assertTrue(result.changed)
+        self.assertEqual(
+            [item.resource_id for item in result.resource_outcomes],
+            ["checkout:generation", "checkout:dlc"],
+        )
+        self.assertEqual(
+            [item.status for item in result.resource_outcomes],
+            ["succeeded", "failed"],
+        )
+
+    def test_orchestrator_stops_after_generation_recovery_required(self):
+        plan = self.build("local")
+        generation = dlc_prepare.ResourceOutcome(
+            "checkout:generation", "recovery_required", True,
+            "GENERATION_SNAPSHOT_ROLLBACK_FAILED", str(self.snapshot),
+        )
+        with mock.patch.object(dlc_prepare, "apply_generation_snapshot", return_value=generation), \
+             mock.patch.object(dlc_prepare, "apply_dlc_checkout") as apply_dlc:
+            result = dlc_prepare.execute_routing_dlc_prepare(plan)
+
+        self.assertEqual(result.status.value, "recovery_required")
+        self.assertEqual(result.exit_code, 2)
+        self.assertEqual(result.recovery_reference, str(self.snapshot))
+        apply_dlc.assert_not_called()
+
     def test_config_observation_binds_present_and_absent_files(self):
         import hashlib
         present = self.root / "settings.yaml"
