@@ -1,9 +1,9 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-14  
-**Reviewed code HEAD:** `d5cfe756e2ad8afb8fcd3629c1683371d00a2d35`  
+**Reviewed code HEAD:** `bf4e2516a71c1aa4d48d9301e538bdf8ad4392b8`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Status:** design gate; no Dispatcher migration yet.
+**Status:** resolver and secure config observations implemented; executor/apply and Dispatcher migration remain pending.
 
 ## 1. Purpose and non-goals
 
@@ -40,7 +40,7 @@ The code already has separate resource locks:
 - generation snapshot: `generation_source.py::_snapshot_lock()`, sibling lock outside the worktree;
 - DLC checkout: `protection_manager.py::_checkout_lock()`, sibling lock outside the worktree.
 
-The current DLC backend also has exact-pin validation, clean-tree/origin checks, fast-forward-only update, rollback attempt for an existing checkout, and cleanup attempt for a newly cloned checkout. `DLCCheckoutRecoveryRequired` carries the exact checkout path. However, the `prepare-dlc` CLI branch still returns a legacy JSON object on success and lets exceptions escape through the generic top-level handler; it does not yet map the failure into the shared `ActionResult` contract.
+The current DLC backend has exact-pin validation, clean-tree/origin checks, fast-forward-only update, rollback attempt for an existing checkout, and cleanup attempt for a newly cloned checkout. `DLCCheckoutRecoveryRequired` carries the exact checkout path. The current HEAD adds a read-only `ActionPlanV3` resolver and lock-time `locked_resource_revalidation()`, but does not yet provide the two resource apply operations or orchestration. The `prepare-dlc` CLI branch still follows the legacy path: `_load_generation_manifest()` can synchronize the generation snapshot before `ensure_pinned_dlc_checkout()` updates the DLC checkout; it returns a legacy JSON object on success and does not map failures into `ActionResult`.
 
 ## 3. Resource model
 
@@ -112,7 +112,7 @@ The two resource updates are not one atomic filesystem transaction. The operator
 
 Recommended order: generation snapshot first, DLC checkout second, because the manifest pin belongs to the resolved generation source.
 
-The orchestration result must include per-resource outcomes and a top-level normalized status:
+The orchestration result must include per-resource outcomes and a top-level normalized status. Follow the actual `ActionResult` contract: `PARTIAL` uses exit code 3 (not 1 or 2), `RECOVERY_REQUIRED` uses 2, `FAILED` uses 1, `CANCELLED` uses 130, and `VERIFIED`/`SUCCEEDED` use 0:
 - both already match / both verified: `VERIFIED`, `changed=false` when no checkout changed;
 - both completed with changes: `VERIFIED`, `changed=true`;
 - user declined before apply: `CANCELLED`, no changes;
@@ -132,7 +132,7 @@ Map domain exceptions at the action boundary:
 - `DLCCheckoutRecoveryRequired` → `ActionStatus.RECOVERY_REQUIRED`, `recovery_reference=<exact checkout path>`;
 - generation snapshot recovery/cleanup ambiguity, if introduced → same recovery-required mapping with its exact path.
 
-Use the common exit contract: success/verified 0, cancelled 130, failed 1, recovery-required 2. Never print exception details containing secrets; operator-safe detail can be logged separately after sanitization.
+Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, failed 1, recovery-required 2, partial 3. Never print exception details containing secrets; operator-safe detail can be logged separately after sanitization.
 
 ## 9. Required acceptance tests
 
@@ -148,6 +148,16 @@ Use the common exit contract: success/verified 0, cancelled 130, failed 1, recov
 - repeat independently for DLC lock;
 - different resource locks do not block each other;
 - lock files remain regular, no-follow, mode 0600 and outside the worktree.
+
+### Current HEAD gap analysis (2026-12-15)
+
+- `lib/routing/dlc_prepare.py` now contains `ActionPlanV3` resolution, secure single-FD configuration reads, and per-resource lock/revalidation primitives. It remains a planner, not an executor.
+- `locked_resource_revalidation()` currently protects only a single resource at a time; it does not itself fetch/apply/verify either checkout and does not provide orchestration or durable partial-result persistence.
+- `lib/routing/protection_manager.py` still uses the legacy `prepare-dlc` branch and `_load_generation_manifest()` / `ensure_pinned_dlc_checkout()` flow.
+- `installer/management/menus/routing-domain-sources.sh` still calls the Python `prepare-dlc` command directly.
+- `config/management-actions.json` has no `routing.dlc.prepare` registration; `installer/management-actions.sh` has no allow-listed dispatch case.
+- The current `ActionResult` model already defines `ResourceOutcome`, `PARTIAL` exit code 3 and recovery references. The implementation and this document must use those real codes.
+- Do not claim `flock` is held unless the lock descriptor remains open through the mutation. The current context manager closes its FD on exit; executor must place the mutation inside the context.
 
 ### Fault matrix
 - remote resolution/fetch failure before mutation;
@@ -170,13 +180,13 @@ Use the common exit contract: success/verified 0, cancelled 130, failed 1, recov
 
 ## 10. Implementation sequence
 
-1. Add typed versioned resource observations and golden compatibility tests; no workflow behavior changes in this slice.
-2. Add read-only plan resolver for local and GitHub source modes, including temporary remote manifest resolution and cleanup tests.
-3. Add a plan/apply boundary for generation snapshot synchronization with lock-time revalidation.
-4. Add a plan/apply boundary for DLC checkout with lock-time revalidation and common typed outcomes.
-5. Add orchestration with explicit per-resource and partial outcomes.
-6. Complete real-process concurrency and fault matrix.
-7. Register `routing.dlc.prepare` as TUI-only and migrate the current menu callsite through the shared dispatcher.
-8. Update action inventory, roadmap and branch checkpoint; run both shell CI workflows and migration/API fixtures on the exact final HEAD.
+1. Preserve and test `ActionPlanV3` and the secure resolver already present at HEAD.
+2. Add plan-bound apply for the generation snapshot: lock, compare config fingerprints again, revalidate observed checkout, update to the exact desired SHA, verify final state.
+3. Add plan-bound apply for DLC: same exact SHA and lock contract, cleanup/rollback on failure, precise recovery-required mapping.
+4. Add orchestration with per-resource outcomes and honest `PARTIAL` semantics; do not perform cross-resource rollback.
+5. Add fault injection around clone/fetch/checkout/verify/rollback/cleanup and process interruption; test the lock is held during mutation.
+6. Register `routing.dlc.prepare` as mutating, root-required, TTY-required and TUI-only; add shell dispatcher validation and backend independent validation.
+7. Migrate only the current menu callsite; keep the visible label/navigation unchanged and remove direct mutating CLI exposure.
+8. Update action inventory, roadmap and branch checkpoint; run Fast/static, Integration/filesystem and Migration/API on the exact resulting HEAD.
 
 No implementation stage may add a mutating CLI route or combine artifact generation, Panel synchronization or firewall work into this action.
