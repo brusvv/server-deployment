@@ -398,6 +398,112 @@ class ActionPlanV2:
         return hashlib.sha256(ActionPlan._canonical(document)).hexdigest() == supplied
 
 
+def _strict_object(value: Any, required: set[str], label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ActionContractError(f"{label} must be an object")
+    keys = set(value)
+    missing = required - keys
+    unknown = keys - required
+    if missing:
+        raise ActionContractError(f"{label} is missing required fields: {', '.join(sorted(missing))}")
+    if unknown:
+        raise ActionContractError(f"{label} contains unknown fields: {', '.join(sorted(unknown))}")
+    return value
+
+
+def _parse_plan_target(value: Any) -> PlanTarget:
+    item = _strict_object(
+        value, {"resource_id", "ownership", "expected_state_sha256"}, "plan target"
+    )
+    return PlanTarget(
+        resource_id=item["resource_id"],
+        ownership=item["ownership"],
+        expected_state_sha256=item["expected_state_sha256"],
+    )
+
+
+def _parse_resource_observation(value: Any) -> ResourceObservation:
+    item = _strict_object(
+        value,
+        {
+            "resource_id", "resource_kind", "target_path", "repository",
+            "requested_ref", "desired_commit", "observed_state", "observed_head",
+            "observed_origin", "worktree_clean",
+        },
+        "resource observation",
+    )
+    if not isinstance(item["observed_state"], str):
+        raise ActionContractError("resource observation state must be a string")
+    try:
+        state = ObservedResourceState(item["observed_state"])
+    except ValueError as exc:
+        raise ActionContractError("resource observation state is unknown") from exc
+    return ResourceObservation(
+        resource_id=item["resource_id"],
+        resource_kind=item["resource_kind"],
+        target_path=item["target_path"],
+        repository=item["repository"],
+        requested_ref=item["requested_ref"],
+        desired_commit=item["desired_commit"],
+        observed_state=state,
+        observed_head=item["observed_head"],
+        observed_origin=item["observed_origin"],
+        worktree_clean=item["worktree_clean"],
+    )
+
+
+def action_plan_from_dict(document: Any) -> ActionPlan | ActionPlanV2:
+    """Parse a serialized plan without schema guessing, migration or downgrade.
+
+    Each schema has an exact field set. Unknown versions, missing fields, extra
+    fields and invalid enum markers fail closed; constructors verify invariants
+    and the supplied canonical digest before a plan is returned.
+    """
+    if not isinstance(document, dict):
+        raise ActionContractError("action plan must be an object")
+    version = document.get("schema_version")
+    if type(version) is not int:
+        raise ActionContractError("action plan schema_version must be an integer")
+    common = {
+        "schema_version", "action_id", "operation_id", "created_at", "targets",
+        "preconditions", "expected_effects", "confirmation_required", "plan_sha256",
+    }
+    if version == 1:
+        item = _strict_object(document, common, "ActionPlan v1")
+        if not isinstance(item["targets"], list):
+            raise ActionContractError("ActionPlan v1 targets must be an array")
+        if not isinstance(item["preconditions"], list) or not isinstance(item["expected_effects"], list):
+            raise ActionContractError("ActionPlan v1 text fields must be arrays")
+        return ActionPlan(
+            action_id=item["action_id"],
+            operation_id=item["operation_id"],
+            created_at=item["created_at"],
+            targets=tuple(_parse_plan_target(target) for target in item["targets"]),
+            preconditions=tuple(item["preconditions"]),
+            expected_effects=tuple(item["expected_effects"]),
+            confirmation_required=item["confirmation_required"],
+            plan_sha256=item["plan_sha256"],
+        )
+    if version == 2:
+        item = _strict_object(document, common | {"resources"}, "ActionPlan v2")
+        if not isinstance(item["targets"], list) or not isinstance(item["resources"], list):
+            raise ActionContractError("ActionPlan v2 targets and resources must be arrays")
+        if not isinstance(item["preconditions"], list) or not isinstance(item["expected_effects"], list):
+            raise ActionContractError("ActionPlan v2 text fields must be arrays")
+        return ActionPlanV2(
+            action_id=item["action_id"],
+            operation_id=item["operation_id"],
+            created_at=item["created_at"],
+            targets=tuple(_parse_plan_target(target) for target in item["targets"]),
+            resources=tuple(_parse_resource_observation(resource) for resource in item["resources"]),
+            preconditions=tuple(item["preconditions"]),
+            expected_effects=tuple(item["expected_effects"]),
+            confirmation_required=item["confirmation_required"],
+            plan_sha256=item["plan_sha256"],
+        )
+    raise ActionContractError(f"unsupported action plan schema_version: {version!r}")
+
+
 @dataclass(frozen=True, slots=True)
 class ActionResult:
     """Normalized outcome; messages must be operator-safe and contain no secrets."""

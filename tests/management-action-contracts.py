@@ -15,6 +15,7 @@ from lib.management.action_contracts import (
     ActionResult,
     ActionStatus,
     PlanTarget,
+    action_plan_from_dict,
 )
 
 
@@ -222,6 +223,30 @@ def main() -> None:
         created_at="2026-12-14T12:00:00+00:00",
     )
     assert v2.verify_digest() and v2.to_dict()["schema_version"] == 2
+
+    # Serialized plans dispatch only by explicit schema version. Parsing is a
+    # strict round-trip: no unknown keys, silent migration or version downgrade.
+    assert action_plan_from_dict(plan.to_dict()) == plan
+    assert action_plan_from_dict(v2.to_dict()) == v2
+    for bad_document, fragment in [
+        (v2.to_dict() | {"schema_version": 3}, "unsupported"),
+        (v2.to_dict() | {"schema_version": True}, "integer"),
+        (v2.to_dict() | {"unexpected": "field"}, "unknown fields"),
+        ({key: value for key, value in v2.to_dict().items() if key != "resources"}, "missing required"),
+        (v2.to_dict() | {"resources": [v2.to_dict()["resources"][0] | {"observed_state": "future"}]}, "state is unknown"),
+        (v2.to_dict() | {"plan_sha256": "0" * 64}, "digest does not match"),
+        (plan.to_dict() | {"resources": []}, "unknown fields"),
+        (v2.to_dict() | {"targets": [v2.to_dict()["targets"][0] | {"ownership": "unknown-owner"}] + v2.to_dict()["targets"][1:]}, "ownership"),
+    ]:
+        expect_error(lambda value=bad_document: action_plan_from_dict(value), fragment)
+
+    # A v1 document retains its exact legacy digest after parse/serialize.
+    parsed_v1 = action_plan_from_dict(plan.to_dict())
+    assert isinstance(parsed_v1, ActionPlan)
+    assert parsed_v1.to_dict() == plan.to_dict()
+    assert parsed_v1.plan_sha256 == "06307bbf14f1a685c6868502e4f5c618d423b25c6c6338dd94d96676456b10cc"
+    parsed_v2 = action_plan_from_dict(v2.to_dict())
+    assert parsed_v2.to_dict() == v2.to_dict()
     assert len(v2.targets) == 2
     assert ActionResult.build(
         v2, ActionStatus.FAILED, message_code="STALE_PLAN",
@@ -309,4 +334,7 @@ def main() -> None:
         "duplicate resource IDs",
     )
 
+
+
+if __name__ == "__main__":
     main()
