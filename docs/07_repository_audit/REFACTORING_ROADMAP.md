@@ -455,14 +455,16 @@ Do not start by wrapping every legacy call in a generic dispatcher. First prove 
 
 ## Backup lifecycle implementation checkpoint — 2026-12-14
 
-Implementation HEAD: `f057da3f6295d30d1ec7ffd01e763050ec9767e8`.
+Implementation HEAD: `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`.
 
 - Added a backup-specific plan display and mandatory TTY approval; this deliberately bypasses the generic `SD_ASSUME_YES` shortcut.
 - The displayed plan includes destination, included source roots, excluded system/data classes and a SHA-256 digest.
 - The source-root set and destination digest are recomputed after approval; stale plans fail before staging.
 - Updated the filesystem test to use a PTY and prove that decline creates no archive even when `SD_ASSUME_YES=1`.
+- Fixed the initial filesystem fixture failure: archive counting now handles a destination that does not exist yet, and the decline case explicitly asserts that the directory remains absent. Added a ShellCheck-clean failure diagnostic.
+- Corrected plan digest and TTY rendering newline delimiters.
 - Existing archive format, archive validator semantics, staging and no-overwrite publication are unchanged.
 - This is only the first lifecycle increment. Journal, crash reconciliation, final-path verification and fault-injection remain open. The action remains legacy-direct and no mutating CLI route was added.
-- PR checks for this exact code HEAD: migration/API fixtures passed; Fast/static and Integration/filesystem were queued/in progress at the last status read. Do not treat this checkpoint as CI-accepted until all jobs complete successfully on the current HEAD.
+- CI for code HEAD `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`: push Fast/static **PASS** and Integration/filesystem **PASS** in run [49315213760](https://github.com/brusvv/server-deployment/actions/runs/49315213760); migration/API fixtures **PASS** in run [49315225404](https://github.com/brusvv/server-deployment/actions/runs/49315225404). The matching PR workflow was queued at the last status read and still requires confirmation.
 
 Next: implement the private append-only journal and interrupted-operation reconciliation under the existing `STATE_DIR`; validate the archive again at its final published path; add fault-injection coverage before dispatcher migration.
