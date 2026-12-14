@@ -32,7 +32,13 @@ def main() -> None:
 
         assert action.get("safety_class") == "read_only", action_id
         assert action.get("mutates_host") is False, action_id
-        assert action.get("requires_tty") is False, action_id
+        requires_tty = action.get("requires_tty")
+        assert isinstance(requires_tty, bool), action_id
+        if action_id == "remnawave.users.audit":
+            assert requires_tty is True
+            assert action.get("requires_root") is True
+        else:
+            assert requires_tty is False, action_id
         entrypoints = set(action.get("entrypoints", []))
         assert entrypoints and entrypoints <= {"cli", "tui"}, (action_id, entrypoints)
         assert action.get("ownership_gate") == "not_applicable_read_only", action_id
@@ -54,6 +60,20 @@ def main() -> None:
                 assert adapter_path == "checks/cascade-audit.sh" and adapter["argv"] == ["${role}"], action_id
             elif action_id == "backup.list":
                 assert adapter_path == "modules/07-backup.sh" and adapter["argv"] == ["list"], action_id
+            elif action_id == "remnawave.users.audit":
+                assert adapter_path == "modules/09-remnawave-user-migration.sh" and adapter["argv"] == ["audit"], action_id
+                module = (ROOT / adapter_path).read_text(encoding="utf-8")
+                users_source = (ROOT / "lib" / "remnawave-users.sh").read_text(encoding="utf-8")
+                audit_body = users_source.split("remnawave_users_related_audit() (", 1)[1].split("\n)", 1)[0]
+                assert "require_root" in module
+                assert "audit) remnawave_users_related_audit" in module
+                assert "umask 077" in audit_body
+                assert 'chmod 600 "$auth_config"' in audit_body
+                assert "unset token" in audit_body
+                assert "trap " in audit_body and 'rm -rf "$tmpdir"' in audit_body
+                assert '--slurpfile source "$source_json"' in audit_body
+                assert '--argjson source "$user_line"' not in audit_body
+                assert not re.search(r"(?im)^\\s*(?:INSERT|UPDATE|DELETE)\\b", audit_body)
             else:
                 raise AssertionError(f"{action_id}: unsupported shell_script adapter")
             assert (ROOT / adapter_path).is_file(), action_id
@@ -79,6 +99,15 @@ def main() -> None:
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
+        if action_id == "remnawave.users.audit":
+            assert adapter_type == "shell_script"
+            assert action.get("requires_root") is True and action.get("requires_tty") is True
+            assert 'bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" audit' in dispatcher
+            assert "management_action remnawave.users.audit" in tui
+            assert "remnawave users audit" in cli
+            assert '[[ -t 0 && -t 1 ]]' in cli
+            assert 'bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" audit' not in (ROOT / "installer" / "management" / "menus" / "network.sh").read_text(encoding="utf-8")
+
         if action_id == "routing.sourceupdates.report":
             assert adapter_type == "python_cli"
             assert adapter_path == "lib/routing/source_auto_update.py"
