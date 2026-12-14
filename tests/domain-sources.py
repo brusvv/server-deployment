@@ -495,4 +495,88 @@ with tempfile.TemporaryDirectory() as temp:
     assert list(backup_dir.glob("client-whitelist-sources-*.yaml"))
 
 
+
+# Two editors opened from the same original fingerprint may race, but only
+# one can publish. The second observes the new digest under the same lock.
+with tempfile.TemporaryDirectory() as temp:
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    original = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:original.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    candidates = []
+    for domain in ("domain:editor-a.example", "domain:editor-b.example"):
+        candidates.append({
+            **original,
+            "client_whitelist": {
+                "extra_domains": [domain],
+                "extra_cidrs": ["198.51.100.0/24"],
+            },
+        })
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        pm.save_domain_source_overrides(
+            original, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+    _, shared_digest = load_source_override(override_path)
+    barrier = threading.Barrier(2)
+
+    def synchronized_expand(*args, **kwargs):
+        barrier.wait(timeout=10)
+        return (["youtube.example"], [])
+
+    def attempt(candidate):
+        candidate_bytes = pm.yaml.safe_dump(
+            candidate, allow_unicode=True, sort_keys=False, default_flow_style=False,
+        ).encode("utf-8")
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        plan = ActionPlan.build(
+            "routing.sources.edit",
+            targets=(PlanTarget(
+                resource_id="routing.sources.override",
+                ownership="managed",
+                expected_state_sha256=shared_digest,
+            ),),
+            preconditions=(
+                f"candidate_document_sha256:{candidate_digest}",
+                "active_pinned_DLC_checkout_verified",
+                "original_override_fingerprint_matches",
+            ),
+            expected_effects=("Replace only the local Client Whitelist source override.",),
+            confirmation_required=True,
+        )
+        try:
+            return pm.save_domain_source_overrides(
+                candidate,
+                confirmed=True,
+                override_file=override_path,
+                backup_dir=backup_dir,
+                expected_old_digest=shared_digest,
+                action_plan=plan,
+            )
+        except pm.ProtectionManagerError as exc:
+            return exc
+
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+         patch.object(pm, "expand_dlc_tags", side_effect=synchronized_expand):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(attempt, candidates))
+    assert sum(getattr(item, "status", None) == ActionStatus.VERIFIED for item in outcomes) == 1
+    assert sum(isinstance(item, pm.ProtectionManagerError) for item in outcomes) == 1
+    winner = load_source_override(override_path)[0]
+    assert winner in candidates
+    assert len(list(backup_dir.glob("client-whitelist-sources-*.yaml"))) == 1
+
+
 print("Runtime Client Whitelist domain source tests passed.")
