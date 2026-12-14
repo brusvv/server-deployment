@@ -4,7 +4,7 @@
 manage_client_whitelist_menu() {
   local choice data state
   while true; do
-    data="$(python3 "$ROOT_DIR/lib/routing/client_protection.py" status 2>/dev/null)" || data=""
+    data="$(management_action routing.clientwhitelist.inspect 2>/dev/null)" || data=""
     state="$(manage_json_field "$data" status 2>/dev/null || true)"
     [[ -n "$state" ]] || state=UNKNOWN
     _menu_title "$(_menu_t manage_client_whitelist)" "$(_menu_t manage_client_whitelist_notice)"
@@ -39,7 +39,7 @@ manage_client_whitelist_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
-      ACTIVE:1|OFF:1|RECOVERY_REQUIRED:1|UNKNOWN:1) manage_run "$(_menu_t manage_client_whitelist_status)" python3 "$ROOT_DIR/lib/routing/client_protection.py" status ;;
+      ACTIVE:1|OFF:1|RECOVERY_REQUIRED:1|UNKNOWN:1) manage_run "$(_menu_t manage_client_whitelist_status)" management_action routing.clientwhitelist.inspect ;;
       ACTIVE:2|OFF:2) manage_run "$(_menu_t manage_client_protection_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" preview ;;
       OFF:3) manage_run "$(_menu_t manage_client_protection_enable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" apply ;;
       ACTIVE:3|RECOVERY_REQUIRED:2) manage_run "$(_menu_t manage_client_whitelist_disable_preview)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview ;;
