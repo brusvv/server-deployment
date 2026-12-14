@@ -828,6 +828,98 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.clientprotection.preview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-protection",
+          "preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_protection_preview",
+        "purpose": "Preview Response Rules scope and the resulting Client Whitelist template changes without applying them."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.clientwhitelist.disablepreview",
+      "domain": "routing",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-whitelist",
+          "disable-preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_whitelist_disable_preview",
+        "purpose": "Verify whether exact pre-Whitelist template restoration is safe, without changing Panel templates."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "disable-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
