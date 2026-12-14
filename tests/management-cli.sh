@@ -78,6 +78,7 @@ grep -q "Server Deployment management CLI" <<<"$help"
 grep -q "routing status --json" <<<"$help"
 grep -q "routing inspect" <<<"$help"
 grep -q "routing diagnostics" <<<"$help"
+grep -q "routing protection xray-server-guard" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
@@ -130,6 +131,29 @@ echo "[management-cli] full route argument validation passed"
 
 
 echo "[management-cli] routing status passed"
+
+"$TMP/manage.sh" routing protection xray-server-guard inspect --profile-name StealConfig > "$TMP/server-guard-inspect.json"
+grep -q "$TMP/lib/routing/server_guard.py" "$SD_TEST_CAPTURE"
+grep -qx "inspect" <(sed -n '2p' "$SD_TEST_CAPTURE")
+grep -qx -- "--profile-name" <(sed -n '3p' "$SD_TEST_CAPTURE")
+grep -qx "StealConfig" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard inspect passed"
+
+"$TMP/manage.sh" routing protection xray-server-guard preview --profile-name ExplicitProfile > "$TMP/server-guard-preview.json"
+grep -q "$TMP/lib/routing/server_guard.py" "$SD_TEST_CAPTURE"
+grep -qx "preview" <(sed -n '2p' "$SD_TEST_CAPTURE")
+grep -qx "ExplicitProfile" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard preview passed"
+
+set +e
+"$TMP/manage.sh" routing protection xray-server-guard inspect > "$TMP/server-guard-missing.out" 2> "$TMP/server-guard-missing.err"; missing_profile_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard inspect --profile-name > "$TMP/server-guard-empty.out" 2> "$TMP/server-guard-empty.err"; empty_profile_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard inspect --profile-name One --profile-name Two > "$TMP/server-guard-repeat.out" 2> "$TMP/server-guard-repeat.err"; repeat_profile_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard inspect --unknown Value > "$TMP/server-guard-unknown.out" 2> "$TMP/server-guard-unknown.err"; unknown_profile_status=$?
+set -e
+[[ "$missing_profile_status" -eq 2 && "$empty_profile_status" -eq 2 && "$repeat_profile_status" -eq 2 && "$unknown_profile_status" -eq 2 ]]
+echo "[management-cli] Server Guard profile argument validation passed"
+
 
 "$TMP/manage.sh" routing sources --json > "$TMP/sources.json"
 grep -q '"status":"ACTIVE"' "$TMP/sources.json"
