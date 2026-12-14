@@ -79,6 +79,15 @@ def main() -> None:
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
+        if action_id == "routing.sourceupdates.report":
+            assert adapter_type == "python_cli"
+            assert adapter_path == "lib/routing/source_auto_update.py"
+            assert adapter.get("argv") == ["report"]
+            assert 'python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report' in dispatcher
+            assert "management_action routing.sourceupdates.report" in tui
+            assert "routing updates report" in cli
+            assert 'python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report' not in (ROOT / "installer" / "management" / "menus" / "routing-source-updates.sh").read_text(encoding="utf-8")
+
         if action_id == "remnawave.clienttemplates.inspect":
             assert adapter_type == "python_cli"
             assert adapter_path == "lib/routing/whitelist/api.py"
