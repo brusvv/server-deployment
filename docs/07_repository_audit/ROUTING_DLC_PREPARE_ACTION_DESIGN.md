@@ -1,9 +1,9 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-14  
-**Reviewed code HEAD:** `551c12893ad3fd872c4b4083214e893eac631ed7`  
+**Reviewed code HEAD:** `1a0cbe7b2649681ab512727dffa0907827ecfa18`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Status:** resolver and secure config observations implemented; executor/apply and Dispatcher migration remain pending.
+**Status:** resolver, secure config observations and generation-snapshot apply primitive implemented; DLC apply, orchestration and Dispatcher migration remain pending.
 
 ## 1. Purpose and non-goals
 
@@ -151,7 +151,10 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 
 ### Current HEAD gap analysis (2026-12-15)
 
-- `lib/routing/dlc_prepare.py` now contains `ActionPlanV3` resolution, secure single-FD configuration reads, and per-resource lock/revalidation primitives. It remains a planner, not an executor.
+- `lib/routing/dlc_prepare.py` contains `ActionPlanV3` resolution, secure single-FD configuration reads, per-resource lock/revalidation, and a first plan-bound apply primitive for the Generation snapshot.
+- `apply_generation_snapshot(plan)` applies only `checkout:generation` while the shared sibling lock remains held. It revalidates the plan/config and target under that lock, clones an absent snapshot using the planned branch only to obtain the repository, then checks out the immutable `desired_commit`; existing snapshots fetch that exact SHA. It verifies final HEAD, origin, clean worktree and manifest presence. On failure it removes a newly-created partial checkout or attempts to restore the previous HEAD; failed cleanup/rollback returns a typed `recovery_required` resource outcome with the exact path.
+- A regression now covers an absent snapshot being cloned from a local bare remote and ending at the exact planned commit. This test has been added but has not yet been executed in CI or locally in this work session.
+- This is not yet a complete executor: no plan-bound DLC apply, multi-resource orchestration, top-level `ActionResult` mapping, durable journal, or Dispatcher/menu migration exists. The generation apply helper is currently a domain primitive returning `ResourceOutcome`, not a user-facing action.
 - `locked_resource_revalidation()` protects one resource at a time and now revalidates every `ActionPlanV3` config-file fingerprint before yielding. It still does not fetch/apply/verify either checkout and does not provide orchestration or durable partial-result persistence.
 - `lib/routing/protection_manager.py` still uses the legacy `prepare-dlc` branch and `_load_generation_manifest()` / `ensure_pinned_dlc_checkout()` flow.
 - `installer/management/menus/routing-domain-sources.sh` still calls the Python `prepare-dlc` command directly.
@@ -183,7 +186,7 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 ## 10. Implementation sequence
 
 1. Preserve and test `ActionPlanV3` and the secure resolver already present at HEAD.
-2. Add plan-bound apply for the generation snapshot: lock, compare config fingerprints again, revalidate observed checkout, update to the exact desired SHA, verify final state.
+2. Generation snapshot apply primitive is now present; next harden its fault-injection coverage and test lock lifetime, exact SHA, rollback and cleanup.
 3. Add plan-bound apply for DLC: same exact SHA and lock contract, cleanup/rollback on failure, precise recovery-required mapping.
 4. Add orchestration with per-resource outcomes and honest `PARTIAL` semantics; do not perform cross-resource rollback.
 5. Add fault injection around clone/fetch/checkout/verify/rollback/cleanup and process interruption; test the lock is held during mutation.
