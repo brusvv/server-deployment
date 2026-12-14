@@ -118,7 +118,7 @@ class ResolverTests(unittest.TestCase):
         def make_temp_dir(prefix):
             temp_root.mkdir()
             return str(temp_root)
-        with mock.patch.object(dlc_prepare.tempfile, "mkdtemp", side_effect=make_temp_dir), \\
+        with mock.patch.object(dlc_prepare.tempfile, "mkdtemp", side_effect=make_temp_dir), \
              mock.patch.object(dlc_prepare.shutil, "rmtree", side_effect=OSError("injected cleanup failure")):
             with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "temporary source cleanup failed"):
                 self.build("github", self.bare.as_uri())
