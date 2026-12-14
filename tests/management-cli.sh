@@ -6,6 +6,12 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks"
+cat > "$TMP/checks/cascade-audit.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SD_TEST_CASCADE_CAPTURE"
+printf 'cascade audit fixture: %s\n' "$1"
+SH
+chmod +x "$TMP/checks/cascade-audit.sh"
 cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
 MENU_SOURCES=("$ROOT/installer/manage.sh" "$ROOT"/installer/management/menus/*.sh)
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
@@ -97,7 +103,20 @@ grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
 grep -q "status --json" <<<"$help"
 grep -q "preflight config" <<<"$help"
+grep -q "diagnostics cascade-audit --role A|B" <<<"$help"
 echo "[management-cli] help passed"
+"$TMP/manage.sh" diagnostics cascade-audit --role A > "$TMP/cascade-audit.out"
+grep -qx "A" "$SD_TEST_CASCADE_CAPTURE"
+grep -q "cascade audit fixture: A" "$TMP/cascade-audit.out"
+"$TMP/manage.sh" diagnostics cascade-audit --role B > "$TMP/cascade-audit-b.out"
+grep -qx "B" "$SD_TEST_CASCADE_CAPTURE"
+set +e
+"$TMP/manage.sh" diagnostics cascade-audit > "$TMP/cascade-missing.out" 2> "$TMP/cascade-missing.err"; cascade_missing=$?
+"$TMP/manage.sh" diagnostics cascade-audit --role C > "$TMP/cascade-invalid.out" 2> "$TMP/cascade-invalid.err"; cascade_invalid=$?
+"$TMP/manage.sh" diagnostics cascade-audit --role A extra > "$TMP/cascade-extra.out" 2> "$TMP/cascade-extra.err"; cascade_extra=$?
+set -e
+[[ "$cascade_missing" -eq 2 && "$cascade_invalid" -eq 2 && "$cascade_extra" -eq 2 ]]
+echo "[management-cli] cascade audit role validation passed"
 "$TMP/manage.sh" preflight config > "$TMP/preflight.out"
 grep -q "preflight fixture passed" "$TMP/preflight.out"
 grep -qx -- "--check" "$SD_TEST_PREFLIGHT_CAPTURE"
