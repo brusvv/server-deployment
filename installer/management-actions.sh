@@ -162,6 +162,10 @@ management_action() {
       (($# == 0)) || { printf 'ERROR: protection.xrayserverguard.allowlist.inspect does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status
       ;;
+    protection.nftables_guard.preview)
+      (($# == 0)) || { printf 'ERROR: protection.nftables_guard.preview does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview
+      ;;
     *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2
