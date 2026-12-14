@@ -89,47 +89,47 @@
     },
     {
       "menu_key": "manage_routing_generation_source_switch_local",
-      "action_id": "routing.generation_source.select_local",
+      "action_id": "routing.generation.source.select",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "generation_source_config_compare_and_swap"
     },
     {
       "menu_key": "manage_routing_generation_source_switch_github",
-      "action_id": "routing.generation_source.select_github",
+      "action_id": "routing.generation.source.select",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "generation_source_config_compare_and_swap"
     },
     {
       "menu_key": "manage_routing_generation_source_github",
-      "action_id": "routing.generation_source.select_github",
+      "action_id": "routing.generation.source.select",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "generation_source_config_compare_and_swap"
     },
     {
       "menu_key": "manage_routing_generation_source_local",
-      "action_id": "routing.generation_source.select_local",
+      "action_id": "routing.generation.source.select",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "generation_source_config_compare_and_swap"
     },
     {
       "menu_key": "manage_routing_source_provider",

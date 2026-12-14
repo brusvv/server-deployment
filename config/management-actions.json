@@ -1244,6 +1244,68 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.generation.source.select",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "type": "string",
+          "required": true,
+          "value_required": true,
+          "enum": [
+            "local",
+            "github"
+          ]
+        }
+      ],
+      "tui": {
+        "screen": "manage_generation_source_menu",
+        "translation_key": "manage_routing_generation_source",
+        "purpose": "Change only the Client Whitelist generation source after reviewing and confirming a state-fingerprinted plan."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "generation-source-set",
+          "${source}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "generation_source_config_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "lock": "generation-source-config-exclusive-flock",
+        "verification": [
+          "config_read_back",
+          "private_file_permissions",
+          "parent_directory_fsync"
+        ],
+        "recovery": "manual_review_if_post_replace_verification_fails",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }

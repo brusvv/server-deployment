@@ -13,6 +13,28 @@ management_action() {
       [[ -t 0 && -t 1 ]] || { printf 'ERROR: backup.create requires an interactive TTY.\n' >&2; return 1; }
       bash "$ROOT_DIR/modules/07-backup.sh" create
       ;;
+    routing.generation.source.select)
+      local source=""
+      while (($#)); do
+        case "$1" in
+          --source)
+            [[ -z "$source" && $# -ge 2 && ( "$2" == local || "$2" == github ) ]] || {
+              printf 'ERROR: --source requires local or github and may be used once.\n' >&2
+              return 2
+            }
+            source="$2"
+            shift 2
+            ;;
+          *)
+            printf 'ERROR: unknown routing.generation.source.select argument: %s\n' "$1" >&2
+            return 2
+            ;;
+        esac
+      done
+      [[ -n "$source" ]] || { printf 'ERROR: --source local|github is required.\n' >&2; return 2; }
+      [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.generation.source.select requires an interactive TTY.\n' >&2; return 1; }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set "$source"
+      ;;
     backup.list)
       (($# == 0)) || { printf 'ERROR: backup.list does not accept arguments.\n' >&2; return 2; }
       bash "$ROOT_DIR/modules/07-backup.sh" list

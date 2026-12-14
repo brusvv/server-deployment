@@ -12,20 +12,20 @@ manage_generation_source_menu() {
         printf '  %s: GitHub\n\n' "$(_menu_t manage_component_status)"
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_switch_local)"
         choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_local)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
+        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_local)" management_action routing.generation.source.select --source local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
       local)
         printf '  %s: %s\n\n' "$(_menu_t manage_component_status)" "$(_menu_t manage_state_local)"
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_switch_github)"
         choice="$(installer_menu_read "  $(_menu_t choice) [1/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_github)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set github ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
+        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_switch_github)" management_action routing.generation.source.select --source github ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
       *)
         manage_component_status_line UNKNOWN
         _menu_option '1.' "$(_menu_t manage_routing_generation_source_github)"
         _menu_option '2.' "$(_menu_t manage_routing_generation_source_local)"
         choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_github)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set github ;; 2) manage_run "$(_menu_t manage_routing_generation_source_local)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
+        case "$choice" in 1) manage_run "$(_menu_t manage_routing_generation_source_github)" management_action routing.generation.source.select --source github ;; 2) manage_run "$(_menu_t manage_routing_generation_source_local)" management_action routing.generation.source.select --source local ;; 0) return 0 ;; *) _menu_warn "$(_menu_t manage_invalid)" ;; esac
         ;;
     esac
   done
