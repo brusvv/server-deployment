@@ -17,6 +17,13 @@ This document classifies the remaining legacy mutating menu actions by the resou
 - All read-only menu actions are on the shared dispatcher.
 - Mutating CLI exposure remains disabled.
 
+CI checkpoint for implementation HEAD `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`:
+
+- Push Fast/static regressions: **PASS** (run [49315213760](https://github.com/brusvv/server-deployment/actions/runs/49315213760)).
+- Push Integration/filesystem regressions: **PASS** in the same run, including backup cancellation, creation, listing, symlink rejection and restore-disabled checks.
+- Migration/API fixtures: **PASS** (run [49315225404](https://github.com/brusvv/server-deployment/actions/runs/49315225404)).
+- The matching PR workflow was queued at the last status read; PR-level checks must still be confirmed before treating the checkpoint as fully accepted.
+
 Repeated menu entries are retained in the count because the same action can appear in more than one context.
 
 ## Mutation families
@@ -55,7 +62,7 @@ Why this is the right first vertical slice:
 
 ### Implementation status — TTY plan and approval gate
 
-Implementation HEAD: `f057da3f6295d30d1ec7ffd01e763050ec9767e8`.
+Implementation HEAD: `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`.
 
 Completed in this increment:
 
@@ -66,6 +73,8 @@ Completed in this increment:
 - The source-path plan is recomputed after approval and its digest compared before staging. A changed source set or destination aborts before archive creation.
 - The existing archive format, validator policy, same-filesystem staging and no-overwrite hard-link publication are unchanged.
 - The filesystem regression now drives the operation through a PTY, proves that `SD_ASSUME_YES=1` does not bypass approval, and checks that declining creates no archive.
+- The filesystem fixture now treats a not-yet-created backup destination as an empty archive set, preserving the assertion that declining does not create the destination directory. The test emits a precise ERR diagnostic without introducing ShellCheck warnings.
+- Corrected the backup plan digest and TTY plan rendering to use actual newline delimiters rather than literal `\\n` text.
 
 Not yet complete:
 
