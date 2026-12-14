@@ -387,8 +387,43 @@ with tempfile.TemporaryDirectory() as temp:
     state = root / "state"
     config_path = state / "routing" / "generation-source.yaml"
     assert generation.read_source_config(config_path)["source"] == "local"
-    generation.write_source_selection("github", config_path)
+    plan = generation.source_selection_plan("github", config_path)
+    result = generation.apply_source_selection(plan, config_path)
+    assert result.status.value == "verified" and result.changed is True
+    assert result.action_id == "routing.generation.source.select"
     assert generation.read_source_config(config_path)["source"] == "github"
+    lock_path = config_path.parent / ("." + config_path.name + ".lock")
+    assert lock_path.stat().st_mode & 0o777 == 0o600
+
+    # Plans created from the same state cannot both be applied.
+    stale_plan = generation.source_selection_plan("local", config_path)
+    fresh_plan = generation.source_selection_plan("github", config_path)
+    generation.apply_source_selection(fresh_plan, config_path)
+    try:
+        generation.apply_source_selection(stale_plan, config_path)
+    except generation.GenerationSourceStalePlan:
+        pass
+    else:
+        raise AssertionError("stale generation-source plan was applied")
+
+    # A failure before atomic publication leaves the previous config untouched.
+    before = config_path.read_bytes()
+    failing_plan = generation.source_selection_plan("local", config_path)
+    original_replace = generation.os.replace
+    def fail_before_replace(source, destination):
+        raise OSError("injected replace failure")
+    generation.os.replace = fail_before_replace
+    try:
+        try:
+            generation.apply_source_selection(failing_plan, config_path)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("fault-injected replace unexpectedly succeeded")
+    finally:
+        generation.os.replace = original_replace
+    assert config_path.read_bytes() == before
+    assert not list(config_path.parent.glob("." + config_path.name + ".*"))
     assert config_path.stat().st_mode & 0o777 == 0o600
     assert config_path.parent.stat().st_mode & 0o777 == 0o700
     try:

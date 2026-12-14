@@ -180,6 +180,35 @@ def main() -> None:
             assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
             assert "requires an interactive TTY" in no_tty.stderr
 
+        if action_id == "routing.generation.source.select":
+            assert action.get("safety_class") == "mutating"
+            assert action.get("entrypoints") == ["tui"]
+            assert action.get("requires_tty") is True and action.get("requires_root") is True
+            assert action.get("arguments") == [{
+                "name": "source", "flag": "--source", "type": "string",
+                "required": True, "value_required": True, "enum": ["local", "github"]
+            }]
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set "$source"' in dispatcher
+            assert "management_action routing.generation.source.select --source local" in tui
+            assert "management_action routing.generation.source.select --source github" in tui
+            assert "routing.generation.source.select" not in cli
+            source_module = (ROOT / "lib" / "routing" / "generation_source.py").read_text(encoding="utf-8")
+            assert "source_selection_plan" in source_module and "apply_source_selection" in source_module
+            no_tty = subprocess.run(
+                [
+                    "bash", "-c",
+                    'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action routing.generation.source.select --source local',
+                    "management-action-tty-test", str(ROOT),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
+            assert "requires an interactive TTY" in no_tty.stderr
+
         if action_id == "backup.list":
             backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
             assert 'bash "$ROOT_DIR/modules/07-backup.sh" list' in dispatcher

@@ -45,6 +45,7 @@ python3 -m py_compile \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
   lib/routing/generation_source.py \
+  lib/management/action_contracts.py \
   lib/routing/common/models.py \
   lib/routing/profiles/__init__.py \
   lib/routing/whitelist/dlc.py \
