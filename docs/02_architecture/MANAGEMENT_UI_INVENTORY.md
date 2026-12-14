@@ -61,7 +61,7 @@ CLI calls, and some screens still derive component state themselves.
 ## Implemented action registry
 
 The canonical initial metadata file is
-`config/management-actions.json`. At this checkpoint it contains nine
+`config/management-actions.json`. At this checkpoint it contains ten
 unique read-only action definitions:
 
 | Action ID | CLI form | Backend |
@@ -75,6 +75,7 @@ unique read-only action definitions:
 | `mtproxyl.runtime.inspect` | `manage.sh ingress mtproxyl inspect [--json]` | `checks/mtproxyl-runtime-inspect.py` |
 | `routing.domain.inspect.quick` | `manage.sh routing inspect [--all-inbounds]` | `lib/domain_route_inspector.py --quick` |
 | `ingress.providers.inspect` | `manage.sh ingress providers inspect [--runtime-report PATH] [--json]` | `checks/ingress-provider-discover.py` |
+| `routing.domain.inspect.full` | `manage.sh routing diagnostics` | `lib/domain_route_inspector.py` |
 
 The registry is dispatched by the allow-listed
 `installer/management-actions.sh` function. The dispatcher is still a

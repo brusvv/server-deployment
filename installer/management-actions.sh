@@ -112,6 +112,13 @@ management_action() {
       done
       python3 "$ROOT_DIR/checks/ingress-provider-discover.py" "${args[@]}"
       ;;
+    routing.domain.inspect.full)
+      (($# == 0)) || {
+        printf 'ERROR: routing.domain.inspect.full does not accept arguments.\n' >&2
+        return 2
+      }
+      python3 "$ROOT_DIR/lib/domain_route_inspector.py"
+      ;;
     *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2

@@ -94,6 +94,11 @@ case "$1" in
         if (($# == 3)); then management_action routing.domain.inspect.quick --all-inbounds
         else management_action routing.domain.inspect.quick; fi
         ;;
+      diagnostics)
+        [[ $# -eq 2 ]] || fail_usage "expected: routing diagnostics"
+        source "$ROOT_DIR/installer/management-actions.sh"
+        management_action routing.domain.inspect.full
+        ;;
       status)
         [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing status currently requires --json"
         source "$ROOT_DIR/installer/management-actions.sh"
@@ -110,7 +115,7 @@ case "$1" in
         management_action routing.sourceupdates.inspect --json
         ;;
       *)
-        fail_usage "expected: routing status --json, routing sources --json, or routing updates status --json"
+        fail_usage "expected: routing diagnostics, routing status --json, routing sources --json, or routing updates status --json"
         ;;
     esac
     ;;

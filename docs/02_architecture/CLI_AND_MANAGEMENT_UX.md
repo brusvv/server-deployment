@@ -497,7 +497,7 @@ baseline below; it does not mark the UI/CLI refactor complete.
   maintained nested `case` command router.
 - `installer/management-actions.sh`: 90 lines. It is an allow-listed Bash
   `case` dispatcher, not yet a registry-driven application engine.
-- `config/management-actions.json`: nine stable read-only action definitions,
+- `config/management-actions.json`: ten stable read-only action definitions,
   including the CLI-only `ingress.providers.inspect` route.
 - `config/management-menu-actions.json`: 60 catalog entries representing
   57 distinct action IDs. Eight entries are marked

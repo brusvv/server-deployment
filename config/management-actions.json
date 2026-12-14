@@ -417,6 +417,48 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.domain.inspect.full",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "diagnostics"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_route_diagnostics_menu",
+        "translation_key": "manage_domain_route",
+        "purpose": "Run the full read-only domain route diagnostics report"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/domain_route_inspector.py",
+        "argv": [],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }

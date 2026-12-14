@@ -65,6 +65,8 @@ grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    ingress.providers.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q 'management_action ingress.providers.inspect' "$ROOT/installer/management-cli.sh"
+grep -q 'management_action routing.domain.inspect.full' "$ROOT/installer/management-cli.sh"
+grep -q '^    routing.domain.inspect.full)' "$ROOT/installer/management-actions.sh"
 if grep -Fq "python3 \"\$ROOT_DIR/checks/ingress-provider-discover.py\"" "$ROOT/installer/management-cli.sh"; then
   echo "provider discovery CLI bypasses the shared dispatcher" >&2
   exit 1
@@ -75,6 +77,7 @@ help="$("$TMP/manage.sh" --help)"
 grep -q "Server Deployment management CLI" <<<"$help"
 grep -q "routing status --json" <<<"$help"
 grep -q "routing inspect" <<<"$help"
+grep -q "routing diagnostics" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
@@ -110,6 +113,20 @@ set -e
 [[ "$route_invalid_status" -eq 2 ]]
 grep -q "routing inspect" "$TMP/route-invalid.err"
 echo "[management-cli] quick route argument validation passed"
+
+"$TMP/manage.sh" routing diagnostics > "$TMP/full-route.out"
+grep -q '"status":"ACTIVE"' "$TMP/full-route.out"
+grep -q "$TMP/lib/domain_route_inspector.py" "$SD_TEST_CAPTURE"
+[[ "$(wc -l < "$SD_TEST_CAPTURE")" -eq 1 ]]
+echo "[management-cli] full route diagnostics passed"
+
+set +e
+"$TMP/manage.sh" routing diagnostics --unexpected > "$TMP/full-route-invalid.out" 2> "$TMP/full-route-invalid.err"
+full_route_invalid_status=$?
+set -e
+[[ "$full_route_invalid_status" -eq 2 ]]
+grep -q "routing diagnostics" "$TMP/full-route-invalid.err"
+echo "[management-cli] full route argument validation passed"
 
 
 echo "[management-cli] routing status passed"
