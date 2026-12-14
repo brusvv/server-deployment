@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 from management.action_contracts import (ActionPlanV2, ActionPlanV3, ConfigFileObservation, ConfigFileState,
-                                         ObservedResourceState, ResourceObservation)
+                                         ObservedResourceState, ResourceObservation, ResourceOutcome)
 from routing import generation_source
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, load_source_override
 from routing.source_provider import DEFAULT_PROVIDER_FILE, load_provider_config, checkout_path
@@ -275,6 +275,93 @@ def locked_resource_revalidation(
         if lock_fd is not None:
             os.close(lock_fd)
 
+
+
+def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
+    """Apply only the generation resource from a reviewed plan, under its lock.
+
+    The operation is deliberately resource-scoped: it never touches the DLC
+    checkout and never follows a mutable ref after the plan has resolved a SHA.
+    """
+    resource_id = "checkout:generation"
+    expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
+    if expected is None:
+        raise RoutingDLCPreparePlanError("generation snapshot is not part of this plan")
+    owner = next((item.ownership for item in plan.targets if item.resource_id == resource_id), None)
+    if owner == "external":
+        with locked_resource_revalidation(plan, resource_id):
+            return ResourceOutcome(resource_id, "succeeded", False, "GENERATION_SOURCE_ALREADY_SELECTED")
+    if owner != "managed" or expected.resource_kind != "generation_snapshot":
+        raise RoutingDLCPreparePlanError("generation resource is not an applicable managed snapshot")
+
+    target = Path(expected.target_path)
+    previous_head = expected.observed_head
+    created = False
+    mutation_started = False
+    try:
+        with locked_resource_revalidation(plan, resource_id):
+            _safe_path(target.parent, "generation snapshot parent")
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if expected.observed_state == ObservedResourceState.ABSENT:
+                subprocess.run(
+                    ["git", "clone", "--quiet", "--no-checkout", "--depth=1",
+                     "--single-branch", "--branch", expected.requested_ref,
+                     expected.repository, str(target)],
+                    check=True, capture_output=True, text=True, timeout=180,
+                )
+                created = True
+                os.chmod(target, 0o700)
+            else:
+                _git(target, "fetch", "--quiet", "--depth=1", "origin", expected.desired_commit,
+                     timeout=180)
+
+            current_origin = _git(target, "remote", "get-url", "origin")
+            if _canonical_remote(current_origin) != _canonical_remote(expected.repository):
+                raise RoutingDLCPreparePlanError("generation snapshot origin changed during apply")
+            current_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+            if current_head != expected.desired_commit:
+                mutation_started = True
+                _git(target, "checkout", "--quiet", "--detach", expected.desired_commit, timeout=120)
+
+            final_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+            final_origin = _git(target, "remote", "get-url", "origin")
+            manifest = _safe_path(target / generation_source.MANIFEST_RELATIVE,
+                                  "generation source manifest")
+            if (final_head != expected.desired_commit
+                    or _canonical_remote(final_origin) != _canonical_remote(expected.repository)
+                    or _git(target, "status", "--porcelain", "--untracked-files=all")
+                    or not manifest.is_file()):
+                raise RoutingDLCPreparePlanError("generation snapshot final-state verification failed")
+            return ResourceOutcome(
+                resource_id, "succeeded",
+                created or previous_head != expected.desired_commit,
+                "GENERATION_SNAPSHOT_VERIFIED",
+            )
+    except Exception as exc:
+        if created:
+            try:
+                if target.exists():
+                    shutil.rmtree(target)
+            except OSError as cleanup_error:
+                return ResourceOutcome(
+                    resource_id, "recovery_required", True,
+                    "GENERATION_SNAPSHOT_CLEANUP_FAILED", str(target),
+                )
+        elif previous_head and mutation_started:
+            try:
+                _git(target, "checkout", "--quiet", "--detach", previous_head, timeout=120)
+                restored = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+                clean = not bool(_git(target, "status", "--porcelain", "--untracked-files=all"))
+                if restored != previous_head or not clean:
+                    raise RoutingDLCPreparePlanError("generation snapshot rollback verification failed")
+            except Exception:
+                return ResourceOutcome(
+                    resource_id, "recovery_required", True,
+                    "GENERATION_SNAPSHOT_ROLLBACK_FAILED", str(target),
+                )
+        return ResourceOutcome(
+            resource_id, "failed", False, "GENERATION_SNAPSHOT_APPLY_FAILED",
+        ) from exc
 
 def build_routing_dlc_prepare_plan(
     *, generation_config_path: str | Path | None = None,
