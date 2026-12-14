@@ -270,3 +270,25 @@ Remaining read-only legacy menu actions:
 9. `remnawave.users.audit` (`manage_users_audit`).
 
 CI for this code baseline is running: migration/API fixtures have passed; Fast/static and Integration/filesystem are in progress. Do not mark the nftables slice accepted until both complete successfully on this code HEAD.
+
+
+## Source refresh — Client Whitelist read-only actions (2026-12-14)
+
+Implementation HEAD: `957664d9bfaba8b763235118ae2e7aab72557b82`.
+
+- Action registry: **20** unique actions.
+- Menu catalog: **60** entries / **57** distinct action IDs.
+- Implementation mapping: **19** `shared_dispatcher` / **41** `legacy_direct`.
+- Legacy safety breakdown: **5 read-only**, **35 mutating**, **1 destructive**.
+- Client Whitelist lifecycle status, Response Rules preview, disable preview, and source preview now route through the shared dispatcher.
+- Source preview CLI: `manage.sh routing sources client-whitelist-preview`; it calls the existing `protection_manager.py client-source-preview` implementation and does not build an artifact, update templates, or change Panel state.
+
+Remaining read-only legacy menu actions:
+
+1. `manage_backup_list`;
+2. `manage_audit`;
+3. `manage_client_templates_inspect`;
+4. `manage_routing_auto_report`;
+5. `manage_users_audit`;
+
+Next: migrate the remaining five read-only legacy actions in bounded slices. Keep mutating and destructive actions out of this phase.
