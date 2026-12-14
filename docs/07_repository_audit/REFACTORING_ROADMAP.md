@@ -353,3 +353,20 @@ Next bounded slice: inspect `remnawave.client_templates.inspect` for secret-safe
 ### CI follow-up for section 15
 
 Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`. Fast/static and Migration/API fixtures passed. Integration/filesystem failed during prerequisite setup because the official Xray GitHub Releases endpoint repeatedly returned HTTP 500 for the `.dgst` download; the integration test suite was skipped. Treat this as an infrastructure/external dependency blocker, not as a successful integration validation. Retry CI on the next branch HEAD; do not remove or weaken official Xray SHA-256 verification to get a green result.
+
+
+## 16. Xray template inspection action migration — 2026-12-14
+
+Implementation HEAD: `61ca13e4314b6da41d13c90455c10027b203f522` (CI validation pending).
+
+The read-only `remnawave.client_templates.inspect` call now uses the shared dispatcher in both the Client Subscriptions TUI screen and CLI. The public CLI route is `manage.sh routing subscriptions inspect-xray-template`; missing and extra arguments fail with usage exit code 2.
+
+The existing `lib/routing/whitelist/api.py inspect-client-xray` backend is retained. It uses the unified Server Deployment credential file and validates the `subscription-templates` consumer. Its optional Host-binding check validates `client-host-inspector` against that same shared token. The inspection does not create tokens, update templates, write state, or call PATCH.
+
+The inspection reports template outbound tags/protocols, Remnawave dynamic outbound directives, and Panel-level Host binding. It deliberately does not claim that a user can access the Host through a Squad or that the generated subscription contains a working proxy outbound; both remain `NOT_VERIFIED`. API credentials and authorization headers are excluded from the result, with a fixture regression assertion.
+
+Catalog after this slice: 23 registered actions; 60 menu entries / 57 distinct IDs; 22 shared-dispatcher / 38 legacy-direct entries. Legacy-direct safety classes: 2 read-only, 35 mutating and 1 destructive. Remaining read-only legacy actions: routing source-update report and Remnawave users audit.
+
+CLI fixture, registry-contract and API secret-output tests were added. Exact-HEAD CI is pending; do not mark the slice accepted until Fast/static, Integration/filesystem and Migration/API fixtures all pass on the same HEAD.
+
+Next bounded slice: migrate `routing.source_updates.report` as a read-only report. Do not include source refresh, schedule configuration or any mutating update operation.
