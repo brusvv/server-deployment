@@ -25,6 +25,7 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist import dlc  # noqa: E402
+from management.action_contracts import ActionPlan, ActionStatus, PlanTarget  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "protection_manager", ROOT / "lib" / "routing" / "protection_manager.py"
@@ -357,5 +358,141 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise AssertionError("stale editor overwrote a newer domain source document")
         assert override_path.read_bytes() == current_bytes
+
+
+# The typed plan binds both the original file fingerprint and the exact candidate
+# bytes. A successful apply returns a verified ActionResult.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    first = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:before.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    candidate = {
+        **first,
+        "client_whitelist": {
+            "extra_domains": ["domain:after.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        pm.save_domain_source_overrides(
+            first, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+        _, old_digest = load_source_override(override_path)
+        candidate_bytes = pm.yaml.safe_dump(
+            candidate, allow_unicode=True, sort_keys=False, default_flow_style=False,
+        ).encode("utf-8")
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        plan = ActionPlan.build(
+            "routing.sources.edit",
+            targets=(PlanTarget(
+                resource_id="routing.sources.override",
+                ownership="managed",
+                expected_state_sha256=old_digest,
+            ),),
+            preconditions=(
+                f"candidate_document_sha256:{candidate_digest}",
+                "active_pinned_DLC_checkout_verified",
+                "original_override_fingerprint_matches",
+            ),
+            expected_effects=(
+                "Replace only the local Client Whitelist source override.",
+                "Mark the generated Client Whitelist artifact as requiring rebuild.",
+                "Do not modify Panel templates or firewall state.",
+            ),
+            confirmation_required=True,
+        )
+        result = pm.save_domain_source_overrides(
+            candidate,
+            confirmed=True,
+            override_file=override_path,
+            backup_dir=backup_dir,
+            expected_old_digest=old_digest,
+            action_plan=plan,
+        )
+    assert result.status == ActionStatus.VERIFIED
+    assert result.changed is True
+    assert "override_sha256_read_back" in result.verified_checks
+    assert load_source_override(override_path)[0] == candidate
+
+
+# A failure after atomic replacement is not reported as an ordinary failure:
+# the caller receives a stable recovery reference and the new file is preserved.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    first = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:before.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    candidate = {
+        **first,
+        "client_whitelist": {
+            "extra_domains": ["domain:after.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        pm.save_domain_source_overrides(
+            first, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+        _, old_digest = load_source_override(override_path)
+        candidate_bytes = pm.yaml.safe_dump(
+            candidate, allow_unicode=True, sort_keys=False, default_flow_style=False,
+        ).encode("utf-8")
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        plan = ActionPlan.build(
+            "routing.sources.edit",
+            targets=(PlanTarget(
+                resource_id="routing.sources.override",
+                ownership="managed",
+                expected_state_sha256=old_digest,
+            ),),
+            preconditions=(
+                f"candidate_document_sha256:{candidate_digest}",
+                "active_pinned_DLC_checkout_verified",
+                "original_override_fingerprint_matches",
+            ),
+            expected_effects=("Replace only the local Client Whitelist source override.",),
+            confirmation_required=True,
+        )
+        base_manifest = pm._load_generation_manifest(overrides_path=None)
+        try:
+            with patch.object(pm, "_load_generation_manifest", side_effect=[
+                base_manifest, RuntimeError("injected effective-manifest failure"),
+            ]):
+                pm.save_domain_source_overrides(
+                    candidate,
+                    confirmed=True,
+                    override_file=override_path,
+                    backup_dir=backup_dir,
+                    expected_old_digest=old_digest,
+                    action_plan=plan,
+                )
+        except pm.DomainSourceRecoveryRequired as exc:
+            assert exc.recovery_reference == f"routing.sources.override:{plan.operation_id}"
+        else:
+            raise AssertionError("post-replace verification failure was not marked recovery-required")
+    assert load_source_override(override_path)[0] == candidate
+    assert list(backup_dir.glob("client-whitelist-sources-*.yaml"))
+
 
 print("Runtime Client Whitelist domain source tests passed.")
