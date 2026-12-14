@@ -131,6 +131,39 @@ class ResolverTests(unittest.TestCase):
             self.root / "normalized-target",
         )
 
+
+    def _create_checkout(self, target: Path, origin: str):
+        target.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-b", "main", str(target)],
+                       check=True, capture_output=True, text=True)
+        git(target, "config", "user.email", "test@example.invalid")
+        git(target, "config", "user.name", "Resolver Test")
+        (target / "tracked.txt").write_text("baseline\\n", encoding="utf-8")
+        git(target, "add", "tracked.txt")
+        git(target, "commit", "-m", "baseline")
+        git(target, "remote", "add", "origin", origin)
+
+    def test_dlc_origin_mismatch_fails_closed(self):
+        self._create_checkout(
+            self.dlc_target,
+            "https://github.com/attacker/domain-list-community.git",
+        )
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "mismatched origin"):
+            self.build("local")
+
+    def test_dirty_dlc_checkout_is_observed_not_modified(self):
+        expected_origin = self.manifest["dlc"]["repository"]
+        self._create_checkout(self.dlc_target, expected_origin)
+        (self.dlc_target / "tracked.txt").write_text("operator edit\\n", encoding="utf-8")
+        before = git(self.dlc_target, "rev-parse", "HEAD")
+        plan = self.build("local")
+        self.assertFalse(plan.resources[1].worktree_clean)
+        self.assertEqual(plan.resources[1].observed_head, before)
+        self.assertEqual(
+            (self.dlc_target / "tracked.txt").read_text(encoding="utf-8"),
+            "operator edit\\n",
+        )
+
     def test_symlink_target_fails_closed(self):
         link = self.root / "snapshot"
         link.symlink_to(self.local, target_is_directory=True)
