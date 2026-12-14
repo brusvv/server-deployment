@@ -1,7 +1,7 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-14  
-**Reviewed code HEAD:** `1a0cbe7b2649681ab512727dffa0907827ecfa18`  
+**Reviewed code HEAD:** `d457f2c8bb9a968d1122ba3aeb8afa6dad642807`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Status:** resolver, secure config observations and generation-snapshot apply primitive implemented; DLC apply, orchestration and Dispatcher migration remain pending.
 
