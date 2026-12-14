@@ -371,3 +371,14 @@ Remaining read-only legacy menu actions:
 2. `remnawave.users.audit` (`manage_users_audit`).
 
 Next: migrate the routing source-update report, preserving its current report-only semantics and ensuring the TUI and CLI share the same action. Keep source refresh/scheduler mutation outside this action.
+
+
+### CI follow-up — Xray template inspection action
+
+Validated PR head `30612e91426744d480e9c62cfbc3045674e184c6`:
+
+- Fast/static regressions: **PASS** (run [49288554253](https://github.com/brusvv/server-deployment/actions/runs/49288554253)).
+- Integration/filesystem regressions: **PASS** in the same run; HAProxy setup and latest official Xray installation plus published SHA-256 verification also passed.
+- Migration/API fixtures: **PASS** (run [49288554199](https://github.com/brusvv/server-deployment/actions/runs/49288554199)).
+
+The first fast/static attempt on the earlier implementation head caught the action-ID naming contract; the identifier was normalized to `remnawave.clienttemplates.inspect` and the complete three-check set passed on the head above. The implementation slice is accepted. No live Panel or VPS validation is claimed.
