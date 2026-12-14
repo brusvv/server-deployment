@@ -10,10 +10,10 @@ This document classifies the remaining legacy mutating menu actions by the resou
 
 ## Current baseline
 
-- 25 registered read-only actions.
-- 60 menu catalog entries and 57 distinct action IDs.
-- 24 menu entries use the shared dispatcher; 36 remain legacy-direct.
-- Legacy-direct entries: 35 mutating and one destructive.
+- 27 registered actions: 25 read-only and two mutating TUI-only actions.
+- 60 menu catalog entries and 56 distinct action IDs.
+- 29 menu entries use the shared dispatcher; 31 remain legacy-direct.
+- Legacy-direct entries: 30 mutating and one destructive.
 - All read-only menu actions are on the shared dispatcher.
 - Mutating CLI exposure remains disabled.
 
@@ -192,3 +192,24 @@ Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
 Exact-HEAD CI: push Fast/static + Integration/filesystem **PASS** (run [49324772334](https://github.com/brusvv/server-deployment/actions/runs/49324772334)); PR Fast/static + Integration/filesystem **PASS** (run [49324792593](https://github.com/brusvv/server-deployment/actions/runs/49324792593)); Migration/API fixtures **PASS** (run [49324792585](https://github.com/brusvv/server-deployment/actions/runs/49324792585)).
 
 The reusable typed plan/result model is not implemented yet. Next: define that contract without moving backend policy into the UI, then select a bounded config-only workflow for the next migration.
+
+
+### Typed config-only mutation — `routing.generation.source.select`
+
+Implementation HEAD: `4d9643bab9279ec14aecfe8054c1a86889c4ec26`.
+
+This is the second mutating TUI-only action in the shared dispatcher, after `backup.create`. Four menu callsites (switch-local, switch-GitHub and the two initial-choice entries) now share the stable action ID `routing.generation.source.select`; the selected source is an explicit `--source local|github` argument.
+
+Lifecycle and safeguards:
+
+- Backend constructs a typed ActionPlan with a SHA-256 fingerprint of the exact current YAML bytes (or a stable missing-file marker).
+- The menu action requires root and an interactive TTY; backend independently enforces both and asks for explicit y/yes.
+- An exclusive flock serializes writers. The backend compares the fingerprint again under the lock and rejects stale plans before any write.
+- Same-directory temporary file, mode 0600, file fsync, atomic replace and parent-directory fsync.
+- Read-back verifies the requested source and private permissions.
+- Operator decline is `cancelled`; stale plan and pre-publication errors are `failed`; if the file was replaced but final verification is uncertain, the result is `recovery_required`.
+- GitHub snapshot synchronization is explicitly out of scope for this action.
+
+Tests cover concurrent competing plans, stale-plan rejection, failure before replace and post-replace read-back failure. The action has no CLI entrypoint. Restore remains disabled.
+
+Push Fast/static and Integration/filesystem passed on the implementation HEAD (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was in progress at the time of this update (run `49330885953`). Migration/API fixtures passed (run `49330885837`).

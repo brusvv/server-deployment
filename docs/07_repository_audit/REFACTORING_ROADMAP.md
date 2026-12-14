@@ -1,8 +1,8 @@
 # Refactoring roadmap
 
-**Latest implementation baseline:** `917377a1ccd73f2fa6e2ca9bb758d5d57da900fa` (2026-12-14; typed action-contract CI validation pending).  
+**Latest implementation baseline:** `4d9643bab9279ec14aecfe8054c1a86889c4ec26` (2026-12-14; push Fast/static and Integration/filesystem passed; matching PR Integration still running at checkpoint).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and `backup.create` use the shared dispatcher, while typed action contracts are currently pure models and are not yet consumed by an execution workflow. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
+**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions, `backup.create` and `routing.generation.source.select` use the shared dispatcher; the typed plan/result contract is consumed by the first config-only mutation workflow. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
 ## 1. Execution policy
 
@@ -533,10 +533,33 @@ Tests are registered in the fast suite and test manifest. The test matrix covers
 
 ### Next bounded step
 
-1. Wait for Fast/static and Integration/filesystem CI on the exact contract HEAD.
-2. The first config-only candidate is now source-confirmed: `routing.generation_source.select_local` / `routing.generation_source.select_github` in the menu catalog. Both currently call `protection_manager.py generation-source-set` directly; neither is registered in the action registry or shared dispatcher.
-3. Before migration, harden `lib/routing/generation_source.py::write_source_selection`: it currently writes a private YAML file through a temporary file and `os.replace`, but has no inter-process lock, compare-and-swap stale-plan check, post-write read-back, or explicit operation result. Its GitHub snapshot fetch is a separate later operation and must not be included in this selection transaction.
-4. Adapt source selection to produce and consume the typed plan/result without moving backend policy into TUI/CLI code. The explicit local/GitHub menu choice can be presented as the planned change; preserve a real TTY confirmation before writing.
-5. Add stale-plan, partial-write, post-check and recovery tests before migrating its menu callsite.
+The first config-only vertical slice is implemented and push CI passed on `4d9643bab9279ec14aecfe8054c1a86889c4ec26`. The matching PR Fast/static job also passed; PR Integration/filesystem was still running when this checkpoint was written.
 
-No other mutating actions, restore path or mutating CLI routes are enabled by this contract-only change.
+The next step is not to migrate another mutating action immediately. First complete the source-selection acceptance and review the backend contract for any gaps. Then select one additional config-only action only after auditing its actual menu callsite, file ownership, preconditions, atomic-write behavior, reload semantics and recovery boundary.
+
+No restore path or mutating CLI route is enabled. The source-selection action is TUI-only.
+
+
+## 18. Generation source selection — typed config-only vertical slice
+
+Implementation HEAD: `4d9643bab9279ec14aecfe8054c1a86889c4ec26`.
+
+The existing local/GitHub generation-source choices now share one stable action ID, `routing.generation.source.select`, and route through the allow-listed TUI Dispatcher. The action accepts only `--source local|github`; it is TUI-only, root-required and TTY-required. No CLI route was added.
+
+Backend lifecycle in `lib/routing/generation_source.py`:
+
+1. Build immutable `ActionPlan` with a SHA-256 fingerprint of the exact current config bytes (or a stable missing-file marker).
+2. Display the plan and require explicit `y/yes` confirmation on a real TTY.
+3. Acquire an exclusive `flock` on a private 0600 lock file.
+4. Re-read the current fingerprint under the lock and reject stale plans before writing.
+5. Write a same-directory 0600 temporary file, fsync it, atomically replace the config and fsync the parent directory.
+6. Read back the source value and file mode; return typed `verified`.
+7. If replacement occurred but final verification cannot be established, return `recovery_required` with a stable recovery reference. A failure before replacement is `failed`; operator decline is `cancelled`.
+
+The operation changes only `STATE_DIR/routing/generation-source.yaml`. Selecting GitHub does not fetch or update the snapshot; synchronization remains a later, separate operation in `prepare_generation_source()`.
+
+Acceptance tests cover successful read-back, lock permissions, stale-plan rejection, two concurrent plans (exactly one succeeds), injected pre-publication replace failure, and post-publication read-back failure mapped to recovery-required. The management action contract test checks the TUI-only registry entry, dispatcher callsite and no-TTY refusal.
+
+Push CI on the implementation HEAD passed Fast/static and Integration/filesystem (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was in progress at the time of this documentation update. Migration/API fixtures passed (run `49330885837`).
+
+No other mutating action was migrated in this increment.

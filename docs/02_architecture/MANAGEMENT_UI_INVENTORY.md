@@ -461,7 +461,7 @@ The remaining mutations are grouped by resource lifecycle in [Mutating Action In
 
 Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
 
-The management action registry now contains **26 actions**: 25 read-only actions and one mutating action, `backup.create`. The backup creation action is explicitly TUI-only:
+The management action registry now contains **27 actions**: 25 read-only actions and two mutating TUI-only actions, `backup.create` and `routing.generation.source.select`.
 
 - The Backups screen calls `management_action backup.create`; the former direct module invocation has been removed.
 - The allow-listed dispatcher rejects non-TTY invocation before calling the backend.
@@ -469,7 +469,7 @@ The management action registry now contains **26 actions**: 25 read-only actions
 - The action metadata declares its mutation lifecycle and explicitly disables CLI exposure. There is no `backup create` CLI route.
 - Restore remains disabled.
 
-Current menu catalog: 60 entries / 57 distinct action IDs; 25 shared-dispatcher entries and 35 legacy-direct entries. The remaining legacy-direct safety classes are 34 mutating and one destructive. All read-only actions remain on the shared dispatcher.
+Current menu catalog: 60 entries / 56 distinct action IDs; 29 shared-dispatcher entries and 31 legacy-direct entries. The remaining legacy-direct safety classes are 30 mutating and one destructive. All read-only actions remain on the shared dispatcher.
 
 Acceptance on exact HEAD:
 
@@ -515,3 +515,22 @@ Current behavior and boundary:
 - Existing tests in `tests/source-provider.py` cover basic source selection, permissions and later snapshot behavior, but not stale-plan rejection, writer concurrency, interrupted atomic replacement or normalized action results.
 
 This is the preferred first vertical slice for the typed contract because it changes one private configuration file and does not itself reload a service, change firewall state, call Panel APIs or synchronize the remote snapshot. It is not yet safe to migrate until the writer and tests cover the gaps above.
+
+
+## Generation source selection migration — 2026-12-14
+
+Implementation HEAD: `4d9643bab9279ec14aecfe8054c1a86889c4ec26`.
+
+The four generation-source menu callsites now use the same registered action ID, `routing.generation.source.select`, with `--source local|github`. The old `routing.generation_source.select_local` and `routing.generation_source.select_github` catalog IDs were consolidated because source is an input to one operation, not two different operations.
+
+- Registry: mutating, `mutates_host: true`, `requires_root: true`, `requires_tty: true`, `entrypoints: ["tui"]`.
+- Dispatcher: allow-listed argument validation, no-TTY refusal, backend invocation. No CLI exposure.
+- Backend: creates and prints a typed ActionPlan, requires explicit TTY y/yes, obtains exclusive flock, performs SHA-256 compare-and-swap, writes atomically, fsyncs file and parent directory, reads back the result and returns typed ActionResult.
+- Outcomes: `verified`, `cancelled`, `failed`, or `recovery_required`. Post-replace uncertainty is not reported as an ordinary failure.
+- Scope: only the source-selection YAML changes. GitHub snapshot fetch remains separate.
+
+Tests in `tests/source-provider.py` cover lock mode, stale plan, concurrent competing plans, pre-publication failure and post-publication read-back failure. `tests/management-actions-contract.py` covers the registry, TUI-only route and TTY boundary.
+
+Current inventory: 27 registered actions (25 read-only, two mutating); 60 menu entries / 56 distinct IDs; 29 shared-dispatcher / 31 legacy-direct entries. Legacy-direct entries: 30 mutating, one destructive.
+
+Push Fast/static and Integration/filesystem passed on implementation HEAD (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was still running at documentation time. Migration/API fixtures passed (run `49330885837`).

@@ -425,3 +425,32 @@ Reviewed the actual menu and backend call graph for generation-source selection.
 - Selecting GitHub only changes the selected source. Remote snapshot synchronization happens later in `prepare_generation_source()` and is explicitly outside this config-only transaction.
 
 This is the selected candidate for the next vertical slice, subject to hardening and fault-injection tests. No menu/dispatcher migration has been made yet.
+
+
+## Generation source selection — 2026-12-14
+
+**Implementation HEAD:** `4d9643bab9279ec14aecfe8054c1a86889c4ec26`  
+**Branch:** `feature/mtproxyl-haproxy-nginx-inspector`
+
+The typed `ActionPlan` / `ActionResult` contract is now used by the first config-only mutation:
+
+- Unified action ID: `routing.generation.source.select`.
+- Four existing menu callsites now route through the shared TUI Dispatcher.
+- Input is restricted to `--source local|github`.
+- Registry requires root and a real TTY; action is TUI-only and has no CLI route.
+- Backend plan fingerprints exact current config bytes; apply uses exclusive flock and compare-and-swap.
+- Config is written through same-directory temporary file, file fsync, atomic replace and parent-directory fsync.
+- Read-back verifies selected source and private file permissions.
+- Operator decline returns `cancelled`; stale plan returns `failed` without write; post-replace verification uncertainty returns `recovery_required`.
+- GitHub snapshot synchronization remains separate and is not triggered by source selection.
+
+Acceptance tests cover successful application, stale-plan rejection, competing concurrent plans, pre-publication failure and post-publication read-back failure.
+
+Exact implementation-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49330869928](https://github.com/brusvv/server-deployment/actions/runs/49330869928).
+- PR Fast/static: **PASS**; PR Integration/filesystem was still running at checkpoint time, run [49330885953](https://github.com/brusvv/server-deployment/actions/runs/49330885953).
+- Migration/API fixtures: **PASS**, run [49330885837](https://github.com/brusvv/server-deployment/actions/runs/49330885837).
+
+Current action inventory: 27 registry actions (25 read-only, two mutating); 60 menu entries / 56 distinct action IDs; 29 shared-dispatcher and 31 legacy-direct entries. The 31 remaining legacy-direct entries comprise 30 mutating and one destructive action.
+
+Next: complete the matching PR Integration/filesystem check, then audit the next candidate from the real menu/backend call graph. Do not expose mutating CLI routes or enable restore. PR #18 remains Draft; no VPS or production state was touched.
