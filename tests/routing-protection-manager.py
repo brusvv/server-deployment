@@ -211,7 +211,11 @@ with tempfile.TemporaryDirectory() as temp:
         result = pm.ensure_pinned_dlc_checkout(repo_dir)
     assert result == repo_dir / "data"
     assert commands[0][0:3] == ["git", "clone", "--filter=blob:none"]
-    assert commands[1][-3:] == ["checkout", "--detach", MANIFEST["dlc"]["commit"]]
+    fetch_command = ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", MANIFEST["dlc"]["commit"]]
+    checkout_command = ["git", "-C", str(repo_dir), "checkout", "--detach", MANIFEST["dlc"]["commit"]]
+    assert fetch_command in commands
+    assert checkout_command in commands
+    assert commands.index(fetch_command) < commands.index(checkout_command)
 
 with tempfile.TemporaryDirectory() as temp:
     repo_dir = Path(temp) / "pre-existing"
