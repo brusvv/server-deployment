@@ -113,6 +113,8 @@ class ActionPlan:
         op_id = operation_id or uuid.uuid4().hex
         if not re.fullmatch(r"[0-9a-f]{32}", op_id):
             raise ActionContractError("operation_id must be a 32-character lowercase UUID hex")
+        if created_at is not None and not isinstance(created_at, str):
+            raise ActionContractError("created_at must be an ISO-8601 timestamp")
         timestamp = created_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
             parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
@@ -207,7 +209,7 @@ class ActionResult:
             raise ActionContractError("result operation_id is invalid")
         if not isinstance(self.status, ActionStatus):
             raise ActionContractError("result status must be an ActionStatus")
-        if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", self.message_code):
+        if not isinstance(self.message_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", self.message_code):
             raise ActionContractError("message_code must be a stable uppercase code")
         if not isinstance(self.message, str) or not self.message.strip() or len(self.message) > 2048:
             raise ActionContractError("message must be non-empty and at most 2048 characters")

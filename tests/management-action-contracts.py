@@ -43,8 +43,6 @@ def main() -> None:
         created_at="2026-12-14T12:00:00+00:00",
     )
     assert plan.verify_digest()
-    forged = plan.to_dict()
-    forged["expected_effects"] = ["Delete the operator's unmanaged files"]
     expect_error(
         lambda: ActionPlan(
             action_id=plan.action_id,
@@ -135,6 +133,10 @@ def main() -> None:
     expect_error(
         lambda: ActionPlan.build("backup.create", created_at="2026-12-14T12:00:00"),
         "UTC and timezone-aware",
+    )
+    expect_error(
+        lambda: ActionPlan.build("backup.create", created_at=123),
+        "ISO-8601 timestamp",
     )
     expect_error(
         lambda: ActionPlan.build(
