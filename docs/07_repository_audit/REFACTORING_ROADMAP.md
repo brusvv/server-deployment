@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest reviewed source baseline:** `64484a716fd9d8cf32ca0da1af00fe6a06eae4ed` (2026-12-14).  
+**Latest reviewed source baseline:** `89fcaf0e55a477d95d5f62cec91de16e73c1b2ff` (2026-12-14).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
@@ -42,7 +42,7 @@ Current mitigation is intentionally fail-closed, not a finished uninstall/restor
 - Configuration foundation added on the feature branch: typed schema v1, secure JSON reader, atomic writer, validation/export CLI and non-evaluating Bash adapter. It is not yet wired into runtime consumers; legacy env files remain active until the all-consumer cutover.
 - [x] Complete the tracked Bash/Python configuration key, reader, writer, override and test-fixture inventory; exclude four orphaned settings from the target schema.
 - [ ] Freeze provider-specific schema details after external HAProxy ownership and backend-only Telemt prerequisites are verified.
-- Initial action metadata exists in `config/management-actions.json` (eight read-only actions); complete typed argument/result, capability and error contracts.
+- Initial action metadata exists in `config/management-actions.json` (15 read-only actions); complete typed argument/result, capability and error contracts.
 - Reconcile `management-actions.json`, `management-menu-actions.json`, the Bash dispatcher and CLI parser so they cannot drift.
 - Define component/resource/capability IDs and lifecycle state vocabulary.
 - Define structured inspection/evidence results, ownership records and workflow/transaction result contracts.
@@ -101,7 +101,7 @@ Read-only inspectors already exist for several areas, including ingress provider
 The first screen extraction has already happened: `installer/manage.sh` is now a 173-line entrypoint/home-menu module and task-area screens live under `installer/management/menus/`. This is not yet a presentation-only UI.
 
 - Complete the action registry contract and eliminate parallel hand-maintained mappings.
-- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 52 still marked `legacy_direct`.
+- Route all screen actions through the shared application boundary; current catalog has 60 entries, with 46 still marked `legacy_direct`.
 - Move domain-state calculation and visibility policy out of screen files into normalized inspectors/policies.
 - Keep the overview as a consumer of shared snapshots, not a separate source of state.
 - Separate update, backup/recovery, ingress, routing/security and diagnostics by operator task.
@@ -273,3 +273,19 @@ backend invocations remain in screen modules. Do not equate the catalog's
 
 This is a work order, not a completion claim. Server Guard inspect/preview
 are migrated; other Server Guard and nftables read-only actions remain.
+
+
+## 11. Management UI/CLI continuation — source HEAD `89fcaf0`
+
+Latest counts are maintained in [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md):
+
+- 15 registered read-only actions;
+- 60 menu catalog entries / 57 distinct action IDs;
+- 14 shared-dispatcher entries / 46 legacy-direct entries;
+- legacy safety breakdown: 10 read-only, 35 mutating, 1 destructive.
+
+All five Server Guard read-only operations (inspect, preview, rollback-preview, backup listing, allowlist inspection) now use the shared dispatcher from the TUI and have explicit CLI routes. The optional rollback backup selector is validated separately; the profile remains mandatory for CLI. Apply, update and rollback remain outside this read-only registry migration.
+
+The first integration run for the code batch found an outdated PTY test assertion that still expected a direct allowlist backend invocation. The assertion has been changed to require dispatcher usage and prohibit the old call. The rerun for the corrected source is pending; do not mark this batch green until Fast/static and Integration/filesystem jobs both pass on the same HEAD.
+
+Next: migrate nftables Guard preview, then the Client Whitelist read-only actions. Preserve backend behavior and avoid introducing a second preview implementation. Update counts and the checkpoint after each verified batch.
