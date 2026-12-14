@@ -569,7 +569,7 @@ No other mutating action was migrated in this increment.
 
 The second config-only mutation slice is being hardened before it is registered with the shared Dispatcher.
 
-Implementation HEAD: `b60c2f4e15b7305a7161ebee7741694189d7c920`.
+Implementation HEAD: `12f8c040dd69bb96dfdfc78ff75440c333c02eab`.
 
 Implemented:
 
@@ -590,11 +590,16 @@ Acceptance coverage added:
 - Post-replacement effective-manifest failure mapped to recovery-required, with the new file and backup preserved.
 - Stale editor compare-and-swap.
 - Two concurrent editor sessions sharing one original fingerprint: exactly one can publish and the other is rejected.
+- Backup name collision: retries a distinct no-overwrite name.
+- Backup fsync failure: no published backup or staging file is left behind.
+- Backup read-back failure: the published backup is preserved for inspection rather than silently removed.
+- Override replace failure: the previous document remains byte-for-byte unchanged.
+- Post-replace read-back I/O failure: classified as `recovery_required`, and the possibly published document is preserved.
 
 Exact implementation-HEAD CI:
-- Push Fast/static + Integration/filesystem: **PASS**, run [49339762592](https://github.com/brusvv/server-deployment/actions/runs/49339762592).
-- PR Fast/static + Integration/filesystem: **PASS**, run [49339780775](https://github.com/brusvv/server-deployment/actions/runs/49339780775).
-- PR Migration/API fixtures: **PASS**, run [49339780762](https://github.com/brusvv/server-deployment/actions/runs/49339780762).
+- Push Fast/static + Integration/filesystem: **PASS**, run [49341595316](https://github.com/brusvv/server-deployment/actions/runs/49341595316).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49341611399](https://github.com/brusvv/server-deployment/actions/runs/49341611399).
+- PR Migration/API fixtures: **PASS**, run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405).
 
 Still required before Dispatcher registration:
 

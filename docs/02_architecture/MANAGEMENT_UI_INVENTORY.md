@@ -544,6 +544,8 @@ The config-only source editor has advanced from audit to a typed backend lifecyc
 - Plan-driven save returns typed `ActionResult`; uncertain post-publication verification returns `recovery_required`.
 - Tests cover verified save, stale editor, two concurrent sessions and post-replacement effective-manifest failure.
 
-Exact implementation HEAD `b60c2f4e15b7305a7161ebee7741694189d7c920`: push Fast/static + Integration/filesystem **PASS** (run [49339762592](https://github.com/brusvv/server-deployment/actions/runs/49339762592)); PR Fast/static + Integration/filesystem **PASS** (run [49339780775](https://github.com/brusvv/server-deployment/actions/runs/49339780775)); PR Migration/API fixtures **PASS** (run [49339780762](https://github.com/brusvv/server-deployment/actions/runs/49339780762)).
+Additional fault injection covers backup name collision, backup fsync failure, backup read-back failure with preservation, override replace failure and post-replace read-back I/O failure mapped to recovery-required.
+
+Exact implementation HEAD `12f8c040dd69bb96dfdfc78ff75440c333c02eab`: push Fast/static + Integration/filesystem **PASS** (run [49341595316](https://github.com/brusvv/server-deployment/actions/runs/49341595316)); PR Fast/static + Integration/filesystem **PASS** (run [49341611399](https://github.com/brusvv/server-deployment/actions/runs/49341611399)); PR Migration/API fixtures **PASS** (run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405)).
 
 Remaining acceptance before Dispatcher migration: backup collision/write/fsync/read-back fault injection, override replace/read-back fault injection, and actionable recovery guidance. Do not combine with provider switching, artifact generation/update, Panel synchronization or firewall changes.

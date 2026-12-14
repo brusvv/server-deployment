@@ -487,3 +487,25 @@ Implementation HEAD: `b60c2f4e15b7305a7161ebee7741694189d7c920`.
 The action remains legacy-direct and is not yet registered with the shared Dispatcher. Next: finish fault injection for backup/publication boundaries and define actionable recovery handling; only then migrate the TUI callsite. Provider switching, artifact generation/update, Panel synchronization and firewall operations remain out of scope.
 
 PR #18 remains open, Draft, mergeable and unmerged. No VPS, Panel, firewall or production configuration was touched.
+
+
+## Domain source publication fault matrix — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `12f8c040dd69bb96dfdfc78ff75440c333c02eab`.
+
+Added and passed explicit fault-injection coverage for:
+- Backup name collision and no-overwrite retry.
+- Backup fsync failure before publication.
+- Backup read-back failure after publication; the ambiguous backup is retained for inspection.
+- Override atomic-replace failure; the old document remains unchanged.
+- Post-replace read-back I/O failure; the operation returns `recovery_required` and preserves the candidate file.
+
+The existing tests also cover stale-editor rejection, two concurrent editors with one shared old fingerprint, typed-plan digest binding, successful verified save, and effective-manifest failure after replacement.
+
+Exact HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49341595316](https://github.com/brusvv/server-deployment/actions/runs/49341595316).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49341611399](https://github.com/brusvv/server-deployment/actions/runs/49341611399).
+- PR Migration/API fixtures: **PASS**, run [49341611405](https://github.com/brusvv/server-deployment/actions/runs/49341611405).
+
+The mutation remains legacy-direct. Do not register it with the shared Dispatcher until the recovery-reference/operator guidance is made actionable and the full review is complete. PR #18 remains Draft and unmerged. No VPS or production state was touched.
