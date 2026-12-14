@@ -309,13 +309,48 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
     }
 
 
+class DLCCheckoutRecoveryRequired(ProtectionManagerError):
+    """The pinned checkout may have changed and its previous state was not restored."""
+
+    def __init__(self, checkout_path: str, message: str):
+        super().__init__(message)
+        self.recovery_reference = checkout_path
+
+
+def _checkout_lock(target: Path) -> int:
+    """Acquire a per-checkout lock kept outside the Git working tree."""
+    _reject_symlink_components(target, "DLC checkout")
+    parent = target.parent
+    _reject_symlink_components(parent, "DLC checkout parent")
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = parent / ("." + target.name + ".lock")
+    _reject_symlink_components(lock_path, "DLC checkout lock")
+    try:
+        fd = os.open(
+            lock_path,
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+    except OSError as exc:
+        raise ProtectionManagerError(f"Could not open DLC checkout lock {lock_path}: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ProtectionManagerError("DLC checkout lock must be a regular file")
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
 def ensure_pinned_dlc_checkout(
     repo_dir: str | Path | None = None,
     *,
     manifest_path: str | Path = DEFAULT_MANIFEST,
     repository_root: str | Path | None = None,
 ) -> Path:
-    """Prepare the exact manifest pin; safely fast-forward only a clean verified checkout."""
+    """Prepare the exact manifest pin under a resource lock; never reset dirty trees."""
     manifest = load_source_manifest(manifest_path, repository_root=repository_root)
     source = manifest["dlc"]
     target = Path(repo_dir or _active_dlc_repo_dir(manifest)).expanduser().absolute()
@@ -324,114 +359,137 @@ def ensure_pinned_dlc_checkout(
     if shutil.which("git") is None:
         raise ProtectionManagerError(_operator_text("Git is required to fetch the pinned Client Whitelist source.", "Для получения закреплённого источника Client Whitelist требуется Git."))
 
-    def git(*args: str, timeout: int = 30, check: bool = True):
+    lock_fd = _checkout_lock(target)
+    try:
+        _reject_symlink_components(target, "DLC checkout")
+        cloned = False
+
+        def git(*args: str, timeout: int = 30, check: bool = True):
+            try:
+                return subprocess.run(
+                    ["git", "-C", str(target), *args],
+                    check=check,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ProtectionManagerError(_operator_text(f"Could not inspect or update the DLC checkout: {exc}", f"Не удалось проверить или обновить DLC checkout: {exc}")) from exc
+
+        if target.exists():
+            if not target.is_dir():
+                raise ProtectionManagerError(_operator_text(f"DLC checkout path is not a directory: {target}", f"Путь DLC checkout не является каталогом: {target}"))
+            try:
+                return verify_dlc_checkout(target, manifest)
+            except DLCExpansionError as verify_error:
+                if "DLC checkout commit mismatch:" not in str(verify_error):
+                    raise
+
+            status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
+            if status:
+                raise ProtectionManagerError(
+                    _operator_text("DLC checkout has local modifications or untracked files; refusing to update it.", "В DLC checkout есть локальные изменения или неотслеживаемые файлы; обновление запрещено.")
+                )
+            remote = git("remote", "get-url", "origin").stdout.strip().removesuffix(".git").rstrip("/")
+            expected_remote = source["repository"].removesuffix(".git").rstrip("/")
+            allowed_remotes = {expected_remote}
+            if expected_remote == "https://github.com/v2fly/domain-list-community":
+                allowed_remotes.update({
+                    "git@github.com:v2fly/domain-list-community",
+                    "ssh://git@github.com/v2fly/domain-list-community",
+                })
+            if remote not in allowed_remotes:
+                raise ProtectionManagerError(
+                    _operator_text("Existing DLC checkout origin does not match the active source provider; refusing to modify it.", "Origin существующего DLC checkout не совпадает с активным источником; изменение каталога запрещено.")
+                )
+            current_commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
+            if current_commit == source["commit"]:
+                return verify_dlc_checkout(target, manifest)
+
+            try:
+                # Fetch the exact object before asking Git to evaluate ancestry.
+                git("fetch", "--quiet", "origin", source["commit"], timeout=300)
+                fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
+                if fetched != source["commit"]:
+                    raise ProtectionManagerError(_operator_text("Fetched DLC object does not match the manifest pin.", "Полученный объект DLC не совпадает с commit, закреплённым в манифесте."))
+
+                ancestor = git(
+                    "merge-base", "--is-ancestor", current_commit, source["commit"],
+                    check=False,
+                )
+                if ancestor.returncode != 0:
+                    raise ProtectionManagerError(_operator_text(
+                        "The pinned DLC commit is not a fast-forward from the existing checkout; manual reconciliation is required.",
+                        "Закреплённый commit DLC не является fast-forward относительно текущего checkout; требуется ручная сверка."
+                    ))
+                git("checkout", "--quiet", "--detach", source["commit"], timeout=120)
+                return verify_dlc_checkout(target, manifest)
+            except Exception as exc:
+                try:
+                    git("checkout", "--quiet", "--detach", current_commit, timeout=120)
+                    restored = git("rev-parse", "--verify", "HEAD").stdout.strip()
+                    if restored != current_commit:
+                        raise ProtectionManagerError(
+                            f"rollback read-back mismatch: expected {current_commit}, got {restored}"
+                        )
+                except Exception as rollback_exc:
+                    raise DLCCheckoutRecoveryRequired(
+                        str(target),
+                        _operator_text(
+                            f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc}). Inspect {target} before retrying.",
+                            f"Не удалось обновить закреплённый DLC commit ({exc}) и восстановить предыдущий checkout ({rollback_exc}). Проверьте {target} перед повторной попыткой."
+                        ),
+                    ) from exc
+                if isinstance(exc, ProtectionManagerError):
+                    raise
+                raise ProtectionManagerError(_operator_text(f"Could not advance the clean DLC checkout: {exc}", f"Не удалось обновить чистый DLC checkout: {exc}")) from exc
+
         try:
-            return subprocess.run(
-                ["git", "-C", str(target), *args],
-                check=check,
+            subprocess.run(
+                [
+                    "git", "clone", "--filter=blob:none", "--no-checkout", "--no-tags",
+                    source["repository"], str(target),
+                ],
+                check=True,
                 capture_output=True,
                 text=True,
-                timeout=timeout,
+                timeout=300,
             )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ProtectionManagerError(_operator_text(f"Could not inspect or update the DLC checkout: {exc}", f"Не удалось проверить или обновить DLC checkout: {exc}")) from exc
-
-    if target.exists():
-        if not target.is_dir():
-            raise ProtectionManagerError(_operator_text(f"DLC checkout path is not a directory: {target}", f"Путь DLC checkout не является каталогом: {target}"))
-        try:
-            return verify_dlc_checkout(target, manifest)
-        except DLCExpansionError as verify_error:
-            if "DLC checkout commit mismatch:" not in str(verify_error):
-                raise
-        status = git("status", "--porcelain", "--untracked-files=all").stdout.strip()
-        if status:
-            raise ProtectionManagerError(
-                _operator_text("DLC checkout has local modifications or untracked files; refusing to update it.", "В DLC checkout есть локальные изменения или неотслеживаемые файлы; обновление запрещено.")
+            cloned = True
+            subprocess.run(
+                ["git", "-C", str(target), "fetch", "--quiet", "origin", source["commit"]],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=300,
             )
-        remote = git("remote", "get-url", "origin").stdout.strip().removesuffix(".git").rstrip("/")
-        expected_remote = source["repository"].removesuffix(".git").rstrip("/")
-        allowed_remotes = {expected_remote}
-        if expected_remote == "https://github.com/v2fly/domain-list-community":
-            allowed_remotes.update({
-                "git@github.com:v2fly/domain-list-community",
-                "ssh://git@github.com/v2fly/domain-list-community",
-            })
-        if remote not in allowed_remotes:
-            raise ProtectionManagerError(
-                _operator_text("Existing DLC checkout origin does not match the active source provider; refusing to modify it.", "Origin существующего DLC checkout не совпадает с активным источником; изменение каталога запрещено.")
+            subprocess.run(
+                ["git", "-C", str(target), "checkout", "--detach", source["commit"]],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
             )
-        current_commit = git("rev-parse", "--verify", "HEAD").stdout.strip()
-        if current_commit == source["commit"]:
-            return verify_dlc_checkout(target, manifest)
-
-        ancestor = git(
-            "merge-base", "--is-ancestor", current_commit, source["commit"],
-            check=False,
-        )
-        if ancestor.returncode != 0:
-            raise ProtectionManagerError(_operator_text(
-                "The pinned DLC commit is not a fast-forward from the existing checkout; manual reconciliation is required.",
-                "Закреплённый commit DLC не является fast-forward относительно текущего checkout; требуется ручная сверка."
-            ))
-        try:
-            git("fetch", "--quiet", "origin", source["commit"], timeout=300)
-            fetched = git("rev-parse", "--verify", source["commit"] + "^{commit}").stdout.strip()
-            if fetched != source["commit"]:
-                raise ProtectionManagerError(_operator_text("Fetched DLC object does not match the manifest pin.", "Полученный объект DLC не совпадает с commit, закреплённым в манифесте."))
-            git("checkout", "--quiet", "--detach", source["commit"], timeout=120)
             return verify_dlc_checkout(target, manifest)
         except Exception as exc:
-            # Checkout is allowed only after a clean-tree and fast-forward check.
-            # Restore the previous detached commit if any later verification fails.
-            try:
-                git("checkout", "--quiet", "--detach", current_commit, timeout=120)
-            except Exception as rollback_exc:
-                raise ProtectionManagerError(
-                    _operator_text(f"DLC pin update failed ({exc}) and previous checkout restore failed ({rollback_exc})", f"Не удалось обновить закреплённый DLC commit ({exc}) и восстановить предыдущий checkout ({rollback_exc})")
-                ) from exc
+            if cloned and target.is_dir() and not target.is_symlink():
+                try:
+                    shutil.rmtree(target)
+                except OSError as cleanup_exc:
+                    raise DLCCheckoutRecoveryRequired(
+                        str(target),
+                        _operator_text(
+                            f"New DLC checkout could not be verified and cleanup failed ({cleanup_exc}). Inspect {target} before retrying.",
+                            f"Новый DLC checkout не прошёл проверку, а очистка не удалась ({cleanup_exc}). Проверьте {target} перед повторной попыткой."
+                        ),
+                    ) from exc
             if isinstance(exc, ProtectionManagerError):
                 raise
-            raise ProtectionManagerError(_operator_text(f"Could not advance the clean DLC checkout: {exc}", f"Не удалось обновить чистый DLC checkout: {exc}")) from exc
-
-    parent = target.parent
-    _reject_symlink_components(parent, "DLC checkout parent")
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    cloned = False
-    try:
-        subprocess.run(
-            [
-                "git", "clone", "--filter=blob:none", "--no-checkout", "--no-tags",
-                source["repository"], str(target),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        cloned = True
-        subprocess.run(
-            ["git", "-C", str(target), "checkout", "--detach", source["commit"]],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        return verify_dlc_checkout(target, manifest)
-    except Exception as exc:
-        # Remove only a checkout created by this invocation. Never clean or
-        # reset a pre-existing operator directory.
-        if cloned and target.is_dir() and not target.is_symlink():
-            try:
-                shutil.rmtree(target)
-            except OSError:
-                pass
-        if isinstance(exc, ProtectionManagerError):
-            raise
-        raise ProtectionManagerError(
-            _operator_text(f"Could not fetch/verify the pinned DLC commit {source['commit']}: {exc}", f"Не удалось получить или проверить закреплённый DLC commit {source['commit']}: {exc}")
-        ) from exc
-
+            raise ProtectionManagerError(
+                _operator_text(f"Could not fetch/verify the pinned DLC commit {source['commit']}: {exc}", f"Не удалось получить или проверить закреплённый DLC commit {source['commit']}: {exc}")
+            ) from exc
+    finally:
+        os.close(lock_fd)
 
 
 def domain_source_summary(
