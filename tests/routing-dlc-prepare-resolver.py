@@ -129,6 +129,25 @@ class ResolverTests(unittest.TestCase):
     def test_config_observation_rejects_non_regular_file(self):
         with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "not regular"):
             dlc_prepare.observe_config_file(self.root, "directory")
+ 
+    def test_planner_rejects_config_mutation_during_resolution(self):
+        original = dlc_prepare.observe_config_file
+        calls = 0
+
+        def observe_with_mutation(path, config_id):
+            nonlocal calls
+            calls += 1
+            result = original(path, config_id)
+            if calls == 3:
+                self.provider.write_text("provider changed during planning\\n", encoding="utf-8")
+            return result
+
+        with mock.patch.object(dlc_prepare, "observe_config_file", side_effect=observe_with_mutation):
+            with self.assertRaisesRegex(
+                dlc_prepare.RoutingDLCPreparePlanError,
+                "configuration changed while resolving",
+            ):
+                self.build("local")
 
     def test_local_source_is_external_and_read_only(self):
         before = git(self.local, "rev-parse", "HEAD")
