@@ -406,6 +406,153 @@ class ActionPlanV2:
         return hashlib.sha256(ActionPlan._canonical(document)).hexdigest() == supplied
 
 
+
+
+class ConfigFileState(str, Enum):
+    """Whether a configuration file existed when a plan was resolved."""
+    ABSENT = "absent"
+    PRESENT = "present"
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigFileObservation:
+    """No-secret, digest-bound identity and content fingerprint of a config file."""
+    config_id: str
+    path: str
+    observed_state: ConfigFileState
+    content_sha256: str | None = None
+    mode: int | None = None
+    size_bytes: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.config_id, str) or not _RESOURCE_RE.fullmatch(self.config_id):
+            raise ActionContractError("config observation config_id is invalid")
+        if not isinstance(self.path, str) or not self.path.startswith("/") or len(self.path) > 4096:
+            raise ActionContractError("config observation path must be absolute")
+        parts = self.path.split("/")
+        if "//" in self.path or any(part in {".", ".."} for part in parts):
+            raise ActionContractError("config observation path must be normalized")
+        if not isinstance(self.observed_state, ConfigFileState):
+            raise ActionContractError("config observation state is invalid")
+        if self.observed_state == ConfigFileState.ABSENT:
+            if any(value is not None for value in (self.content_sha256, self.mode, self.size_bytes)):
+                raise ActionContractError("absent config observation must not include file metadata")
+        else:
+            if not isinstance(self.content_sha256, str) or not _SHA256_RE.fullmatch(self.content_sha256):
+                raise ActionContractError("present config observation requires lowercase SHA-256")
+            if type(self.mode) is not int or not 0 <= self.mode <= 0o777:
+                raise ActionContractError("present config observation requires permission mode")
+            if type(self.size_bytes) is not int or self.size_bytes < 0:
+                raise ActionContractError("present config observation requires non-negative size")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"config_id": self.config_id, "path": self.path,
+                "observed_state": self.observed_state.value,
+                "content_sha256": self.content_sha256, "mode": self.mode,
+                "size_bytes": self.size_bytes}
+
+
+@dataclass(frozen=True, slots=True)
+class ActionPlanV3:
+    """Plan v3 binds checkout observations and explicit config-file fingerprints."""
+    action_id: str
+    operation_id: str
+    created_at: str
+    targets: tuple[PlanTarget, ...]
+    resources: tuple[ResourceObservation, ...]
+    config_files: tuple[ConfigFileObservation, ...]
+    preconditions: tuple[str, ...]
+    expected_effects: tuple[str, ...]
+    confirmation_required: bool
+    plan_sha256: str
+
+    def __post_init__(self) -> None:
+        ActionPlan.build(self.action_id, targets=self.targets, preconditions=self.preconditions,
+                         expected_effects=self.expected_effects,
+                         confirmation_required=self.confirmation_required,
+                         operation_id=self.operation_id, created_at=self.created_at)
+        if not isinstance(self.resources, tuple) or not self.resources or any(not isinstance(x, ResourceObservation) for x in self.resources):
+            raise ActionContractError("resources must contain ResourceObservation values")
+        if not isinstance(self.config_files, tuple) or not self.config_files or any(not isinstance(x, ConfigFileObservation) for x in self.config_files):
+            raise ActionContractError("config_files must contain ConfigFileObservation values")
+        ids = [x.resource_id for x in self.resources]
+        config_ids = [x.config_id for x in self.config_files]
+        if len(set(ids)) != len(ids) or len(set(config_ids)) != len(config_ids):
+            raise ActionContractError("plan resource and config IDs must be unique")
+        if set(ids) != {x.resource_id for x in self.targets}:
+            raise ActionContractError("resource observations must match plan targets exactly")
+        for observation in self.resources:
+            target = next(x for x in self.targets if x.resource_id == observation.resource_id)
+            expected = hashlib.sha256(ActionPlan._canonical(observation.to_dict())).hexdigest()
+            if target.expected_state_sha256 != expected:
+                raise ActionContractError("target expected state digest does not match resource observation")
+        if not isinstance(self.plan_sha256, str) or not _SHA256_RE.fullmatch(self.plan_sha256):
+            raise ActionContractError("plan_sha256 must be lowercase SHA-256")
+        if not self.verify_digest():
+            raise ActionContractError("plan digest does not match its contents")
+
+    @classmethod
+    def build(cls, action_id: str, *, resources: Iterable[ResourceObservation],
+              config_files: Iterable[ConfigFileObservation], ownership: str = "managed",
+              ownership_by_resource: Mapping[str, str] | None = None,
+              preconditions: Iterable[str] = (), expected_effects: Iterable[str] = (),
+              confirmation_required: bool = True, operation_id: str | None = None,
+              created_at: str | None = None) -> "ActionPlanV3":
+        base = ActionPlan.build(action_id, preconditions=preconditions, expected_effects=expected_effects,
+                                confirmation_required=confirmation_required,
+                                operation_id=operation_id, created_at=created_at)
+        resource_tuple, config_tuple = tuple(resources), tuple(config_files)
+        if not resource_tuple or any(not isinstance(x, ResourceObservation) for x in resource_tuple):
+            raise ActionContractError("resources must contain ResourceObservation values")
+        if not config_tuple or any(not isinstance(x, ConfigFileObservation) for x in config_tuple):
+            raise ActionContractError("config_files must contain ConfigFileObservation values")
+        resource_ids = {x.resource_id for x in resource_tuple}
+        if len(resource_ids) != len(resource_tuple):
+            raise ActionContractError("resource observations must not contain duplicate resource IDs")
+        if len({x.config_id for x in config_tuple}) != len(config_tuple):
+            raise ActionContractError("config observations must not contain duplicate config IDs")
+        if ownership_by_resource is not None and (
+            not isinstance(ownership_by_resource, Mapping) or set(ownership_by_resource) != resource_ids
+        ):
+            raise ActionContractError("ownership_by_resource must match resource IDs exactly")
+        targets = tuple(PlanTarget(
+            x.resource_id,
+            ownership_by_resource[x.resource_id] if ownership_by_resource is not None else ownership,
+            hashlib.sha256(ActionPlan._canonical(x.to_dict())).hexdigest(),
+        ) for x in resource_tuple)
+        payload = {
+            "schema_version": 3, "action_id": base.action_id, "operation_id": base.operation_id,
+            "created_at": base.created_at,
+            "targets": [{"resource_id": x.resource_id, "ownership": x.ownership,
+                         "expected_state_sha256": x.expected_state_sha256} for x in targets],
+            "resources": [x.to_dict() for x in resource_tuple],
+            "config_files": [x.to_dict() for x in config_tuple],
+            "preconditions": list(base.preconditions), "expected_effects": list(base.expected_effects),
+            "confirmation_required": base.confirmation_required,
+        }
+        digest = hashlib.sha256(ActionPlan._canonical(payload)).hexdigest()
+        return cls(base.action_id, base.operation_id, base.created_at, targets, resource_tuple,
+                   config_tuple, base.preconditions, base.expected_effects,
+                   base.confirmation_required, digest)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": 3, "action_id": self.action_id, "operation_id": self.operation_id,
+            "created_at": self.created_at,
+            "targets": [{"resource_id": x.resource_id, "ownership": x.ownership,
+                         "expected_state_sha256": x.expected_state_sha256} for x in self.targets],
+            "resources": [x.to_dict() for x in self.resources],
+            "config_files": [x.to_dict() for x in self.config_files],
+            "preconditions": list(self.preconditions), "expected_effects": list(self.expected_effects),
+            "confirmation_required": self.confirmation_required, "plan_sha256": self.plan_sha256,
+        }
+
+    def verify_digest(self) -> bool:
+        document = self.to_dict()
+        supplied = document.pop("plan_sha256")
+        return hashlib.sha256(ActionPlan._canonical(document)).hexdigest() == supplied
+
+
 def _strict_object(value: Any, required: set[str], label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ActionContractError(f"{label} must be an object")
@@ -460,7 +607,7 @@ def _parse_resource_observation(value: Any) -> ResourceObservation:
     )
 
 
-def action_plan_from_dict(document: Any) -> ActionPlan | ActionPlanV2:
+def action_plan_from_dict(document: Any) -> ActionPlan | ActionPlanV2 | ActionPlanV3:
     """Parse a serialized plan without schema guessing, migration or downgrade.
 
     Each schema has an exact field set. Unknown versions, missing fields, extra
@@ -509,6 +656,35 @@ def action_plan_from_dict(document: Any) -> ActionPlan | ActionPlanV2:
             confirmation_required=item["confirmation_required"],
             plan_sha256=item["plan_sha256"],
         )
+
+    if version == 3:
+        item = _strict_object(document, common | {"resources", "config_files"}, "ActionPlan v3")
+        if not all(isinstance(item[key], list) for key in ("targets", "resources", "config_files")):
+            raise ActionContractError("ActionPlan v3 targets, resources and config_files must be arrays")
+        if not isinstance(item["preconditions"], list) or not isinstance(item["expected_effects"], list):
+            raise ActionContractError("ActionPlan v3 text fields must be arrays")
+        configs = []
+        for raw in item["config_files"]:
+            config = _strict_object(raw, {"config_id", "path", "observed_state", "content_sha256", "mode", "size_bytes"}, "config observation")
+            if not isinstance(config["observed_state"], str):
+                raise ActionContractError("config observation state must be a string")
+            try:
+                state = ConfigFileState(config["observed_state"])
+            except ValueError as exc:
+                raise ActionContractError("config observation state is unknown") from exc
+            configs.append(ConfigFileObservation(
+                config_id=config["config_id"], path=config["path"], observed_state=state,
+                content_sha256=config["content_sha256"], mode=config["mode"], size_bytes=config["size_bytes"],
+            ))
+        return ActionPlanV3(
+            action_id=item["action_id"], operation_id=item["operation_id"], created_at=item["created_at"],
+            targets=tuple(_parse_plan_target(x) for x in item["targets"]),
+            resources=tuple(_parse_resource_observation(x) for x in item["resources"]),
+            config_files=tuple(configs), preconditions=tuple(item["preconditions"]),
+            expected_effects=tuple(item["expected_effects"]),
+            confirmation_required=item["confirmation_required"], plan_sha256=item["plan_sha256"],
+        )
+
     raise ActionContractError(f"unsupported action plan schema_version: {version!r}")
 
 
@@ -615,7 +791,7 @@ class ActionResult:
     @classmethod
     def build(
         cls,
-        plan: ActionPlan | ActionPlanV2,
+        plan: ActionPlan | ActionPlanV2 | ActionPlanV3,
         status: ActionStatus,
         *,
         message_code: str,
@@ -627,7 +803,7 @@ class ActionResult:
     ) -> "ActionResult":
         if not isinstance(status, ActionStatus):
             raise ActionContractError("status must be an ActionStatus")
-        if not isinstance(plan, (ActionPlan, ActionPlanV2)):
+        if not isinstance(plan, (ActionPlan, ActionPlanV2, ActionPlanV3)):
             raise ActionContractError("plan must be an ActionPlan or ActionPlanV2")
         exit_code = {
             ActionStatus.SUCCEEDED: 0,

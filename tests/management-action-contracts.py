@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT))
 from lib.management.action_contracts import (
     ActionContractError,
     ActionPlan,
+    ActionPlanV3,
+    ConfigFileObservation,
+    ConfigFileState,
     ActionResult,
     ActionStatus,
     PlanTarget,
@@ -259,6 +262,32 @@ def main() -> None:
         ),
         "match resource IDs exactly",
     )
+
+
+    # v3 adds typed, digest-bound config observations while preserving v1/v2.
+    config_present = ConfigFileObservation(
+        config_id="generation.selector", path="/etc/server-deployment/generation-source.yaml",
+        observed_state=ConfigFileState.PRESENT, content_sha256="d" * 64, mode=0o600, size_bytes=42,
+    )
+    config_absent = ConfigFileObservation(
+        config_id="source.overrides", path="/var/lib/server-deployment/overrides.yaml",
+        observed_state=ConfigFileState.ABSENT,
+    )
+    v3 = ActionPlanV3.build(
+        "routing.dlc.prepare", resources=[generation, dlc],
+        config_files=[config_present, config_absent],
+        ownership_by_resource={"checkout:generation": "external", "checkout:dlc": "managed"},
+        operation_id="3123456789abcdef0123456789abcdef",
+        created_at="2026-12-15T12:00:00+00:00",
+    )
+    assert v3.verify_digest() and v3.to_dict()["schema_version"] == 3
+    assert action_plan_from_dict(v3.to_dict()) == v3
+    tampered_v3 = v3.to_dict()
+    tampered_v3["config_files"][0]["content_sha256"] = "e" * 64
+    expect_error(lambda: action_plan_from_dict(tampered_v3), "digest does not match")
+    expect_error(lambda: ConfigFileObservation("bad", "/tmp/../secret", ConfigFileState.ABSENT), "normalized")
+    expect_error(lambda: ConfigFileObservation("bad", "/tmp/file", ConfigFileState.ABSENT, content_sha256="a" * 64), "absent config observation")
+    expect_error(lambda: ConfigFileObservation("bad", "/tmp/file", ConfigFileState.PRESENT, content_sha256="x", mode=0o600, size_bytes=1), "SHA-256")
 
     # Serialized plans dispatch only by explicit schema version. Parsing is a
     # strict round-trip: no unknown keys, silent migration or version downgrade.
