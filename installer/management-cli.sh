@@ -16,6 +16,7 @@ Usage:
   manage.sh preflight config
   manage.sh diagnostics cascade-audit --role A|B
   manage.sh backup list
+  manage.sh remnawave users audit
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
   manage.sh routing diagnostics
@@ -39,6 +40,8 @@ Commands:
       Run the read-only cascade audit for the selected VPS role.
   backup list
       List local backup archives and validate each archive (requires root).
+  remnawave users audit
+      Interactive read-only user and Node reconciliation audit (requires root and TTY).
   status --json
       Read-only host and deployment overview snapshot (JSON; partial v1).
   routing inspect [--all-inbounds]
@@ -127,6 +130,12 @@ case "$1" in
     [[ "${2:-}" == cascade-audit && "${3:-}" == --role && ( "${4:-}" == A || "${4:-}" == B ) && $# -eq 4 ]] || fail_usage "expected: diagnostics cascade-audit --role A|B"
     source "$ROOT_DIR/installer/management-actions.sh"
     management_action diagnostics.cascade.audit --role "$4"
+    ;;
+  remnawave)
+    [[ "${2:-}" == users && "${3:-}" == audit && $# -eq 3 ]] || fail_usage "expected: remnawave users audit"
+    [[ -t 0 && -t 1 ]] || fail_usage "remnawave users audit requires an interactive TTY"
+    source "$ROOT_DIR/installer/management-actions.sh"
+    management_action remnawave.users.audit
     ;;
   routing)
     case "${2:-}" in
