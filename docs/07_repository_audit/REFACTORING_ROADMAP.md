@@ -295,7 +295,7 @@ Next: migrate nftables Guard preview, then the Client Whitelist read-only action
 
 Implementation baseline before this documentation update: `4844c0369cb131bfb72b7cc034b6b80c01e7ecea`.
 
-The nftables Guard preview is now a registered read-only action, `protection.nftables_guard.preview`. TUI status detection and the explicit Preview menu item share the same dispatcher/backend path; CLI exposes `routing protection nftables-guard preview`. The registry, menu catalog, dispatcher, CLI and PTY/contract assertions have been updated together.
+The nftables Guard preview is now a registered read-only action, `protection.nftablesguard.preview`. TUI status detection and the explicit Preview menu item share the same dispatcher/backend path; CLI exposes `routing protection nftables-guard preview`. The registry, menu catalog, dispatcher, CLI and PTY/contract assertions have been updated together.
 
 Current inventory: 16 registered actions, 15 shared-dispatcher menu entries, 45 legacy-direct entries (9 read-only, 35 mutating, 1 destructive). See [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) for the remaining read-only actions.
 
