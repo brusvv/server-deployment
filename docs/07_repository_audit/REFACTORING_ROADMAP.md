@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest reviewed source baseline:** `b6703cd433dd08126b04babbf3a08dd8fec3c0f1` (2026-12-14).  
+**Latest reviewed source baseline:** `64484a716fd9d8cf32ca0da1af00fe6a06eae4ed` (2026-12-14).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; initial configuration and action metadata foundations exist, but all-consumer configuration cutover and unified action execution remain incomplete. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
@@ -226,16 +226,16 @@ The detailed sequence is in [P0_LIFECYCLE_SAFETY_PLAN.md](P0_LIFECYCLE_SAFETY_PL
 - Do not enable uninstall/restore, broad runtime configuration cutover or destructive menu actions until the relevant P0 gates pass.
 
 
-## 10. Management UI/CLI continuation — verified at `b6703cd`
+## 10. Management UI/CLI continuation — verified at `64484a7`
 
 The detailed action counts and remaining read-only list are maintained in
 [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md).
 The current facts at this exact source head are:
 
-- 10 registered read-only actions in `config/management-actions.json`;
+- 12 registered read-only actions in `config/management-actions.json`;
 - 60 menu catalog entries / 57 distinct action IDs;
-- 9 shared-dispatcher entries and 51 `legacy_direct` entries;
-- legacy safety breakdown: 15 read-only, 35 mutating, 1 destructive.
+- 11 shared-dispatcher entries and 49 `legacy_direct` entries;
+- legacy safety breakdown: 13 read-only, 35 mutating, 1 destructive.
 
 The CLI and action dispatcher remain separate handwritten maps. The JSON
 registry is validated against them but does not yet execute them. The TUI
@@ -249,8 +249,8 @@ backend invocations remain in screen modules. Do not equate the catalog's
    apply, update, disable, rollback, restore, uninstall or API mutation as
    generic CLI actions.
 2. Finish the remaining safe read-only action migration, using the exact list
-   in `MANAGEMENT_UI_INVENTORY.md`. First candidate cluster is Server Guard
-   read-only operations and nftables preview. Keep typed `--profile-name`
+   in `MANAGEMENT_UI_INVENTORY.md`. The Server Guard inspect and preview actions are complete; continue with its
+   rollback-preview/backup-list/allowlist operations and nftables preview. Keep typed `--profile-name`
    input mandatory for CLI, preserve the current TUI default
    `StealConfig` at the TUI adapter only, and allow optional backup selector
    only for rollback-preview. Never give dispatcher defaults that make a CLI
@@ -271,5 +271,5 @@ backend invocations remain in screen modules. Do not equate the catalog's
    capability/ownership gates, revalidation, journal, apply, verify and
    recovery contracts are implemented and fault-tested.
 
-This is a work order, not a completion claim. The Server Guard and nftables
-items above have **not** been migrated by this documentation update.
+This is a work order, not a completion claim. Server Guard inspect/preview
+are migrated; other Server Guard and nftables read-only actions remain.
