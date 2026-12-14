@@ -302,3 +302,21 @@ Current inventory: 16 registered actions, 15 shared-dispatcher menu entries, 45 
 CI on code HEAD `4844c03`: Remnawave migration/API fixtures passed; Fast/static and Integration/filesystem remain in progress at the time of this update. The migration is not accepted until both complete.
 
 Next bounded slice: migrate Client Whitelist read-only inspection and preview actions, starting with the status path. Preserve the existing lifecycle state semantics and keep mutating enable/disable/reconcile actions out of this read-only batch.
+
+
+## 13. Client Whitelist read-only migration — 2026-12-14
+
+Implementation HEAD: `957664d9bfaba8b763235118ae2e7aab72557b82`.
+
+The following Client Whitelist read-only operations now use the shared Action Registry/dispatcher from the TUI and CLI:
+
+- lifecycle inspection: `routing.clientwhitelist.inspect`;
+- Response Rules/template preview: `routing.clientprotection.preview`;
+- safe-disable preview: `routing.clientwhitelist.disablepreview`;
+- source-set preview: `routing.clientwhitelist.sourcespreview`.
+
+The source preview is exposed as `routing sources client-whitelist-preview`. It retains the existing `source_preview()` behavior and does not build or write the generated artifact. Enable, disable, update, and reconcile remain outside this read-only migration.
+
+Current inventory: 20 registered actions; 19 shared-dispatcher and 41 legacy-direct menu entries; 5 read-only, 35 mutating, and 1 destructive legacy entries. Five read-only legacy actions remain.
+
+Acceptance: Fast/static, Integration/filesystem, and migration/API fixtures must all pass on the same resulting HEAD. Next bounded candidates: backup listing and cascade audit. After the read-only migration, continue with structured action results and registry-derived CLI routing before designing mutating workflow orchestration.
