@@ -736,6 +736,52 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "protection.nftables_guard.preview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "nftables-guard",
+          "preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_nftables_guard_menu",
+        "translation_key": "manage_routing_nft_guard_preview",
+        "purpose": "Preview the host-wide nftables RU Guard rules and managed files without applying changes."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "nftables-guard-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
