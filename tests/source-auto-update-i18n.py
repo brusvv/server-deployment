@@ -85,13 +85,13 @@ with tempfile.TemporaryDirectory() as temporary:
     assert not persisted
 
     report_file = root / "report.md"
-    report_file.write_text("# Last update\\n", encoding="utf-8")
+    report_file.write_text("# Last update\n", encoding="utf-8")
     code, output, error, persisted = run_report(report_file)
-    assert code == 0 and output == "# Last update\\n" and not error
+    assert code == 0 and output == "# Last update\n" and not error
     assert not persisted
 
     target = root / "target.md"
-    target.write_text("external\\n", encoding="utf-8")
+    target.write_text("external\n", encoding="utf-8")
     link = root / "report-link.md"
     link.symlink_to(target)
     code, output, error, persisted = run_report(link)
