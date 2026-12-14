@@ -197,3 +197,17 @@ Next bounded action: nftables Guard preview; then Client Whitelist read-only ope
 - CI: migration/API fixtures PASS; Fast/static and Integration/filesystem were running when this checkpoint was written. Recheck before treating the slice as validated.
 
 Next: Client Whitelist status/preview read-only migration. Preserve lifecycle state semantics; no apply, disable, update or reconcile actions in this batch. PR #18 remains Draft; no merge or VPS operations.
+
+
+## 8. Client Whitelist read-only migration — source baseline `957664d`
+
+- Migrated `routing.clientwhitelist.inspect`, `routing.clientprotection.preview`, `routing.clientwhitelist.disablepreview`, and `routing.clientwhitelist.sourcespreview` to the shared dispatcher.
+- TUI no longer calls the lifecycle status, Client Protection preview, disable-preview, or source-preview backend directly.
+- CLI routes now include `routing protection client-whitelist status|disable-preview`, `routing protection client-protection preview`, and `routing sources client-whitelist-preview`.
+- Source preview retains `protection_manager.py client-source-preview`; it is read-only and does not build/write artifacts or update Panel templates.
+- Current counts: 20 registered actions; 19 shared dispatcher; 41 legacy direct (5 read-only, 35 mutating, 1 destructive); menu catalog 60 / 57 distinct IDs.
+- Five read-only legacy actions remain: `manage_backup_list`, `manage_audit`, `manage_client_templates_inspect`, `manage_routing_auto_report`, `manage_users_audit`.
+- CI for preceding Client Whitelist slice HEAD `30acc96`: Fast/static PASS, Integration/filesystem PASS, migration/API fixtures PASS.
+- Current source preview slice HEAD is `957664d9bfaba8b763235118ae2e7aab72557b82`; its CI must be checked before acceptance.
+
+Next: validate the source-preview slice, then migrate backup listing and cascade audit. No VPS changes, no merge; PR #18 remains Draft.
