@@ -79,6 +79,8 @@ grep -q "routing status --json" <<<"$help"
 grep -q "routing inspect" <<<"$help"
 grep -q "routing diagnostics" <<<"$help"
 grep -q "routing protection xray-server-guard" <<<"$help"
+grep -q "rollback-preview" <<<"$help"
+grep -q "allowlist-status" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
@@ -145,6 +147,28 @@ grep -qx "preview" <(sed -n '2p' "$SD_TEST_CAPTURE")
 grep -qx "ExplicitProfile" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] Server Guard preview passed"
 
+"$TMP/manage.sh" routing protection xray-server-guard rollback-preview --profile-name ExplicitProfile > "$TMP/server-guard-rollback-preview.json"
+grep -q "$TMP/lib/routing/server_guard.py" "$SD_TEST_CAPTURE"
+grep -qx "rollback-preview" <(sed -n '2p' "$SD_TEST_CAPTURE")
+grep -qx -- "--profile-name" <(sed -n '3p' "$SD_TEST_CAPTURE")
+grep -qx "ExplicitProfile" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard rollback preview passed"
+
+"$TMP/manage.sh" routing protection xray-server-guard rollback-preview --profile-name ExplicitProfile --backup backup.json > "$TMP/server-guard-rollback-preview-backup.json"
+grep -qx -- "--backup" <(tail -n 2 "$SD_TEST_CAPTURE" | head -n 1)
+grep -qx "backup.json" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard rollback preview backup selection passed"
+
+"$TMP/manage.sh" routing protection xray-server-guard backups --profile-name ExplicitProfile > "$TMP/server-guard-backups.json"
+grep -qx "list-backups" <(sed -n '2p' "$SD_TEST_CAPTURE")
+grep -qx "ExplicitProfile" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard backup listing passed"
+
+"$TMP/manage.sh" routing protection xray-server-guard allowlist-status > "$TMP/server-guard-allowlist.json"
+grep -qx "allowlist-status" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Server Guard allowlist inspection passed"
+
+
 set +e
 "$TMP/manage.sh" routing protection xray-server-guard inspect > "$TMP/server-guard-missing.out" 2> "$TMP/server-guard-missing.err"; missing_profile_status=$?
 "$TMP/manage.sh" routing protection xray-server-guard inspect --profile-name > "$TMP/server-guard-empty.out" 2> "$TMP/server-guard-empty.err"; empty_profile_status=$?
@@ -153,6 +177,16 @@ set +e
 set -e
 [[ "$missing_profile_status" -eq 2 && "$empty_profile_status" -eq 2 && "$repeat_profile_status" -eq 2 && "$unknown_profile_status" -eq 2 ]]
 echo "[management-cli] Server Guard profile argument validation passed"
+
+set +e
+"$TMP/manage.sh" routing protection xray-server-guard rollback-preview --profile-name P --backup > "$TMP/rollback-missing-backup.out" 2> "$TMP/rollback-missing-backup.err"; rollback_missing_backup_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard rollback-preview --profile-name P --backup one --backup two > "$TMP/rollback-repeat-backup.out" 2> "$TMP/rollback-repeat-backup.err"; rollback_repeat_backup_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard backups --profile-name > "$TMP/backups-missing.out" 2> "$TMP/backups-missing.err"; backups_missing_status=$?
+"$TMP/manage.sh" routing protection xray-server-guard allowlist-status --unexpected > "$TMP/allowlist-invalid.out" 2> "$TMP/allowlist-invalid.err"; allowlist_invalid_status=$?
+set -e
+[[ "$rollback_missing_backup_status" -eq 2 && "$rollback_repeat_backup_status" -eq 2 && "$backups_missing_status" -eq 2 && "$allowlist_invalid_status" -eq 2 ]]
+echo "[management-cli] Server Guard read-only argument validation passed"
+
 
 
 "$TMP/manage.sh" routing sources --json > "$TMP/sources.json"
