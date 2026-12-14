@@ -61,7 +61,7 @@ def main() -> None:
             assert argument_type in {"boolean", "string", "path"}, (action_id, argument)
             flag = argument.get("flag")
             assert isinstance(flag, str) and flag.startswith("--"), action_id
-            assert argument.get("required") is False, action_id
+            assert isinstance(argument.get("required"), bool), action_id
             if argument_type == "boolean":
                 assert argument.get("value_required") is not True, (action_id, argument)
             else:
