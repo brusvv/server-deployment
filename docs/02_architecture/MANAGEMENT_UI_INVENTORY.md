@@ -349,3 +349,25 @@ Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`.
 - Migration/API fixtures: **PASS**.
 - Integration/filesystem: blocked before the suite started. The job successfully installed HAProxy, then the official Xray release download returned repeated HTTP 500 responses for `Xray-linux-64.zip.dgst`; Xray SHA-256 verification could not run, and the integration suite was skipped.
 - This is an external release-download failure, not a test failure in backup listing. The integrity verification was not weakened or bypassed. Re-run the workflow on a fresh HEAD before accepting the migration.
+
+
+## Source refresh — Xray template inspection migration (2026-12-14)
+
+Implementation HEAD: `bbfd076fdf697e723147ba0f220c8614dc0361a3` (CI validation pending).
+
+- Action registry: **23** registered read-only actions.
+- Menu catalog: **60** entries / **57** distinct action IDs.
+- Implementation mapping: **22** `shared_dispatcher` / **38** `legacy_direct`.
+- Legacy safety breakdown: **2 read-only**, **35 mutating**, **1 destructive**.
+- `remnawave.client_templates.inspect` now dispatches through the shared action boundary from both TUI and CLI.
+- CLI: `manage.sh routing subscriptions inspect-xray-template`. Missing and extra arguments are rejected.
+- The adapter preserves the existing `inspect-client-xray` backend and its output. It validates the shared API token's `subscription-templates` consumer scope; the Host-binding subcheck separately validates the `client-host-inspector` consumer scope against the same protected credential file.
+- Inspection remains read-only. It lists outbound tags and protocols, checks `addVirtualHostAsOutbound`, and reports Panel Host binding. User Squad access and the generated subscription's actual proxy outbound remain explicitly `NOT_VERIFIED`; no claim of end-to-end subscription validation is made.
+- The output contains no API credential or Authorization header. A fixture assertion guards this boundary. No template PATCH, state write, or API-token setup is performed by this inspection action.
+
+Remaining read-only legacy menu actions:
+
+1. `routing.source_updates.report` (`manage_routing_auto_report`);
+2. `remnawave.users.audit` (`manage_users_audit`).
+
+Next: migrate the routing source-update report, preserving its current report-only semantics and ensuring the TUI and CLI share the same action. Keep source refresh/scheduler mutation outside this action.
