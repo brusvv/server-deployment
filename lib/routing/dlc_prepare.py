@@ -284,6 +284,8 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
     The operation is deliberately resource-scoped: it never touches the DLC
     checkout and never follows a mutable ref after the plan has resolved a SHA.
     """
+    if not isinstance(plan, ActionPlanV3) or plan.action_id != "routing.dlc.prepare" or not plan.verify_digest():
+        raise RoutingDLCPreparePlanError("invalid or tampered routing.dlc.prepare plan")
     resource_id = "checkout:generation"
     expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
     if expected is None:
@@ -369,6 +371,8 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
 
 def apply_dlc_checkout(plan: ActionPlanV3) -> ResourceOutcome:
     """Apply only the pinned DLC checkout from a reviewed plan, under its lock."""
+    if not isinstance(plan, ActionPlanV3) or plan.action_id != "routing.dlc.prepare" or not plan.verify_digest():
+        raise RoutingDLCPreparePlanError("invalid or tampered routing.dlc.prepare plan")
     resource_id = "checkout:dlc"
     expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
     if expected is None:
