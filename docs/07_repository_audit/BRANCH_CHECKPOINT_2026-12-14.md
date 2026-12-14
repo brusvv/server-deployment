@@ -188,8 +188,8 @@ Next bounded action: nftables Guard preview; then Client Whitelist read-only ope
 
 ## 7. nftables Guard preview — source baseline `4844c03`
 
-- Added `protection.nftables_guard.preview` to the action registry.
-- TUI status probe and Preview selection now both call `management_action protection.nftables_guard.preview`.
+- Added `protection.nftablesguard.preview` to the action registry.
+- TUI status probe and Preview selection now both call `management_action protection.nftablesguard.preview`.
 - Removed direct TUI calls to both `nft_guard.py preview` and `protection_manager.py nftables-guard-preview`.
 - Added CLI route `routing protection nftables-guard preview`.
 - Updated menu catalog, CLI fixture test and PTY boundary assertions.
