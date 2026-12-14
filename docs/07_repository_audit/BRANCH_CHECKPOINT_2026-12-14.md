@@ -623,3 +623,28 @@ CI observed at checkpoint:
 This is not yet an accepted implementation batch. Wait for Fast/static and Integration/filesystem to finish on the exact final code HEAD. No plan parser, resolver, execution, Dispatcher registration or menu migration is included yet.
 
 No VPS, Panel, node, service, firewall or production configuration was touched.
+
+
+## ActionPlan parser — accepted exact-HEAD checkpoint (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact implementation HEAD: `1ede6b64277c4da88770d3a2db0bf9a9d613cd89`  
+PR #18: open, Draft, unmerged.
+
+Commit: `1ede6b64277c4da88770d3a2db0bf9a9d613cd89` — **Add strict versioned action plan parser**.
+
+Implemented:
+- strict `action_plan_from_dict()` for schema v1 and v2;
+- exact field-set enforcement, explicit integer schema dispatch and unknown-version rejection;
+- typed parsing for `PlanTarget` and `ResourceObservation`;
+- constructor invariant and canonical digest verification;
+- v1/v2 round-trip, tampering, malformed schema/state and v1 golden-digest tests.
+
+Exact-HEAD CI:
+- Push shell checks run [49366527604](https://github.com/brusvv/server-deployment/actions/runs/49366527604): **PASS** — Fast/static and Integration/filesystem jobs.
+- PR shell checks run [49366645474](https://github.com/brusvv/server-deployment/actions/runs/49366645474): **PASS** — Fast/static and Integration/filesystem jobs.
+- PR migration/API fixtures run [49366645607](https://github.com/brusvv/server-deployment/actions/runs/49366645607): **PASS**.
+
+Next: implement the read-only resolver for generation snapshot and pinned DLC observations. Keep planning separate from mutation: no target fetch/checkout, no side effects in either managed worktree, no Dispatcher/menu migration yet. Add isolated temporary remote-resolution cleanup tests and local-mode tests before proceeding to apply boundaries.
+
+No VPS, Panel, node, service, firewall or production configuration was touched.

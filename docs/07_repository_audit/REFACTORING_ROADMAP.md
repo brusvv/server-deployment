@@ -748,3 +748,26 @@ Implementation HEAD at initial contract commit: `eba1b52a012f5d1e60adcbd5ee10892
 - Exact-HEAD CI was not accepted at this checkpoint: push/PR shell-check runs were pending while Migration/API fixtures had passed.
 
 Next: complete validation hardening and obtain exact-HEAD Fast/static + Integration/filesystem success. Then add plan serialization parsing/unknown-version rejection and begin a read-only resolver. Do not wire execution or menu changes into this contract-only slice.
+
+
+## 24. Versioned ActionPlan parser — exact-HEAD CI accepted (2026-12-14)
+
+Implementation HEAD: `1ede6b64277c4da88770d3a2db0bf9a9d613cd89`  
+PR: [#18](https://github.com/brusvv/server-deployment/pull/18) — open, Draft, unmerged.
+
+Added strict `action_plan_from_dict()` parsing for the existing v1 plan and the typed v2 resource plan.
+
+- Dispatch is explicit on integer `schema_version`; booleans are not accepted as integers.
+- Each version has an exact top-level field set. Missing and unknown fields fail closed.
+- Target and resource observations are parsed through typed constructors; unknown resource-state markers and malformed values are rejected.
+- The constructors verify the canonical digest before returning a plan. There is no implicit migration, downgrade or schema guessing.
+- Round-trip tests cover both versions. The v1 golden digest remains `06307bbf14f1a685c6868502e4f5c618d423b25c6c6338dd94d96676456b10cc`.
+
+Exact-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49366527604](https://github.com/brusvv/server-deployment/actions/runs/49366527604); both jobs succeeded.
+- PR Fast/static + Integration/filesystem: **PASS**, run [49366645474](https://github.com/brusvv/server-deployment/actions/runs/49366645474); both jobs succeeded.
+- PR Remnawave migration/API fixtures: **PASS**, run [49366645607](https://github.com/brusvv/server-deployment/actions/runs/49366645607).
+
+Next implementation slice: a strictly read-only resolver for the two checkout resources. It must not call `prepare_generation_source()`, fetch into either managed target, or mutate the installed routing-sources checkout. Resolve remote manifest material in isolated temporary storage, clean it on every exit path, and fail closed on cleanup ambiguity. Inspect each managed target independently and produce observations only; no apply, Dispatcher registration or menu migration in this slice.
+
+PR #18 remains Draft and unmerged. No VPS, Panel, node, service, firewall or production configuration was touched.
