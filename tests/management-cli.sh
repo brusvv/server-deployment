@@ -46,12 +46,14 @@ grep -q 'management_action system.validate' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.status.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.domain.inspect.quick' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.sources.list' "${MENU_SOURCES[@]}"
+grep -q 'management_action routing.clientwhitelist.sourcespreview' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.sourceupdates.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action haproxy.bootstrap.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action mtproxyl.runtime.inspect' "${MENU_SOURCES[@]}"
 grep -q 'management_action routing.status.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.domain.inspect.quick' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.sources.list' "$ROOT/installer/management-cli.sh"
+grep -q 'management_action routing.clientwhitelist.sourcespreview' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action routing.sourceupdates.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action haproxy.bootstrap.inspect' "$ROOT/installer/management-cli.sh"
 grep -q 'management_action mtproxyl.runtime.inspect' "$ROOT/installer/management-cli.sh"
@@ -60,6 +62,7 @@ grep -q '^    system.validate)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.status.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.domain.inspect.quick)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
+grep -q '^    routing.clientwhitelist.sourcespreview)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sourceupdates.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
@@ -85,6 +88,7 @@ grep -q "client-whitelist status" <<<"$help"
 grep -q "client-whitelist disable-preview" <<<"$help"
 grep -q "client-protection preview" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
+grep -q "client-whitelist-preview" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
 grep -q "status --json" <<<"$help"
@@ -136,6 +140,18 @@ echo "[management-cli] full route argument validation passed"
 
 
 echo "[management-cli] routing status passed"
+
+"$TMP/manage.sh" routing sources client-whitelist-preview > "$TMP/client-whitelist-source-preview.json"
+grep -q "$TMP/lib/routing/protection_manager.py" "$SD_TEST_CAPTURE"
+grep -qx "client-source-preview" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Client Whitelist source preview passed"
+
+set +e
+"$TMP/manage.sh" routing sources client-whitelist-preview --unexpected > "$TMP/source-preview-invalid.out" 2> "$TMP/source-preview-invalid.err"
+source_preview_invalid=$?
+set -e
+[[ "$source_preview_invalid" -eq 2 ]]
+echo "[management-cli] Client Whitelist source preview argument validation passed"
 
 "$TMP/manage.sh" routing protection xray-server-guard inspect --profile-name StealConfig > "$TMP/server-guard-inspect.json"
 grep -q "$TMP/lib/routing/server_guard.py" "$SD_TEST_CAPTURE"
