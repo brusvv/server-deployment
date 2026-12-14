@@ -734,3 +734,17 @@ Contract compatibility decision: do not silently change the canonical schema of 
 Scope remains limited to source snapshot and DLC checkout preparation. Artifact generation, Panel template synchronization, firewall changes, VPS and production remain out of scope.
 
 Design: [Routing DLC prepare action design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+
+
+## 23. Versioned resource plan contract — implementation checkpoint (2026-12-14)
+
+Implementation HEAD at initial contract commit: `eba1b52a012f5d1e60adcbd5ee108923dfa11206` (superseded by validation-hardening follow-up).
+
+- Added `ObservedResourceState` (`absent`, `present`, `unknown`) and typed `ResourceObservation` for repository/ref/desired commit/absolute target path and observed checkout state.
+- Added separate `ActionPlanV2`; its canonical digest includes typed resource observations and matching target-state digests.
+- Kept the existing `ActionPlan` v1 implementation and serialized shape unchanged; added a golden v1 digest assertion.
+- `ActionResult.build` accepts either plan version while preserving normalized result/exit-code semantics.
+- Focused tests cover v2 construction, digest sensitivity, absent-vs-unknown state, validation failures and typed result compatibility.
+- Exact-HEAD CI was not accepted at this checkpoint: push/PR shell-check runs were pending while Migration/API fixtures had passed.
+
+Next: complete validation hardening and obtain exact-HEAD Fast/static + Integration/filesystem success. Then add plan serialization parsing/unknown-version rejection and begin a read-only resolver. Do not wire execution or menu changes into this contract-only slice.

@@ -230,6 +230,7 @@ def main() -> None:
 
     # Every identity and observation field is digest-bound.
     variants = [
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "resource_kind": "alternate_snapshot"})),
         ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "repository": "https://github.com/example/other.git"})),
         ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "requested_ref": "release"})),
         ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "desired_commit": "d" * 40})),
@@ -273,6 +274,15 @@ def main() -> None:
             ObservedResourceState.ABSENT,
         ),
         "credentials",
+    )
+    expect_error(
+        lambda: ResourceObservation(
+            "checkout:bad", "generation_snapshot", "/tmp/repo",
+            "https://github.com/example/repo.git", "main", "a" * 40,
+            ObservedResourceState.PRESENT, "b" * 40,
+            "https://user:password@example.com/repo.git", True,
+        ),
+        "observed origin",
     )
     expect_error(
         lambda: ResourceObservation(

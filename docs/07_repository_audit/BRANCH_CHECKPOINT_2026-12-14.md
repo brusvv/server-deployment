@@ -605,3 +605,21 @@ Added the design gate in [ROUTING_DLC_PREPARE_ACTION_DESIGN.md](ROUTING_DLC_PREP
 Next implementation slice: add the versioned typed resource-observation contract with v1 golden-digest compatibility tests. Do not change `routing.dlc.prepare` execution or menu wiring until that contract and the two-resource plan/application boundaries are tested.
 
 No VPS, Panel, node, service, firewall or production configuration was touched.
+
+
+## Versioned resource plan contract — CI pending checkpoint (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD at checkpoint: `eba1b52a012f5d1e60adcbd5ee108923dfa11206`  
+PR #18 remains open, Draft and unmerged.
+
+Added `ActionPlanV2` and typed `ResourceObservation` while retaining the existing v1 plan implementation. The v2 digest binds checkout identity and observed state. Added a golden digest fixture for v1 and v2 field-sensitivity/state-validation tests. `ActionResult.build` accepts either version.
+
+CI observed at checkpoint:
+- Push shell checks: run [49364575533](https://github.com/brusvv/server-deployment/actions/runs/49364575533), pending.
+- PR shell checks: run [49364588013](https://github.com/brusvv/server-deployment/actions/runs/49364588013), pending.
+- PR Migration/API fixtures: run [49364588192](https://github.com/brusvv/server-deployment/actions/runs/49364588192), PASS.
+
+This is not yet an accepted implementation batch. Wait for Fast/static and Integration/filesystem to finish on the exact final code HEAD. No plan parser, resolver, execution, Dispatcher registration or menu migration is included yet.
+
+No VPS, Panel, node, service, firewall or production configuration was touched.

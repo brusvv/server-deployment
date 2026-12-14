@@ -249,6 +249,8 @@ class ResourceObservation:
                 raise ActionContractError("present resource requires a full observed HEAD SHA")
             if not isinstance(self.observed_origin, str) or not _REPOSITORY_RE.fullmatch(self.observed_origin):
                 raise ActionContractError("present resource requires a valid observed origin")
+            if "@" in self.observed_origin.split("://", 1)[-1].split("/", 1)[0] and self.observed_origin.startswith(("https://", "ssh://")):
+                raise ActionContractError("observed origin must not contain credentials")
             if type(self.worktree_clean) is not bool:
                 raise ActionContractError("present resource requires a boolean worktree_clean value")
 
@@ -333,8 +335,8 @@ class ActionPlanV2:
             created_at=created_at,
         )
         resource_tuple = tuple(resources)
-        if any(not isinstance(item, ResourceObservation) for item in resource_tuple):
-            raise ActionContractError("resources must contain ResourceObservation values")
+        if not resource_tuple or any(not isinstance(item, ResourceObservation) for item in resource_tuple):
+            raise ActionContractError("resources must contain at least one ResourceObservation value")
         if len({item.resource_id for item in resource_tuple}) != len(resource_tuple):
             raise ActionContractError("resource observations must not contain duplicate resource IDs")
         targets = tuple(
@@ -451,7 +453,7 @@ class ActionResult:
     @classmethod
     def build(
         cls,
-        plan: ActionPlan,
+        plan: ActionPlan | ActionPlanV2,
         status: ActionStatus,
         *,
         message_code: str,
