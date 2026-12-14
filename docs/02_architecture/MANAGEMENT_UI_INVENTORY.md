@@ -443,3 +443,15 @@ The read-only migration batch is complete. Do not move the remaining 35 mutating
 6. Provide a bounded recovery/rollback path where technically safe; destructive operations must remain separately gated.
 
 Next implementation step: audit the remaining mutating action catalog and group it by resource lifecycle, then choose one bounded workflow to implement the plan/confirm/apply/verify contract end to end. Preserve the current menu as a stable interface until that lifecycle is proven.
+
+
+## Source refresh — mutating action audit (2026-12-14)
+
+At PR HEAD `2935dc6302bfb0d1511a37ddc9e75ba2b547e357`:
+
+- 25 registered read-only actions.
+- 60 menu catalog entries / 57 distinct action IDs.
+- 24 shared-dispatcher / 36 legacy-direct entries.
+- Legacy-direct safety classes: 35 mutating, 1 destructive, 0 read-only.
+
+The remaining mutations are grouped by resource lifecycle in [Mutating Action Inventory](../07_repository_audit/MUTATING_ACTION_INVENTORY.md). The first vertical slice is `backup.create`, not because it is the most important feature but because it offers a contained local filesystem workflow with an existing validator and test fixtures. It must gain plan, explicit confirmation, precondition revalidation, private operation journaling, final-path verification and bounded recovery before being moved to the shared dispatcher. Restore remains fail-closed.
