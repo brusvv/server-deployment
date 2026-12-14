@@ -72,6 +72,10 @@ def main() -> None:
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
 
+        if action_id == "routing.clientwhitelist.sourcespreview":
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview' not in tui
+            assert "management_action routing.clientwhitelist.sourcespreview" in tui
+
         if action_id == "routing.clientwhitelist.inspect":
             assert 'python3 "$ROOT_DIR/lib/routing/client_protection.py" status' not in tui
             assert "management_action routing.clientwhitelist.inspect" in tui
