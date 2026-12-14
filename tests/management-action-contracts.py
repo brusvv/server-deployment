@@ -224,6 +224,32 @@ def main() -> None:
     )
     assert v2.verify_digest() and v2.to_dict()["schema_version"] == 2
 
+    mixed_ownership = ActionPlanV2.build(
+        "routing.dlc.prepare",
+        resources=[generation, dlc],
+        ownership_by_resource={
+            "checkout:generation": "external",
+            "checkout:dlc": "managed",
+        },
+        operation_id="2123456789abcdef0123456789abcdef",
+        created_at="2026-12-14T12:00:00+00:00",
+    )
+    assert {target.resource_id: target.ownership for target in mixed_ownership.targets} == {
+        "checkout:generation": "external",
+        "checkout:dlc": "managed",
+    }
+    assert action_plan_from_dict(mixed_ownership.to_dict()) == mixed_ownership
+    expect_error(
+        lambda: ActionPlanV2.build(
+            "routing.dlc.prepare",
+            resources=[generation, dlc],
+            ownership_by_resource={"checkout:generation": "external"},
+            operation_id="2123456789abcdef0123456789abcdef",
+            created_at="2026-12-14T12:00:00+00:00",
+        ),
+        "match resource IDs exactly",
+    )
+
     # Serialized plans dispatch only by explicit schema version. Parsing is a
     # strict round-trip: no unknown keys, silent migration or version downgrade.
     assert action_plan_from_dict(plan.to_dict()) == plan

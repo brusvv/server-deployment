@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 
 _ACTION_RE = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
@@ -320,6 +320,7 @@ class ActionPlanV2:
         *,
         resources: Iterable[ResourceObservation],
         ownership: str = "managed",
+        ownership_by_resource: Mapping[str, str] | None = None,
         preconditions: Iterable[str] = (),
         expected_effects: Iterable[str] = (),
         confirmation_required: bool = True,
@@ -339,10 +340,16 @@ class ActionPlanV2:
             raise ActionContractError("resources must contain at least one ResourceObservation value")
         if len({item.resource_id for item in resource_tuple}) != len(resource_tuple):
             raise ActionContractError("resource observations must not contain duplicate resource IDs")
+        if ownership_by_resource is not None:
+            if not isinstance(ownership_by_resource, Mapping):
+                raise ActionContractError("ownership_by_resource must be a mapping")
+            resource_ids = {item.resource_id for item in resource_tuple}
+            if set(ownership_by_resource) != resource_ids:
+                raise ActionContractError("ownership_by_resource must match resource IDs exactly")
         targets = tuple(
             PlanTarget(
                 item.resource_id,
-                ownership,
+                ownership_by_resource[item.resource_id] if ownership_by_resource is not None else ownership,
                 hashlib.sha256(ActionPlan._canonical(item.to_dict())).hexdigest(),
             )
             for item in resource_tuple
