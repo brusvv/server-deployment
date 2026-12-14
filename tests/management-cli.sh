@@ -126,6 +126,7 @@ echo "[management-cli] routing updates status passed"
 "$TMP/manage.sh" ingress haproxy-bootstrap status --json > "$TMP/haproxy.json"
 grep -q "$TMP/lib/haproxy_bootstrap_manager.py" "$SD_TEST_CAPTURE"
 grep -q -- "--services-env" "$SD_TEST_CAPTURE"
+grep -qx "$TMP/config/services.env" <(grep -A1 -- "--services-env" "$SD_TEST_CAPTURE" | tail -n 1)
 grep -q -- "--config" "$SD_TEST_CAPTURE"
 grep -q -- "--service" "$SD_TEST_CAPTURE"
 grep -qx "status" <(grep -v '^--' "$SD_TEST_CAPTURE" | tail -n 1)

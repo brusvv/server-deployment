@@ -76,13 +76,13 @@ def main() -> None:
             tui_contract = action.get("tui", {})
             screen = tui_contract.get("screen")
             translation_key = tui_contract.get("translation_key")
-            assert isinstance(screen, str) and re.search(rf"^{re.escape(screen)}\\(\\) \\{{", tui, re.M), action_id
+            assert isinstance(screen, str) and re.search(rf"^{re.escape(screen)}\(\) \{", tui, re.M), action_id
             assert isinstance(translation_key, str) and translation_key in en and translation_key in ru, action_id
             assert re.search(rf"management_action {re.escape(action_id)}", tui), action_id
         else:
             assert "tui" not in action, action_id
 
-        assert re.search(rf"^    {re.escape(action_id)}\\)", dispatcher, re.M), action_id
+        assert re.search(rf"^    {re.escape(action_id)}\)", dispatcher, re.M), action_id
         if "cli" in entrypoints:
             assert re.search(rf"management_action {re.escape(action_id)}", cli), action_id
 
