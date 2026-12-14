@@ -161,6 +161,11 @@ case "$1" in
         source "$ROOT_DIR/installer/management-actions.sh"
         management_action routing.sourceupdates.inspect --json
         ;;
+      subscriptions)
+        [[ "${3:-}" == inspect-xray-template && "$#" -eq 3 ]] || fail_usage "expected: routing subscriptions inspect-xray-template"
+        source "$ROOT_DIR/installer/management-actions.sh"
+        management_action remnawave.client_templates.inspect
+        ;;
       protection)
         case "${3:-}" in
           xray-server-guard)
