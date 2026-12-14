@@ -16,7 +16,7 @@ count_backups() {
   if [[ -d "$tmp/backups" ]]; then
     as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' -print | wc -l
   else
-    printf '0\\n'
+    printf '0\n'
   fi
 }
 
