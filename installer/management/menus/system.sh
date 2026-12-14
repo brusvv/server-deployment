@@ -35,7 +35,7 @@ manage_audit() {
     *) _menu_warn "$(_menu_t manage_invalid)"; manage_pause; return 0 ;;
   esac
   printf '\n  %s\n' "$(_menu_t manage_audit_warning)"
-  manage_run "$(_menu_t manage_audit)" bash "$ROOT_DIR/checks/cascade-audit.sh" "$role"
+  manage_run "$(_menu_t manage_audit)" management_action diagnostics.cascade.audit --role "$role"
 }
 
 manage_diagnostics_menu() {
