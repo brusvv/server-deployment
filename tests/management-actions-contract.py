@@ -72,7 +72,7 @@ def main() -> None:
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
 
-        if action_id in {"protection.xray_server_guard.inspect", "protection.xray_server_guard.preview"}:
+        if action_id in {"protection.xrayserverguard.inspect", "protection.xrayserverguard.preview"}:
             assert f'python3 "$ROOT_DIR/lib/routing/server_guard.py" {action["kind"]} --profile-name' not in tui, action_id
             assert f'management_action {action_id}' in tui, action_id
 
