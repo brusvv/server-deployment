@@ -851,7 +851,7 @@ Exact implementation HEAD: `69fc1098de43128d2a61419e4022117fdb07fb1b`.
 - Multiprocess lock regression uses the `spawn` start method to avoid inherited lock descriptors; waiter blocks, then rejects the stale observation after lock release.
 - Resolver tests are explicitly executed by `tests/ci-fast.sh`.
 
-The independent-lock regression is now present and passed on exact HEAD `51c1b94acd9ec12e2ef91c5a15fa7450395bdd5c`. Next: introduce lock-aware internal writer primitives so the action executor can retain the existing generation/DLC lock descriptor from revalidation through mutation without reacquiring the same flock. Then bind config/provider/override fingerprints into apply-time validation, add per-resource outcomes and fault injection, and only afterward migrate the TUI callsite. Preserve partial outcomes; do not claim cross-resource atomicity.
+The independent-lock regression is now present and passed on exact HEAD `51c1b94acd9ec12e2ef91c5a15fa7450395bdd5c`. Next: introduce lock-aware internal writer primitives so the action executor can retain the existing generation/DLC lock descriptor from revalidation through mutation without reacquiring the same flock. First extend the typed plan/result contracts for config fingerprints and per-resource partial outcomes; then implement lease-aware writers and fault-injection coverage. Only afterward migrate the TUI callsite. Preserve partial outcomes; do not claim cross-resource atomicity.
 
 PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.
 
@@ -871,3 +871,19 @@ Apply-boundary review found a necessary refactor before orchestration: both exis
 Additional apply requirements: bind/recheck the generation selector, provider configuration and source-override fingerprints (currently recorded as human-readable plan preconditions, not machine-validated at apply); preserve separate per-resource outcomes; report generation-success/DLC-failure as an explicit partial result; map `DLCCheckoutRecoveryRequired` to `RECOVERY_REQUIRED` with the exact path; and avoid cross-resource rollback. Keep parent-directory creation an explicit apply-time preparation step, not a side effect of read-only planning.
 
 No Dispatcher/menu migration, no mutating CLI route, no VPS/Panel/нода/service/firewall changes. PR #18 remains open, Draft and unmerged.
+
+
+## routing.dlc.prepare — executor contract review (2026-12-15)
+
+Reviewed the actual writer implementations and common result contract at `7bafad9709a6d70e4a4ee2f1a9f8d0530e79b902` after the preceding apply-boundary audit.
+
+New implementation constraints:
+
+1. `locked_resource_revalidation()` currently yields only a `ResourceObservation` and owns/closes its lock descriptor. That API cannot safely hand the exact lock lease to a writer. Replace it with an explicit lease object/context (observation + lock identity/descriptor, with descriptor lifetime scoped to the context) or split the writer into a public lock-acquiring wrapper and a private `*_locked` primitive. The executor must never call a public wrapper that reacquires the same flock.
+2. Generation `_sync_snapshot()` currently acquires `_snapshot_lock()` internally; DLC `ensure_pinned_dlc_checkout()` acquires `_checkout_lock()` internally and loads the manifest before locking. The apply path must move manifest/config freshness checks inside the corresponding held lock and use the exact desired immutable commit from the reviewed plan. A mutable manifest reload must not silently change the target after confirmation.
+3. Current `ActionStatus` has no `PARTIAL` state, and `ActionResult` has no per-resource outcome collection. Returning generic `FAILED` with `changed=True` would lose which resource completed and which failed. Extend the result contract in a backward-compatible way (legacy fields and exit codes unchanged; add an explicit partial status and validated resource outcomes) before the executor is exposed. Add round-trip/validation tests and ensure consumers/CLI renderers handle the new status.
+4. Plan config/provider/override hashes are presently stored as free-form precondition strings. They are digest-bound as text, but not typed or machine-revalidated by the executor. Add typed file/config fingerprint observations to the versioned plan contract, including absent-file markers, safe path identity, and no-follow regular-file reads; then compare them under an appropriate config lock or fail if the source changes between check and use.
+5. The current lock revalidation path creates `target.parent` before acquiring the lock. Keep this explicit and separate as an authorized state-directory preparation step, or require the parent to exist; do not make directory creation look like a read-only revalidation operation.
+6. Existing DLC writer performs internal rollback on a failed update and may raise `DLCCheckoutRecoveryRequired` if restore/cleanup fails. Preserve that exact recovery path in the common result. Do not attempt a cross-resource rollback if generation snapshot succeeded before DLC failed.
+
+Required test sequence before TUI migration: lock contention with a single lease; stale typed config fingerprints; exact-commit application for absent and existing clean checkouts; dirty/mismatched-origin refusal; generation-success/DLC-failure partial outcome; DLC rollback failure → `RECOVERY_REQUIRED` with path; idempotent rerun; and independent resource locks. TUI/Dispatcher migration remains blocked until this passes. No production changes.
