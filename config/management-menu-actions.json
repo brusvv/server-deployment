@@ -297,7 +297,7 @@
     },
     {
       "menu_key": "manage_routing_server_guard_inspect",
-      "action_id": "protection.xray_server_guard.inspect",
+      "action_id": "protection.xrayserverguard.inspect",
       "domain": "protection",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
@@ -308,7 +308,7 @@
     },
     {
       "menu_key": "manage_routing_server_guard_preview",
-      "action_id": "protection.xray_server_guard.preview",
+      "action_id": "protection.xrayserverguard.preview",
       "domain": "protection",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
