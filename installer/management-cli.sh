@@ -17,7 +17,8 @@ Usage:
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
   manage.sh routing diagnostics
-  manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]\n  manage.sh routing protection xray-server-guard allowlist-status
+  manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]
+  manage.sh routing protection xray-server-guard allowlist-status
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
