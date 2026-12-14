@@ -33,7 +33,6 @@ class ActionStatus(str, Enum):
     FAILED = "failed"
     RECOVERY_REQUIRED = "recovery_required"
     PARTIAL = "partial"
-    PARTIAL = "partial"
 
 
 @dataclass(frozen=True, slots=True)
@@ -670,6 +669,7 @@ class ActionResult:
             ActionStatus.CANCELLED: 130,
             ActionStatus.FAILED: 1,
             ActionStatus.RECOVERY_REQUIRED: 2,
+            ActionStatus.PARTIAL: 3,
         }[status]
         return cls(
             action_id=plan.action_id,
