@@ -76,7 +76,7 @@ run_backup create
 run_backup create
 archive_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
 [[ "$archive_count" -eq 2 ]] || { echo "Expected two uniquely named backups, found $archive_count" >&2; exit 1; }
-[[ "$(grep -c '"event":"verified"' "$tmp/state/backup-operations.jsonl")" -eq 2 ]] || { echo "Expected two verified journal operations" >&2; exit 1; }
+[[ "$(as_root grep -c '"event":"verified"' "$tmp/state/backup-operations.jsonl")" -eq 2 ]] || { echo "Expected two verified journal operations" >&2; exit 1; }
 if as_root find "$tmp/backups" -maxdepth 1 -type f -name '.sd-backup-*.tmp' | grep -q .; then
   echo "Successful backup left a staging artifact" >&2
   exit 1
