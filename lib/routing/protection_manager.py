@@ -1306,8 +1306,8 @@ def main(argv: list[str] | None = None) -> int:
             target_owners = {item.resource_id: item.ownership for item in plan.targets}
             print_json({"action_plan": plan.to_dict()})
             print(_operator_text(
-                "\\nThe operation prepares two independent resources:",
-                "\\nОперация подготавливает два независимых ресурса:"
+                "\nThe operation prepares two independent resources:",
+                "\nОперация подготавливает два независимых ресурса:"
             ))
             for resource in plan.resources:
                 state = getattr(resource.observed_state, "value", str(resource.observed_state))
@@ -1317,8 +1317,8 @@ def main(argv: list[str] | None = None) -> int:
                     f"commit={resource.desired_commit}; target={resource.target_path}"
                 )
             print(_operator_text(
-                "\\nNo whitelist artifact, Panel template, Config Profile or firewall rules will be changed.",
-                "\\nАртефакт Whitelist, шаблоны Panel, Config Profile и правила firewall изменяться не будут."
+                "\nNo whitelist artifact, Panel template, Config Profile or firewall rules will be changed.",
+                "\nАртефакт Whitelist, шаблоны Panel, Config Profile и правила firewall изменяться не будут."
             ))
             answer = input(_operator_text(
                 "Apply this exact plan? [y/N]: ",
