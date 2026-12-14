@@ -648,3 +648,26 @@ Exact-HEAD CI:
 Next: implement the read-only resolver for generation snapshot and pinned DLC observations. Keep planning separate from mutation: no target fetch/checkout, no side effects in either managed worktree, no Dispatcher/menu migration yet. Add isolated temporary remote-resolution cleanup tests and local-mode tests before proceeding to apply boundaries.
 
 No VPS, Panel, node, service, firewall or production configuration was touched.
+
+
+## ActionPlanV2 ownership and exact-HEAD CI checkpoint — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact implementation HEAD: `c90c9f63e7766c4b7214feaa90158ac3f8538937`  
+PR [#18](https://github.com/brusvv/server-deployment/pull/18): open, Draft, unmerged.
+
+Commit: `c90c9f63e7766c4b7214feaa90158ac3f8538937` — **Support per-resource ownership in ActionPlanV2**.
+
+- Added `ownership_by_resource` to `ActionPlanV2.build()`, allowing each typed resource target to declare its own ownership without changing the existing default ownership behavior.
+- The mapping must cover exactly the plan's resource IDs; missing and extra IDs are rejected.
+- Added mixed-ownership and parser round-trip tests. The intended prepare plan can now represent the generation snapshot as `external` in local-source mode while keeping the pinned DLC checkout `managed`.
+- This is still a contract-only increment: no resolver, apply orchestration, Dispatcher registration or menu migration is included.
+
+Exact-HEAD CI:
+- Push shell checks run [49367446878](https://github.com/brusvv/server-deployment/actions/runs/49367446878): **PASS** — Fast/static job [151930975640](https://github.com/brusvv/server-deployment/actions/runs/49367446878) and Integration/filesystem job [151930976112](https://github.com/brusvv/server-deployment/actions/runs/49367446878).
+- PR shell checks run [49367461241](https://github.com/brusvv/server-deployment/actions/runs/49367461241): **PASS** — Fast/static job [151930930885](https://github.com/brusvv/server-deployment/actions/runs/49367461241) and Integration/filesystem job [151930931277](https://github.com/brusvv/server-deployment/actions/runs/49367461241).
+- PR Migration/API fixtures run [49367461339](https://github.com/brusvv/server-deployment/actions/runs/49367461339): **PASS**, job [151930930952](https://github.com/brusvv/server-deployment/actions/runs/49367461339).
+
+Next: implement the strictly read-only resolver specified in [ROUTING_DLC_PREPARE_ACTION_DESIGN.md](ROUTING_DLC_PREPARE_ACTION_DESIGN.md). Resolve GitHub branch/manifest data in isolated temporary storage; local generation source remains external and read-only; inspect managed targets independently; clean temporary material on every path and fail closed on cleanup ambiguity. Do not fetch or checkout either managed target during plan construction.
+
+No VPS, Panel, nода, service, firewall or production configuration was touched.

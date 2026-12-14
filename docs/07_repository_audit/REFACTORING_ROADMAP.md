@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest implementation baseline:** `4d9643bab9279ec14aecfe8054c1a86889c4ec26` (2026-12-14; push Fast/static and Integration/filesystem passed; matching PR Integration still running at checkpoint).  
+**Latest implementation baseline:** `c90c9f63e7766c4b7214feaa90158ac3f8538937` (2026-12-14; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions, `backup.create` and `routing.generation.source.select` use the shared dispatcher; the typed plan/result contract is consumed by the first config-only mutation workflow. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
 
@@ -771,3 +771,35 @@ Exact-HEAD CI:
 Next implementation slice: a strictly read-only resolver for the two checkout resources. It must not call `prepare_generation_source()`, fetch into either managed target, or mutate the installed routing-sources checkout. Resolve remote manifest material in isolated temporary storage, clean it on every exit path, and fail closed on cleanup ambiguity. Inspect each managed target independently and produce observations only; no apply, Dispatcher registration or menu migration in this slice.
 
 PR #18 remains Draft and unmerged. No VPS, Panel, node, service, firewall or production configuration was touched.
+
+
+## 25. ActionPlanV2 per-resource ownership — exact-HEAD accepted (2026-12-14)
+
+Implementation HEAD: `c90c9f63e7766c4b7214feaa90158ac3f8538937`. PR #18 remains open, Draft and unmerged.
+
+`ActionPlanV2.build()` now accepts `ownership_by_resource`. When supplied, the mapping must contain exactly the plan resource IDs. This preserves the existing `ownership="managed"` default and enables the mixed ownership required by `routing.dlc.prepare`:
+- GitHub generation snapshot: managed checkout.
+- Local installed generation source: external read-only resource.
+- Pinned DLC checkout: managed checkout.
+
+Mixed-ownership construction, exact mapping validation and strict-parser round-trip tests are included.
+
+Exact-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49367446878](https://github.com/brusvv/server-deployment/actions/runs/49367446878).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49367461241](https://github.com/brusvv/server-deployment/actions/runs/49367461241).
+- PR Migration/API fixtures: **PASS**, run [49367461339](https://github.com/brusvv/server-deployment/actions/runs/49367461339).
+
+### Next bounded implementation slice: read-only resolver
+
+Implement the resolver only; do not implement apply, confirmation, Dispatcher registration or menu migration in the same batch.
+
+1. Resolve source mode from the current configuration without calling `prepare_generation_source()`.
+2. In GitHub mode, resolve an immutable branch commit and load/validate its manifest in isolated temporary storage. Do not fetch into the generation snapshot target.
+3. In local mode, read the configured installed repository and manifest without modifying it; model it as `external`, not a managed snapshot.
+4. Resolve active provider configuration, including supported external overrides, before deriving DLC repository/ref/commit. Include only inputs that can affect those resolved values in the plan identity; document and test the precedence.
+5. Inspect generation snapshot and DLC target independently: canonical path, symlink/path safety, origin, HEAD, cleanliness and absent/present/unknown state. Do not convert unreadable or conflicting targets into absent.
+6. Build `ActionPlanV2` with exact per-resource ownership. Planning must not fetch/checkout either managed target or mutate the installed local source.
+7. Clean temporary remote material on every exit path. Cleanup ambiguity must fail closed with a concrete recovery reference and must never return a successful plan.
+8. Add tests for local/GitHub modes, provider/override precedence, absent/present/dirty/symlink/origin mismatch, remote failures and temporary cleanup failures.
+
+After this slice, run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows. Only then proceed to lock-time revalidation and resource-specific apply boundaries. Keep artifact generation, Panel synchronization and firewall operations out of scope. No mutating CLI route is permitted.
