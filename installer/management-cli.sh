@@ -14,6 +14,7 @@ Usage:
   manage.sh --help
   manage.sh status --json
   manage.sh preflight config
+  manage.sh diagnostics cascade-audit --role A|B
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
   manage.sh routing diagnostics
@@ -31,6 +32,8 @@ Usage:
 Commands:
   preflight config
       Run the read-only installer configuration preflight (human-readable output).
+  diagnostics cascade-audit --role A|B
+      Run the read-only cascade audit for the selected VPS role.
   status --json
       Read-only host and deployment overview snapshot (JSON; partial v1).
   routing inspect [--all-inbounds]
@@ -105,6 +108,11 @@ case "$1" in
     [[ "${2:-}" == --json && $# -eq 2 ]] || fail_usage "expected: status --json"
     source "$ROOT_DIR/installer/management-actions.sh"
     management_action system.overview.inspect --json
+    ;;
+  diagnostics)
+    [[ "${2:-}" == cascade-audit && "${3:-}" == --role && ( "${4:-}" == A || "${4:-}" == B ) && $# -eq 4 ]] || fail_usage "expected: diagnostics cascade-audit --role A|B"
+    source "$ROOT_DIR/installer/management-actions.sh"
+    management_action diagnostics.cascade.audit --role "$4"
     ;;
   routing)
     case "${2:-}" in
