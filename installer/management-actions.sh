@@ -162,6 +162,10 @@ management_action() {
       (($# == 0)) || { printf 'ERROR: protection.xrayserverguard.allowlist.inspect does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status
       ;;
+    routing.clientwhitelist.inspect)
+      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.inspect does not accept arguments.\\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/client_protection.py" status
+      ;;
     protection.nftablesguard.preview)
       (($# == 0)) || { printf 'ERROR: protection.nftablesguard.preview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview
