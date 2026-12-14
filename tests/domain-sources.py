@@ -588,8 +588,17 @@ with tempfile.TemporaryDirectory() as temp:
     backup_dir = root / "backups"
     source.write_text("schema_version: 1\n", encoding="utf-8")
     real_link = os.link
-    with patch.object(pm.os, "link", side_effect=[FileExistsError(), real_link]):
+    link_attempts = {"count": 0}
+
+    def collide_once(source_path, target_path):
+        link_attempts["count"] += 1
+        if link_attempts["count"] == 1:
+            raise FileExistsError()
+        return real_link(source_path, target_path)
+
+    with patch.object(pm.os, "link", side_effect=collide_once):
         backup = pm._backup_domain_source_file(source, backup_dir=backup_dir)
+    assert link_attempts["count"] == 2
     assert backup.name.endswith("-1.yaml")
     assert backup.read_bytes() == source.read_bytes()
     assert stat.S_IMODE(backup.stat().st_mode) == 0o600
