@@ -221,7 +221,7 @@ Next: validate the source-preview slice, then migrate backup listing and cascade
 - Kept the existing `checks/cascade-audit.sh` implementation and output. It remains read-only and does not inspect secrets.
 - Updated the action registry, menu catalog, dispatcher, TUI, CLI, CLI fixture tests and action-contract tests.
 - Current counts: 21 registered actions; 60 menu entries / 57 distinct IDs; 20 shared dispatcher / 40 legacy direct; legacy safety: 4 read-only, 35 mutating, 1 destructive.
-- Four read-only legacy menu actions remain: `backup.list`, `remnawave.client_templates.inspect`, `routing.source_updates.report`, and `remnawave.users.audit`.
+- Four read-only legacy menu actions remain: `backup.list`, `remnawave.clienttemplates.inspect`, `routing.source_updates.report`, and `remnawave.users.audit`.
 - First CI attempt caught a missing fixture environment variable; the follow-up caught a catalog action-ID mismatch. Both were corrected. The migration/API fixture run passed on `bc89fea`; Fast/static and Integration/filesystem checks for that exact code HEAD were pending at the time of this checkpoint update.
 - Documentation was refreshed in subsequent commits. Re-check CI on the latest documentation HEAD before treating the branch state as fully green.
 
@@ -242,12 +242,12 @@ No VPS changes. PR #18 remains Draft and unmerged.
 - Backup creation and restore remain outside this action; restore remains fail-closed.
 - Added CLI fixture and action-contract checks for dispatcher mapping, root enforcement metadata/backend and validator invocation.
 - Counts: 22 registered actions; 60 menu entries / 57 distinct IDs; 21 shared dispatcher / 39 legacy direct; legacy safety: 3 read-only, 35 mutating, 1 destructive.
-- Remaining read-only legacy menu actions: `remnawave.client_templates.inspect`, `routing.source_updates.report`, `remnawave.users.audit`.
+- Remaining read-only legacy menu actions: `remnawave.clienttemplates.inspect`, `routing.source_updates.report`, `remnawave.users.audit`.
 - CI was running on implementation HEAD at the time of this checkpoint. Documentation commits follow; verify all checks on the latest HEAD before accepting the slice.
 
 ### Next action
 
-Review `remnawave.client_templates.inspect`. Preserve Panel/API permission boundaries and ensure no API tokens, credentials or other secrets are included in output. Migrate only the read-only inspection path.
+Review `remnawave.clienttemplates.inspect`. Preserve Panel/API permission boundaries and ensure no API tokens, credentials or other secrets are included in output. Migrate only the read-only inspection path.
 
 No VPS changes. PR #18 remains Draft and unmerged.
 
@@ -266,8 +266,8 @@ No VPS changes. PR #18 remains Draft and unmerged.
 
 ## 12. Xray template inspection action migration — implementation HEAD `f860806ab0b12414a9761c048260c77229641cec`
 
-- Registered `remnawave.client_templates.inspect` as a read-only shared action.
-- Replaced the TUI's direct `api.py inspect-client-xray` call with `management_action remnawave.client_templates.inspect`.
+- Registered `remnawave.clienttemplates.inspect` as a read-only shared action.
+- Replaced the TUI's direct `api.py inspect-client-xray` call with `management_action remnawave.clienttemplates.inspect`.
 - Added CLI route `routing subscriptions inspect-xray-template`; missing and extra arguments are rejected.
 - Kept the existing backend and its read-only behavior. The shared API token is checked for `subscription-templates`; the Host-binding subcheck requires `client-host-inspector` on the same unified token.
 - Added registry/dispatcher/TUI/CLI contract assertions and CLI fixture coverage.
