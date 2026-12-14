@@ -334,7 +334,7 @@ with tempfile.TemporaryDirectory() as temp:
     }
     fake_data = root / "dlc" / "data"
     fake_data.mkdir(parents=True)
-    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
          patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
         pm.save_domain_source_overrides(
             first, confirmed=True, override_file=override_path, backup_dir=backup_dir
