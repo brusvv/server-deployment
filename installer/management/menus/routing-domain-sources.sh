@@ -70,7 +70,7 @@ manage_domain_sources_menu() {
     case "$choice" in
       1) manage_domain_source_settings_menu ;;
       2) manage_run "$(_menu_t manage_routing_prepare_dlc)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc ;;
-      3) manage_run "$(_menu_t manage_routing_source_preview)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview ;;
+      3) manage_run "$(_menu_t manage_routing_source_preview)" management_action routing.clientwhitelist.sourcespreview ;;
       4) manage_run "$(_menu_t manage_routing_update_whitelist)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update ;;
       5) manage_run "$(_menu_t manage_routing_sources_show)" management_action routing.sources.list ;;
       0) return 0 ;;
