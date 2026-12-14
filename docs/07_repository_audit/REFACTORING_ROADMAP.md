@@ -451,3 +451,18 @@ The remaining legacy mutations have been grouped by resource family in [Mutating
 The first vertical slice is `backup.create`: it is local-only, has an existing archive validator, stages and publishes without overwriting, and has focused filesystem fixtures. Its plan/confirm/revalidate/apply/journal/verify/recovery contract is specified in the inventory. Restore remains disabled and no mutating CLI route is authorized by this decision.
 
 Do not start by wrapping every legacy call in a generic dispatcher. First prove the lifecycle end to end for backup creation, including interrupted-operation and ambiguous-result tests. Then extract only the reusable typed plan/result/journal primitives that the next config-only workflow actually needs.
+
+
+## Backup lifecycle implementation checkpoint — 2026-12-14
+
+Implementation HEAD: `f057da3f6295d30d1ec7ffd01e763050ec9767e8`.
+
+- Added a backup-specific plan display and mandatory TTY approval; this deliberately bypasses the generic `SD_ASSUME_YES` shortcut.
+- The displayed plan includes destination, included source roots, excluded system/data classes and a SHA-256 digest.
+- The source-root set and destination digest are recomputed after approval; stale plans fail before staging.
+- Updated the filesystem test to use a PTY and prove that decline creates no archive even when `SD_ASSUME_YES=1`.
+- Existing archive format, archive validator semantics, staging and no-overwrite publication are unchanged.
+- This is only the first lifecycle increment. Journal, crash reconciliation, final-path verification and fault-injection remain open. The action remains legacy-direct and no mutating CLI route was added.
+- PR checks for this exact code HEAD: migration/API fixtures passed; Fast/static and Integration/filesystem were queued/in progress at the last status read. Do not treat this checkpoint as CI-accepted until all jobs complete successfully on the current HEAD.
+
+Next: implement the private append-only journal and interrupted-operation reconciliation under the existing `STATE_DIR`; validate the archive again at its final published path; add fault-injection coverage before dispatcher migration.
