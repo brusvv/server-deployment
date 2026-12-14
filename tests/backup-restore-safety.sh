@@ -38,9 +38,9 @@ run_backup() {
   for arg in "$@"; do printf -v quoted_args '%s %q' "$quoted_args" "$arg"; done
   command="env SD_ROOT=$(printf '%q' "$fixture") SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash $(printf '%q' "$fixture/backup.sh")$quoted_args"
   if [[ "$EUID" == 0 ]]; then
-    printf 'y\\n' | script -q -e -c "$command" /dev/null
+    printf 'y\n' | script -q -e -c "$command" /dev/null
   else
-    printf 'y\\n' | sudo -n script -q -e -c "$command" /dev/null
+    printf 'y\n' | sudo -n script -q -e -c "$command" /dev/null
   fi
 }
 
@@ -48,9 +48,9 @@ run_backup_decline() {
   local command
   command="env SD_ROOT=$(printf '%q' "$fixture") SD_MODE=run SD_DRY_RUN=0 SD_ASSUME_YES=1 bash $(printf '%q' "$fixture/backup.sh") create"
   if [[ "$EUID" == 0 ]]; then
-    printf 'n\\n' | script -q -e -c "$command" /dev/null
+    printf 'n\n' | script -q -e -c "$command" /dev/null
   else
-    printf 'n\\n' | sudo -n script -q -e -c "$command" /dev/null
+    printf 'n\n' | sudo -n script -q -e -c "$command" /dev/null
   fi
 }
 
