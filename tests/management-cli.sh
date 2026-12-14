@@ -65,7 +65,10 @@ grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    ingress.providers.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q 'management_action ingress.providers.inspect' "$ROOT/installer/management-cli.sh"
-! grep -Fq 'python3 "$ROOT_DIR/checks/ingress-provider-discover.py"' "$ROOT/installer/management-cli.sh"
+if grep -Fq "python3 \"\$ROOT_DIR/checks/ingress-provider-discover.py\"" "$ROOT/installer/management-cli.sh"; then
+  echo "provider discovery CLI bypasses the shared dispatcher" >&2
+  exit 1
+fi
 grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "${MENU_SOURCES[@]}"
 
 help="$("$TMP/manage.sh" --help)"
