@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Read-only routing.dlc.prepare resolver regressions."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import sys
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from routing import dlc_prepare
+from management.action_contracts import ObservedResourceState
+
+
+def git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(path), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+class ResolverTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.local = self.root / "source"
+        self.local.mkdir()
+        git_init = subprocess.run(["git", "init", "-b", "main", str(self.local)],
+                                  check=True, capture_output=True, text=True)
+        git(self.local, "config", "user.email", "test@example.invalid")
+        git(self.local, "config", "user.name", "Resolver Test")
+        (self.local / "tracked.txt").write_text("baseline\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt")
+        git(self.local, "commit", "-m", "baseline")
+        git(self.local, "remote", "add", "origin", "https://github.com/example/source.git")
+        self.commit = git(self.local, "rev-parse", "HEAD")
+        self.config = self.root / "generation-source.yaml"
+        self.provider = self.root / "provider.yaml"
+        self.overrides = self.root / "overrides.yaml"
+        self.snapshot = self.root / "snapshot"
+        self.dlc_state = self.root / "state"
+        self.dlc_target = self.dlc_state / "routing" / "sources" / "domain-list-community"
+        self.manifest = {
+            "dlc": {
+                "repository": "https://github.com/v2fly/domain-list-community.git",
+                "release": "20261214000000",
+                "commit": "a" * 40,
+                "tags": ["geolocation-!cn"],
+            }
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def build(self, mode="local"):
+        patches = [
+            mock.patch.object(dlc_prepare.generation_source, "read_source_config",
+                              return_value={"schema_version": 1, "source": mode}),
+            mock.patch.object(dlc_prepare.generation_source, "_source_config_fingerprint",
+                              return_value="b" * 64),
+            mock.patch.object(dlc_prepare, "load_provider_config", return_value=(None, None)),
+            mock.patch.object(dlc_prepare, "load_source_override", return_value=(None, None)),
+            mock.patch.object(dlc_prepare, "load_source_manifest", return_value=self.manifest),
+            mock.patch.object(dlc_prepare, "checkout_path", return_value=self.dlc_target),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return dlc_prepare.build_routing_dlc_prepare_plan(
+            generation_config_path=self.config,
+            generation_snapshot_path=self.snapshot,
+            dlc_state_dir=self.dlc_state,
+            provider_config_path=self.provider,
+            overrides_path=self.overrides,
+            local_repository_root=self.local,
+            repository_url="https://github.com/example/source.git",
+        )
+
+    def test_local_source_is_external_and_read_only(self):
+        before = git(self.local, "rev-parse", "HEAD")
+        plan = self.build("local")
+        self.assertEqual(plan.targets[0].ownership, "external")
+        self.assertEqual(plan.targets[1].ownership, "managed")
+        self.assertEqual(plan.resources[0].target_path, str(self.local))
+        self.assertEqual(plan.resources[0].observed_state, ObservedResourceState.PRESENT)
+        self.assertEqual(plan.resources[1].observed_state, ObservedResourceState.ABSENT)
+        self.assertEqual(git(self.local, "rev-parse", "HEAD"), before)
+        self.assertFalse(self.dlc_target.exists())
+        self.assertFalse(self.snapshot.exists())
+        self.assertTrue(plan.verify_digest())
+
+    def test_local_dirty_source_is_observed_not_modified(self):
+        (self.local / "tracked.txt").write_text("operator edit\n", encoding="utf-8")
+        plan = self.build("local")
+        self.assertFalse(plan.resources[0].worktree_clean)
+        self.assertEqual((self.local / "tracked.txt").read_text(encoding="utf-8"), "operator edit\n")
+
+    def test_symlink_target_fails_closed(self):
+        link = self.root / "snapshot"
+        link.symlink_to(self.local, target_is_directory=True)
+        with mock.patch.object(dlc_prepare.generation_source, "read_source_config",
+                               return_value={"schema_version": 1, "source": "github"}):
+            with self.assertRaises(dlc_prepare.RoutingDLCPreparePlanError):
+                dlc_prepare.build_routing_dlc_prepare_plan(
+                    generation_config_path=self.config, generation_snapshot_path=link,
+                    dlc_state_dir=self.dlc_state, provider_config_path=self.provider,
+                    overrides_path=self.overrides, local_repository_root=self.local,
+                    repository_url="https://github.com/example/source.git",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

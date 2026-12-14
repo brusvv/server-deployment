@@ -1,0 +1,181 @@
+"""Read-only planner for routing.dlc.prepare."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from typing import Any
+
+from management.action_contracts import ActionPlanV2, ObservedResourceState, ResourceObservation
+from routing import generation_source
+from routing.domain_sources import DEFAULT_OVERRIDE_FILE, load_source_override
+from routing.source_provider import DEFAULT_PROVIDER_FILE, load_provider_config, checkout_path
+from routing.whitelist.dlc import load_source_manifest
+
+
+class RoutingDLCPreparePlanError(RuntimeError):
+    """The read-only DLC prepare plan could not be resolved safely."""
+
+
+_MISSING = hashlib.sha256(b"routing.dlc.prepare:missing:v1").hexdigest()
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _git(root: Path, *args: str, timeout: int = 60) -> str:
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], check=True,
+                                capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RoutingDLCPreparePlanError(f"Git observation failed for {root}: {exc}") from exc
+    return result.stdout.strip()
+
+
+def _safe_path(value: str | Path, label: str) -> Path:
+    path = Path(value).expanduser().absolute()
+    for part in (path, *path.parents):
+        if part.is_symlink():
+            raise RoutingDLCPreparePlanError(f"symlink in {label} path: {part}")
+    return path
+
+
+def _canonical_remote(value: str) -> str:
+    value = value.strip()
+    if value.startswith("git@github.com:"):
+        value = "https://github.com/" + value.split(":", 1)[1]
+    elif value.startswith("ssh://git@github.com/"):
+        value = "https://github.com/" + value[len("ssh://git@github.com/"):]
+    return value.removesuffix(".git").rstrip("/")
+
+
+def _inspect(*, resource_id: str, kind: str, target: Path, repository: str,
+             requested_ref: str, desired_commit: str) -> ResourceObservation:
+    if not target.exists():
+        return ResourceObservation(resource_id, kind, str(target), repository, requested_ref,
+                                   desired_commit, ObservedResourceState.ABSENT)
+    if not target.is_dir() or target.is_symlink():
+        raise RoutingDLCPreparePlanError(f"{kind} target is not a real directory: {target}")
+    head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+    origin = _git(target, "remote", "get-url", "origin")
+    if not _SHA_RE.fullmatch(head) or not origin or _canonical_remote(origin) != _canonical_remote(repository):
+        raise RoutingDLCPreparePlanError(f"{kind} checkout has an invalid HEAD or mismatched origin")
+    clean = not bool(_git(target, "status", "--porcelain", "--untracked-files=all"))
+    return ResourceObservation(resource_id, kind, str(target), repository, requested_ref,
+                               desired_commit, ObservedResourceState.PRESENT, head, origin, clean)
+
+
+def _github_source(repository: str, branch: str, provider_path: Path,
+                   overrides_path: Path) -> tuple[str, dict[str, Any]]:
+    temp_root = Path(tempfile.mkdtemp(prefix="sd-dlc-plan-"))
+    source = temp_root / "source"
+    primary: Exception | None = None
+    try:
+        subprocess.run(["git", "clone", "--quiet", "--depth=1", "--no-checkout",
+                        "--branch", branch, repository, str(source)],
+                       check=True, capture_output=True, text=True, timeout=180)
+        _git(source, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+        commit = _git(source, "rev-parse", "--verify", "HEAD^{commit}")
+        if not _SHA_RE.fullmatch(commit):
+            raise RoutingDLCPreparePlanError("remote generation source did not resolve to a full commit SHA")
+        manifest = load_source_manifest(
+            source / generation_source.MANIFEST_RELATIVE,
+            overrides_path=overrides_path, provider_config_path=provider_path,
+            repository_root=source,
+        )
+        return commit, manifest
+    except Exception as exc:
+        primary = exc
+        if isinstance(exc, RoutingDLCPreparePlanError):
+            raise
+        raise RoutingDLCPreparePlanError(f"could not resolve GitHub generation source: {exc}") from exc
+    finally:
+        try:
+            shutil.rmtree(temp_root)
+        except OSError as cleanup:
+            message = f"temporary source cleanup failed at {temp_root}: {cleanup}"
+            if primary:
+                message = f"{primary}; {message}"
+            raise RoutingDLCPreparePlanError(message) from cleanup
+
+
+def build_routing_dlc_prepare_plan(
+    *, generation_config_path: str | Path | None = None,
+    generation_snapshot_path: str | Path | None = None,
+    dlc_state_dir: str | Path | None = None,
+    provider_config_path: str | Path | None = None,
+    overrides_path: str | Path | None = None,
+    local_repository_root: str | Path | None = None,
+    repository_url: str | None = None,
+) -> ActionPlanV2:
+    """Resolve desired immutable commits and inspect targets without modifying them."""
+    config_path = _safe_path(generation_config_path or generation_source.CONFIG_FILE, "generation config")
+    snapshot = _safe_path(generation_snapshot_path or generation_source.SNAPSHOT_DIR, "generation snapshot")
+    provider_path = _safe_path(provider_config_path or DEFAULT_PROVIDER_FILE, "provider config")
+    override_path = _safe_path(overrides_path or DEFAULT_OVERRIDE_FILE, "source overrides")
+    local_root = _safe_path(local_repository_root or generation_source.ROOT, "local generation source")
+    state_dir = Path(dlc_state_dir or os.environ.get("STATE_DIR", "/var/lib/server-deployment")).expanduser().absolute()
+    mode = generation_source.read_source_config(config_path)["source"]
+    repo = repository_url or generation_source.REPOSITORY_URL
+
+    try:
+        _, provider_hash = load_provider_config(provider_path)
+        _, override_hash = load_source_override(override_path)
+    except Exception as exc:
+        raise RoutingDLCPreparePlanError(f"provider/override configuration is invalid: {exc}") from exc
+    provider_hash = provider_hash or _MISSING
+    override_hash = override_hash or _MISSING
+
+    if mode == "github":
+        branch = generation_source._active_branch(local_root, repo)
+        generation_commit, manifest = _github_source(repo, branch, provider_path, override_path)
+        generation_target, generation_repo = snapshot, repo
+        generation_ref, generation_owner = branch, "managed"
+        generation_kind = "generation_snapshot"
+    elif mode == "local":
+        generation_commit = _git(local_root, "rev-parse", "--verify", "HEAD^{commit}")
+        generation_repo = _git(local_root, "remote", "get-url", "origin")
+        if not _SHA_RE.fullmatch(generation_commit) or not generation_repo:
+            raise RoutingDLCPreparePlanError("local generation source has no valid HEAD/origin")
+        manifest = load_source_manifest(
+            local_root / generation_source.MANIFEST_RELATIVE,
+            overrides_path=override_path, provider_config_path=provider_path,
+            repository_root=local_root,
+        )
+        generation_target, generation_ref, generation_owner = local_root, "local-working-tree", "external"
+        generation_kind = "local_generation_source"
+    else:
+        raise RoutingDLCPreparePlanError(f"unsupported generation source mode: {mode}")
+
+    provider_id = manifest.get("_source_provider_id", "v2fly")
+    dlc_repo, dlc_ref, dlc_commit = (
+        manifest["dlc"]["repository"], manifest["dlc"]["release"], manifest["dlc"]["commit"]
+    )
+    dlc_target = _safe_path(checkout_path(provider_id, dlc_commit, state_dir=state_dir), "DLC checkout")
+
+    observations = (
+        _inspect(resource_id="checkout:generation", kind=generation_kind,
+                 target=generation_target, repository=generation_repo,
+                 requested_ref=generation_ref, desired_commit=generation_commit),
+        _inspect(resource_id="checkout:dlc", kind="pinned_dlc", target=dlc_target,
+                 repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
+    )
+    config_hash = generation_source._source_config_fingerprint(config_path)
+    return ActionPlanV2.build(
+        "routing.dlc.prepare", resources=observations,
+        ownership_by_resource={"checkout:generation": generation_owner, "checkout:dlc": "managed"},
+        preconditions=(
+            "Generation source selector SHA256: " + config_hash,
+            "Provider configuration SHA256: " + provider_hash,
+            "Source overrides SHA256: " + override_hash,
+            "Targets must be revalidated under their resource locks before apply",
+            "Planning performs no target fetch, checkout, creation, or local source mutation",
+        ),
+        expected_effects=(
+            "Synchronize the generation snapshot to the resolved immutable generation commit",
+            "Prepare the pinned DLC checkout at the resolved immutable DLC commit",
+        ),
+        confirmation_required=True,
+    )

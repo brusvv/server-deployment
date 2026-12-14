@@ -107,7 +107,7 @@ python3 -m py_compile \
   tests/domain-sources.py \
   tests/uninstall-contracts.py
 
-echo "== Test manifest integrity =="
+python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py\n\necho "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="

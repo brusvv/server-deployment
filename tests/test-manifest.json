@@ -1012,6 +1012,19 @@
         "python3"
       ],
       "notes": "Pure immutable ActionPlan/ActionResult contract tests for stable operation identity, resource/state fingerprints, deterministic plan digest, safe operator messages and normalized terminal outcomes. No execution, persistence, host inspection or mutation."
+    },
+    {
+      "id": "routing-dlc-prepare-resolver",
+      "path": "tests/routing-dlc-prepare-resolver.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_git_fixtures_and_fault_checks",
+      "requires": [
+        "python3",
+        "git"
+      ],
+      "notes": "Read-only routing.dlc.prepare plan resolution: local source ownership, typed checkout observations, dirty-state reporting, symlink rejection and proof that planning does not mutate or create either target checkout."
     }
   ],
   "required_coverage": [
