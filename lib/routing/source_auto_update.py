@@ -1061,7 +1061,7 @@ def main() -> int:
                 print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
                 return 1
             if report_text is not None:
-                print(report_text, end="" if report_text.endswith("\\n") else "\\n")
+                print(report_text, end="" if report_text.endswith("\n") else "\n")
             else:
                 print(json.dumps({"mode": "NO_REPORT"}, ensure_ascii=False, indent=2))
             return 0
