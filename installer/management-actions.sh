@@ -193,6 +193,10 @@ management_action() {
       (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.inspect does not accept arguments.\\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/client_protection.py" status
       ;;
+    remnawave.users.audit)
+      (($# == 0)) || { printf 'ERROR: remnawave.users.audit does not accept arguments.\n' >&2; return 2; }
+      bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" audit
+      ;;
     remnawave.clienttemplates.inspect)
       (($# == 0)) || { printf 'ERROR: remnawave.clienttemplates.inspect does not accept arguments.\\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray
