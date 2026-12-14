@@ -321,6 +321,7 @@ remnawave_users_migrate() (
 # Read-only preflight for the related Remnawave tables. No INSERT/UPDATE/DELETE
 # is performed here; the target IDs are obtained from read-only API responses.
 remnawave_users_related_audit() (
+    umask 077
     header "$(_users_msg "Remnawave related-data audit (read-only)" "Аудит связанных данных Remnawave (только чтение)")"
     local panel_dir="${REMNAWAVE_DIR:-/opt/remnawave}"
     [ -f "$panel_dir/docker-compose.yml" ] || { err "$(_users_msg "Source Panel was not found." "Исходная панель не найдена.")"; return 1; }
@@ -425,14 +426,15 @@ remnawave_users_related_audit() (
         username_encoded=$(printf '%s' "$username" | jq -sRr @uri)
         http_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
             -K "$auth_config" "$target_url/api/users/by-username/$username_encoded") || http_code="000"
-        if [ "$http_code" = "200" ] && jq -e --argjson source "$user_line" '
+        if [ "$http_code" = "200" ] && jq -e --arg username "$username" --slurpfile source "$source_json" '
+            ($source[0].users[] | select(.username == $username)) as $source_user |
             .response as $target |
             ($target.id|type=="number" and . <= 9007199254740991) and
-            ($target.username==$source.username) and
-            ($target.shortUuid==$source.short_uuid) and
-            ($target.vlessUuid==$source.vless_uuid) and
-            ($target.trojanPassword==$source.trojan_password) and
-            ($target.ssPassword==$source.ss_password)
+            ($target.username==$source_user.username) and
+            ($target.shortUuid==$source_user.short_uuid) and
+            ($target.vlessUuid==$source_user.vless_uuid) and
+            ($target.trojanPassword==$source_user.trojan_password) and
+            ($target.ssPassword==$source_user.ss_password)
         ' "$response" >/dev/null 2>&1; then
             users_mapped=$((users_mapped+1))
         else
