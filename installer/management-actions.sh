@@ -35,6 +35,12 @@ management_action() {
       [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.generation.source.select requires an interactive TTY.\n' >&2; return 1; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set "$source"
       ;;
+    routing.dlc.prepare)
+      (($# == 0)) || { printf 'ERROR: routing.dlc.prepare does not accept arguments.\n' >&2; return 2; }
+      [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.dlc.prepare requires an interactive TTY.\n' >&2; return 1; }
+      [[ "$EUID" -eq 0 ]] || { printf 'ERROR: routing.dlc.prepare requires root privileges.\n' >&2; return 1; }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc-action
+      ;;
     routing.sources.edit)
       (($# == 0)) || { printf 'ERROR: routing.sources.edit does not accept arguments.\n' >&2; return 2; }
       [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.sources.edit requires an interactive TTY.\n' >&2; return 1; }
