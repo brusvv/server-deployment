@@ -838,3 +838,19 @@ Next bounded slice:
 6. Migrate the current TUI menu callsite through Dispatcher only after the resource execution contract and fault matrix pass.
 
 Do not add a mutating CLI route. Artifact generation, Panel synchronization and firewall operations remain out of scope. PR #18 remains Draft and unmerged; production remains untouched.
+
+
+## routing.dlc.prepare — lock-time revalidation checkpoint (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact implementation HEAD: `69fc1098de43128d2a61419e4022117fdb07fb1b`.
+
+- Read-only planning now resolves GitHub source from the selected remote-tracking ref and checks out only the resulting immutable commit SHA in a disposable temporary clone.
+- Exact-HEAD push shell checks run [49397641996](https://github.com/brusvv/server-deployment/actions/runs/49397641996): Fast/static and Integration/filesystem **PASS**.
+- Exact-HEAD PR shell checks run [49397658134](https://github.com/brusvv/server-deployment/actions/runs/49397658134): Fast/static and Integration/filesystem **PASS**.
+- Multiprocess lock regression uses the `spawn` start method to avoid inherited lock descriptors; waiter blocks, then rejects the stale observation after lock release.
+- Resolver tests are explicitly executed by `tests/ci-fast.sh`.
+
+Next: add an explicit independence regression for generation and DLC resource locks, then implement the apply boundary while retaining each writer's exact lock identity across revalidation and mutation. Preserve partial outcomes; do not claim cross-resource atomicity. Avoid creating checkout parents as an incidental planning side effect unless the plan explicitly authorizes that state-directory preparation. No Dispatcher/menu migration yet.
+
+PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.

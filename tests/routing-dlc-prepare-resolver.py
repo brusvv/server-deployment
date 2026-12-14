@@ -218,6 +218,23 @@ class ResolverTests(unittest.TestCase):
             dlc.parent / ".domain-list-community.lock",
         )
 
+    def test_generation_and_dlc_resource_locks_are_independent(self):
+        plan = self.build("github", self.bare.as_uri())
+        generation = next(item for item in plan.resources if item.resource_id == "checkout:generation")
+        dlc = next(item for item in plan.resources if item.resource_id == "checkout:dlc")
+        generation_lock = dlc_prepare._resource_lock_path(generation)
+        dlc_lock = dlc_prepare._resource_lock_path(dlc)
+        self.assertNotEqual(generation_lock, dlc_lock)
+
+        with dlc_prepare.locked_resource_revalidation(plan, "checkout:generation") as generation_state:
+            self.assertEqual(generation_state.observed_state, ObservedResourceState.ABSENT)
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc") as dlc_state:
+                self.assertEqual(dlc_state.observed_state, ObservedResourceState.ABSENT)
+
+        for lock in (generation_lock, dlc_lock):
+            self.assertTrue(lock.is_file())
+            self.assertEqual(os.stat(lock).st_mode & 0o777, 0o600)
+
     def test_locked_revalidation_uses_shared_sibling_lock_and_accepts_fresh_state(self):
         plan = self.build("local")
         with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc") as observed:

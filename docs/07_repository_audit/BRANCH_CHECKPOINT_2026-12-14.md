@@ -691,3 +691,19 @@ Exact-HEAD CI for code HEAD `903b3380...`:
 - PR Migration/API fixtures: **PASS**, run [49389800924](https://github.com/brusvv/server-deployment/actions/runs/49389800924).
 
 Next: establish lock-time revalidation using the existing lock identity for each resource; then add process-level concurrency tests, separate apply boundaries, partial results and recovery mapping. No Dispatcher or menu migration yet. No mutating CLI route. No VPS, Panel, нода, service, firewall or production configuration touched.
+
+
+## routing.dlc.prepare — immutable resolver and lock revalidation (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact code HEAD: `69fc1098de43128d2a61419e4022117fdb07fb1b`.
+
+The read-only resolver, typed resource observations, strict plan parser and lock-time revalidation are present. GitHub generation source resolution now uses the selected `refs/remotes/origin/<branch>` ref, validates a full commit SHA, and checks out that immutable SHA in the temporary clone. This fixes the local bare-remote regression without relying on `FETCH_HEAD`.
+
+Exact-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49397641996](https://github.com/brusvv/server-deployment/actions/runs/49397641996), jobs [152038490085](https://github.com/brusvv/server-deployment/actions/runs/49397641996/job/152038490085) and [152038490915](https://github.com/brusvv/server-deployment/actions/runs/49397641996/job/152038490915).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49397658134](https://github.com/brusvv/server-deployment/actions/runs/49397658134), jobs [152038543340](https://github.com/brusvv/server-deployment/actions/runs/49397658134/job/152038543340) and [152038542663](https://github.com/brusvv/server-deployment/actions/runs/49397658134/job/152038542663).
+
+The next bounded slice is a regression proving that the generation snapshot and DLC checkout locks are independent, followed by apply orchestration with lock retention across mutation and typed partial/recovery outcomes. Do not migrate the menu or register the action in Dispatcher before the apply/fault matrix is accepted.
+
+PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.
