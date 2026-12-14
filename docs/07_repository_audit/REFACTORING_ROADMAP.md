@@ -601,11 +601,24 @@ Exact implementation-HEAD CI:
 - PR Fast/static + Integration/filesystem: **PASS**, run [49342526062](https://github.com/brusvv/server-deployment/actions/runs/49342526062).
 - PR Migration/API fixtures: **PASS**, run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879).
 
-Still required before Dispatcher registration:
+Dispatcher registration completed:
 
-1. Add explicit fault injection for backup name collision, backup write/fsync/read-back failure, override replace failure and post-replace read-back failure.
-2. Review the recovery reference contract and make the operator-facing recovery instruction actionable without silently retrying or overwriting.
-3. Only after the complete fault matrix passes, register `routing.sources.edit` as a TUI-only mutating action and migrate the existing menu callsite.
-4. Keep provider selection, artifact generation/update, Panel synchronization and firewall operations separate.
+- Registered `routing.sources.edit` as a mutating, root-required, TTY-required, TUI-only action.
+- The allow-listed Dispatcher rejects extra arguments, non-TTY invocation and non-root invocation before calling the backend.
+- The backend independently enforces TTY and root requirements.
+- The existing `manage_routing_sources_edit` menu item now calls `management_action routing.sources.edit`; labels and menu layout are unchanged.
+- The CLI has no route for this action. The registry explicitly records CLI exposure as disabled.
+- The action contract records exact `SAVE` confirmation, compare-and-swap lock, no-overwrite verified backup, read-back checks and manual inspection guidance for recovery-required outcomes.
+- The action result contract includes exit code 2 for `recovery_required`; the registry reflects this non-success outcome.
+- The menu catalog marks this callsite as `shared_dispatcher`.
+
+Updated inventory: **28** registered actions (25 read-only, three mutating); **60** menu entries / **56** distinct action IDs; **30** shared-dispatcher / **30** legacy-direct entries. The remaining legacy-direct entries comprise 29 mutating and one destructive action.
+
+Exact implementation-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49343597593](https://github.com/brusvv/server-deployment/actions/runs/49343597593).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49343613745](https://github.com/brusvv/server-deployment/actions/runs/49343613745).
+- PR Migration/API fixtures: **PASS**, run [49343613856](https://github.com/brusvv/server-deployment/actions/runs/49343613856).
+
+Keep provider selection, artifact generation/update, Panel synchronization and firewall operations separate. The next refactoring step is to re-audit the remaining mutating legacy-direct actions by resource lifecycle and select one bounded workflow; do not bulk-migrate them.
 
 No VPS or production state was touched. PR #18 remains Draft and unmerged.

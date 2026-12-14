@@ -551,3 +551,21 @@ Recovery-required results now carry the exact override file path and direct the 
 Exact implementation HEAD `e0ac5b78d02e4820503f19dae5d95c6ad33bb8d8`: push Fast/static + Integration/filesystem **PASS** (run [49342501717](https://github.com/brusvv/server-deployment/actions/runs/49342501717)); PR Fast/static + Integration/filesystem **PASS** (run [49342526062](https://github.com/brusvv/server-deployment/actions/runs/49342526062)); PR Migration/API fixtures **PASS** (run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879)).
 
 Remaining acceptance before Dispatcher migration: backup collision/write/fsync/read-back fault injection, override replace/read-back fault injection, and actionable recovery guidance. Do not combine with provider switching, artifact generation/update, Panel synchronization or firewall changes.
+
+
+## Dispatcher migration — `routing.sources.edit` (2026-12-14)
+
+The typed source-editor lifecycle passed its fault matrix and is now registered with the shared Dispatcher.
+
+- Registry action: `routing.sources.edit`, mutating, root-required, TTY-required, TUI-only.
+- The Dispatcher rejects arguments, non-TTY and non-root calls; the backend independently checks TTY/root.
+- The existing source editor menu callsite now invokes the Dispatcher; presentation remains unchanged.
+- No CLI route is registered.
+- Registry metadata documents exact `SAVE`, CAS, backup, verification and recovery requirements.
+- Recovery-required uses exit code 2 and identifies the override file to inspect.
+
+Current inventory: **28** registered actions (25 read-only, three mutating); **60** menu entries / **56** distinct IDs; **30** shared-dispatcher / **30** legacy-direct. Remaining legacy-direct entries: 29 mutating, one destructive.
+
+Exact implementation HEAD `3bbe91a7926d0877bd558297ce9e50a4daccce7f`: push Fast/static + Integration/filesystem **PASS** (run [49343597593](https://github.com/brusvv/server-deployment/actions/runs/49343597593)); PR Fast/static + Integration/filesystem **PASS** (run [49343613745](https://github.com/brusvv/server-deployment/actions/runs/49343613745)); PR Migration/API fixtures **PASS** (run [49343613856](https://github.com/brusvv/server-deployment/actions/runs/49343613856)).
+
+Next: re-audit the remaining mutating legacy-direct actions by resource lifecycle and select one bounded workflow. Do not bulk-migrate unrelated actions.

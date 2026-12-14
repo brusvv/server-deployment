@@ -524,3 +524,24 @@ Exact HEAD CI:
 - PR Migration/API fixtures: **PASS**, run [49342525879](https://github.com/brusvv/server-deployment/actions/runs/49342525879).
 
 The action remains legacy-direct pending final review and TUI-only Dispatcher migration. PR #18 remains Draft and unmerged. No VPS, Panel, firewall or production configuration was touched.
+
+
+## Domain source editor — Dispatcher migration complete (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `3bbe91a7926d0877bd558297ce9e50a4daccce7f`.
+
+- Registered `routing.sources.edit` as mutating, root-required, TTY-required and TUI-only.
+- Dispatcher validates the empty argument contract, TTY and root before invoking the backend; the backend independently enforces TTY and root.
+- Migrated the existing menu callsite to `management_action routing.sources.edit` without changing the label or menu layout.
+- CLI route remains disabled.
+- Registry and menu catalog record exact `SAVE` confirmation, state-fingerprint CAS, lock, verified backup publication, final verification and manual recovery inspection.
+- Recovery-required is represented by exit code 2 and a concrete override-file recovery reference.
+- Inventory: 28 registered actions (25 read-only, three mutating); 60 menu entries / 56 distinct IDs; 30 shared-dispatcher / 30 legacy-direct entries. Remaining legacy-direct: 29 mutating, one destructive.
+
+Exact HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49343597593](https://github.com/brusvv/server-deployment/actions/runs/49343597593).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49343613745](https://github.com/brusvv/server-deployment/actions/runs/49343613745).
+- PR Migration/API fixtures: **PASS**, run [49343613856](https://github.com/brusvv/server-deployment/actions/runs/49343613856).
+
+Next: audit remaining mutating legacy-direct actions by resource lifecycle, then choose one bounded workflow. Do not bulk-migrate or combine unrelated Panel/firewall/provider actions. PR #18 remains Draft and unmerged. No VPS or production state was touched.
