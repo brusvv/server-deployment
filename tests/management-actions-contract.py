@@ -46,19 +46,28 @@ def main() -> None:
                 assert requires_tty is False, action_id
             assert action.get("ownership_gate") == "not_applicable_read_only", action_id
         else:
-            assert action_id == "backup.create", action_id
+            assert action_id in {"backup.create", "routing.generation.source.select"}, action_id
             assert action.get("mutates_host") is True
             assert requires_tty is True and action.get("requires_root") is True
             assert entrypoints == {"tui"}
-            assert action.get("ownership_gate") == "backup_source_and_destination_validation"
-            mutation = action.get("mutation", {})
-            assert mutation.get("plan_required") is True
-            assert mutation.get("confirmation") == "interactive_tty_y_yes"
-            assert mutation.get("revalidate_before_apply") is True
-            assert mutation.get("journal") == "STATE_DIR/backup-operations.jsonl"
-            assert mutation.get("recovery") == "backup-specific-reconciliation"
-            assert mutation.get("verification") == ["final_path_sha256", "archive_validator"]
-            assert mutation.get("cli_exposure") == "disabled"
+            assert action.get("mutation", {}).get("plan_required") is True
+            assert action.get("mutation", {}).get("confirmation") == "interactive_tty_y_yes"
+            assert action.get("mutation", {}).get("revalidate_before_apply") is True
+            assert action.get("mutation", {}).get("cli_exposure") == "disabled"
+            if action_id == "backup.create":
+                assert action.get("ownership_gate") == "backup_source_and_destination_validation"
+                mutation = action.get("mutation", {})
+                assert mutation.get("journal") == "STATE_DIR/backup-operations.jsonl"
+                assert mutation.get("recovery") == "backup-specific-reconciliation"
+                assert mutation.get("verification") == ["final_path_sha256", "archive_validator"]
+            else:
+                assert action.get("ownership_gate") == "generation_source_config_compare_and_swap"
+                mutation = action.get("mutation", {})
+                assert mutation.get("lock") == "generation-source-config-exclusive-flock"
+                assert mutation.get("recovery") == "manual_review_if_post_replace_verification_fails"
+                assert mutation.get("verification") == [
+                    "config_read_back", "private_file_permissions", "parent_directory_fsync"
+                ]
 
         adapter = action.get("adapter", {})
         adapter_path = adapter.get("path")
