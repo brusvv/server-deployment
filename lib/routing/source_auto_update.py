@@ -987,6 +987,18 @@ def approve_pending() -> dict:
         return result
 
 
+def read_source_update_report() -> str | None:
+    """Read the last report without creating or updating any state."""
+    for component in (REPORT, *REPORT.parents):
+        if component.is_symlink():
+            raise UpdateError(f"refusing symlink in source-update report path: {component}")
+    if not REPORT.exists():
+        return None
+    if not REPORT.is_file():
+        raise UpdateError("source-update report must be a regular file")
+    return REPORT.read_text(encoding="utf-8")
+
+
 def status() -> dict:
     settings = read_config()
     timer_state = "unknown"
@@ -1041,10 +1053,18 @@ def main() -> int:
         elif args.action == "scheduled-run":
             result = run_update(scheduled=True)
         elif args.action == "report":
-            if REPORT.is_file():
-                print(REPORT.read_text(encoding="utf-8"))
-                return 0
-            result = {"mode": "NO_REPORT"}
+            # Keep report inspection outside the state-persisting error path:
+            # a failed read must never write RESULT or another state file.
+            try:
+                report_text = read_source_update_report()
+            except (OSError, UnicodeError, UpdateError) as exc:
+                print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+                return 1
+            if report_text is not None:
+                print(report_text, end="" if report_text.endswith("\\n") else "\\n")
+            else:
+                print(json.dumps({"mode": "NO_REPORT"}, ensure_ascii=False, indent=2))
+            return 0
         elif args.action == "approve-pending":
             result = approve_pending()
         else:
