@@ -353,7 +353,7 @@ with tempfile.TemporaryDirectory() as temp:
                 expected_old_digest=editor_digest,
             )
         except pm.ProtectionManagerError as exc:
-            assert "changed while the editor was open" in str(exc)
+            assert ("changed while the editor was open" in str(exc)) or ("изменился, пока редактор был открыт" in str(exc))
         else:
             raise AssertionError("stale editor overwrote a newer domain source document")
         assert override_path.read_bytes() == current_bytes
