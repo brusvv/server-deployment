@@ -12,6 +12,14 @@ as_root() {
   if [[ "$EUID" == 0 ]]; then "$@"; else sudo -n "$@"; fi
 }
 
+count_backups() {
+  if [[ -d "$tmp/backups" ]]; then
+    as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' -print | wc -l
+  else
+    printf '0\\n'
+  fi
+}
+
 write_services_config() {
   local config_file="$tmp/services.env"
   cat > "$config_file"
@@ -56,11 +64,12 @@ run_backup_decline() {
 }
 
 # SD_ASSUME_YES must not bypass the backup-specific TTY confirmation.
-before_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' 2>/dev/null | wc -l)"
+before_count="$(count_backups)"
 run_backup_decline >"$tmp/declined-backup.out"
 grep -q "Backup creation cancelled" "$tmp/declined-backup.out"
-after_decline_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' 2>/dev/null | wc -l)"
+after_decline_count="$(count_backups)"
 [[ "$before_count" -eq "$after_decline_count" ]] || { echo "Declined backup created an archive" >&2; exit 1; }
+[[ ! -e "$tmp/backups" ]] || { echo "Declined backup unexpectedly created the backup directory" >&2; exit 1; }
 
 run_backup create
 run_backup create
@@ -84,12 +93,12 @@ grep -qx 'modified' "$tmp/remnawave/marker" || { echo "Disabled restore changed 
 
 # A backup containing symlink members must fail before publishing an unusable archive.
 ln -s "$tmp/outside-target" "$tmp/remnawave/unsafe-link"
-before_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
+before_count="$(count_backups)"
 if run_backup create >"$tmp/symlink-source-backup.out" 2>&1; then
   echo "Backup containing a symlink was unexpectedly published" >&2
   exit 1
 fi
-after_count="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | wc -l)"
+after_count="$(count_backups)"
 [[ "$before_count" -eq "$after_count" ]] || { echo "Rejected symlink backup left a published archive" >&2; exit 1; }
 rm -- "$tmp/remnawave/unsafe-link"
 
