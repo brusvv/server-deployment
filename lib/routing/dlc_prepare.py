@@ -13,8 +13,9 @@ import tempfile
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from management.action_contracts import (ActionPlanV2, ActionPlanV3, ConfigFileObservation, ConfigFileState,
-                                         ObservedResourceState, ResourceObservation, ResourceOutcome)
+from management.action_contracts import (ActionPlanV2, ActionPlanV3, ActionResult, ActionStatus,
+                                         ConfigFileObservation, ConfigFileState, ObservedResourceState,
+                                         ResourceObservation, ResourceOutcome)
 from routing import generation_source
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, load_source_override
 from routing.source_provider import DEFAULT_PROVIDER_FILE, load_provider_config, checkout_path
@@ -459,6 +460,62 @@ def apply_dlc_checkout(plan: ActionPlanV3) -> ResourceOutcome:
         return ResourceOutcome(
             resource_id, "failed", False, "DLC_CHECKOUT_APPLY_FAILED",
         )
+
+
+
+def execute_routing_dlc_prepare(plan: ActionPlanV3) -> ActionResult:
+    """Apply the two independently locked resources and preserve partial outcomes."""
+    if not isinstance(plan, ActionPlanV3) or plan.action_id != "routing.dlc.prepare" or not plan.verify_digest():
+        raise RoutingDLCPreparePlanError("invalid or tampered routing.dlc.prepare plan")
+
+    generation = apply_generation_snapshot(plan)
+    outcomes = [generation]
+    if generation.status == "recovery_required":
+        return ActionResult.build(
+            plan, ActionStatus.RECOVERY_REQUIRED,
+            message_code="GENERATION_RECOVERY_REQUIRED",
+            message="The generation snapshot needs manual recovery before retrying.",
+            changed=generation.changed,
+            recovery_reference=generation.recovery_reference,
+            resource_outcomes=outcomes,
+        )
+    if generation.status != "succeeded":
+        return ActionResult.build(
+            plan, ActionStatus.FAILED,
+            message_code="GENERATION_APPLY_FAILED",
+            message="The generation snapshot could not be prepared; the DLC checkout was not changed.",
+            changed=generation.changed,
+            resource_outcomes=outcomes,
+        )
+
+    dlc = apply_dlc_checkout(plan)
+    outcomes.append(dlc)
+    changed = any(item.changed for item in outcomes)
+    if dlc.status == "recovery_required":
+        return ActionResult.build(
+            plan, ActionStatus.RECOVERY_REQUIRED,
+            message_code="DLC_RECOVERY_REQUIRED",
+            message="The DLC checkout needs manual recovery; the generation result is preserved.",
+            changed=changed,
+            recovery_reference=dlc.recovery_reference,
+            resource_outcomes=outcomes,
+        )
+    if dlc.status != "succeeded":
+        return ActionResult.build(
+            plan, ActionStatus.PARTIAL,
+            message_code="DLC_APPLY_PARTIAL",
+            message="The generation snapshot was prepared, but the DLC checkout failed.",
+            changed=changed,
+            resource_outcomes=outcomes,
+        )
+    return ActionResult.build(
+        plan, ActionStatus.VERIFIED,
+        message_code="ROUTING_DLC_PREPARE_VERIFIED",
+        message="The generation snapshot and pinned DLC checkout were verified.",
+        changed=changed,
+        verified_checks=("generation_snapshot", "pinned_dlc_checkout"),
+        resource_outcomes=outcomes,
+    )
 
 
 def build_routing_dlc_prepare_plan(
