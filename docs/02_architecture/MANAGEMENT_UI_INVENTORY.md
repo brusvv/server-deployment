@@ -206,3 +206,39 @@ CI does not establish live VPS, Remnawave Panel or client traffic acceptance.
 5. Update the inventory and exact-HEAD checkpoint on every follow-up baseline; do not copy old counts from earlier commits.
 
 At `64484a7`, only Server Guard inspect and preview have been migrated from the candidate group. The remaining items are not complete.
+
+
+## Source refresh — exact PR code HEAD `89fcaf0` (2026-12-14)
+
+This refresh supersedes the earlier `64484a7` figures and migration plan above.
+
+- Action registry: **15** unique read-only actions.
+- Menu catalog: **60** entries and **57** distinct action IDs.
+- Implementation mapping: **14** `shared_dispatcher` entries and **46** `legacy_direct` entries.
+- Legacy safety breakdown: **10 read-only**, **35 mutating**, **1 destructive**.
+- Server Guard read-only actions now dispatched through the shared boundary:
+  - `protection.xrayserverguard.inspect`;
+  - `protection.xrayserverguard.preview`;
+  - `protection.xrayserverguard.rollbackpreview`;
+  - `protection.xrayserverguard.backups.list`;
+  - `protection.xrayserverguard.allowlist.inspect`.
+- CLI exposes explicit profile selection for inspect, preview, rollback-preview and backups; rollback-preview alone accepts optional `--backup PATH`. Allowlist inspection accepts no arguments.
+- The TUI state probe now also uses the dispatcher for backup listing and rollback preview. Mutating apply/update/rollback remain legacy direct operations and are not exposed through CLI.
+- The menu contract test was updated after the first integration run correctly detected its obsolete assertion that expected a direct allowlist backend call. That run failed only at this stale test assertion; a new run for the corrected test is pending.
+
+The remaining 10 read-only legacy entries are:
+
+1. `backup.list` (`manage_backup_list`);
+2. `cascade.audit` (`manage_audit`);
+3. `routing.client_whitelist.preview_sources` (`manage_routing_source_preview`);
+4. `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
+5. `routing.client_protection.preview` (`manage_client_protection_preview`);
+6. `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
+7. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+8. `protection.nftables_guard.preview` (`manage_routing_nft_guard_preview`);
+9. `routing.source_updates.report` (`manage_routing_auto_report`);
+10. `remnawave.users.audit` (`manage_users_audit`).
+
+### Next bounded slice
+
+Migrate nftables Guard preview only after checking whether its current preview path in the TUI calls `nft_guard.py preview` or `protection_manager.py nftables-guard-preview`, and preserve its current JSON contract. Then continue with Client Whitelist read-only inspection/preview actions. Do not migrate apply/update/rollback in this read-only batch.
