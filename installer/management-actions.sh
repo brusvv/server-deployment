@@ -81,6 +81,37 @@ management_action() {
         --target-public-port "${PUBLIC_HTTPS_PORT:-443}" \
         "${args[@]}"
       ;;
+    ingress.providers.inspect)
+      local -a args=(--services-env "$ROOT_DIR/config/services.env")
+      local runtime_report_seen=0 json_seen=0
+      while (($#)); do
+        case "$1" in
+          --runtime-report)
+            if (( runtime_report_seen )) || (($# < 2)) || [[ -z "$2" || "$2" == --* ]]; then
+              printf 'ERROR: --runtime-report requires one non-empty path and may be used once.\n' >&2
+              return 2
+            fi
+            args+=(--runtime-report "$2")
+            runtime_report_seen=1
+            shift 2
+            ;;
+          --json)
+            if (( json_seen )); then
+              printf 'ERROR: --json may be used once.\n' >&2
+              return 2
+            fi
+            args+=(--json)
+            json_seen=1
+            shift
+            ;;
+          *)
+            printf 'ERROR: unknown ingress.providers.inspect argument: %s\n' "$1" >&2
+            return 2
+            ;;
+        esac
+      done
+      python3 "$ROOT_DIR/checks/ingress-provider-discover.py" "${args[@]}"
+      ;;
     *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2

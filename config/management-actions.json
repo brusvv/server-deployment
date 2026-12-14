@@ -363,6 +363,60 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "ingress.providers.inspect",
+      "domain": "ingress",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "providers",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "runtime_report",
+          "flag": "--runtime-report",
+          "type": "path",
+          "required": false,
+          "value_required": true
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "adapter": {
+        "type": "python_cli",
+        "path": "checks/ingress-provider-discover.py",
+        "argv": [
+          "--services-env",
+          "config/services.env"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }

@@ -33,7 +33,8 @@ def main() -> None:
         assert action.get("safety_class") == "read_only", action_id
         assert action.get("mutates_host") is False, action_id
         assert action.get("requires_tty") is False, action_id
-        assert set(action.get("entrypoints", [])) == {"cli", "tui"}, action_id
+        entrypoints = set(action.get("entrypoints", []))
+        assert entrypoints and entrypoints <= {"cli", "tui"}, (action_id, entrypoints)
         assert action.get("ownership_gate") == "not_applicable_read_only", action_id
 
         adapter = action.get("adapter", {})
@@ -56,25 +57,34 @@ def main() -> None:
             name = argument.get("name")
             assert isinstance(name, str) and name and name not in argument_names, action_id
             argument_names.add(name)
-            assert argument.get("type") in {"boolean"}, action_id
+            argument_type = argument.get("type")
+            assert argument_type in {"boolean", "string", "path"}, (action_id, argument)
             flag = argument.get("flag")
             assert isinstance(flag, str) and flag.startswith("--"), action_id
             assert argument.get("required") is False, action_id
+            if argument_type == "boolean":
+                assert argument.get("value_required") is not True, (action_id, argument)
+            else:
+                assert argument.get("value_required") is True, (action_id, argument)
 
         cli_contract = action.get("cli", {})
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
 
-        tui_contract = action.get("tui", {})
-        screen = tui_contract.get("screen")
-        translation_key = tui_contract.get("translation_key")
-        assert isinstance(screen, str) and re.search(rf"^{re.escape(screen)}\(\) \{{", tui, re.M), action_id
-        assert isinstance(translation_key, str) and translation_key in en and translation_key in ru, action_id
+        if "tui" in entrypoints:
+            tui_contract = action.get("tui", {})
+            screen = tui_contract.get("screen")
+            translation_key = tui_contract.get("translation_key")
+            assert isinstance(screen, str) and re.search(rf"^{re.escape(screen)}\\(\\) \\{{", tui, re.M), action_id
+            assert isinstance(translation_key, str) and translation_key in en and translation_key in ru, action_id
+            assert re.search(rf"management_action {re.escape(action_id)}", tui), action_id
+        else:
+            assert "tui" not in action, action_id
 
-        assert re.search(rf"^    {re.escape(action_id)}\)", dispatcher, re.M), action_id
-        assert re.search(rf"management_action {re.escape(action_id)}", cli), action_id
-        assert re.search(rf"management_action {re.escape(action_id)}", tui), action_id
+        assert re.search(rf"^    {re.escape(action_id)}\\)", dispatcher, re.M), action_id
+        if "cli" in entrypoints:
+            assert re.search(rf"management_action {re.escape(action_id)}", cli), action_id
 
         result = action.get("result", {})
         assert result.get("success_exit_codes") == [0], action_id

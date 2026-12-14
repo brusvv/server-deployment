@@ -63,6 +63,9 @@ grep -q '^    routing.sources.list)' "$ROOT/installer/management-actions.sh"
 grep -q '^    routing.sourceupdates.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    haproxy.bootstrap.inspect)' "$ROOT/installer/management-actions.sh"
 grep -q '^    mtproxyl.runtime.inspect)' "$ROOT/installer/management-actions.sh"
+grep -q '^    ingress.providers.inspect)' "$ROOT/installer/management-actions.sh"
+grep -q 'management_action ingress.providers.inspect' "$ROOT/installer/management-cli.sh"
+! grep -Fq 'python3 "$ROOT_DIR/checks/ingress-provider-discover.py"' "$ROOT/installer/management-cli.sh"
 grep -Fq "data=\"\$(management_action haproxy.bootstrap.inspect --json" "${MENU_SOURCES[@]}"
 
 help="$("$TMP/manage.sh" --help)"
@@ -147,6 +150,14 @@ grep -q -- "--runtime-report" "$SD_TEST_CAPTURE"
 grep -qx "$TMP/runtime.json" <(grep -A1 -- "--runtime-report" "$SD_TEST_CAPTURE" | tail -n 1)
 grep -qx -- "--json" <(tail -n 1 "$SD_TEST_CAPTURE")
 echo "[management-cli] ingress provider discovery with explicit runtime report passed"
+
+set +e
+"$TMP/manage.sh" ingress providers inspect --runtime-report > "$TMP/providers-invalid.out" 2> "$TMP/providers-invalid.err"
+providers_invalid_status=$?
+set -e
+[[ "$providers_invalid_status" -eq 2 ]]
+grep -q -- "--runtime-report requires" "$TMP/providers-invalid.err"
+echo "[management-cli] ingress provider argument validation passed"
 
 set +e
 "$TMP/manage.sh" unknown > "$TMP/unknown.out" 2> "$TMP/unknown.err"

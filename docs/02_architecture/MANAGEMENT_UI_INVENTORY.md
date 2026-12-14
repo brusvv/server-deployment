@@ -61,7 +61,7 @@ CLI calls, and some screens still derive component state themselves.
 ## Implemented action registry
 
 The canonical initial metadata file is
-`config/management-actions.json`. At this checkpoint it contains eight
+`config/management-actions.json`. At this checkpoint it contains nine
 unique read-only action definitions:
 
 | Action ID | CLI form | Backend |
@@ -74,20 +74,19 @@ unique read-only action definitions:
 | `haproxy.bootstrap.inspect` | `manage.sh ingress haproxy-bootstrap status [--json]` | `lib/haproxy_bootstrap_manager.py status` |
 | `mtproxyl.runtime.inspect` | `manage.sh ingress mtproxyl inspect [--json]` | `checks/mtproxyl-runtime-inspect.py` |
 | `routing.domain.inspect.quick` | `manage.sh routing inspect [--all-inbounds]` | `lib/domain_route_inspector.py --quick` |
+| `ingress.providers.inspect` | `manage.sh ingress providers inspect [--runtime-report PATH] [--json]` | `checks/ingress-provider-discover.py` |
 
 The registry is dispatched by the allow-listed
 `installer/management-actions.sh` function. The dispatcher is still a
 hand-maintained Bash `case` statement; the JSON metadata is not yet an
 executable typed registry.
 
-## Additional CLI route outside the action registry
+## CLI-only action contract
 
-`manage.sh ingress providers inspect [--runtime-report PATH] [--json]`
-directly invokes `checks/ingress-provider-discover.py` from
-`installer/management-cli.sh`. It is read-only, but it currently bypasses
-`management_action` and has no matching registered action ID. Add it to the
-registry before treating provider discovery as part of the shared application
-boundary.
+Provider discovery is a registered read-only CLI-only action. Its optional
+`--runtime-report PATH` and `--json` arguments are validated by the shared
+dispatcher. It intentionally has no TUI entrypoint because the current
+management screens do not expose a standalone provider-discovery operation.
 
 ## Menu action catalog coverage
 

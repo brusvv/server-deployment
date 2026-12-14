@@ -141,25 +141,8 @@ case "$1" in
       providers)
         [[ "${3:-}" == inspect ]] || fail_usage "expected: ingress providers inspect [--runtime-report PATH] [--json]"
         shift 3
-        provider_args=(--services-env "$ROOT_DIR/config/services.env")
-        while (($#)); do
-          case "$1" in
-            --runtime-report)
-              (($# >= 2)) || fail_usage "--runtime-report requires a path"
-              [[ -n "$2" ]] || fail_usage "--runtime-report requires a non-empty path"
-              provider_args+=(--runtime-report "$2")
-              shift 2
-              ;;
-            --json)
-              provider_args+=(--json)
-              shift
-              ;;
-            *)
-              fail_usage "unknown ingress providers inspect argument: $1"
-              ;;
-          esac
-        done
-        python3 "$ROOT_DIR/checks/ingress-provider-discover.py" "${provider_args[@]}"
+        source "$ROOT_DIR/installer/management-actions.sh"
+        management_action ingress.providers.inspect "$@"
         ;;
       *)
         fail_usage "unknown ingress command: ${2:-<missing>}"
