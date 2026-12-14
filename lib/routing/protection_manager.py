@@ -68,6 +68,8 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
+from management.action_contracts import ActionResult, ActionStatus  # noqa: E402
+
 from routing.generation_source import (  # noqa: E402
     CONFIG_FILE as GENERATION_SOURCE_CONFIG,
     GenerationSourceError,
