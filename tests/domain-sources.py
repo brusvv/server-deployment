@@ -489,7 +489,7 @@ with tempfile.TemporaryDirectory() as temp:
                     action_plan=plan,
                 )
         except pm.DomainSourceRecoveryRequired as exc:
-            assert exc.recovery_reference == f"routing.sources.override:{plan.operation_id}"
+            assert exc.recovery_reference == str(override_path)
         else:
             raise AssertionError("post-replace verification failure was not marked recovery-required")
     assert load_source_override(override_path)[0] == candidate
@@ -728,7 +728,7 @@ with tempfile.TemporaryDirectory() as temp:
                 action_plan=plan,
             )
     except pm.DomainSourceRecoveryRequired as exc:
-        assert exc.recovery_reference == f"routing.sources.override:{plan.operation_id}"
+        assert exc.recovery_reference == str(override_path)
     else:
         raise AssertionError("post-replace read-back I/O failure was not recovery-required")
     assert load_source_override(override_path)[0] == candidate

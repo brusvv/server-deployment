@@ -649,7 +649,7 @@ def save_domain_source_overrides(
                     current_digest = "unreadable" if target.exists() else None
                 if action_plan is not None and current_digest != old_digest:
                     raise DomainSourceRecoveryRequired(
-                        f"routing.sources.override:{action_plan.operation_id}",
+                        str(target),
                         "The override may have been replaced, but final file verification failed.",
                     ) from exc
                 raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
@@ -659,7 +659,7 @@ def save_domain_source_overrides(
             except Exception as exc:
                 if action_plan is not None:
                     raise DomainSourceRecoveryRequired(
-                        f"routing.sources.override:{action_plan.operation_id}",
+                        str(target),
                         "The override was replaced, but effective-manifest verification failed.",
                     ) from exc
                 raise
@@ -828,7 +828,7 @@ def edit_domain_source_overrides(
             return ActionResult.build(
                 plan, ActionStatus.RECOVERY_REQUIRED,
                 message_code="DOMAIN_SOURCE_EDIT_RECOVERY_REQUIRED",
-                message="The override may have been replaced, but final verification is incomplete; inspect the referenced resource before retrying.",
+                message="The referenced override file may have been replaced. Inspect it and its timestamped backup in the domain-sources backup directory before retrying; no automatic rollback was attempted.",
                 changed=True,
                 recovery_reference=exc.recovery_reference,
             )
