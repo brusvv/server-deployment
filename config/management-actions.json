@@ -1022,6 +1022,49 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "backup.list",
+      "domain": "backup",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": true,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "backup",
+          "list"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_backups_menu",
+        "translation_key": "manage_backup_list",
+        "purpose": "List local backup archives and validate every archive against the configured safety policy."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/07-backup.sh",
+        "argv": [
+          "list"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
