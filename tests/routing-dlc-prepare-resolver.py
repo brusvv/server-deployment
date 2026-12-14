@@ -300,6 +300,16 @@ class ResolverTests(unittest.TestCase):
             self.assertTrue(lock.is_file())
             self.assertEqual(os.stat(lock).st_mode & 0o777, 0o600)
 
+    def test_locked_revalidation_rejects_changed_plan_config(self):
+        plan = self.build("local")
+        self.provider.write_text("provider changed after plan\\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            dlc_prepare.RoutingDLCPreparePlanError,
+            "stale configuration observation",
+        ):
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+                self.fail("changed config must fail before entering the apply body")
+
     def test_locked_revalidation_uses_shared_sibling_lock_and_accepts_fresh_state(self):
         plan = self.build("local")
         with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc") as observed:
