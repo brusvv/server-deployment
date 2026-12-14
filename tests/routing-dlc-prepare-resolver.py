@@ -134,6 +134,11 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.dlc_target, "status", "--porcelain"), "")
 
+        refreshed_plan = self.build("local")
+        rerun = dlc_prepare.apply_dlc_checkout(refreshed_plan)
+        self.assertEqual(rerun.status, "succeeded")
+        self.assertFalse(rerun.changed)
+
     def test_orchestrator_preserves_generation_success_when_dlc_fails(self):
         plan = self.build("local")
         generation = dlc_prepare.ResourceOutcome(
