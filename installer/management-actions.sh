@@ -8,6 +8,13 @@ management_action() {
   (($# > 0)) && shift
 
   case "$action_id" in
+    diagnostics.cascade.audit)
+      if (($# != 2)) || [[ "$1" != --role || ( "$2" != A && "$2" != B ) ]]; then
+        printf 'ERROR: diagnostics.cascade.audit requires --role A|B.\\n' >&2
+        return 2
+      fi
+      bash "$ROOT_DIR/checks/cascade-audit.sh" "$2"
+      ;;
     routing.domain.inspect.quick)
       if (($# > 1)) || { (($# == 1)) && [[ "$1" != --all-inbounds ]]; }; then
         printf 'ERROR: routing.domain.inspect.quick accepts only optional --all-inbounds.\\n' >&2
