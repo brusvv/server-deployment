@@ -734,4 +734,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert load_source_override(override_path)[0] == candidate
 
 
+
+# If a backup is published but its read-back cannot be verified, preserve it
+# for inspection and report failure; never silently delete the published copy.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    source = root / "source.yaml"
+    backup_dir = root / "backups"
+    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    real_read_bytes = Path.read_bytes
+
+    def fail_backup_read(path):
+        if path.parent == backup_dir and path.name.startswith("client-whitelist-sources-"):
+            raise OSError("injected backup read-back failure")
+        return real_read_bytes(path)
+
+    try:
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=fail_backup_read):
+            pm._backup_domain_source_file(source, backup_dir=backup_dir)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("backup read-back failure was ignored")
+    published_backups = list(backup_dir.glob("client-whitelist-sources-*.yaml"))
+    assert len(published_backups) == 1
+    assert published_backups[0].read_bytes() == source.read_bytes()
+    assert stat.S_IMODE(published_backups[0].stat().st_mode) == 0o600
+
+
 print("Runtime Client Whitelist domain source tests passed.")
