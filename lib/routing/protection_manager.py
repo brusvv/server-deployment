@@ -71,6 +71,7 @@ from routing.domain_sources import (  # noqa: E402
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
 from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget  # noqa: E402
+from routing import dlc_prepare  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
     GenerationSourceError,
@@ -1194,6 +1195,7 @@ def main(argv: list[str] | None = None) -> int:
             "generation-source-show",
             "generation-source-set",
             "prepare-dlc",
+            "prepare-dlc-action",
             "client-source-preview",
             "client-build",
             "client-update",
@@ -1286,6 +1288,50 @@ def main(argv: list[str] | None = None) -> int:
                     message_code="GENERATION_SOURCE_APPLY_FAILED",
                     message="The generation-source configuration could not be updated; no successful verification is available.",
                 )
+            print_json(result.to_dict())
+            return result.exit_code
+        elif args.action == "prepare-dlc-action":
+            if os.geteuid() != 0:
+                raise ProtectionManagerError(_operator_text(
+                    "prepare-dlc-action requires root privileges.",
+                    "prepare-dlc-action требует прав root."
+                ))
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ProtectionManagerError(_operator_text(
+                    "prepare-dlc-action is TUI-only and requires an interactive TTY.",
+                    "prepare-dlc-action доступен только из TUI и требует интерактивного терминала."
+                ))
+
+            plan = dlc_prepare.build_routing_dlc_prepare_plan()
+            target_owners = {item.resource_id: item.ownership for item in plan.targets}
+            print_json({"action_plan": plan.to_dict()})
+            print(_operator_text(
+                "\\nThe operation prepares two independent resources:",
+                "\\nОперация подготавливает два независимых ресурса:"
+            ))
+            for resource in plan.resources:
+                state = getattr(resource.observed_state, "value", str(resource.observed_state))
+                owner = target_owners.get(resource.resource_id, "unknown")
+                print(
+                    f"  - {resource.resource_id}: {state}; owner={owner}; "
+                    f"commit={resource.desired_commit}; target={resource.target_path}"
+                )
+            print(_operator_text(
+                "\\nNo whitelist artifact, Panel template, Config Profile or firewall rules will be changed.",
+                "\\nАртефакт Whitelist, шаблоны Panel, Config Profile и правила firewall изменяться не будут."
+            ))
+            answer = input(_operator_text(
+                "Apply this exact plan? [y/N]: ",
+                "Применить именно этот план? [y/N]: "
+            )).strip().lower()
+            if answer not in {"y", "yes"}:
+                result = ActionResult.build(
+                    plan, ActionStatus.CANCELLED,
+                    message_code="ROUTING_DLC_PREPARE_CANCELLED",
+                    message="No changes were made.",
+                )
+            else:
+                result = dlc_prepare.execute_routing_dlc_prepare(plan)
             print_json(result.to_dict())
             return result.exit_code
         elif args.action == "prepare-dlc":
