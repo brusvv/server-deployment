@@ -336,13 +336,14 @@ remnawave_users_related_audit() (
     [ -n "$token" ] || { err "$(_users_msg "Empty API token." "Пустой API token.")"; return 1; }
     [[ "$token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || { err "$(_users_msg "API token contains unsupported characters." "API token содержит недопустимые символы.")"; return 1; }
 
-    local tmpdir auth_config source_json nodes_json response
+    local tmpdir auth_config source_json nodes_json response user_match
     tmpdir="$(mktemp -d /tmp/rw-related-audit.XXXXXX)" || return 1
     chmod 700 "$tmpdir"
     auth_config="$tmpdir/curl-auth.conf"
     source_json="$tmpdir/source-audit.json"
     nodes_json="$tmpdir/target-nodes.json"
     response="$tmpdir/target-user.json"
+    user_match="$tmpdir/source-user.json"
     printf 'header = "Authorization: Bearer %s"\n' "$token" > "$auth_config"
     chmod 600 "$auth_config"
     unset token
@@ -424,10 +425,11 @@ remnawave_users_related_audit() (
     while IFS= read -r user_line; do
         username=$(printf '%s' "$user_line" | jq -r '.username')
         username_encoded=$(printf '%s' "$username" | jq -sRr @uri)
+        printf '%s\n' "$user_line" > "$user_match"
         http_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
             -K "$auth_config" "$target_url/api/users/by-username/$username_encoded") || http_code="000"
-        if [ "$http_code" = "200" ] && jq -e --arg username "$username" --slurpfile source "$source_json" '
-            ($source[0].users[] | select(.username == $username)) as $source_user |
+        if [ "$http_code" = "200" ] && jq -e --arg username "$username" --slurpfile source "$user_match" '
+            $source[0] as $source_user |
             .response as $target |
             ($target.id|type=="number" and . <= 9007199254740991) and
             ($target.username==$source_user.username) and
