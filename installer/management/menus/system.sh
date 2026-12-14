@@ -13,7 +13,7 @@ manage_backups_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
-      1) manage_run "$(_menu_t manage_backup_create)" bash "$ROOT_DIR/modules/07-backup.sh" create ;;
+      1) manage_run "$(_menu_t manage_backup_create)" management_action backup.create ;;
       2) manage_run "$(_menu_t manage_backup_list)" management_action backup.list ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;

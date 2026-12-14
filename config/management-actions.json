@@ -1024,6 +1024,53 @@
       }
     },
     {
+      "id": "backup.create",
+      "domain": "backup",
+      "kind": "create",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_backups_menu",
+        "translation_key": "manage_backup_create",
+        "purpose": "Create a configured application/configuration archive after explicit plan approval."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/07-backup.sh",
+        "argv": [
+          "create"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "backup_source_and_destination_validation",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "journal": "STATE_DIR/backup-operations.jsonl",
+        "recovery": "backup-specific-reconciliation",
+        "verification": [
+          "final_path_sha256",
+          "archive_validator"
+        ],
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "backup.list",
       "domain": "backup",
       "kind": "inspect",

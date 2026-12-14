@@ -8,6 +8,11 @@ management_action() {
   (($# > 0)) && shift
 
   case "$action_id" in
+    backup.create)
+      (($# == 0)) || { printf 'ERROR: backup.create does not accept arguments.\n' >&2; return 2; }
+      [[ -t 0 && -t 1 ]] || { printf 'ERROR: backup.create requires an interactive TTY.\n' >&2; return 1; }
+      bash "$ROOT_DIR/modules/07-backup.sh" create
+      ;;
     backup.list)
       (($# == 0)) || { printf 'ERROR: backup.list does not accept arguments.\n' >&2; return 2; }
       bash "$ROOT_DIR/modules/07-backup.sh" list

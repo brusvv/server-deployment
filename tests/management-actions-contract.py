@@ -30,18 +30,34 @@ def main() -> None:
         assert action_id not in ids, f"duplicate action ID: {action_id}"
         ids.add(action_id)
 
-        assert action.get("safety_class") == "read_only", action_id
-        assert action.get("mutates_host") is False, action_id
+        safety_class = action.get("safety_class")
+        assert safety_class in {"read_only", "mutating"}, (action_id, safety_class)
         requires_tty = action.get("requires_tty")
         assert isinstance(requires_tty, bool), action_id
-        if action_id == "remnawave.users.audit":
-            assert requires_tty is True
-            assert action.get("requires_root") is True
-        else:
-            assert requires_tty is False, action_id
         entrypoints = set(action.get("entrypoints", []))
         assert entrypoints and entrypoints <= {"cli", "tui"}, (action_id, entrypoints)
-        assert action.get("ownership_gate") == "not_applicable_read_only", action_id
+        if safety_class == "read_only":
+            assert action.get("mutates_host") is False, action_id
+            if action_id == "remnawave.users.audit":
+                assert requires_tty is True
+                assert action.get("requires_root") is True
+            else:
+                assert requires_tty is False, action_id
+            assert action.get("ownership_gate") == "not_applicable_read_only", action_id
+        else:
+            assert action_id == "backup.create", action_id
+            assert action.get("mutates_host") is True
+            assert requires_tty is True and action.get("requires_root") is True
+            assert entrypoints == {"tui"}
+            assert action.get("ownership_gate") == "backup_source_and_destination_validation"
+            mutation = action.get("mutation", {})
+            assert mutation.get("plan_required") is True
+            assert mutation.get("confirmation") == "interactive_tty_y_yes"
+            assert mutation.get("revalidate_before_apply") is True
+            assert mutation.get("journal") == "STATE_DIR/backup-operations.jsonl"
+            assert mutation.get("recovery") == "backup-specific-reconciliation"
+            assert mutation.get("verification") == ["final_path_sha256", "archive_validator"]
+            assert mutation.get("cli_exposure") == "disabled"
 
         adapter = action.get("adapter", {})
         adapter_path = adapter.get("path")
@@ -95,10 +111,13 @@ def main() -> None:
             else:
                 assert argument.get("value_required") is True, (action_id, argument)
 
-        cli_contract = action.get("cli", {})
-        cli_argv = cli_contract.get("argv")
-        assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
-        assert len(cli_argv) == len(set(cli_argv)), action_id
+        if "cli" in entrypoints:
+            cli_contract = action.get("cli", {})
+            cli_argv = cli_contract.get("argv")
+            assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
+            assert len(cli_argv) == len(set(cli_argv)), action_id
+        else:
+            assert "cli" not in action, action_id
         if action_id == "remnawave.users.audit":
             assert adapter_type == "shell_script"
             assert action.get("requires_root") is True and action.get("requires_tty") is True
@@ -125,6 +144,20 @@ def main() -> None:
             assert "management_action remnawave.clienttemplates.inspect" in tui
             assert "routing subscriptions inspect-xray-template" in cli
             assert "inspect-client-xray" not in (ROOT / "installer" / "management" / "menus" / "routing-client-whitelist.sh").read_text(encoding="utf-8")
+
+        if action_id == "backup.create":
+            backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")
+            assert adapter_type == "shell_script"
+            assert adapter_path == "modules/07-backup.sh" and adapter.get("argv") == ["create"]
+            assert 'bash "$ROOT_DIR/modules/07-backup.sh" create' in dispatcher
+            assert "[[ -t 0 && -t 1 ]]" in dispatcher
+            assert "management_action backup.create" in tui
+            assert 'bash "$ROOT_DIR/modules/07-backup.sh" create' not in tui
+            assert "backup.create" not in cli
+            assert "require_root" in backup_module
+            assert "confirm_backup_plan" in backup_module
+            assert "backup_operation_journal.py" in backup_module
+            assert "final-path validation" in backup_module
 
         if action_id == "backup.list":
             backup_module = (ROOT / "modules" / "07-backup.sh").read_text(encoding="utf-8")

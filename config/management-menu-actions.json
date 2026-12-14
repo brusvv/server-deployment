@@ -8,7 +8,7 @@
       "action_id": "backup.create",
       "domain": "backup",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
