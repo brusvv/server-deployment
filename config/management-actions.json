@@ -1308,6 +1308,59 @@
       }
     },
     {
+      "id": "routing.dlc.prepare",
+      "domain": "routing",
+      "kind": "prepare",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_sources_menu",
+        "translation_key": "manage_routing_prepare_dlc",
+        "purpose": "Prepare the Generation snapshot and pinned DLC checkout from one reviewed plan, with independent locks and resource-specific recovery."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "prepare-dlc-action"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "plan_bound_generation_and_dlc_resource_revalidation",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "locks": [
+          "generation-snapshot-exclusive-flock",
+          "pinned-dlc-checkout-exclusive-flock"
+        ],
+        "verification": [
+          "generation_exact_commit_manifest_origin_clean_worktree",
+          "dlc_exact_commit_origin_clean_worktree"
+        ],
+        "recovery": "resource_specific_rollback_or_manual_recovery_path",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2,
+          3,
+          130
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "routing.sources.edit",
       "domain": "routing",
       "kind": "configure",
