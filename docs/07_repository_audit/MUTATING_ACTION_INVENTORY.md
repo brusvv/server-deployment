@@ -53,6 +53,20 @@ Why this is the right first vertical slice:
 - **Verify:** validate the published archive at its final path, then mark the operation verified. A failed verification must not report success.
 - **Recovery:** remove only unpublished temporary artifacts owned by the operation. Do not automatically delete a published archive after an ambiguous result; inspect and validate it first. Retry semantics must not silently create a second archive for the same operation.
 
+### Implementation audit findings — HEAD 5fa28da
+
+The first source review identified several gaps that must be resolved before the lifecycle is wired into the menu:
+
+- `modules/07-backup.sh:create_backup()` currently performs directory creation, staging, archive creation and publication without calling the shared `confirm()` helper. The current menu therefore starts a backup immediately after selection; there is no displayed plan or explicit confirmation.
+- `installer/management/menus/system.sh:manage_backups_menu()` invokes `modules/07-backup.sh create` directly. This bypasses the shared Action Dispatcher and its action boundary.
+- The shared `confirm()` helper in `lib/common.sh` accepts `SD_ASSUME_YES=1`. That behavior is useful for controlled tests and other automation, but must not be inherited by the interactive backup TUI. A backup-specific confirmation boundary must require a real TTY and a positive response; EOF, Ctrl+C and every non-positive response must cancel.
+- `tests/backup-restore-safety.sh` currently sets `SD_ASSUME_YES=1` and creates two archives. Preserve the existing regression coverage, but split test-only non-interactive execution from the production TUI confirmation contract. Do not weaken the production gate to accommodate the old fixture.
+- `manage.sh` exports the configured `STATE_DIR` (default `/var/lib/server-deployment`), while the backup module currently does not use it. The journal should live under this existing state root, in a dedicated private subdirectory; do not introduce a second state root.
+- The current backend already re-computes source paths on each invocation, but it does not retain a plan identity across confirmation. The new flow must calculate a canonical plan and digest, display that exact plan, then recompute and compare it immediately before staging.
+- The existing validator and archive-member policy are already exercised by `tests/backup-archive-validation.py`; keep those semantics unchanged. Restore remains disabled.
+
+Implementation order is therefore: first establish a TTY-only plan/confirmation boundary and test cancellation/EOF; next add the private append-only operation journal and crash reconciliation; then wire the completed operation through the dispatcher and update the menu catalog/contract. Do not route the action through the dispatcher before its mutation lifecycle is complete.
+
 ### Explicit non-goals
 
 - Do not enable backup restore. The current restore path is intentionally fail-closed because direct extraction is not transaction-safe.
