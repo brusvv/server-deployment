@@ -69,10 +69,14 @@ from routing.domain_sources import (  # noqa: E402
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
 from routing.generation_source import (  # noqa: E402
+    CONFIG_FILE as GENERATION_SOURCE_CONFIG,
     GenerationSourceError,
+    GenerationSourceStalePlan,
+    GenerationSourceRecoveryRequired,
     generation_source_summary,
     prepare_generation_source,
-    write_source_selection,
+    source_selection_plan,
+    apply_source_selection,
 )
 from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_REPOSITORY,
@@ -1006,8 +1010,52 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "generation-source-set":
             if not args.generation_source:
                 raise ProtectionManagerError(_operator_text("generation-source-set requires github or local.", "Для generation-source-set допустимы только github или local."))
-            write_source_selection(args.generation_source)
-            result = generation_source_summary()
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ProtectionManagerError(_operator_text(
+                    "generation-source-set requires an interactive TTY for explicit confirmation.",
+                    "generation-source-set требует интерактивного терминала для явного подтверждения."
+                ))
+            plan = source_selection_plan(args.generation_source)
+            print_json({"action_plan": plan.to_dict()})
+            print(_operator_text(
+                f"\nChange Client Whitelist generation source to: {args.generation_source}.",
+                f"\nИзменить источник генерации Client Whitelist на: {args.generation_source}."
+            ))
+            answer = input(_operator_text(
+                "Apply this exact plan? [y/N]: ",
+                "Применить именно этот план? [y/N]: "
+            )).strip().lower()
+            if answer not in {"y", "yes"}:
+                result = ActionResult.build(
+                    plan, ActionStatus.CANCELLED,
+                    message_code="GENERATION_SOURCE_CANCELLED",
+                    message="No changes were made.",
+                )
+                print_json(result.to_dict())
+                return result.exit_code
+            try:
+                result = apply_source_selection(plan)
+            except GenerationSourceStalePlan as exc:
+                result = ActionResult.build(
+                    plan, ActionStatus.FAILED,
+                    message_code="GENERATION_SOURCE_PLAN_STALE",
+                    message=str(exc),
+                )
+            except GenerationSourceRecoveryRequired as exc:
+                result = ActionResult.build(
+                    plan, ActionStatus.RECOVERY_REQUIRED,
+                    message_code="GENERATION_SOURCE_RECOVERY_REQUIRED",
+                    message=str(exc), changed=True,
+                    recovery_reference=str(GENERATION_SOURCE_CONFIG),
+                )
+            except Exception as exc:
+                result = ActionResult.build(
+                    plan, ActionStatus.FAILED,
+                    message_code="GENERATION_SOURCE_APPLY_FAILED",
+                    message=str(exc),
+                )
+            print_json(result.to_dict())
+            return result.exit_code
         elif args.action == "prepare-dlc":
             manifest, generation_context = _load_generation_manifest()
             data_dir = ensure_pinned_dlc_checkout(

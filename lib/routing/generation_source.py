@@ -6,7 +6,10 @@ installed server-deployment checkout or its executable code.
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -15,6 +18,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 import yaml
+
+from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
@@ -76,7 +81,169 @@ def read_source_config(path: str | Path | None = None) -> dict[str, Any]:
     return document
 
 
-def write_source_selection(source: str, path: str | Path | None = None) -> dict[str, Any]:
+_MISSING_CONFIG_SHA256 = hashlib.sha256(b"server-deployment:generation-source:missing:v1").hexdigest()
+
+
+class GenerationSourceStalePlan(GenerationSourceError):
+    """The selected source config changed after the operator reviewed the plan."""
+
+
+class GenerationSourceRecoveryRequired(GenerationSourceError):
+    """The atomic replacement happened but its final state could not be verified."""
+
+
+def _source_config_fingerprint(target: Path) -> str:
+    """Hash the exact current bytes, or a stable marker when the file is absent."""
+    _no_symlinks(target, "generation-source config")
+    try:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return _MISSING_CONFIG_SHA256
+    except OSError as exc:
+        raise GenerationSourceError(f"cannot safely open generation-source config: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024:
+            raise GenerationSourceError("generation-source config must be a regular file up to 16 KiB")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 16 * 1024:
+                raise GenerationSourceError("generation-source config exceeds 16 KiB")
+            chunks.append(chunk)
+        return hashlib.sha256(b"".join(chunks)).hexdigest()
+    finally:
+        os.close(fd)
+
+
+def source_selection_plan(source: str, path: str | Path | None = None) -> ActionPlan:
+    """Build an immutable plan for changing only the generation-source selector."""
+    if source not in {"github", "local"}:
+        raise GenerationSourceError("generation source must be 'github' or 'local'")
+    target = Path(path or CONFIG_FILE).expanduser().absolute()
+    _no_symlinks(target, "generation-source config")
+    fingerprint = _source_config_fingerprint(target)
+    resource_id = "file-sha256:" + hashlib.sha256(str(target).encode("utf-8")).hexdigest()
+    return ActionPlan.build(
+        "routing.generation.source.select",
+        targets=(PlanTarget(resource_id=resource_id, ownership="managed", expected_state_sha256=fingerprint),),
+        preconditions=(
+            "The configuration path is a regular non-symlink file or does not exist",
+            "The configuration still matches the reviewed state fingerprint",
+        ),
+        expected_effects=(
+            "Set the generation source to " + source,
+            "Keep GitHub snapshot synchronization as a separate operation",
+        ),
+        confirmation_required=True,
+    )
+
+
+def apply_source_selection(plan: ActionPlan, path: str | Path | None = None) -> ActionResult:
+    """Apply a reviewed source-selection plan with lock, CAS and read-back."""
+    if not isinstance(plan, ActionPlan) or plan.action_id != "routing.generation.source.select":
+        raise GenerationSourceError("an approved generation-source selection plan is required")
+    if len(plan.targets) != 1 or not plan.confirmation_required:
+        raise GenerationSourceError("generation-source plan has an invalid target or confirmation policy")
+    target = Path(path or CONFIG_FILE).expanduser().absolute()
+    resource_id = "file-sha256:" + hashlib.sha256(str(target).encode("utf-8")).hexdigest()
+    if plan.targets[0].resource_id != resource_id:
+        raise GenerationSourceError("generation-source plan target does not match the requested config path")
+    source = next((item.removeprefix("Set the generation source to ") for item in plan.expected_effects
+                   if item.startswith("Set the generation source to ")), None)
+    if source not in {"github", "local"}:
+        raise GenerationSourceError("generation-source plan does not contain a valid target source")
+    expected = plan.targets[0].expected_state_sha256
+    if not expected:
+        raise GenerationSourceError("generation-source plan is missing its expected state fingerprint")
+
+    _no_symlinks(target, "generation-source config")
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(parent, 0o700)
+    lock_path = parent / ("." + target.name + ".lock")
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    replaced = False
+    try:
+        if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
+            raise GenerationSourceError("generation-source lock must be a regular file")
+        os.fchmod(lock_fd, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        _no_symlinks(target, "generation-source config")
+        if _source_config_fingerprint(target) != expected:
+            raise GenerationSourceStalePlan(
+                "generation-source config changed after preview; rebuild the plan and confirm again"
+            )
+
+        document = {
+            "schema_version": 1,
+            "source": source,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        raw = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+        fd, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            replaced = True
+            os.chmod(target, 0o600)
+            parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+
+        try:
+            observed = read_source_config(target)
+            if observed.get("source") != source:
+                raise GenerationSourceError("generation-source read-back did not match the requested value")
+            final_info = target.stat(follow_symlinks=False)
+            if not stat.S_ISREG(final_info.st_mode) or stat.S_IMODE(final_info.st_mode) != 0o600:
+                raise GenerationSourceError("generation-source config permissions failed read-back verification")
+        except Exception as exc:
+            raise GenerationSourceRecoveryRequired(
+                f"generation-source file was replaced but final verification failed: {exc}"
+            ) from exc
+        return ActionResult.build(
+            plan, ActionStatus.VERIFIED,
+            message_code="GENERATION_SOURCE_VERIFIED",
+            message="Generation source was updated and read-back verification passed.",
+            changed=True,
+            verified_checks=("Config read-back", "Private file permissions", "Atomic replacement directory sync"),
+        )
+    except (GenerationSourceStalePlan, GenerationSourceRecoveryRequired):
+        raise
+    except Exception as exc:
+        if replaced:
+            raise GenerationSourceRecoveryRequired(
+                f"generation-source file was replaced but completion is uncertain: {exc}"
+            ) from exc
+        raise
+    finally:
+        os.close(lock_fd)
+
+
+def write_source_selection(
+    source: str,
+    path: str | Path | None = None,
+    *,
+    expected_state_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Compatibility writer; new interactive flows must use plan + apply."""
     if source not in {"github", "local"}:
         raise GenerationSourceError("generation source must be 'github' or 'local'")
     target = Path(path or CONFIG_FILE).expanduser().absolute()
@@ -84,28 +251,45 @@ def write_source_selection(source: str, path: str | Path | None = None) -> dict[
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(parent, 0o700)
-    document = {
-        "schema_version": 1,
-        "source": source,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    raw = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
-    fd, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
+    lock_path = parent / ("." + target.name + ".lock")
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    except Exception:
+        os.fchmod(lock_fd, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if expected_state_sha256 is not None and _source_config_fingerprint(target) != expected_state_sha256:
+            raise GenerationSourceStalePlan("generation-source config changed before write")
+        document = {
+            "schema_version": 1,
+            "source": source,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        raw = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+        fd, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
         try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
-    return document
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.chmod(target, 0o600)
+            parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        observed = read_source_config(target)
+        if observed.get("source") != source:
+            raise GenerationSourceRecoveryRequired("generation-source write completed but read-back verification failed")
+        return document
+    finally:
+        os.close(lock_fd)
 
 
 def generation_source_summary(path: str | Path | None = None) -> dict[str, Any]:
