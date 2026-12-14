@@ -3,9 +3,9 @@
 
 manage_xray_server_guard_state() {
   local profile="$1" list count rollback state preview changed
-  list="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" 2>/dev/null)" || { printf UNKNOWN; return; }
+  list="$(management_action protection.xrayserverguard.backups.list --profile-name "$profile" 2>/dev/null)" || { printf UNKNOWN; return; }
   count="$(manage_json_field "$list" backups.length 2>/dev/null || true)"
-  rollback="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" 2>/dev/null)" || rollback=""
+  rollback="$(management_action protection.xrayserverguard.rollbackpreview --profile-name "$profile" 2>/dev/null)" || rollback=""
   if [[ -n "$rollback" ]]; then
     state="$(manage_json_field "$rollback" state 2>/dev/null || true)"
     case "$state" in READY_TO_ROLLBACK) printf ACTIVE; return ;; ALREADY_RESTORED) printf OFF; return ;; esac
@@ -61,14 +61,14 @@ manage_xray_server_guard_menu() {
       ACTIVE:3) manage_run "$(_menu_t manage_routing_server_guard_update)" python3 "$ROOT_DIR/lib/routing/server_guard.py" apply --profile-name "$profile" ;;
       ACTIVE:4)
         backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || { installer_menu_back_on_input_end $?; return $?; }
-        if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile" --backup "$backup"
-        else manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback-preview --profile-name "$profile"; fi ;;
+        if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" management_action protection.xrayserverguard.rollbackpreview --profile-name "$profile" --backup "$backup"
+        else manage_run "$(_menu_t manage_routing_server_guard_rollback_preview)" management_action protection.xrayserverguard.rollbackpreview --profile-name "$profile"; fi ;;
       ACTIVE:5)
         backup="$(installer_menu_read "  $(_menu_t manage_backup_path_prompt)")" || { installer_menu_back_on_input_end $?; return $?; }
         if [[ -n "$backup" ]]; then manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile" --backup "$backup"
         else manage_run "$(_menu_t manage_routing_server_guard_rollback)" python3 "$ROOT_DIR/lib/routing/server_guard.py" rollback --profile-name "$profile"; fi ;;
-      ACTIVE:6|OFF:4|DRIFT:3|UNTRACKED_ACTIVE:3|UNKNOWN:3) manage_run "$(_menu_t manage_routing_server_guard_backups)" python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$profile" ;;
-      ACTIVE:7|OFF:5|DRIFT:4|UNTRACKED_ACTIVE:4|UNKNOWN:4) manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status ;;
+      ACTIVE:6|OFF:4|DRIFT:3|UNTRACKED_ACTIVE:3|UNKNOWN:3) manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list --profile-name "$profile" ;;
+      ACTIVE:7|OFF:5|DRIFT:4|UNTRACKED_ACTIVE:4|UNKNOWN:4) manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
