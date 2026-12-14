@@ -1,7 +1,7 @@
 # Management UI Inventory and Action Mapping
 
 > Source inventory verified at branch checkpoint
-> `f1ad68942b86bceab1356f63f507c132d5b70836` (2026-12-14).
+> `b6703cd433dd08126b04babbf3a08dd8fec3c0f1` (2026-12-14).
 > This document records current source paths and implemented routes; it does
 > not claim that every menu action has a shared CLI implementation.
 
@@ -165,3 +165,47 @@ dispatcher.
 - [Resource Ownership Contract](RESOURCE_OWNERSHIP_CONTRACT.md)
 - [Target Architecture](../07_repository_audit/TARGET_ARCHITECTURE.md)
 - [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md)
+
+
+## Source refresh — exact PR HEAD `b6703cd` (2026-12-14)
+
+This refresh supersedes the older `f1ad689` inventory figures above.
+
+- Action registry: **10** unique read-only actions.
+- Menu catalog: **60** entries and **57** distinct action IDs.
+- Implementation mapping: **9** `shared_dispatcher` entries and **51** `legacy_direct` entries.
+- Legacy safety breakdown: **15 read-only**, **35 mutating**, **1 destructive**. The safety classes total 51; the remaining nine entries use the shared dispatcher.
+- The 15 remaining read-only menu entries are:
+  - `backup.list` (`manage_backup_list`);
+  - `cascade.audit` (`manage_audit`);
+  - `routing.client_whitelist.preview_sources` (`manage_routing_source_preview`);
+  - `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
+  - `routing.client_protection.preview` (`manage_client_protection_preview`);
+  - `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
+  - `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+  - `protection.xray_server_guard.inspect` (`manage_routing_server_guard_inspect`);
+  - `protection.xray_server_guard.preview` (`manage_routing_server_guard_preview`);
+  - `protection.xray_server_guard.rollback_preview` (`manage_routing_server_guard_rollback_preview`);
+  - `protection.xray_server_guard.backups.list` (`manage_routing_server_guard_backups`);
+  - `protection.xray_server_guard.allowlist.inspect` (`manage_routing_server_guard_allowlist_status`);
+  - `protection.nftables_guard.preview` (`manage_routing_nft_guard_preview`);
+  - `routing.source_updates.report` (`manage_routing_auto_report`);
+  - `remnawave.users.audit` (`manage_users_audit`).
+
+### Verified CI evidence for this exact HEAD
+
+- PR workflow `49183930682`: Fast/static and Integration/filesystem jobs both **success** (job IDs `151303040279` and `151303039875`).
+- PR workflow `49183930678`: Migration/API fixture workflow **success**.
+- Push workflow `49183925503`: shell-checks workflow **success**.
+
+These runs do not establish live VPS, Remnawave Panel or client traffic acceptance.
+
+### Next UI/CLI batch
+
+1. Keep all 35 mutating and the single destructive legacy entry out of the generic dispatcher until the plan/approval/ownership/revalidation/journal/verify/recovery contract is implemented.
+2. Continue the 15 read-only entries in small behavior-preserving slices. Candidate first slice: Server RU Guard read-only inspect/preview/rollback-preview/backup-list/allowlist inspection and nftables preview. These adapters must validate typed profile/backup arguments, preserve the current backend commands, and never invoke apply/rollback.
+3. Before moving a TUI callsite, prove parity between the old and new argument vectors and test missing, repeated, empty and unknown arguments. Preserve the existing TUI profile default `StealConfig`; do not silently make it a dispatcher default for CLI.
+4. Add callsite tests that fail if migrated read-only actions retain direct backend invocations in screen handlers.
+5. Update the inventory and exact-HEAD checkpoint on every follow-up baseline; do not copy old counts from earlier commits.
+
+This is an inventory and work-order refresh only. It does not claim the candidate actions have been migrated.
