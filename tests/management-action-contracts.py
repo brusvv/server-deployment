@@ -282,6 +282,7 @@ def main() -> None:
     )
     assert v3.verify_digest() and v3.to_dict()["schema_version"] == 3
     assert action_plan_from_dict(v3.to_dict()) == v3
+    assert ActionResult.build(v3, ActionStatus.FAILED, message_code="CONFIG_STALE", message="A configuration file changed after preview.").exit_code == 1
     tampered_v3 = v3.to_dict()
     tampered_v3["config_files"][0]["content_sha256"] = "e" * 64
     expect_error(lambda: action_plan_from_dict(tampered_v3), "digest does not match")
@@ -289,12 +290,19 @@ def main() -> None:
     expect_error(lambda: ConfigFileObservation("bad", "/tmp/file", ConfigFileState.ABSENT, content_sha256="a" * 64), "absent config observation")
     expect_error(lambda: ConfigFileObservation("bad", "/tmp/file", ConfigFileState.PRESENT, content_sha256="x", mode=0o600, size_bytes=1), "SHA-256")
 
+    for bad_v3, fragment in [
+        (v3.to_dict() | {"unexpected": "field"}, "unknown fields"),
+        ({key: value for key, value in v3.to_dict().items() if key != "config_files"}, "missing required"),
+        (v3.to_dict() | {"config_files": [v3.to_dict()["config_files"][0] | {"observed_state": "future"}, v3.to_dict()["config_files"][1]]}, "state is unknown"),
+    ]:
+        expect_error(lambda value=bad_v3: action_plan_from_dict(value), fragment)
+
     # Serialized plans dispatch only by explicit schema version. Parsing is a
     # strict round-trip: no unknown keys, silent migration or version downgrade.
     assert action_plan_from_dict(plan.to_dict()) == plan
     assert action_plan_from_dict(v2.to_dict()) == v2
     for bad_document, fragment in [
-        (v2.to_dict() | {"schema_version": 3}, "unsupported"),
+        (v2.to_dict() | {"schema_version": 4}, "unsupported"),
         (v2.to_dict() | {"schema_version": True}, "integer"),
         (v2.to_dict() | {"unexpected": "field"}, "unknown fields"),
         ({key: value for key, value in v2.to_dict().items() if key != "resources"}, "missing required"),
