@@ -1019,7 +1019,7 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_git_fixtures_and_fault_checks",
+      "evidence_level": "local_git_fixture",
       "requires": [
         "python3",
         "git"
