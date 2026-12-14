@@ -250,3 +250,15 @@ No VPS changes. PR #18 remains Draft and unmerged.
 Review `remnawave.client_templates.inspect`. Preserve Panel/API permission boundaries and ensure no API tokens, credentials or other secrets are included in output. Migrate only the read-only inspection path.
 
 No VPS changes. PR #18 remains Draft and unmerged.
+
+
+## 11. CI follow-up — backup listing
+
+Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`.
+
+- Fast/static regressions: PASS.
+- Migration/API fixtures: PASS.
+- Integration/filesystem: prerequisite failure before integration suite; official Xray release endpoint returned repeated HTTP 500 while downloading the official `Xray-linux-64.zip.dgst` checksum file. HAProxy setup succeeded; Xray checksum verification and the integration suite were skipped.
+- Do not classify the integration suite as passed. Retry on the next HEAD. Preserve the official release checksum verification; do not pin a version or bypass verification.
+
+No VPS changes. PR #18 remains Draft and unmerged.
