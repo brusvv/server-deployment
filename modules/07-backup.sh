@@ -23,33 +23,74 @@ validate_backup_directories() {
   done
 }
 
-create_backup() {
-  local prefix="${1:-server-deployment}" stamp tmp suffix archive path relative existing covered
-  local -a relative_paths=()
-  validate_backup_directories
+collect_backup_paths() {
+  local path relative existing covered
+  BACKUP_RELATIVE_PATHS=()
   for path in "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config"; do
     [[ -e "$path" || -L "$path" ]] || continue
-    [[ "$path" == /* && "$path" != "/" ]] || die "$(sd_msg "Backup path must be an absolute non-root path: $path" "Путь резервного копирования должен быть абсолютным и не может быть корневым: $path")"
+    [[ "$path" == /* && "$path" != "/" ]] || die "$(sd_msg "Backup path must be an absolute non-root path: $path" "Путь резервного копирования должен быть абсолютным и не может указывать на корневой каталог: $path")"
     case "/$path/" in */../*) die "$(sd_msg "Backup path contains traversal: $path" "Путь резервного копирования содержит переход к родительскому каталогу: $path")";; esac
     relative="${path#/}"
     covered=0
-    for existing in "${relative_paths[@]}"; do
+    for existing in "${BACKUP_RELATIVE_PATHS[@]}"; do
       if [[ "$relative" == "$existing" || "$relative" == "$existing/"* ]]; then
-        info "$(sd_msg "Backup path is already covered by its parent directory; skipping duplicate: $path" "Путь уже входит в резервную копию родительского каталога. Повторное добавление пропущено: $path")"
         covered=1
         break
       fi
     done
     (( covered == 1 )) && continue
-    relative_paths+=("$relative")
+    BACKUP_RELATIVE_PATHS+=("$relative")
   done
-  (("${#relative_paths[@]}")) || die "$(sd_msg "No configured paths exist to back up" "Не найдено ни одного существующего настроенного пути для резервного копирования.")"
+  (("${#BACKUP_RELATIVE_PATHS[@]}")) || die "$(sd_msg "No configured paths exist to back up" "Не найдено ни одного существующего настроенного пути для резервного копирования.")"
+}
+
+backup_plan_digest() {
+  local path
+  {
+    printf 'backup-dir=%s\n' "$BACKUP_DIR"
+    for path in "${BACKUP_RELATIVE_PATHS[@]}"; do printf 'source=%s\n' "$path"; done
+  } | sha256sum | awk '{print $1}'
+}
+
+confirm_backup_plan() {
+  local digest="$1" answer path
+  [[ "$SD_MODE" == run && "$SD_DRY_RUN" == 0 ]] || return 1
+  # This boundary intentionally does not honor SD_ASSUME_YES: a backup must
+  # be explicitly approved in the interactive management TUI.
+  [[ -r /dev/tty && -w /dev/tty ]] || die "$(sd_msg "Backup creation requires an interactive terminal; no files were changed." "Для создания резервной копии требуется интерактивный терминал. Файлы не изменены.")"
+  printf '\\n%s\\n' "$(sd_msg "Backup plan" "План резервного копирования")" > /dev/tty
+  printf '  %s\\n' "$(sd_msg "Destination: $BACKUP_DIR" "Назначение: $BACKUP_DIR")" > /dev/tty
+  for path in "${BACKUP_RELATIVE_PATHS[@]}"; do printf '  - /%s\\n' "$path" > /dev/tty; done
+  printf '  %s\\n' "$(sd_msg "Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are excluded." "Docker volumes, данные базы, /etc/letsencrypt, состояние firewall и весь диск VPS не включаются.")" > /dev/tty
+  printf '  %s %s\\n' "$(sd_msg "Plan SHA-256:" "SHA-256 плана:")" "$digest" > /dev/tty
+  printf '%s ' "$(sd_msg "Create this backup?" "Создать эту резервную копию?") [y/N]" > /dev/tty
+  IFS= read -r answer < /dev/tty || return 1
+  case "${answer,,}" in y|yes) return 0 ;; *) return 1 ;; esac
+}
+
+create_backup() {
+  local prefix="${1:-server-deployment}" stamp tmp suffix archive digest confirmed_digest
+  validate_backup_directories
+  collect_backup_paths
   warn "$(sd_msg "This backup covers configured application/config files only; Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are not included." "Эта копия содержит только настроенные файлы приложений и конфигурации. Docker volumes, данные базы, /etc/letsencrypt, состояние firewall и весь диск VPS НЕ включаются.")"
 
   if [[ "$SD_DRY_RUN" == "1" ]]; then
-    info "$(sd_msg "Dry-run: would create backup in $BACKUP_DIR from: ${relative_paths[*]}" "Dry-run: резервная копия была бы создана в $BACKUP_DIR из следующих путей: ${relative_paths[*]}")"
+    info "$(sd_msg "Dry-run: would create backup in $BACKUP_DIR from: ${BACKUP_RELATIVE_PATHS[*]}" "Dry-run: резервная копия была бы создана в $BACKUP_DIR из следующих путей: ${BACKUP_RELATIVE_PATHS[*]}")"
     return 0
   fi
+
+  digest="$(backup_plan_digest)"
+  if ! confirm_backup_plan "$digest"; then
+    info "$(sd_msg "Backup creation cancelled; no files were changed." "Создание резервной копии отменено. Файлы не изменены.")"
+    return 0
+  fi
+
+  # Recompute the complete plan after the operator's confirmation. A changed
+  # source set or destination invalidates the approval and fails closed.
+  validate_backup_directories
+  collect_backup_paths
+  confirmed_digest="$(backup_plan_digest)"
+  [[ "$confirmed_digest" == "$digest" ]] || die "$(sd_msg "Backup plan changed after confirmation; no archive was created. Review the plan and retry." "План резервного копирования изменился после подтверждения. Архив не создан. Проверьте план и повторите операцию.")"
 
   install -d -m 0700 "$BACKUP_DIR"
   chmod 0700 "$BACKUP_DIR"
@@ -58,7 +99,7 @@ create_backup() {
   suffix="${tmp##*.}"
   archive="$BACKUP_DIR/${prefix}-${stamp}-${suffix}.tar.gz"
 
-  if ! tar --numeric-owner -czf "$tmp" -C / -- "${relative_paths[@]}"; then
+  if ! tar --numeric-owner -czf "$tmp" -C / -- "${BACKUP_RELATIVE_PATHS[@]}"; then
     rm -f -- "$tmp"
     die "$(sd_msg "Backup archive creation failed" "Не удалось создать архив резервной копии.")"
   fi
