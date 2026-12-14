@@ -44,6 +44,7 @@ echo "== Backup/Restore and bootstrap =="
 bash tests/backup-dry-run.sh
 timeout 120s bash tests/backup-restore-safety.sh
 python3 tests/backup-operation-journal.py
+bash tests/backup-create-fault-injection.sh
 timeout 120s bash tests/bootstrap-refresh.sh
 
 echo "Integration/local regression suite passed."
