@@ -2,6 +2,7 @@
 """Read-only routing.dlc.prepare resolver regressions."""
 from __future__ import annotations
 
+import fcntl
 import multiprocessing
 import os
 from pathlib import Path
@@ -157,6 +158,31 @@ class ResolverTests(unittest.TestCase):
         rerun = dlc_prepare.apply_dlc_checkout(refreshed_plan)
         self.assertEqual(rerun.status, "succeeded")
         self.assertFalse(rerun.changed)
+
+    def test_dlc_checkout_lock_is_held_during_clone_mutation(self):
+        self.manifest["dlc"]["repository"] = self.bare.as_uri()
+        self.manifest["dlc"]["commit"] = self.commit
+        plan = self.build("local")
+        lock_path = self.dlc_target.parent / ("." + self.dlc_target.name + ".lock")
+        real_run = subprocess.run
+        observed_lock = {"held": False}
+
+        def inspect_lock_then_run(args, *positional, **kwargs):
+            if args[:2] == ["git", "clone"]:
+                fd = os.open(lock_path, os.O_RDONLY)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    observed_lock["held"] = True
+                finally:
+                    os.close(fd)
+            return real_run(args, *positional, **kwargs)
+
+        with mock.patch.object(dlc_prepare.subprocess, "run", side_effect=inspect_lock_then_run):
+            outcome = dlc_prepare.apply_dlc_checkout(plan)
+
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertTrue(observed_lock["held"])
 
     def test_dlc_checkout_apply_rolls_back_existing_checkout_on_failure(self):
         self.manifest["dlc"]["repository"] = self.bare.as_uri()
