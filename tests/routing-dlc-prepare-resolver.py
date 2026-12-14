@@ -169,7 +169,7 @@ class ResolverTests(unittest.TestCase):
 
         def inspect_lock_then_run(args, *positional, **kwargs):
             if args[:2] == ["git", "clone"]:
-                fd = os.open(lock_path, os.O_RDONLY)
+                fd = os.open(lock_path, os.O_RDWR)
                 try:
                     with self.assertRaises(BlockingIOError):
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
