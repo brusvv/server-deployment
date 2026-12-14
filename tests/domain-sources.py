@@ -25,6 +25,7 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist import dlc  # noqa: E402
+from routing import domain_sources as domain_sources_module  # noqa: E402
 from management.action_contracts import ActionPlan, ActionStatus, PlanTarget  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
@@ -577,6 +578,151 @@ with tempfile.TemporaryDirectory() as temp:
     winner = load_source_override(override_path)[0]
     assert winner in candidates
     assert len(list(backup_dir.glob("client-whitelist-sources-*.yaml"))) == 1
+
+
+
+# Backup publication handles an existing timestamp/name without overwrite.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    source = root / "source.yaml"
+    backup_dir = root / "backups"
+    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    real_link = os.link
+    with patch.object(pm.os, "link", side_effect=[FileExistsError(), real_link]):
+        backup = pm._backup_domain_source_file(source, backup_dir=backup_dir)
+    assert backup.name.endswith("-1.yaml")
+    assert backup.read_bytes() == source.read_bytes()
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+
+
+# A backup fsync failure occurs before override publication and leaves no
+# published backup or staging file behind.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    source = root / "source.yaml"
+    backup_dir = root / "backups"
+    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    try:
+        with patch.object(pm.os, "fsync", side_effect=OSError("injected backup fsync failure")):
+            pm._backup_domain_source_file(source, backup_dir=backup_dir)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("backup fsync failure was ignored")
+    assert not list(backup_dir.glob("client-whitelist-sources-*.yaml"))
+    assert not list(backup_dir.glob(".client-whitelist-sources.*"))
+
+
+# A failure before override replacement leaves the old document intact.
+with tempfile.TemporaryDirectory() as temp:
+    target = Path(temp) / "override.yaml"
+    original = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:old.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    candidate = {
+        **original,
+        "client_whitelist": {
+            "extra_domains": ["domain:new.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    write_source_override(original, path=target)
+    old_bytes = target.read_bytes()
+    try:
+        with patch.object(domain_sources_module.os, "replace", side_effect=OSError("injected replace failure")):
+            write_source_override(candidate, path=target)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("override replace failure was ignored")
+    assert target.read_bytes() == old_bytes
+    assert not list(target.parent.glob(".override.yaml.*"))
+
+
+# A read-back I/O failure after os.replace must be normalized to recovery-required.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    original = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:old.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    candidate = {
+        **original,
+        "client_whitelist": {
+            "extra_domains": ["domain:new.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        pm.save_domain_source_overrides(
+            original, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+    _, old_digest = load_source_override(override_path)
+    candidate_bytes = pm.yaml.safe_dump(
+        candidate, allow_unicode=True, sort_keys=False, default_flow_style=False,
+    ).encode("utf-8")
+    candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+    plan = ActionPlan.build(
+        "routing.sources.edit",
+        targets=(PlanTarget(
+            resource_id="routing.sources.override",
+            ownership="managed",
+            expected_state_sha256=old_digest,
+        ),),
+        preconditions=(
+            f"candidate_document_sha256:{candidate_digest}",
+            "active_pinned_DLC_checkout_verified",
+            "original_override_fingerprint_matches",
+        ),
+        expected_effects=("Replace only the local Client Whitelist source override.",),
+        confirmation_required=True,
+    )
+    real_replace = os.replace
+    real_read_bytes = Path.read_bytes
+    published = {"value": False}
+
+    def replace_and_mark(source_path, target_path):
+        real_replace(source_path, target_path)
+        if Path(target_path) == override_path:
+            published["value"] = True
+
+    def fail_published_read(path):
+        if path == override_path and published["value"]:
+            raise OSError("injected post-replace read-back failure")
+        return real_read_bytes(path)
+
+    try:
+        with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \
+             patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])), \
+             patch.object(domain_sources_module.os, "replace", side_effect=replace_and_mark), \
+             patch.object(Path, "read_bytes", autospec=True, side_effect=fail_published_read):
+            pm.save_domain_source_overrides(
+                candidate,
+                confirmed=True,
+                override_file=override_path,
+                backup_dir=backup_dir,
+                expected_old_digest=old_digest,
+                action_plan=plan,
+            )
+    except pm.DomainSourceRecoveryRequired as exc:
+        assert exc.recovery_reference == f"routing.sources.override:{plan.operation_id}"
+    else:
+        raise AssertionError("post-replace read-back I/O failure was not recovery-required")
+    assert load_source_override(override_path)[0] == candidate
 
 
 print("Runtime Client Whitelist domain source tests passed.")
