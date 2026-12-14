@@ -586,7 +586,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     source = root / "source.yaml"
     backup_dir = root / "backups"
-    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    source.write_text("schema_version: 1\n", encoding="utf-8")
     real_link = os.link
     with patch.object(pm.os, "link", side_effect=[FileExistsError(), real_link]):
         backup = pm._backup_domain_source_file(source, backup_dir=backup_dir)
@@ -601,7 +601,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     source = root / "source.yaml"
     backup_dir = root / "backups"
-    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    source.write_text("schema_version: 1\n", encoding="utf-8")
     try:
         with patch.object(pm.os, "fsync", side_effect=OSError("injected backup fsync failure")):
             pm._backup_domain_source_file(source, backup_dir=backup_dir)
