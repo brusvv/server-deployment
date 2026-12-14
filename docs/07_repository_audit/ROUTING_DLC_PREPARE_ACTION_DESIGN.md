@@ -117,7 +117,7 @@ The orchestration result must include per-resource outcomes and a top-level norm
 - both completed with changes: `VERIFIED`, `changed=true`;
 - user declined before apply: `CANCELLED`, no changes;
 - first resource stale before mutation: `FAILED`, no changes;
-- first resource succeeds and second fails before mutation: `FAILED`, `changed=true`, with explicit partial-state message identifying the generation snapshot as updated;
+- first resource succeeds and second fails before mutation: `PARTIAL`, `changed=true`, preserving both resource outcomes and identifying the generation snapshot as updated;
 - either resource cannot restore its previous state or cannot clean an unverified new clone: `RECOVERY_REQUIRED`, exit code 2, exact affected path as recovery reference;
 - a later failure must never erase an earlier successful resource outcome from the report.
 
