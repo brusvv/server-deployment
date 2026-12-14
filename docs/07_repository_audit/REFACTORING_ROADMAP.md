@@ -289,3 +289,16 @@ All five Server Guard read-only operations (inspect, preview, rollback-preview, 
 The first integration run for the code batch found an outdated PTY test assertion that still expected a direct allowlist backend invocation. The assertion has been changed to require dispatcher usage and prohibit the old call. The rerun for the corrected source is pending; do not mark this batch green until Fast/static and Integration/filesystem jobs both pass on the same HEAD.
 
 Next: migrate nftables Guard preview, then the Client Whitelist read-only actions. Preserve backend behavior and avoid introducing a second preview implementation. Update counts and the checkpoint after each verified batch.
+
+
+## 12. nftables Guard preview migration — 2026-12-14
+
+Implementation baseline before this documentation update: `4844c0369cb131bfb72b7cc034b6b80c01e7ecea`.
+
+The nftables Guard preview is now a registered read-only action, `protection.nftables_guard.preview`. TUI status detection and the explicit Preview menu item share the same dispatcher/backend path; CLI exposes `routing protection nftables-guard preview`. The registry, menu catalog, dispatcher, CLI and PTY/contract assertions have been updated together.
+
+Current inventory: 16 registered actions, 15 shared-dispatcher menu entries, 45 legacy-direct entries (9 read-only, 35 mutating, 1 destructive). See [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) for the remaining read-only actions.
+
+CI on code HEAD `4844c03`: Remnawave migration/API fixtures passed; Fast/static and Integration/filesystem remain in progress at the time of this update. The migration is not accepted until both complete.
+
+Next bounded slice: migrate Client Whitelist read-only inspection and preview actions, starting with the status path. Preserve the existing lifecycle state semantics and keep mutating enable/disable/reconcile actions out of this read-only batch.
