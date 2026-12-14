@@ -147,11 +147,11 @@
       "action_id": "routing.sources.edit",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "domain_source_override_compare_and_swap"
     },
     {
       "menu_key": "manage_routing_sources_show",

@@ -701,10 +701,13 @@ def edit_domain_source_overrides(
     repo_dir: str | Path | None = None,
     editor: str | None = None,
     input_fn=input,
-) -> dict[str, Any]:
+) -> dict[str, Any] | ActionResult:
     """Open the Client Whitelist source document in a local editor; SAVE is required."""
+
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ProtectionManagerError(_operator_text("Domain source editing requires an interactive TTY.", "Редактирование источников доменов требует интерактивного терминала."))
+    if os.geteuid() != 0:
+        raise ProtectionManagerError(_operator_text("Domain source editing requires root privileges.", "Редактирование источников доменов требует прав root."))
 
     current_manifest, _ = _load_generation_manifest(overrides_path=override_file)
     editor_expected_digest = current_manifest.get("_source_overrides_sha256")

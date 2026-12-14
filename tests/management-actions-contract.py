@@ -46,12 +46,13 @@ def main() -> None:
                 assert requires_tty is False, action_id
             assert action.get("ownership_gate") == "not_applicable_read_only", action_id
         else:
-            assert action_id in {"backup.create", "routing.generation.source.select"}, action_id
+            assert action_id in {"backup.create", "routing.generation.source.select", "routing.sources.edit"}, action_id
             assert action.get("mutates_host") is True
             assert requires_tty is True and action.get("requires_root") is True
             assert entrypoints == {"tui"}
             assert action.get("mutation", {}).get("plan_required") is True
-            assert action.get("mutation", {}).get("confirmation") == "interactive_tty_y_yes"
+            expected_confirmation = "interactive_tty_exact_SAVE" if action_id == "routing.sources.edit" else "interactive_tty_y_yes"
+            assert action.get("mutation", {}).get("confirmation") == expected_confirmation
             assert action.get("mutation", {}).get("revalidate_before_apply") is True
             assert action.get("mutation", {}).get("cli_exposure") == "disabled"
             if action_id == "backup.create":
@@ -60,13 +61,24 @@ def main() -> None:
                 assert mutation.get("journal") == "STATE_DIR/backup-operations.jsonl"
                 assert mutation.get("recovery") == "backup-specific-reconciliation"
                 assert mutation.get("verification") == ["final_path_sha256", "archive_validator"]
-            else:
+            elif action_id == "routing.generation.source.select":
                 assert action.get("ownership_gate") == "generation_source_config_compare_and_swap"
                 mutation = action.get("mutation", {})
                 assert mutation.get("lock") == "generation-source-config-exclusive-flock"
                 assert mutation.get("recovery") == "manual_review_if_post_replace_verification_fails"
                 assert mutation.get("verification") == [
                     "config_read_back", "private_file_permissions", "parent_directory_fsync"
+                ]
+            else:
+                assert action_id == "routing.sources.edit"
+                assert action.get("ownership_gate") == "domain_source_override_compare_and_swap"
+                mutation = action.get("mutation", {})
+                assert mutation.get("lock") == "domain-source-override-exclusive-flock"
+                assert mutation.get("backup") == "no_overwrite_publication_directory_fsync_sha256_readback"
+                assert mutation.get("recovery") == "manual_inspection_of_override_file_and_timestamped_backup_before_retry"
+                assert mutation.get("verification") == [
+                    "override_sha256_read_back", "override_file_mode_0600",
+                    "effective_manifest_loaded", "parent_directory_fsync"
                 ]
 
         adapter = action.get("adapter", {})
@@ -189,6 +201,33 @@ def main() -> None:
             assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
             assert "requires an interactive TTY" in no_tty.stderr
 
+        if action_id == "routing.sources.edit":
+            assert action.get("safety_class") == "mutating"
+            assert action.get("entrypoints") == ["tui"]
+            assert action.get("requires_tty") is True and action.get("requires_root") is True
+            assert action.get("adapter", {}).get("argv") == ["sources-edit"]
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit' in dispatcher
+            assert "management_action routing.sources.edit" in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit' not in tui
+            assert "routing.sources.edit" not in cli
+            source_module = (ROOT / "lib" / "routing" / "protection_manager.py").read_text(encoding="utf-8")
+            assert "ActionPlan.build(" in source_module and "DOMAIN_SOURCE_OVERRIDE_VERIFIED" in source_module
+            assert "DomainSourceRecoveryRequired" in source_module
+            no_tty = subprocess.run(
+                [
+                    "bash", "-c",
+                    'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action routing.sources.edit',
+                    "management-action-tty-test", str(ROOT),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
+            assert "requires an interactive TTY" in no_tty.stderr
+
         if action_id == "routing.generation.source.select":
             assert action.get("safety_class") == "mutating"
             assert action.get("entrypoints") == ["tui"]
@@ -269,7 +308,8 @@ def main() -> None:
 
         result = action.get("result", {})
         assert result.get("success_exit_codes") == [0], action_id
-        assert result.get("failure_exit_codes") == [1], action_id
+        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else [1]
+        assert result.get("failure_exit_codes") == expected_failure_codes, action_id
         assert result.get("usage_exit_code") == 2, action_id
 
     registered = ids

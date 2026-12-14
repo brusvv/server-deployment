@@ -35,6 +35,12 @@ management_action() {
       [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.generation.source.select requires an interactive TTY.\n' >&2; return 1; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" generation-source-set "$source"
       ;;
+    routing.sources.edit)
+      (($# == 0)) || { printf 'ERROR: routing.sources.edit does not accept arguments.\n' >&2; return 2; }
+      [[ -t 0 && -t 1 ]] || { printf 'ERROR: routing.sources.edit requires an interactive TTY.\n' >&2; return 1; }
+      [[ "$EUID" -eq 0 ]] || { printf 'ERROR: routing.sources.edit requires root privileges.\n' >&2; return 1; }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit
+      ;;
     backup.list)
       (($# == 0)) || { printf 'ERROR: backup.list does not accept arguments.\n' >&2; return 2; }
       bash "$ROOT_DIR/modules/07-backup.sh" list

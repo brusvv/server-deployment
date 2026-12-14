@@ -46,7 +46,7 @@ manage_domain_source_settings_menu() {
     case "$choice" in
       1) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
       2) manage_generation_source_menu ;;
-      3) manage_run "$(_menu_t manage_routing_sources_edit)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" sources-edit ;;
+      3) manage_run "$(_menu_t manage_routing_sources_edit)" management_action routing.sources.edit ;;
       4) manage_run "$(_menu_t manage_routing_sources_show)" management_action routing.sources.list ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;

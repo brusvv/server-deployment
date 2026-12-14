@@ -1306,6 +1306,57 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.sources.edit",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_sources_edit",
+        "purpose": "Edit only the local Client Whitelist source override after reviewing a candidate-bound plan and confirming the exact SAVE operation."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "sources-edit"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "domain_source_override_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_exact_SAVE",
+        "revalidate_before_apply": true,
+        "lock": "domain-source-override-exclusive-flock",
+        "backup": "no_overwrite_publication_directory_fsync_sha256_readback",
+        "verification": [
+          "override_sha256_read_back",
+          "override_file_mode_0600",
+          "effective_manifest_loaded",
+          "parent_directory_fsync"
+        ],
+        "recovery": "manual_inspection_of_override_file_and_timestamped_backup_before_retry",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
