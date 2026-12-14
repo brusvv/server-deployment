@@ -17,6 +17,7 @@ Usage:
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
   manage.sh routing diagnostics
+  manage.sh routing protection xray-server-guard (inspect|preview) --profile-name NAME
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -32,6 +33,8 @@ Commands:
       Run a read-only quick domain route inspection.
   routing diagnostics
       Run the full read-only domain route diagnostics report.
+  routing protection xray-server-guard (inspect|preview) --profile-name NAME
+      Read-only Server RU Guard profile inspection or plan preview.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
@@ -116,6 +119,25 @@ case "$1" in
         [[ "${3:-}" == status && "${4:-}" == --json && $# -eq 4 ]] || fail_usage "expected: routing updates status --json"
         source "$ROOT_DIR/installer/management-actions.sh"
         management_action routing.sourceupdates.inspect --json
+        ;;
+      protection)
+        case "${3:-}" in
+          xray-server-guard)
+            case "${4:-}" in
+              inspect|preview)
+                [[ "${5:-}" == --profile-name && -n "${6:-}" && "$#" -eq 6 ]] || fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME"
+                source "$ROOT_DIR/installer/management-actions.sh"
+                if [[ "$4" == inspect ]]; then
+                  management_action protection.xray_server_guard.inspect --profile-name "$6"
+                else
+                  management_action protection.xray_server_guard.preview --profile-name "$6"
+                fi
+                ;;
+              *) fail_usage "expected: routing protection xray-server-guard (inspect|preview) --profile-name NAME" ;;
+            esac
+            ;;
+          *) fail_usage "expected: routing protection xray-server-guard ..." ;;
+        esac
         ;;
       *)
         fail_usage "expected: routing diagnostics, routing status --json, routing sources --json, or routing updates status --json"
