@@ -732,3 +732,66 @@ New implementation constraints:
 6. Existing DLC writer performs internal rollback on a failed update and may raise `DLCCheckoutRecoveryRequired` if restore/cleanup fails. Preserve that exact recovery path in the common result. Do not attempt a cross-resource rollback if generation snapshot succeeded before DLC failed.
 
 Required test sequence before TUI migration: lock contention with a single lease; stale typed config fingerprints; exact-commit application for absent and existing clean checkouts; dirty/mismatched-origin refusal; generation-success/DLC-failure partial outcome; DLC rollback failure → `RECOVERY_REQUIRED` with path; idempotent rerun; and independent resource locks. TUI/Dispatcher migration remains blocked until this passes. No production changes.
+
+
+---
+
+## Current source audit — exact HEAD `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe` (2026-12-15)
+
+This section supersedes earlier current-state counts in this checkpoint. The branch advanced 29 commits from the previous audit HEAD `1bc4dd555674c006865415225cc71e8387461a30`. The current recursive tree contains 329 tracked blobs, including 94 Markdown files.
+
+### Management UI / action inventory
+
+Verified against the exact HEAD:
+
+- `config/management-actions.json`: 28 registered actions — 25 read-only and three mutating.
+- `config/management-menu-actions.json`: 60 menu callsites and 56 distinct action IDs.
+- 30 callsites use `shared_dispatcher`; 30 remain `legacy_direct`.
+- All catalogued read-only callsites are on the shared dispatcher.
+- The remaining legacy callsites are 29 mutating and one destructive.
+- The three registered mutating actions are `backup.create`, `routing.generation.source.select`, and `routing.sources.edit`. They remain TUI-only.
+- `routing.sources.provider.select` and `routing.dlc.prepare` remain legacy-direct; neither has been migrated to the shared dispatcher.
+- The registry and dispatcher remain separately maintained: the JSON is validated metadata, while the runtime allow-list is a handwritten Bash `case`. The CLI grammar remains a separate handwritten router.
+- The target task-oriented menu is still a design direction. The implemented top-level menu has not yet been replaced.
+
+### Typed action contracts and DLC prepare
+
+Since the previous audit, the common contract has advanced:
+
+- `ActionStatus.PARTIAL` is implemented with exit code 3.
+- `ResourceOutcome` and `ActionResult.resource_outcomes` preserve independent per-resource success/failure/recovery state.
+- `ActionPlanV2` binds typed resource observations, immutable desired commits, target paths, repository identity, observed HEAD/origin and worktree cleanliness.
+- The new `lib/routing/dlc_prepare.py` is a read-only planner. It resolves both generation snapshot and pinned DLC checkout targets, inspects them without mutating target checkouts, and revalidates each target under the corresponding resource lock.
+- Tests cover local/GitHub plan resolution, dirty and mismatched-origin states, symlink rejection, cleanup failure, independent locks, lock contention and stale-state rejection.
+
+Important boundary: this is not yet a complete DLC prepare executor. The menu still calls `protection_manager.py prepare-dlc` directly. There is no registered `routing.dlc.prepare` action, no shared-dispatcher migration and no complete plan → confirm → apply → verify orchestration consuming the new planner. The planner's precondition fingerprints for generation/provider/override configuration are currently encoded as strings rather than typed, lock-revalidated file observations. The writer lock lease API and lock-time freshness checks still need to be resolved before apply.
+
+### Additional source finding
+
+`lib/management/action_contracts.py` contains two identical `ResourceOutcome` class definitions (lines 516 and 550 at this HEAD). The second definition shadows the first. Runtime behavior is currently equivalent, but the duplicate should be removed and a regression/static assertion should prevent duplicate top-level contract definitions.
+
+### Provider selection remains an unfinished mutation boundary
+
+`routing.sources.provider.select` still calls `select_domain_source_provider()` directly. That backend updates provider configuration and source overrides in separate writes. A failure between those writes can leave a mixed provider/override state. It has no common multi-resource plan, lock/CAS spanning both files, journal or tested rollback/recovery contract. Do not migrate it by simply adding a dispatcher label; implement the multi-file transaction first.
+
+### Exact-HEAD CI
+
+At `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe`:
+
+- Push shell checks: **PASS**, run [49411179376](https://github.com/brusvv/server-deployment/actions/runs/49411179376).
+- PR shell checks: **PASS**, run [49411164396](https://github.com/brusvv/server-deployment/actions/runs/49411164396).
+- Remnawave user migration fixtures: **PASS**, run [49411179306](https://github.com/brusvv/server-deployment/actions/runs/49411179306).
+
+These are repository CI results only; they do not prove live VPS, public ingress cutover, Panel-side mutation or restore acceptance.
+
+### Refactoring completion estimate
+
+Estimated overall repository refactor completion: **about 45% (reasonable uncertainty range: 40–50%)**. This is a weighted engineering estimate, not a LOC or file-count ratio. It accounts for architecture foundations, completed read-only action migration, tested mutation pilots, remaining mutation lifecycle, CLI/TUI convergence, target navigation, configuration and ingress lifecycle work, restore/uninstall safety, and runtime acceptance.
+
+Measured sub-indicators:
+- shared-dispatcher coverage: 30/60 catalogued menu callsites (50%);
+- mutating callsite migration: 6/35 mutating menu callsites (about 17%); 29 mutating callsites and one destructive callsite remain legacy-direct;
+- registered action coverage: 28 actions, of which three are mutating and TUI-only;
+- all catalogued read-only actions have been migrated, but full navigation/subprocess/external-tool coverage is not established.
+
+The percentage must be revised after each substantial implementation batch. Do not interpret 45% as 45% of features being production-ready.
