@@ -28,7 +28,7 @@
     },
     {
       "menu_key": "manage_audit",
-      "action_id": "cascade.audit",
+      "action_id": "diagnostics.cascade.audit",
       "domain": "diagnostics",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
