@@ -129,20 +129,33 @@ class ResolverTests(unittest.TestCase):
     def test_config_observation_rejects_non_regular_file(self):
         with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "not regular"):
             dlc_prepare.observe_config_file(self.root, "directory")
+
+    def test_secure_config_reader_returns_the_hashed_bytes(self):
+        import hashlib
+        target = self.root / "secure.yaml"
+        original = b"source: local\\n"
+        target.write_bytes(original)
+        raw, observation = dlc_prepare.read_config_file_secure(target, "secure")
+        target.write_bytes(b"source: github\\n")
+        self.assertEqual(raw, original)
+        self.assertEqual(
+            observation.content_sha256,
+            hashlib.sha256(original).hexdigest(),
+        )
  
     def test_planner_rejects_config_mutation_during_resolution(self):
-        original = dlc_prepare.observe_config_file
+        original = dlc_prepare.read_config_file_secure
         calls = 0
 
-        def observe_with_mutation(path, config_id):
+        def read_with_mutation(path, config_id):
             nonlocal calls
-            calls += 1
             result = original(path, config_id)
-            if calls == 3:
+            calls += 1
+            if calls == 2:
                 self.provider.write_text("provider changed during planning\\n", encoding="utf-8")
             return result
 
-        with mock.patch.object(dlc_prepare, "observe_config_file", side_effect=observe_with_mutation):
+        with mock.patch.object(dlc_prepare, "read_config_file_secure", side_effect=read_with_mutation):
             with self.assertRaisesRegex(
                 dlc_prepare.RoutingDLCPreparePlanError,
                 "configuration changed while resolving",
