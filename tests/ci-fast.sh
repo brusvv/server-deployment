@@ -108,6 +108,7 @@ python3 -m py_compile \
   tests/uninstall-contracts.py
 
 python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py
+python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
