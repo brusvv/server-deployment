@@ -33,6 +33,7 @@ class ActionStatus(str, Enum):
     FAILED = "failed"
     RECOVERY_REQUIRED = "recovery_required"
     PARTIAL = "partial"
+    PARTIAL = "partial"
 
 
 @dataclass(frozen=True, slots=True)
@@ -547,6 +548,40 @@ class ResourceOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class ResourceOutcome:
+    """Operator-safe result for one independently applied plan resource."""
+
+    resource_id: str
+    status: str
+    changed: bool
+    message_code: str
+    recovery_reference: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_id, str) or not _RESOURCE_RE.fullmatch(self.resource_id):
+            raise ActionContractError("resource outcome resource_id is invalid")
+        if self.status not in {"succeeded", "failed", "recovery_required", "skipped"}:
+            raise ActionContractError("resource outcome status is invalid")
+        if type(self.changed) is not bool:
+            raise ActionContractError("resource outcome changed must be a boolean")
+        if not isinstance(self.message_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", self.message_code):
+            raise ActionContractError("resource outcome message_code is invalid")
+        if self.status == "recovery_required" and not self.recovery_reference:
+            raise ActionContractError("recovery-required resource outcome needs a recovery_reference")
+        if self.recovery_reference is not None:
+            ActionPlan._safe_texts((self.recovery_reference,), "resource recovery_reference")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "resource_id": self.resource_id,
+            "status": self.status,
+            "changed": self.changed,
+            "message_code": self.message_code,
+            "recovery_reference": self.recovery_reference,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ActionResult:
     """Normalized outcome; messages must be operator-safe and contain no secrets."""
 
@@ -559,6 +594,7 @@ class ActionResult:
     verified_checks: tuple[str, ...] = ()
     recovery_reference: str | None = None
     exit_code: int = 0
+    resource_outcomes: tuple[ResourceOutcome, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.action_id, str) or not _ACTION_RE.fullmatch(self.action_id):
@@ -580,6 +616,18 @@ class ActionResult:
         if type(self.exit_code) is not int or not 0 <= self.exit_code <= 255:
             raise ActionContractError("exit_code must be an integer from 0 to 255")
         ActionPlan._safe_texts(self.verified_checks, "verified_checks")
+        if not isinstance(self.resource_outcomes, tuple) or any(not isinstance(item, ResourceOutcome) for item in self.resource_outcomes):
+            raise ActionContractError("resource_outcomes must be a tuple of ResourceOutcome values")
+        if len({item.resource_id for item in self.resource_outcomes}) != len(self.resource_outcomes):
+            raise ActionContractError("resource outcomes must not contain duplicate resource IDs")
+        if self.status == ActionStatus.PARTIAL:
+            states = {item.status for item in self.resource_outcomes}
+            if not ({"succeeded"} & states and ({"failed", "recovery_required"} & states)):
+                raise ActionContractError("partial result needs both a successful and an unsuccessful resource outcome")
+            if self.changed != any(item.changed for item in self.resource_outcomes):
+                raise ActionContractError("partial result changed flag must match resource outcomes")
+        elif self.resource_outcomes and self.status not in {ActionStatus.SUCCEEDED, ActionStatus.VERIFIED, ActionStatus.FAILED, ActionStatus.RECOVERY_REQUIRED}:
+            raise ActionContractError("resource outcomes are not valid for this result status")
         if self.status == ActionStatus.RECOVERY_REQUIRED and not self.recovery_reference:
             raise ActionContractError("recovery_required result needs a recovery_reference")
         if self.recovery_reference is not None:
@@ -594,6 +642,7 @@ class ActionResult:
             ActionStatus.CANCELLED: 130,
             ActionStatus.FAILED: 1,
             ActionStatus.RECOVERY_REQUIRED: 2,
+            ActionStatus.PARTIAL: 3,
         }[self.status]
         if self.exit_code != expected_exit:
             raise ActionContractError(f"{self.status.value} result must use exit_code {expected_exit}")
@@ -609,6 +658,7 @@ class ActionResult:
         changed: bool = False,
         verified_checks: Iterable[str] = (),
         recovery_reference: str | None = None,
+        resource_outcomes: Iterable[ResourceOutcome] = (),
     ) -> "ActionResult":
         if not isinstance(status, ActionStatus):
             raise ActionContractError("status must be an ActionStatus")
@@ -631,10 +681,11 @@ class ActionResult:
             verified_checks=tuple(verified_checks),
             recovery_reference=recovery_reference,
             exit_code=exit_code,
+            resource_outcomes=tuple(resource_outcomes),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        document = {
             "schema_version": 1,
             "action_id": self.action_id,
             "operation_id": self.operation_id,
@@ -646,3 +697,7 @@ class ActionResult:
             "recovery_reference": self.recovery_reference,
             "exit_code": self.exit_code,
         }
+        if self.resource_outcomes:
+            document["schema_version"] = 2
+            document["resource_outcomes"] = [item.to_dict() for item in self.resource_outcomes]
+        return document

@@ -15,6 +15,7 @@ from lib.management.action_contracts import (
     ActionResult,
     ActionStatus,
     PlanTarget,
+    ResourceOutcome,
     action_plan_from_dict,
 )
 
@@ -278,6 +279,30 @@ def main() -> None:
         v2, ActionStatus.FAILED, message_code="STALE_PLAN",
         message="A checkout changed after preview.", changed=False,
     ).exit_code == 1
+
+    partial = ActionResult.build(
+        v2, ActionStatus.PARTIAL, message_code="PARTIAL_APPLY",
+        message="Generation snapshot was updated; DLC checkout failed.", changed=True,
+        resource_outcomes=(
+            ResourceOutcome("checkout:generation", "succeeded", True, "SNAPSHOT_UPDATED"),
+            ResourceOutcome("checkout:dlc", "failed", False, "DLC_UPDATE_FAILED"),
+        ),
+    )
+    assert partial.exit_code == 3
+    assert partial.to_dict()["schema_version"] == 2
+    assert partial.to_dict()["resource_outcomes"][0]["resource_id"] == "checkout:generation"
+    expect_error(
+        lambda: ActionResult.build(
+            v2, ActionStatus.PARTIAL, message_code="PARTIAL_APPLY",
+            message="No mixed outcome.", changed=False,
+            resource_outcomes=(ResourceOutcome("checkout:dlc", "failed", False, "DLC_FAILED"),),
+        ),
+        "both a successful and an unsuccessful",
+    )
+    expect_error(
+        lambda: ResourceOutcome("checkout:dlc", "recovery_required", True, "DLC_RECOVERY"),
+        "recovery_reference",
+    )
 
     # Every identity and observation field is digest-bound.
     variants = [
