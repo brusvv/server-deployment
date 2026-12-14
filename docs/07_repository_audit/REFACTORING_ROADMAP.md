@@ -347,7 +347,7 @@ Current catalog counts: 22 registered actions; 60 menu entries / 57 distinct IDs
 
 CLI and contract tests now check dispatch, argument rejection, root metadata/backend enforcement and archive-validator invocation. CI for the implementation HEAD is pending. Do not mark the slice accepted until Fast/static, Integration/filesystem and Migration/API fixtures all pass on the same HEAD.
 
-Next bounded slice: inspect `remnawave.client_templates.inspect` for secret-safe output and explicit API permission handling before migrating it.
+Next bounded slice: inspect `remnawave.clienttemplates.inspect` for secret-safe output and explicit API permission handling before migrating it.
 
 
 ### CI follow-up for section 15
@@ -359,7 +359,7 @@ Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`. Fast/static and Mig
 
 Implementation HEAD: `61ca13e4314b6da41d13c90455c10027b203f522` (CI validation pending).
 
-The read-only `remnawave.client_templates.inspect` call now uses the shared dispatcher in both the Client Subscriptions TUI screen and CLI. The public CLI route is `manage.sh routing subscriptions inspect-xray-template`; missing and extra arguments fail with usage exit code 2.
+The read-only `remnawave.clienttemplates.inspect` call now uses the shared dispatcher in both the Client Subscriptions TUI screen and CLI. The public CLI route is `manage.sh routing subscriptions inspect-xray-template`; missing and extra arguments fail with usage exit code 2.
 
 The existing `lib/routing/whitelist/api.py inspect-client-xray` backend is retained. It uses the unified Server Deployment credential file and validates the `subscription-templates` consumer. Its optional Host-binding check validates `client-host-inspector` against that same shared token. The inspection does not create tokens, update templates, write state, or call PATCH.
 
