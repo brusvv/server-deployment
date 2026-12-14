@@ -158,6 +158,60 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(rerun.status, "succeeded")
         self.assertFalse(rerun.changed)
 
+    def test_dlc_checkout_apply_rolls_back_existing_checkout_on_failure(self):
+        self.manifest["dlc"]["repository"] = self.bare.as_uri()
+        subprocess.run(
+            ["git", "clone", "--quiet", self.bare.as_uri(), str(self.dlc_target)],
+            check=True, capture_output=True, text=True,
+        )
+        old_commit = git(self.dlc_target, "rev-parse", "HEAD")
+        (self.local / "tracked.txt").write_text("advanced tip\\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt")
+        git(self.local, "commit", "-m", "advance DLC source")
+        git(self.local, "push", self.bare.as_uri(), "main")
+        new_commit = git(self.local, "rev-parse", "HEAD")
+        self.manifest["dlc"]["commit"] = new_commit
+        plan = self.build("local")
+
+        original_git = dlc_prepare._git
+        def fail_target_checkout(root, *args, **kwargs):
+            if args[:3] == ("checkout", "--quiet", "--detach") and args[3] == new_commit:
+                raise dlc_prepare.RoutingDLCPreparePlanError("injected checkout failure")
+            return original_git(root, *args, **kwargs)
+
+        with mock.patch.object(dlc_prepare, "_git", side_effect=fail_target_checkout):
+            outcome = dlc_prepare.apply_dlc_checkout(plan)
+
+        self.assertEqual(outcome.status, "failed")
+        self.assertEqual(git(self.dlc_target, "rev-parse", "HEAD"), old_commit)
+        self.assertEqual(git(self.dlc_target, "status", "--porcelain"), "")
+
+    def test_dlc_checkout_apply_reports_recovery_when_rollback_fails(self):
+        self.manifest["dlc"]["repository"] = self.bare.as_uri()
+        subprocess.run(
+            ["git", "clone", "--quiet", self.bare.as_uri(), str(self.dlc_target)],
+            check=True, capture_output=True, text=True,
+        )
+        (self.local / "tracked.txt").write_text("advanced tip\\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt")
+        git(self.local, "commit", "-m", "advance DLC source")
+        git(self.local, "push", self.bare.as_uri(), "main")
+        new_commit = git(self.local, "rev-parse", "HEAD")
+        self.manifest["dlc"]["commit"] = new_commit
+        plan = self.build("local")
+
+        def fail_all_checkouts(root, *args, **kwargs):
+            if args[:3] == ("checkout", "--quiet", "--detach"):
+                raise dlc_prepare.RoutingDLCPreparePlanError("injected checkout failure")
+            return original_git(root, *args, **kwargs)
+
+        original_git = dlc_prepare._git
+        with mock.patch.object(dlc_prepare, "_git", side_effect=fail_all_checkouts):
+            outcome = dlc_prepare.apply_dlc_checkout(plan)
+
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(outcome.recovery_reference, str(self.dlc_target))
+
     def test_orchestrator_preserves_generation_success_when_dlc_fails(self):
         plan = self.build("local")
         generation = dlc_prepare.ResourceOutcome(
