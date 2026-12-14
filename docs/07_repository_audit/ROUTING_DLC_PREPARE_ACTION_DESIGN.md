@@ -1,7 +1,7 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-14  
-**Reviewed code HEAD:** `bf4e2516a71c1aa4d48d9301e538bdf8ad4392b8`  
+**Reviewed code HEAD:** `551c12893ad3fd872c4b4083214e893eac631ed7`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Status:** resolver and secure config observations implemented; executor/apply and Dispatcher migration remain pending.
 
@@ -152,11 +152,12 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 ### Current HEAD gap analysis (2026-12-15)
 
 - `lib/routing/dlc_prepare.py` now contains `ActionPlanV3` resolution, secure single-FD configuration reads, and per-resource lock/revalidation primitives. It remains a planner, not an executor.
-- `locked_resource_revalidation()` currently protects only a single resource at a time; it does not itself fetch/apply/verify either checkout and does not provide orchestration or durable partial-result persistence.
+- `locked_resource_revalidation()` protects one resource at a time and now revalidates every `ActionPlanV3` config-file fingerprint before yielding. It still does not fetch/apply/verify either checkout and does not provide orchestration or durable partial-result persistence.
 - `lib/routing/protection_manager.py` still uses the legacy `prepare-dlc` branch and `_load_generation_manifest()` / `ensure_pinned_dlc_checkout()` flow.
 - `installer/management/menus/routing-domain-sources.sh` still calls the Python `prepare-dlc` command directly.
 - `config/management-actions.json` has no `routing.dlc.prepare` registration; `installer/management-actions.sh` has no allow-listed dispatch case.
 - The current `ActionResult` model already defines `ResourceOutcome`, `PARTIAL` exit code 3 and recovery references. The implementation and this document must use those real codes.
+- Added `revalidate_plan_config_files()` and a regression that changes the provider config after plan creation; the lock-boundary now rejects it before yielding to a future apply body. This is a stale-input guard, not a substitute for a config-writer lock spanning the full apply.
 - `ActionResult` provides structured per-resource result output, but it does not persist progress across process interruption. Before executor implementation, decide whether durable recovery is necessary for Git worktree sync. At minimum, make each resource operation independently idempotent and ensure a subsequent plan accurately observes any completed first step; do not claim durable journal recovery unless a journal exists and is tested.
 - Do not claim `flock` is held unless the lock descriptor remains open through the mutation. The current context manager closes its FD on exit; executor must place the mutation inside the context.
 
