@@ -571,6 +571,171 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "protection.xrayserverguard.rollbackpreview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "rollback-preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        },
+        {
+          "name": "backup",
+          "flag": "--backup",
+          "type": "path",
+          "required": false,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_rollback_preview",
+        "purpose": "Preview restoring the selected Config Profile from a validated pre-Guard backup."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "rollback-preview",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.backups.list",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "backups"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_backups",
+        "purpose": "List validated local backups for the selected Server RU Guard Config Profile."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "list-backups",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.allowlist.inspect",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "allowlist-status"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_allowlist_status",
+        "purpose": "Inspect manually curated Server RU Guard allowlist entries and DNS coverage."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "allowlist-status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
