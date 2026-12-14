@@ -119,6 +119,25 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
 
+    def test_generation_apply_uses_planned_sha_after_branch_moves(self):
+        with mock.patch.object(
+            dlc_prepare, "_github_source",
+            return_value=(self.commit, self.manifest),
+        ), mock.patch.object(
+            dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
+        ):
+            plan = self.build("github", self.bare.as_uri())
+            (self.local / "tracked.txt").write_text("new branch tip\\n", encoding="utf-8")
+            git(self.local, "add", "tracked.txt")
+            git(self.local, "commit", "-m", "advance branch after plan")
+            git(self.local, "push", self.bare.as_uri(), "main")
+            self.assertNotEqual(git(self.bare, "rev-parse", "refs/heads/main"), self.commit)
+
+            outcome = dlc_prepare.apply_generation_snapshot(plan)
+
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertEqual(git(self.snapshot, "rev-parse", "HEAD"), self.commit)
+
     def test_dlc_checkout_apply_checks_out_exact_planned_commit(self):
         self.manifest["dlc"]["repository"] = self.bare.as_uri()
         self.manifest["dlc"]["commit"] = self.commit
