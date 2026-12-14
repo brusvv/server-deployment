@@ -22,7 +22,7 @@ Usage:
   manage.sh routing protection nftables-guard preview
   manage.sh routing protection client-whitelist status|disable-preview
   manage.sh routing protection client-protection preview
-  manage.sh routing sources --json
+  manage.sh routing sources --json|client-whitelist-preview
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect [--json]
@@ -53,6 +53,8 @@ Commands:
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
       Read-only active routing domain-source provider summary (JSON).
+  routing sources client-whitelist-preview
+      Read-only preview of the resolved Client Whitelist source set.
   routing updates status --json
       Read-only scheduled routing source-update status (JSON).
   ingress haproxy-bootstrap status [--json]
@@ -125,9 +127,18 @@ case "$1" in
         management_action routing.status.inspect --json
         ;;
       sources)
-        [[ "${3:-}" == --json && $# -eq 3 ]] || fail_usage "routing sources currently requires --json"
         source "$ROOT_DIR/installer/management-actions.sh"
-        management_action routing.sources.list --json
+        case "${3:-}" in
+          --json)
+            [[ $# -eq 3 ]] || fail_usage "unexpected routing sources arguments"
+            management_action routing.sources.list --json
+            ;;
+          client-whitelist-preview)
+            [[ $# -eq 3 ]] || fail_usage "expected: routing sources client-whitelist-preview"
+            management_action routing.clientwhitelist.sourcespreview
+            ;;
+          *) fail_usage "expected: routing sources --json|client-whitelist-preview" ;;
+        esac
         ;;
       updates)
         [[ "${3:-}" == status && "${4:-}" == --json && $# -eq 4 ]] || fail_usage "expected: routing updates status --json"
