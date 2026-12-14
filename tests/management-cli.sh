@@ -106,6 +106,7 @@ grep -q "allowlist-status" <<<"$help"
 grep -q "client-whitelist status" <<<"$help"
 grep -q "client-whitelist disable-preview" <<<"$help"
 grep -q "client-protection preview" <<<"$help"
+grep -q "routing subscriptions inspect-xray-template" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "client-whitelist-preview" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
@@ -139,6 +140,17 @@ echo "[management-cli] backup listing dispatch and argument validation passed"
 grep -q "preflight fixture passed" "$TMP/preflight.out"
 grep -qx -- "--check" "$SD_TEST_PREFLIGHT_CAPTURE"
 echo "[management-cli] shared preflight action passed"
+
+"$TMP/manage.sh" routing subscriptions inspect-xray-template > "$TMP/template-inspect.out"
+grep -q '"status":"ACTIVE"' "$TMP/template-inspect.out"
+grep -q "$TMP/lib/routing/whitelist/api.py" "$SD_TEST_CAPTURE"
+grep -qx "inspect-client-xray" <(tail -n 1 "$SD_TEST_CAPTURE")
+set +e
+"$TMP/manage.sh" routing subscriptions > "$TMP/template-missing.out" 2> "$TMP/template-missing.err"; template_missing=$?
+"$TMP/manage.sh" routing subscriptions inspect-xray-template extra > "$TMP/template-extra.out" 2> "$TMP/template-extra.err"; template_extra=$?
+set -e
+[[ "$template_missing" -eq 2 && "$template_extra" -eq 2 ]]
+echo "[management-cli] Xray template inspection dispatch and argument validation passed"
 
 "$TMP/manage.sh" status --json > "$TMP/overview.json"
 grep -q '"status":"ACTIVE"' "$TMP/overview.json"
