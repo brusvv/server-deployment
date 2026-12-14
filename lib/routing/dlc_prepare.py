@@ -181,7 +181,7 @@ def _resource_lock_path(resource: ResourceObservation) -> Path:
 
 @contextmanager
 def locked_resource_revalidation(
-    plan: ActionPlanV2,
+    plan: ActionPlanV2 | ActionPlanV3,
     resource_id: str,
 ) -> Iterator[ResourceObservation]:
     """Hold the writer's existing resource lock and reject a stale observation.
@@ -190,7 +190,7 @@ def locked_resource_revalidation(
     a managed-checkout lock. Managed resources use the exact sibling lock path
     shared by generation_source and protection_manager.
     """
-    if not isinstance(plan, ActionPlanV2) or not plan.verify_digest():
+    if not isinstance(plan, (ActionPlanV2, ActionPlanV3)) or not plan.verify_digest():
         raise RoutingDLCPreparePlanError("invalid or tampered routing DLC prepare plan")
     expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
     if expected is None:
