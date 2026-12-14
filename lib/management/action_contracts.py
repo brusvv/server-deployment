@@ -188,6 +188,214 @@ class ActionPlan:
         return hashlib.sha256(self._canonical(document | {"schema_version": 1})).hexdigest() == supplied
 
 
+class ObservedResourceState(str, Enum):
+    """Explicit observation state for a managed resource target."""
+
+    ABSENT = "absent"
+    PRESENT = "present"
+    UNKNOWN = "unknown"
+
+
+_REPOSITORY_RE = re.compile(
+    r"^(?:https://[A-Za-z0-9._~:/@+-]+|ssh://[A-Za-z0-9._~:/@+-]+|"
+    r"git@[A-Za-z0-9.-]+:[A-Za-z0-9._/-]+|file:///[A-Za-z0-9._/-]+)$"
+)
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+_RESOURCE_KIND_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceObservation:
+    """Typed, digest-bound desired and observed state for one checkout resource."""
+
+    resource_id: str
+    resource_kind: str
+    target_path: str
+    repository: str
+    requested_ref: str
+    desired_commit: str
+    observed_state: ObservedResourceState
+    observed_head: str | None = None
+    observed_origin: str | None = None
+    worktree_clean: bool | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_id, str) or not _RESOURCE_RE.fullmatch(self.resource_id):
+            raise ActionContractError("resource observation resource_id is invalid")
+        if not isinstance(self.resource_kind, str) or not _RESOURCE_KIND_RE.fullmatch(self.resource_kind):
+            raise ActionContractError("resource observation resource_kind is invalid")
+        if not isinstance(self.target_path, str) or not self.target_path.startswith("/"):
+            raise ActionContractError("resource observation target_path must be absolute")
+        path_parts = self.target_path.split("/")
+        if any(part in {".", ".."} for part in path_parts) or "//" in self.target_path or len(self.target_path) > 4096:
+            raise ActionContractError("resource observation target_path must be normalized")
+        if not isinstance(self.repository, str) or not _REPOSITORY_RE.fullmatch(self.repository):
+            raise ActionContractError("resource observation repository is invalid")
+        if "@" in self.repository.split("://", 1)[-1].split("/", 1)[0] and self.repository.startswith(("https://", "ssh://")):
+            raise ActionContractError("resource observation repository must not contain credentials")
+        ActionPlan._safe_texts((self.requested_ref,), "requested_ref")
+        if not isinstance(self.desired_commit, str) or not _COMMIT_RE.fullmatch(self.desired_commit):
+            raise ActionContractError("resource observation desired_commit must be a full lowercase commit SHA")
+        if not isinstance(self.observed_state, ObservedResourceState):
+            raise ActionContractError("resource observation state is invalid")
+        if self.observed_state == ObservedResourceState.ABSENT:
+            if any(value is not None for value in (self.observed_head, self.observed_origin, self.worktree_clean)):
+                raise ActionContractError("absent resource must not include observed checkout fields")
+        elif self.observed_state == ObservedResourceState.UNKNOWN:
+            if any(value is not None for value in (self.observed_head, self.observed_origin, self.worktree_clean)):
+                raise ActionContractError("unknown resource must not claim observed checkout fields")
+        else:
+            if not isinstance(self.observed_head, str) or not _COMMIT_RE.fullmatch(self.observed_head):
+                raise ActionContractError("present resource requires a full observed HEAD SHA")
+            if not isinstance(self.observed_origin, str) or not _REPOSITORY_RE.fullmatch(self.observed_origin):
+                raise ActionContractError("present resource requires a valid observed origin")
+            if type(self.worktree_clean) is not bool:
+                raise ActionContractError("present resource requires a boolean worktree_clean value")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "resource_id": self.resource_id,
+            "resource_kind": self.resource_kind,
+            "target_path": self.target_path,
+            "repository": self.repository,
+            "requested_ref": self.requested_ref,
+            "desired_commit": self.desired_commit,
+            "observed_state": self.observed_state.value,
+            "observed_head": self.observed_head,
+            "observed_origin": self.observed_origin,
+            "worktree_clean": self.worktree_clean,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ActionPlanV2:
+    """Versioned plan whose digest also binds typed resource observations.
+
+    ActionPlan v1 remains unchanged so existing callers and persisted digests
+    retain their original canonical representation.
+    """
+
+    action_id: str
+    operation_id: str
+    created_at: str
+    targets: tuple[PlanTarget, ...]
+    resources: tuple[ResourceObservation, ...]
+    preconditions: tuple[str, ...]
+    expected_effects: tuple[str, ...]
+    confirmation_required: bool
+    plan_sha256: str
+
+    def __post_init__(self) -> None:
+        ActionPlan.build(
+            self.action_id,
+            targets=self.targets,
+            preconditions=self.preconditions,
+            expected_effects=self.expected_effects,
+            confirmation_required=self.confirmation_required,
+            operation_id=self.operation_id,
+            created_at=self.created_at,
+        )
+        if not isinstance(self.resources, tuple) or any(not isinstance(item, ResourceObservation) for item in self.resources):
+            raise ActionContractError("resources must be a tuple of ResourceObservation values")
+        if len({item.resource_id for item in self.resources}) != len(self.resources):
+            raise ActionContractError("resource observations must not contain duplicate resource IDs")
+        if {item.resource_id for item in self.resources} != {item.resource_id for item in self.targets}:
+            raise ActionContractError("resource observations must match plan targets exactly")
+        for observation in self.resources:
+            target = next(item for item in self.targets if item.resource_id == observation.resource_id)
+            expected = hashlib.sha256(ActionPlan._canonical(observation.to_dict())).hexdigest()
+            if target.expected_state_sha256 != expected:
+                raise ActionContractError("target expected state digest does not match resource observation")
+        if not isinstance(self.plan_sha256, str) or not _SHA256_RE.fullmatch(self.plan_sha256):
+            raise ActionContractError("plan_sha256 must be lowercase SHA-256")
+        if not self.verify_digest():
+            raise ActionContractError("plan digest does not match its contents")
+
+    @classmethod
+    def build(
+        cls,
+        action_id: str,
+        *,
+        resources: Iterable[ResourceObservation],
+        ownership: str = "managed",
+        preconditions: Iterable[str] = (),
+        expected_effects: Iterable[str] = (),
+        confirmation_required: bool = True,
+        operation_id: str | None = None,
+        created_at: str | None = None,
+    ) -> "ActionPlanV2":
+        base = ActionPlan.build(
+            action_id,
+            preconditions=preconditions,
+            expected_effects=expected_effects,
+            confirmation_required=confirmation_required,
+            operation_id=operation_id,
+            created_at=created_at,
+        )
+        resource_tuple = tuple(resources)
+        if any(not isinstance(item, ResourceObservation) for item in resource_tuple):
+            raise ActionContractError("resources must contain ResourceObservation values")
+        if len({item.resource_id for item in resource_tuple}) != len(resource_tuple):
+            raise ActionContractError("resource observations must not contain duplicate resource IDs")
+        targets = tuple(
+            PlanTarget(
+                item.resource_id,
+                ownership,
+                hashlib.sha256(ActionPlan._canonical(item.to_dict())).hexdigest(),
+            )
+            for item in resource_tuple
+        )
+        payload = {
+            "schema_version": 2,
+            "action_id": base.action_id,
+            "operation_id": base.operation_id,
+            "created_at": base.created_at,
+            "targets": [
+                {
+                    "resource_id": item.resource_id,
+                    "ownership": item.ownership,
+                    "expected_state_sha256": item.expected_state_sha256,
+                }
+                for item in targets
+            ],
+            "resources": [item.to_dict() for item in resource_tuple],
+            "preconditions": list(base.preconditions),
+            "expected_effects": list(base.expected_effects),
+            "confirmation_required": base.confirmation_required,
+        }
+        digest = hashlib.sha256(ActionPlan._canonical(payload)).hexdigest()
+        return cls(
+            base.action_id, base.operation_id, base.created_at, targets, resource_tuple,
+            base.preconditions, base.expected_effects, base.confirmation_required, digest,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": 2,
+            "action_id": self.action_id,
+            "operation_id": self.operation_id,
+            "created_at": self.created_at,
+            "targets": [
+                {
+                    "resource_id": item.resource_id,
+                    "ownership": item.ownership,
+                    "expected_state_sha256": item.expected_state_sha256,
+                }
+                for item in self.targets
+            ],
+            "resources": [item.to_dict() for item in self.resources],
+            "preconditions": list(self.preconditions),
+            "expected_effects": list(self.expected_effects),
+            "confirmation_required": self.confirmation_required,
+            "plan_sha256": self.plan_sha256,
+        }
+
+    def verify_digest(self) -> bool:
+        document = self.to_dict()
+        supplied = document.pop("plan_sha256")
+        return hashlib.sha256(ActionPlan._canonical(document)).hexdigest() == supplied
+
+
 @dataclass(frozen=True, slots=True)
 class ActionResult:
     """Normalized outcome; messages must be operator-safe and contain no secrets."""
@@ -254,8 +462,8 @@ class ActionResult:
     ) -> "ActionResult":
         if not isinstance(status, ActionStatus):
             raise ActionContractError("status must be an ActionStatus")
-        if not isinstance(plan, ActionPlan):
-            raise ActionContractError("plan must be an ActionPlan")
+        if not isinstance(plan, (ActionPlan, ActionPlanV2)):
+            raise ActionContractError("plan must be an ActionPlan or ActionPlanV2")
         exit_code = {
             ActionStatus.SUCCEEDED: 0,
             ActionStatus.VERIFIED: 0,

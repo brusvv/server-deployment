@@ -186,5 +186,117 @@ def main() -> None:
     )
 
 
-if __name__ == "__main__":
+    # v1 canonical representation is pinned by a golden digest. Adding v2 must
+    # never silently change persisted v1 plan identity.
+    assert plan.plan_sha256 == "06307bbf14f1a685c6868502e4f5c618d423b25c6c6338dd94d96676456b10cc"
+
+    from lib.management.action_contracts import ActionPlanV2, ObservedResourceState, ResourceObservation
+
+    generation = ResourceObservation(
+        resource_id="checkout:generation",
+        resource_kind="generation_snapshot",
+        target_path="/var/lib/server-deployment/routing/generation-source-checkout",
+        repository="https://github.com/example/routing-sources.git",
+        requested_ref="main",
+        desired_commit="a" * 40,
+        observed_state=ObservedResourceState.PRESENT,
+        observed_head="b" * 40,
+        observed_origin="https://github.com/example/routing-sources.git",
+        worktree_clean=True,
+    )
+    dlc = ResourceObservation(
+        resource_id="checkout:dlc",
+        resource_kind="pinned_dlc",
+        target_path="/var/lib/server-deployment/routing/client-whitelist-dlc",
+        repository="https://github.com/example/dlc.git",
+        requested_ref="c" * 40,
+        desired_commit="c" * 40,
+        observed_state=ObservedResourceState.ABSENT,
+    )
+    v2 = ActionPlanV2.build(
+        "routing.dlc.prepare",
+        resources=[generation, dlc],
+        preconditions=["Both checkout origins are allowed"],
+        expected_effects=["Pin generation snapshot", "Prepare exact DLC commit"],
+        operation_id="1123456789abcdef0123456789abcdef",
+        created_at="2026-12-14T12:00:00+00:00",
+    )
+    assert v2.verify_digest() and v2.to_dict()["schema_version"] == 2
+    assert len(v2.targets) == 2
+    assert ActionResult.build(
+        v2, ActionStatus.FAILED, message_code="STALE_PLAN",
+        message="A checkout changed after preview.", changed=False,
+    ).exit_code == 1
+
+    # Every identity and observation field is digest-bound.
+    variants = [
+        ResourceObservation(**(generation.to_dict() | {"repository": "https://github.com/example/other.git"})),
+        ResourceObservation(**(generation.to_dict() | {"requested_ref": "release"})),
+        ResourceObservation(**(generation.to_dict() | {"desired_commit": "d" * 40})),
+        ResourceObservation(**(generation.to_dict() | {"target_path": "/var/lib/other/snapshot"})),
+        ResourceObservation(**(generation.to_dict() | {"observed_head": "e" * 40})),
+        ResourceObservation(**(generation.to_dict() | {"observed_origin": "https://github.com/example/fork.git"})),
+        ResourceObservation(**(generation.to_dict() | {"worktree_clean": False})),
+    ]
+    for changed_observation in variants:
+        changed_plan = ActionPlanV2.build(
+            "routing.dlc.prepare",
+            resources=[changed_observation, dlc],
+            operation_id="1123456789abcdef0123456789abcdef",
+            created_at="2026-12-14T12:00:00+00:00",
+        )
+        assert changed_plan.plan_sha256 != v2.plan_sha256
+
+    absent_variant = ResourceObservation(**(dlc.to_dict() | {
+        "resource_kind": "pinned_dlc",
+        "observed_state": ObservedResourceState.UNKNOWN,
+    }))
+    unknown_plan = ActionPlanV2.build(
+        "routing.dlc.prepare", resources=[generation, absent_variant],
+        operation_id="1123456789abcdef0123456789abcdef",
+        created_at="2026-12-14T12:00:00+00:00",
+    )
+    assert unknown_plan.plan_sha256 != v2.plan_sha256
+
+    expect_error(
+        lambda: ResourceObservation(
+            "checkout:bad", "generation_snapshot", "/tmp/../escape",
+            "https://github.com/example/repo.git", "main", "a" * 40,
+            ObservedResourceState.ABSENT,
+        ),
+        "normalized",
+    )
+    expect_error(
+        lambda: ResourceObservation(
+            "checkout:bad", "generation_snapshot", "/tmp/repo",
+            "https://user:password@example.com/repo.git", "main", "a" * 40,
+            ObservedResourceState.ABSENT,
+        ),
+        "credentials",
+    )
+    expect_error(
+        lambda: ResourceObservation(
+            "checkout:bad", "generation_snapshot", "/tmp/repo",
+            "https://github.com/example/repo.git", "main", "not-a-commit",
+            ObservedResourceState.ABSENT,
+        ),
+        "full lowercase commit SHA",
+    )
+    expect_error(
+        lambda: ResourceObservation(
+            "checkout:bad", "generation_snapshot", "/tmp/repo",
+            "https://github.com/example/repo.git", "main", "a" * 40,
+            ObservedResourceState.PRESENT,
+        ),
+        "observed HEAD",
+    )
+    expect_error(
+        lambda: ActionPlanV2.build(
+            "routing.dlc.prepare", resources=[generation, generation],
+            operation_id="1123456789abcdef0123456789abcdef",
+            created_at="2026-12-14T12:00:00+00:00",
+        ),
+        "duplicate resource IDs",
+    )
+
     main()
