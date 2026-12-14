@@ -9,12 +9,12 @@ management_action() {
 
   case "$action_id" in
     backup.list)
-      (($# == 0)) || { printf 'ERROR: backup.list does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: backup.list does not accept arguments.\n' >&2; return 2; }
       bash "$ROOT_DIR/modules/07-backup.sh" list
       ;;
     diagnostics.cascade.audit)
       if (($# != 2)) || [[ "$1" != --role || ( "$2" != A && "$2" != B ) ]]; then
-        printf 'ERROR: diagnostics.cascade.audit requires --role A|B.\\n' >&2
+        printf 'ERROR: diagnostics.cascade.audit requires --role A|B.\n' >&2
         return 2
       fi
       bash "$ROOT_DIR/checks/cascade-audit.sh" "$2"
