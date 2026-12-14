@@ -2,6 +2,7 @@
 """Read-only routing.dlc.prepare resolver regressions."""
 from __future__ import annotations
 
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -164,6 +165,48 @@ class ResolverTests(unittest.TestCase):
             "operator edit\n",
         )
 
+
+
+    def test_multiprocess_waiter_revalidates_after_lock_release(self):
+        plan = self.build("local")
+        ctx = multiprocessing.get_context("fork")
+        attempted = ctx.Event()
+        outcome = ctx.Queue()
+
+        def waiter():
+            attempted.set()
+            try:
+                with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+                    outcome.put("unexpectedly accepted stale observation")
+            except dlc_prepare.RoutingDLCPreparePlanError as exc:
+                outcome.put(str(exc))
+
+        with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+            process = ctx.Process(target=waiter)
+            process.start()
+            self.assertTrue(attempted.wait(5), "child process did not start lock attempt")
+            # Simulate another actor changing the target while the waiter is blocked.
+            self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
+
+        process.join(10)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            self.fail("waiting process did not finish after lock release")
+        self.assertEqual(process.exitcode, 0)
+        self.assertIn("stale resource observation", outcome.get(timeout=2))
+
+    def test_resource_lock_paths_match_existing_writer_lock_names(self):
+        snapshot = self.root / "state" / "generation-source-checkout"
+        dlc = self.root / "state" / "routing" / "sources" / "domain-list-community"
+        self.assertEqual(
+            dlc_prepare._resource_lock_path(type("R", (), {"target_path": str(snapshot)})()),
+            snapshot.parent / ".generation-source-checkout.lock",
+        )
+        self.assertEqual(
+            dlc_prepare._resource_lock_path(type("R", (), {"target_path": str(dlc)})()),
+            dlc.parent / ".domain-list-community.lock",
+        )
 
     def test_locked_revalidation_uses_shared_sibling_lock_and_accepts_fresh_state(self):
         plan = self.build("local")
