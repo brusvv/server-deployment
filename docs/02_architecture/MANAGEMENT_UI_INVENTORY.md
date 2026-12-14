@@ -339,3 +339,13 @@ Remaining read-only legacy menu actions:
 3. `remnawave.users.audit`.
 
 Next: review client-template inspection. Preserve any Panel/API authorization boundaries and ensure inspection output does not leak tokens or other secrets.
+
+
+## CI follow-up — backup listing implementation
+
+Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`.
+
+- Fast/static regressions: **PASS**.
+- Migration/API fixtures: **PASS**.
+- Integration/filesystem: blocked before the suite started. The job successfully installed HAProxy, then the official Xray release download returned repeated HTTP 500 responses for `Xray-linux-64.zip.dgst`; Xray SHA-256 verification could not run, and the integration suite was skipped.
+- This is an external release-download failure, not a test failure in backup listing. The integrity verification was not weakened or bypassed. Re-run the workflow on a fresh HEAD before accepting the migration.
