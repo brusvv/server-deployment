@@ -58,11 +58,11 @@ confirm_backup_plan() {
   # This boundary intentionally does not honor SD_ASSUME_YES: a backup must
   # be explicitly approved in the interactive management TUI.
   [[ -r /dev/tty && -w /dev/tty ]] || die "$(sd_msg "Backup creation requires an interactive terminal; no files were changed." "Для создания резервной копии требуется интерактивный терминал. Файлы не изменены.")"
-  printf '\\n%s\\n' "$(sd_msg "Backup plan" "План резервного копирования")" > /dev/tty
-  printf '  %s\\n' "$(sd_msg "Destination: $BACKUP_DIR" "Назначение: $BACKUP_DIR")" > /dev/tty
-  for path in "${BACKUP_RELATIVE_PATHS[@]}"; do printf '  - /%s\\n' "$path" > /dev/tty; done
-  printf '  %s\\n' "$(sd_msg "Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are excluded." "Docker volumes, данные базы, /etc/letsencrypt, состояние firewall и весь диск VPS не включаются.")" > /dev/tty
-  printf '  %s %s\\n' "$(sd_msg "Plan SHA-256:" "SHA-256 плана:")" "$digest" > /dev/tty
+  printf '\n%s\n' "$(sd_msg "Backup plan" "План резервного копирования")" > /dev/tty
+  printf '  %s\n' "$(sd_msg "Destination: $BACKUP_DIR" "Назначение: $BACKUP_DIR")" > /dev/tty
+  for path in "${BACKUP_RELATIVE_PATHS[@]}"; do printf '  - /%s\n' "$path" > /dev/tty; done
+  printf '  %s\n' "$(sd_msg "Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are excluded." "Docker volumes, данные базы, /etc/letsencrypt, состояние firewall и весь диск VPS не включаются.")" > /dev/tty
+  printf '  %s %s\n' "$(sd_msg "Plan SHA-256:" "SHA-256 плана:")" "$digest" > /dev/tty
   printf '%s ' "$(sd_msg "Create this backup?" "Создать эту резервную копию?") [y/N]" > /dev/tty
   IFS= read -r answer < /dev/tty || return 1
   case "${answer,,}" in y|yes) return 0 ;; *) return 1 ;; esac
