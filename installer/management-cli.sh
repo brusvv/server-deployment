@@ -16,6 +16,7 @@ Usage:
   manage.sh preflight config
   manage.sh routing status --json
   manage.sh routing inspect [--all-inbounds]
+  manage.sh routing diagnostics
   manage.sh routing sources --json
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -29,6 +30,8 @@ Commands:
       Read-only host and deployment overview snapshot (JSON; partial v1).
   routing inspect [--all-inbounds]
       Run a read-only quick domain route inspection.
+  routing diagnostics
+      Run the full read-only domain route diagnostics report.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json

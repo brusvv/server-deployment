@@ -95,8 +95,8 @@ At the checkpoint, `config/management-menu-actions.json` contains:
 
 - 60 catalog entries;
 - 57 distinct `action_id` values;
-- 8 entries marked `shared_dispatcher`;
-- 52 entries marked `legacy_direct`.
+- 9 entries marked `shared_dispatcher`;
+- 51 entries marked `legacy_direct`.
 
 These are menu action labels extracted from the catalog, not the total number
 of navigation nodes or executable operations. Some action IDs are referenced

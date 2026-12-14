@@ -500,8 +500,8 @@ baseline below; it does not mark the UI/CLI refactor complete.
 - `config/management-actions.json`: ten stable read-only action definitions,
   including the CLI-only `ingress.providers.inspect` route.
 - `config/management-menu-actions.json`: 60 catalog entries representing
-  57 distinct action IDs. Eight entries are marked
-  `shared_dispatcher`; 52 remain `legacy_direct`. These counts describe the
+  57 distinct action IDs. Nine entries are marked
+  `shared_dispatcher`; 51 remain `legacy_direct`. These counts describe the
   catalog, not every possible navigation option, state probe or external
   tool launch.
 - Root `manage.sh` preserves the split: no arguments open TUI; explicit
@@ -509,8 +509,8 @@ baseline below; it does not mark the UI/CLI refactor complete.
 - The current home menu has nine numbered entries plus 0 Back. The prompt
   advertises 1–9/0.
 - The CLI exposes read-only command families for preflight, overview, routing
-  inspection/status/sources/updates, SNI bootstrap status, MTProxyL runtime
-  inspection and provider discovery. The `ingress providers inspect` route
+  inspection/status/sources/updates, full route diagnostics, SNI bootstrap
+  status, MTProxyL runtime inspection and provider discovery. The `ingress providers inspect` route
   is now the CLI-only `ingress.providers.inspect` action and runs through
   `management_action`; the CLI adapter no longer invokes its Python backend
   directly.
