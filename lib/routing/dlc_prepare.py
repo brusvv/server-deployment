@@ -363,7 +363,7 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
                 )
         return ResourceOutcome(
             resource_id, "failed", False, "GENERATION_SNAPSHOT_APPLY_FAILED",
-        ) from exc
+        )
 
 def build_routing_dlc_prepare_plan(
     *, generation_config_path: str | Path | None = None,
