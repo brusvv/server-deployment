@@ -41,13 +41,16 @@ def main() -> None:
         adapter_path = adapter.get("path")
         assert isinstance(adapter_path, str) and (ROOT / adapter_path).is_file(), action_id
         adapter_type = adapter.get("type")
-        assert adapter_type in {"python_cli", "shell_command"}, action_id
+        assert adapter_type in {"python_cli", "shell_command", "shell_script"}, action_id
         assert adapter_path in dispatcher, f"{action_id}: adapter path is not used by dispatcher"
         assert isinstance(adapter.get("argv"), list) and all(isinstance(arg, str) for arg in adapter["argv"])
         if adapter_type == "python_cli":
             assert (ROOT / adapter_path).is_file(), action_id
-        else:
+        elif adapter_type == "shell_command":
             assert adapter_path == "install.sh" and adapter["argv"] == ["--check"], action_id
+            assert (ROOT / adapter_path).is_file(), action_id
+        else:
+            assert adapter_path == "checks/cascade-audit.sh" and adapter["argv"] == ["${role}"], action_id
             assert (ROOT / adapter_path).is_file(), action_id
 
         arguments = action.get("arguments", [])
@@ -71,6 +74,12 @@ def main() -> None:
         cli_argv = cli_contract.get("argv")
         assert isinstance(cli_argv, list) and cli_argv and all(isinstance(arg, str) for arg in cli_argv)
         assert len(cli_argv) == len(set(cli_argv)), action_id
+
+        if action_id == "diagnostics.cascade.audit":
+            assert 'bash "$ROOT_DIR/checks/cascade-audit.sh" "$2"' in dispatcher
+            assert 'management_action diagnostics.cascade.audit --role "$role"' in tui
+            assert "diagnostics cascade-audit --role A|B" in cli
+            assert action.get("arguments") == [{"name": "role", "flag": "--role", "type": "string", "required": True, "value_required": True, "enum": ["A", "B"]}]
 
         if action_id == "routing.clientwhitelist.sourcespreview":
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview' not in tui
