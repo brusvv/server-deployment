@@ -5,13 +5,20 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks"
+mkdir -p "$TMP/installer" "$TMP/lib/routing" "$TMP/config" "$TMP/bin" "$TMP/checks" "$TMP/modules"
 cat > "$TMP/checks/cascade-audit.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$SD_TEST_CASCADE_CAPTURE"
 printf 'cascade audit fixture: %s\n' "$1"
 SH
 chmod +x "$TMP/checks/cascade-audit.sh"
+cat > "$TMP/modules/07-backup.sh" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == list && $# -eq 1 ]] || exit 2
+printf 'backup fixture: %s\n' "$1"
+printf '%s\n' "$@" > "$SD_TEST_BACKUP_CAPTURE"
+SH
+chmod +x "$TMP/modules/07-backup.sh"
 cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
 MENU_SOURCES=("$ROOT/installer/manage.sh" "$ROOT"/installer/management/menus/*.sh)
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
@@ -36,6 +43,7 @@ chmod +x "$TMP/bin/python3"
 export PATH="$TMP/bin:$PATH"
 export SD_TEST_CAPTURE="$TMP/captured-args"
 export SD_TEST_CASCADE_CAPTURE="$TMP/cascade-captured-role"
+export SD_TEST_BACKUP_CAPTURE="$TMP/backup-captured-args"
 export SD_TEST_PREFLIGHT_CAPTURE="$TMP/preflight-args"
 cat > "$TMP/install.sh" <<'SH'
 #!/usr/bin/env bash
@@ -118,6 +126,15 @@ set +e
 set -e
 [[ "$cascade_missing" -eq 2 && "$cascade_invalid" -eq 2 && "$cascade_extra" -eq 2 ]]
 echo "[management-cli] cascade audit role validation passed"
+"$TMP/manage.sh" backup list > "$TMP/backup-list.out"
+grep -q "backup fixture: list" "$TMP/backup-list.out"
+grep -qx "list" "$SD_TEST_BACKUP_CAPTURE"
+set +e
+"$TMP/manage.sh" backup > "$TMP/backup-missing.out" 2> "$TMP/backup-missing.err"; backup_missing=$?
+"$TMP/manage.sh" backup list extra > "$TMP/backup-extra.out" 2> "$TMP/backup-extra.err"; backup_extra=$?
+set -e
+[[ "$backup_missing" -eq 2 && "$backup_extra" -eq 2 ]]
+echo "[management-cli] backup listing dispatch and argument validation passed"
 "$TMP/manage.sh" preflight config > "$TMP/preflight.out"
 grep -q "preflight fixture passed" "$TMP/preflight.out"
 grep -qx -- "--check" "$SD_TEST_PREFLIGHT_CAPTURE"
