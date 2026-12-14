@@ -13,7 +13,7 @@ import tempfile
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from management.action_contracts import (ActionPlanV3, ConfigFileObservation, ConfigFileState,
+from management.action_contracts import (ActionPlanV2, ActionPlanV3, ConfigFileObservation, ConfigFileState,
                                          ObservedResourceState, ResourceObservation)
 from routing import generation_source
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, load_source_override
@@ -261,16 +261,20 @@ def build_routing_dlc_prepare_plan(
     override_path = _safe_path(overrides_path or DEFAULT_OVERRIDE_FILE, "source overrides")
     local_root = _safe_path(local_repository_root or generation_source.ROOT, "local generation source")
     state_dir = Path(dlc_state_dir or os.environ.get("STATE_DIR", "/var/lib/server-deployment")).expanduser().absolute()
+    config_ids = ("generation.selector", "source.provider", "source.overrides")
+    config_paths = (config_path, provider_path, override_path)
+    config_before = tuple(
+        observe_config_file(path, config_id)
+        for path, config_id in zip(config_paths, config_ids)
+    )
     mode = generation_source.read_source_config(config_path)["source"]
     repo = repository_url or generation_source.REPOSITORY_URL
 
     try:
-        _, provider_hash = load_provider_config(provider_path)
-        _, override_hash = load_source_override(override_path)
+        load_provider_config(provider_path)
+        load_source_override(override_path)
     except Exception as exc:
         raise RoutingDLCPreparePlanError(f"provider/override configuration is invalid: {exc}") from exc
-    provider_hash = provider_hash or _MISSING
-    override_hash = override_hash or _MISSING
 
     if mode == "github":
         branch = generation_source._active_branch(local_root, repo)
@@ -306,11 +310,15 @@ def build_routing_dlc_prepare_plan(
         _inspect(resource_id="checkout:dlc", kind="pinned_dlc", target=dlc_target,
                  repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
     )
-    config_files = (
-        observe_config_file(config_path, "generation.selector"),
-        observe_config_file(provider_path, "source.provider"),
-        observe_config_file(override_path, "source.overrides"),
+    config_after = tuple(
+        observe_config_file(path, config_id)
+        for path, config_id in zip(config_paths, config_ids)
     )
+    if config_after != config_before:
+        raise RoutingDLCPreparePlanError(
+            "configuration changed while resolving the plan; retry after the files are stable"
+        )
+    config_files = config_after
     return ActionPlanV3.build(
         "routing.dlc.prepare", resources=observations,
         ownership_by_resource={"checkout:generation": generation_owner, "checkout:dlc": "managed"},
