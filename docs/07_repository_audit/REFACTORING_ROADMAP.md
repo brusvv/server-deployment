@@ -483,3 +483,20 @@ The first backup lifecycle increment has been extended beyond plan/confirm/reval
 - Push and PR Fast/static plus Integration/filesystem suites and the Migration/API fixtures passed on the same implementation HEAD. See [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md) for run IDs and detailed acceptance evidence.
 
 Next bounded step: fault-injection and concurrency acceptance. Exercise tar and validator errors, no-overwrite publication collision, process termination during staging, process termination after publication but before the journal's `published` event, and ambiguous final-path verification. Verify recovery is idempotent and preserves every ambiguous published archive. Only after these tests pass should `backup.create` move into the Action Dispatcher. Keep restore disabled and do not expose a mutating CLI route.
+
+
+## Backup lifecycle acceptance — 2026-12-14
+
+Implementation HEAD: `e83988106915e657ddcf65096576613649d6ccf5`.
+
+Fault-injection acceptance is now implemented and green:
+
+- tar and archive-validator failures;
+- no-overwrite publication collision;
+- process death after staging and before publication;
+- process death immediately after publication and before its journal event;
+- concurrent second creator while the first holds the exclusive lock.
+
+Recovery was verified to remove only the operation-owned unpublished temporary file, and to retain and validate the final archive after an ambiguous publication boundary. Push and PR Fast/static + Integration/filesystem and Migration/API fixtures all passed on this exact HEAD. Detailed evidence is in [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md).
+
+The backup creation lifecycle has passed its current acceptance gates. Next, introduce an explicit mutation-specific action contract and register `backup.create` as a TUI-only dispatcher action. Keep CLI exposure disabled. The backend must continue enforcing root, real TTY approval, plan revalidation, exclusive locking, journal/recovery and final-path verification; the dispatcher is not allowed to bypass these safeguards. Do not migrate any other mutating action in this increment.

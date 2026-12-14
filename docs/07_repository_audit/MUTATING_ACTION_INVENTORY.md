@@ -149,3 +149,29 @@ Still open:
 - Dispatcher migration and menu changes remain blocked until the above fault-injection coverage is complete.
 
 The action remains legacy-direct. Restore remains disabled and no mutating CLI route was added.
+
+
+### Fault-injection acceptance — lifecycle gate passed
+
+Implementation HEAD: `e83988106915e657ddcf65096576613649d6ccf5`.
+
+The new `tests/backup-create-fault-injection.sh` now injects and verifies:
+
+- `tar` failure: no archive or staging file is left; the operation is recorded as failed.
+- Archive-validator failure: no archive or staging file is left; the operation is recorded as failed.
+- No-overwrite publication collision: the pre-existing target is preserved and staging is removed.
+- Process termination after staging but before publication: reconciliation removes the exact registered staging file and records interruption.
+- Process termination immediately after hard-link publication but before the `published` event: reconciliation validates the final archive, checks the staged digest, preserves the archive, removes its matching staging hard link and records recovered verification.
+- Concurrent create attempt: a second creator is rejected while the first operation holds the exclusive lock.
+
+Exact-HEAD CI:
+
+- Push Fast/static + Integration/filesystem: **PASS**, run [49323278206](https://github.com/brusvv/server-deployment/actions/runs/49323278206).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49323296546](https://github.com/brusvv/server-deployment/actions/runs/49323296546).
+- Migration/API fixtures: **PASS**, run [49323296568](https://github.com/brusvv/server-deployment/actions/runs/49323296568).
+
+The backup creation lifecycle now passes its planned failure and concurrency acceptance gates. This does not authorize restore or mutating CLI exposure.
+
+### Next bounded step — TUI-only mutation action contract
+
+Do not expose `backup.create` through the CLI. Extend the management action contract with an explicit mutating/TUI-only shape, then register `backup.create` in the allow-listed dispatcher and migrate only its existing TUI callsite. The backend remains responsible for mandatory TTY approval, root enforcement, stale-plan rejection, journal/recovery and final-path verification. Add contract tests proving that no CLI route exists and that the legacy direct menu call is gone. Preserve the current menu layout.
