@@ -545,3 +545,18 @@ Exact HEAD CI:
 - PR Migration/API fixtures: **PASS**, run [49343613856](https://github.com/brusvv/server-deployment/actions/runs/49343613856).
 
 Next: audit remaining mutating legacy-direct actions by resource lifecycle, then choose one bounded workflow. Do not bulk-migrate or combine unrelated Panel/firewall/provider actions. PR #18 remains Draft and unmerged. No VPS or production state was touched.
+
+
+## Next mutating candidate audit — `routing.dlc.prepare` (2026-12-14)
+
+Reviewed the existing Domain Sources menu callsite and backend.
+
+- Menu callsite: `manage_domain_sources_menu` invokes `protection_manager.py prepare-dlc` directly.
+- Backend: resolves the active manifest and calls `ensure_pinned_dlc_checkout()`.
+- Existing protections: symlink rejection, origin allowlist, clean-tree requirement, fast-forward-only update, exact pinned commit verification, rollback to the previous commit on verification failure, cleanup of a newly created clone on failure.
+- Main concern: when GitHub generation source is selected, `_load_generation_manifest()` may first synchronize the generation-source snapshot, then the same action prepares the separate DLC checkout.
+- Missing lifecycle: typed plan/confirmation, lock over inspect/fetch/checkout, typed recovery-required result on rollback failure, and explicit resource boundaries for the two checkouts.
+
+Recommendation: split generation-source snapshot synchronization from DLC checkout preparation before dispatcher migration. Then add a plan binding provider/repository/commit/target/current HEAD, exclusive locking, revalidation and fault/concurrency acceptance. No implementation change was made to this action.
+
+Current branch inventory after the source-editor migration: 28 registered actions (25 read-only, three mutating); 60 menu entries / 56 distinct IDs; 30 shared-dispatcher / 30 legacy-direct entries. PR #18 remains Draft and unmerged.

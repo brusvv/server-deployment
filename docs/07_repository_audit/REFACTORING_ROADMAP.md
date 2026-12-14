@@ -622,3 +622,41 @@ Exact implementation-HEAD CI:
 Keep provider selection, artifact generation/update, Panel synchronization and firewall operations separate. The next refactoring step is to re-audit the remaining mutating legacy-direct actions by resource lifecycle and select one bounded workflow; do not bulk-migrate them.
 
 No VPS or production state was touched. PR #18 remains Draft and unmerged.
+
+
+## 20. Next mutating candidate audit — pinned DLC preparation
+
+The next audit candidate is `routing.dlc.prepare`, currently invoked directly by the Domain Sources menu.
+
+Call graph:
+
+`manage_domain_sources_menu` → `protection_manager.py prepare-dlc` → `_load_generation_manifest()` → `prepare_generation_source()` (when GitHub is selected) → `ensure_pinned_dlc_checkout()`.
+
+Observed effects:
+
+- Resolves the active generation manifest.
+- If the generation source is GitHub, `prepare_generation_source()` may also synchronize the separate generation-source snapshot.
+- Creates the pinned DLC checkout when missing, or fetches and advances an existing checkout to the exact pinned commit.
+- Uses a detached checkout at the pinned commit.
+- Does not PATCH Panel templates or change firewall state.
+
+Existing safeguards in `ensure_pinned_dlc_checkout()`:
+
+- Rejects symlinked checkout paths and requires Git.
+- Existing checkout must be a directory with the expected origin.
+- Local modifications and untracked files block updates.
+- Existing checkout advances only when the target commit is a fast-forward from the current commit.
+- The fetched object is checked against the exact manifest commit.
+- If checkout verification fails after advancing, the previous commit is restored; a newly cloned checkout is removed on failure.
+
+Gaps and design concerns:
+
+1. No typed `ActionPlan` or explicit confirmation binds the selected provider, repository, pinned commit, target path and current checkout state.
+2. No exclusive lock spans checkout inspection, clone/fetch and detached checkout; concurrent preparation can race.
+3. Rollback failure is surfaced as a generic `ProtectionManagerError`, not a typed `recovery_required` outcome with a concrete checkout reference.
+4. The action mixes two potentially independent resources: generation-source snapshot synchronization and DLC checkout preparation. A GitHub-selected source may cause the former before the latter begins.
+5. The current menu action has no shared Dispatcher registration and no CLI route in the management CLI.
+
+Recommendation: do not migrate this as one opaque action. First define separate resource boundaries for generation-source snapshot synchronization and DLC checkout preparation. Then add a checkout plan that binds provider/repository/commit/target/current HEAD, an exclusive per-checkout lock, clean-tree/origin/fast-forward revalidation under lock, typed rollback/recovery outcomes and concurrency/fault tests. Keep Panel synchronization and firewall operations out of scope.
+
+The current implementation is only an audit candidate; no code migration has been made for `routing.dlc.prepare`.
