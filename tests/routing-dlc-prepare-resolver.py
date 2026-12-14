@@ -180,6 +180,15 @@ class ResolverTests(unittest.TestCase):
             with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
                 self.fail("stale plan must not reach apply body")
 
+
+    def test_locked_revalidation_rejects_preexisting_dirty_managed_checkout(self):
+        self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
+        (self.dlc_target / "tracked.txt").write_text("dirty\\n", encoding="utf-8")
+        plan = self.build("local")
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "managed resource is dirty"):
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+                self.fail("dirty managed checkout must not reach apply body")
+
     def test_locked_revalidation_rejects_dirty_managed_checkout(self):
         self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
         plan = self.build("local")

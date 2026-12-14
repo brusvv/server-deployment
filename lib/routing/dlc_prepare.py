@@ -127,7 +127,7 @@ def locked_resource_revalidation(
     if expected is None:
         raise RoutingDLCPreparePlanError(f"resource is not part of this plan: {resource_id}")
     target = Path(expected.target_path)
-    owner = next((item.ownership for item in plan.targets if item.target_id == resource_id), None)
+    owner = next((item.ownership for item in plan.targets if item.resource_id == resource_id), None)
     if owner not in {"managed", "external"}:
         raise RoutingDLCPreparePlanError(f"resource has unsupported ownership: {resource_id}")
 
