@@ -1109,6 +1109,50 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.sourceupdates.report",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "updates",
+          "report"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_source_updates_menu",
+        "translation_key": "manage_routing_auto_report",
+        "purpose": "Read the last routing source auto-update report without refreshing sources or changing scheduler state."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/source_auto_update.py",
+        "argv": [
+          "report"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
