@@ -352,3 +352,18 @@ The read-only migration batch is complete. Do not move the remaining 35 mutating
 6. Provide a bounded recovery/rollback path where technically safe; destructive operations must remain separately gated.
 
 Next implementation step: audit the remaining mutating action catalog and group it by resource lifecycle, then choose one bounded workflow to implement the plan/confirm/apply/verify contract end to end. Preserve the current menu as a stable interface until that lifecycle is proven.
+
+
+## Backup lifecycle implementation update — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `de5b0f685713dbf623d33b6f3251a24b02f19569`.
+
+- Added the backup-specific private JSONL operation journal, private state preparation, persistent flock lock, lifecycle events, and conservative crash reconciliation.
+- Integrated journal/reconciliation into `modules/07-backup.sh`; creation now verifies the published archive by final path and digest before success.
+- Added `tests/backup-operation-journal.py`; expanded `tests/backup-restore-safety.sh`; registered the new test in `tests/ci-integration.sh`.
+- The first Integration run exposed a test-only permission issue when the non-root harness read the root-owned private journal. The fixture now uses its existing `as_root` helper for that assertion. No production permission was relaxed.
+- Exact HEAD CI: push Fast/static + Integration/filesystem **PASS** (run [49322049584](https://github.com/brusvv/server-deployment/actions/runs/49322049584)); PR Fast/static + Integration/filesystem **PASS** (run [49322067070](https://github.com/brusvv/server-deployment/actions/runs/49322067070)); Migration/API fixtures **PASS** (run [49322067205](https://github.com/brusvv/server-deployment/actions/runs/49322067205)).
+- Still outstanding: fault injection and concurrency tests. Dispatcher migration, menu changes, restore and mutating CLI remain blocked.
+
+PR #18 remains open and Draft. No VPS, Panel, firewall, service or production backup state was changed.

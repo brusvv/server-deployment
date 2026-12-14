@@ -117,3 +117,35 @@ A mutating action is not considered migrated merely because its menu handler cal
 - TUI cancellation, EOF and Ctrl+C behavior;
 - CLI remains unavailable unless its own non-interactive safety contract is complete;
 - Fast/static, Integration/filesystem and relevant fixture suites pass on the same HEAD.
+
+
+### Follow-up implementation — journaled creation and reconciliation
+
+Implementation HEAD: `de5b0f685713dbf623d33b6f3251a24b02f19569`.
+
+Completed in this increment:
+
+- Added `lib/backup_operation_journal.py`, a backup-specific append-only JSONL journal in the configured `STATE_DIR`.
+- Journal records carry a UUID operation ID, event, UTC timestamp, plan digest, destination, final archive path and (after staging validation) archive SHA-256. No archive contents or credentials are recorded.
+- Journal and lock files are opened with no-follow semantics, checked as regular files owned by the effective user and restricted to mode `0600`; `STATE_DIR` is required to be a private mode-`0700` directory.
+- Added a persistent exclusive `backup-create.lock` and hold its flock across reconciliation, staging, publication and final verification.
+- Creation records `started` before creating the staging file and registers the exact operation-owned staging path. Events then advance through `staging`, `staged`, `published` and `verified`; controlled failures record `failed`.
+- Before each new archive, reconciliation runs under the same exclusive lock. It removes only an exact operation-owned unpublished staging file, and it verifies a published archive at its final path against the recorded digest and existing archive validator.
+- If a final archive exists but cannot be proven to match the recorded operation, it is retained and marked `ambiguous`; subsequent creation fails closed until an operator resolves that state.
+- The create path now rechecks SHA-256 and runs the archive validator against the final published path before reporting success.
+- Added journal unit/filesystem tests and extended the backup acceptance test to check verified journal entries, private permissions and absence of leftover staging files. Cancellation still creates neither the backup destination nor `STATE_DIR`.
+
+CI for exact implementation HEAD:
+
+- Push Fast/static and Integration/filesystem: **PASS**, run [49322049584](https://github.com/brusvv/server-deployment/actions/runs/49322049584).
+- PR Fast/static and Integration/filesystem: **PASS**, run [49322067070](https://github.com/brusvv/server-deployment/actions/runs/49322067070).
+- Migration/API fixtures: **PASS**, run [49322067205](https://github.com/brusvv/server-deployment/actions/runs/49322067205).
+
+Still open:
+
+- Fault injection at tar failure, validator failure, publication collision, interruption during staging and interruption immediately after publication.
+- Concurrency regression proving a second creator is rejected while the first holds the operation lock.
+- Additional malformed/interior journal corruption and hostile-path tests.
+- Dispatcher migration and menu changes remain blocked until the above fault-injection coverage is complete.
+
+The action remains legacy-direct. Restore remains disabled and no mutating CLI route was added.

@@ -468,3 +468,18 @@ Implementation HEAD: `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`.
 - CI for code HEAD `0c04e4e9f90428f791ffb5de6a78e8af3d40b19a`: push Fast/static **PASS** and Integration/filesystem **PASS** in run [49315213760](https://github.com/brusvv/server-deployment/actions/runs/49315213760); migration/API fixtures **PASS** in run [49315225404](https://github.com/brusvv/server-deployment/actions/runs/49315225404). The matching PR workflow was queued at the last status read and still requires confirmation.
 
 Next: implement the private append-only journal and interrupted-operation reconciliation under the existing `STATE_DIR`; validate the archive again at its final published path; add fault-injection coverage before dispatcher migration.
+
+
+## Backup lifecycle — journaled apply and reconciliation
+
+Implementation HEAD: `de5b0f685713dbf623d33b6f3251a24b02f19569`.
+
+The first backup lifecycle increment has been extended beyond plan/confirm/revalidate:
+
+- Added a private append-only JSONL operation journal and a persistent exclusive lock under the configured `STATE_DIR`.
+- The backup create path records the operation before staging, records the owned temporary path, stores the validated staging digest, and records publication and final verification.
+- A reconciliation pass runs under the same lock before every new create. It cleans only a registered unpublished staging artifact. A published archive is revalidated at its final path and compared with its recorded digest; an unprovable result is retained as ambiguous and blocks another create.
+- The create operation validates the archive twice: before publication and again through its final pathname after publication.
+- Push and PR Fast/static plus Integration/filesystem suites and the Migration/API fixtures passed on the same implementation HEAD. See [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md) for run IDs and detailed acceptance evidence.
+
+Next bounded step: fault-injection and concurrency acceptance. Exercise tar and validator errors, no-overwrite publication collision, process termination during staging, process termination after publication but before the journal's `published` event, and ambiguous final-path verification. Verify recovery is idempotent and preserves every ambiguous published archive. Only after these tests pass should `backup.create` move into the Action Dispatcher. Keep restore disabled and do not expose a mutating CLI route.
