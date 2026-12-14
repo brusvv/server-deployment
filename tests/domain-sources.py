@@ -741,7 +741,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     source = root / "source.yaml"
     backup_dir = root / "backups"
-    source.write_text("schema_version: 1\\n", encoding="utf-8")
+    source.write_text("schema_version: 1\n", encoding="utf-8")
     real_read_bytes = Path.read_bytes
 
     def fail_backup_read(path):
