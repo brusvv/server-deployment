@@ -133,6 +133,35 @@ management_action() {
       fi
       python3 "$ROOT_DIR/lib/routing/server_guard.py" preview --profile-name "$2"
       ;;
+    protection.xrayserverguard.rollbackpreview)
+      local profile_name="" backup_path=""
+      while (($#)); do
+        case "$1" in
+          --profile-name)
+            [[ -z "$profile_name" && $# -ge 2 && -n "$2" && "$2" != --* ]] || { printf 'ERROR: --profile-name requires one value and may be used once.\n' >&2; return 2; }
+            profile_name="$2"; shift 2 ;;
+          --backup)
+            [[ -z "$backup_path" && $# -ge 2 && -n "$2" && "$2" != --* ]] || { printf 'ERROR: --backup requires one value and may be used once.\n' >&2; return 2; }
+            backup_path="$2"; shift 2 ;;
+          *) printf 'ERROR: unknown protection.xrayserverguard.rollbackpreview argument: %s\n' "$1" >&2; return 2 ;;
+        esac
+      done
+      [[ -n "$profile_name" ]] || { printf 'ERROR: --profile-name is required.\n' >&2; return 2; }
+      local -a rollback_args=(rollback-preview --profile-name "$profile_name")
+      [[ -z "$backup_path" ]] || rollback_args+=(--backup "$backup_path")
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" "${rollback_args[@]}"
+      ;;
+    protection.xrayserverguard.backups.list)
+      if (($# != 2)) || [[ "$1" != --profile-name || -z "$2" || "$2" == --* ]]; then
+        printf 'ERROR: protection.xrayserverguard.backups.list requires --profile-name NAME.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" list-backups --profile-name "$2"
+      ;;
+    protection.xrayserverguard.allowlist.inspect)
+      (($# == 0)) || { printf 'ERROR: protection.xrayserverguard.allowlist.inspect does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status
+      ;;
     *)
       printf 'ERROR: unknown management action ID: %s\n' "$action_id" >&2
       return 2
