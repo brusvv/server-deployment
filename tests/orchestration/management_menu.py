@@ -252,7 +252,10 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
             )
             assert all(label in plain for label in xray_labels), plain
             manage_source = management_source()
-            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list' in manage_source
+            assert 'management_action protection.xrayserverguard.rollbackpreview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' not in manage_source
         if inputs.startswith(b"3\n3\n2"):
             nft_labels = (
                 ["Preview nftables Guard"]
