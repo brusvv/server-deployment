@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import stat
 import sys
 import tempfile
 from types import SimpleNamespace
