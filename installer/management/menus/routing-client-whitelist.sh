@@ -64,7 +64,7 @@ manage_client_subscriptions_menu() {
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
       1) manage_run "$(_menu_t manage_client_rules_configure)" python3 "$ROOT_DIR/lib/routing/subscription_settings.py" menu ;;
-      2) manage_run "$(_menu_t manage_client_templates_inspect)" management_action remnawave.client_templates.inspect ;;
+      2) manage_run "$(_menu_t manage_client_templates_inspect)" management_action remnawave.clienttemplates.inspect ;;
       0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
