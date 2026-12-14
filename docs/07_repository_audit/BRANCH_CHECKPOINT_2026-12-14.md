@@ -2,7 +2,7 @@
 
 **Repository:** `brusvv/server-deployment`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Latest source baseline reviewed:** `64484a716fd9d8cf32ca0da1af00fe6a06eae4ed`  
+**Latest source baseline reviewed:** `89fcaf0e55a477d95d5f62cec91de16e73c1b2ff`  
 **Source commit time:** 2026-12-13 23:51:30 UTC  
 **Purpose:** current-state handoff for repository architecture and refactoring work.
 
@@ -32,15 +32,15 @@ transactional restore.
 
 ### 2.1 Management UI and CLI
 
-Verified at source HEAD `64484a7`:
+Verified at source HEAD `89fcaf0`:
 
 - `installer/manage.sh` remains the TUI facade/home-menu entrypoint.
 - Task-area screens are split into System, Routing, Network and Integrations
   modules; Routing is a facade plus five focused modules.
-- `config/management-actions.json` contains 12 registered read-only actions.
+- `config/management-actions.json` contains 15 registered read-only actions.
 - `config/management-menu-actions.json` contains 60 entries and 57 distinct
   action IDs: 11 `shared_dispatcher`, 49 `legacy_direct`.
-- Of the 49 legacy entries: 13 are read-only, 35 mutating and 1 destructive.
+- Of the 46 legacy entries: 10 are read-only, 35 mutating and 1 destructive.
 - `installer/management-actions.sh` is still a handwritten allow-listed Bash
   `case` dispatcher; `installer/management-cli.sh` is still a separate
   handwritten command router. JSON metadata is validated against these maps,
@@ -50,7 +50,7 @@ Verified at source HEAD `64484a7`:
   navigation/visibility/subprocess graph.
 - Mutating CLI operations remain intentionally unavailable.
 
-The exact remaining 13 read-only legacy entries and ordered migration work
+The exact remaining 10 read-only legacy entries and ordered migration work
 are recorded in [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md)
 and [Refactoring Roadmap](REFACTORING_ROADMAP.md).
 
@@ -165,3 +165,22 @@ structured action results and registry-derived command routing. Keep all
 mutating paths behind plan/approval/ownership/revalidation/journal/verify/
 recovery gates.
 
+
+
+## 6. Management UI/CLI continuation — exact source HEAD `89fcaf0`
+
+Server Guard read-only migration now covers all five operations:
+
+- `protection.xrayserverguard.inspect`;
+- `protection.xrayserverguard.preview`;
+- `protection.xrayserverguard.rollbackpreview`;
+- `protection.xrayserverguard.backups.list`;
+- `protection.xrayserverguard.allowlist.inspect`.
+
+The TUI state probe and menu actions use the shared dispatcher. CLI routes require an explicit profile for profile-bound operations; rollback-preview accepts an optional explicit backup path; allowlist inspection has no arguments. Mutating apply/update/rollback remain legacy TUI paths.
+
+Current catalog counts: 15 registered actions, 14 shared-dispatcher entries, 46 legacy-direct entries (10 read-only, 35 mutating, 1 destructive).
+
+CI note: the first integration run after this batch failed because a PTY assertion still expected the old direct allowlist call. The assertion was corrected to require the dispatcher. The corrected workflow run must be checked before this batch is declared validated. The previous failure does not establish a backend/runtime regression, but the corrected run remains the required acceptance gate.
+
+Next bounded action: nftables Guard preview; then Client Whitelist read-only operations. No VPS changes, no merge, PR remains Draft.
