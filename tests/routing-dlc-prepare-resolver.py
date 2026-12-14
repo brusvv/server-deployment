@@ -100,6 +100,25 @@ class ResolverTests(unittest.TestCase):
         )
 
 
+    def test_generation_snapshot_apply_checks_out_exact_planned_commit(self):
+        with mock.patch.object(
+            dlc_prepare, "_github_source",
+            return_value=(self.commit, self.manifest),
+        ), mock.patch.object(
+            dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
+        ):
+            plan = self.build("github", self.bare.as_uri())
+            outcome = dlc_prepare.apply_generation_snapshot(plan)
+
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertTrue(outcome.changed)
+        self.assertEqual(git(self.snapshot, "rev-parse", "HEAD"), self.commit)
+        self.assertEqual(
+            git(self.snapshot, "remote", "get-url", "origin"),
+            self.bare.as_uri(),
+        )
+        self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
+
     def test_config_observation_binds_present_and_absent_files(self):
         import hashlib
         present = self.root / "settings.yaml"
