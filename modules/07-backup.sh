@@ -69,7 +69,8 @@ confirm_backup_plan() {
 }
 
 create_backup() {
-  local prefix="${1:-server-deployment}" stamp tmp suffix archive digest confirmed_digest
+  local prefix="${1:-server-deployment}" stamp operation_id tmp archive digest confirmed_digest
+  local backup_lock_fd
   validate_backup_directories
   collect_backup_paths
   warn "$(sd_msg "This backup covers configured application/config files only; Docker volumes, database data, /etc/letsencrypt, firewall state and the full VPS disk are not included." "Эта копия содержит только настроенные файлы приложений и конфигурации. Docker volumes, данные базы, /etc/letsencrypt, состояние firewall и весь диск VPS НЕ включаются.")"
@@ -92,28 +93,87 @@ create_backup() {
   confirmed_digest="$(backup_plan_digest)"
   [[ "$confirmed_digest" == "$digest" ]] || die "$(sd_msg "Backup plan changed after confirmation; no archive was created. Review the plan and retry." "План резервного копирования изменился после подтверждения. Архив не создан. Проверьте план и повторите операцию.")"
 
+  [[ -n "${STATE_DIR:-}" ]] || die "$(sd_msg "STATE_DIR is not configured; backup creation is disabled." "STATE_DIR не настроен; создание резервной копии отключено.")"
+  have flock || die "$(sd_msg "flock is required for safe backup concurrency control." "Для безопасного управления параллельными операциями требуется flock.")"
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" prepare --state-dir "$STATE_DIR" || die "$(sd_msg "Cannot prepare the private backup operation state." "Не удалось подготовить приватное состояние операций резервного копирования.")"
+  exec {backup_lock_fd}<>"$STATE_DIR/backup-create.lock"
+  flock -n "$backup_lock_fd" || die "$(sd_msg "Another backup operation is already running." "Другая операция резервного копирования уже выполняется.")"
+
   install -d -m 0700 "$BACKUP_DIR"
   chmod 0700 "$BACKUP_DIR"
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" reconcile \
+    --state-dir "$STATE_DIR" --backup-dir "$BACKUP_DIR" \
+    --validator "$SD_ROOT/lib/backup_archive.py" \
+    --allowed-root "$REMNAWAVE_DIR" \
+    --allowed-root "${MTProxyL_DIR:-/opt/mtproxyl}" \
+    --allowed-root "$HAPROXY_CONFIG" \
+    --allowed-root "$SD_ROOT/config" || die "$(sd_msg "Backup recovery found an ambiguous operation or an unsafe journal; refusing to create another archive." "В журнале обнаружена неоднозначная операция или небезопасное состояние. Создание нового архива остановлено.")"
+
+  operation_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
   stamp="$(date -u +%Y%m%dT%H%M%S)"
-  tmp="$(mktemp "$BACKUP_DIR/.${prefix}-${stamp}.XXXXXX")"
-  suffix="${tmp##*.}"
-  archive="$BACKUP_DIR/${prefix}-${stamp}-${suffix}.tar.gz"
+  archive="$BACKUP_DIR/${prefix}-${stamp}-${operation_id:0:8}.tar.gz"
+  tmp="$BACKUP_DIR/.sd-backup-$operation_id.tmp"
+
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" append \
+    --state-dir "$STATE_DIR" --operation-id "$operation_id" --event started \
+    --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" \
+    || die "$(sd_msg "Could not record backup operation start; no archive was created." "Не удалось записать начало операции. Архив не создавался.")"
+
+  ( set -o noclobber; : > "$tmp" ) || {
+    python3 "$SD_ROOT/lib/backup_operation_journal.py" append --state-dir "$STATE_DIR" --operation-id "$operation_id" --event failed --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" || true
+    die "$(sd_msg "Backup staging path already exists; refusing to overwrite it." "Временный путь уже существует. Перезапись запрещена.")"
+  }
+  chmod 0600 "$tmp"
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" append \
+    --state-dir "$STATE_DIR" --operation-id "$operation_id" --event staging \
+    --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" \
+    || die "$(sd_msg "Could not register backup staging file; recovery will inspect it." "Не удалось зарегистрировать временный файл. Состояние будет проверено механизмом восстановления.")"
 
   if ! tar --numeric-owner -czf "$tmp" -C / -- "${BACKUP_RELATIVE_PATHS[@]}"; then
     rm -f -- "$tmp"
+    python3 "$SD_ROOT/lib/backup_operation_journal.py" append --state-dir "$STATE_DIR" --operation-id "$operation_id" --event failed --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" || true
     die "$(sd_msg "Backup archive creation failed" "Не удалось создать архив резервной копии.")"
   fi
   if ! python3 "$SD_ROOT/lib/backup_archive.py" "$tmp" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config"; then
     rm -f -- "$tmp"
+    python3 "$SD_ROOT/lib/backup_operation_journal.py" append --state-dir "$STATE_DIR" --operation-id "$operation_id" --event failed --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" || true
     die "$(sd_msg "Backup contains unsupported or unsafe entries; no archive was published." "Резервная копия содержит неподдерживаемые или небезопасные записи; архив не сохранён.")"
   fi
+
   chmod 0600 "$tmp"
+  local archive_sha
+  archive_sha="$(sha256sum "$tmp" | awk '{print $1}')"
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" append \
+    --state-dir "$STATE_DIR" --operation-id "$operation_id" --event staged \
+    --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" \
+    --staging "$tmp" --archive-sha256 "$archive_sha" \
+    || die "$(sd_msg "Could not record validated staging archive; recovery will inspect it." "Не удалось записать сведения о проверенном временном архиве. Состояние будет проверено при восстановлении.")"
+
   if ! ln -- "$tmp" "$archive"; then
     rm -f -- "$tmp"
+    python3 "$SD_ROOT/lib/backup_operation_journal.py" append --state-dir "$STATE_DIR" --operation-id "$operation_id" --event failed --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" --staging "$tmp" --archive-sha256 "$archive_sha" || true
     die "$(sd_msg "Refusing to overwrite existing backup: $archive" "Отказ от перезаписи существующей резервной копии: $archive")"
   fi
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" append \
+    --state-dir "$STATE_DIR" --operation-id "$operation_id" --event published \
+    --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" \
+    --staging "$tmp" --archive-sha256 "$archive_sha" \
+    || die "$(sd_msg "Archive was published but its journal update failed; recovery is required." "Архив опубликован, но запись журнала не удалась. Требуется восстановление состояния.")"
+
+  # Verify the actual final path, not only the staging inode.
+  local final_sha
+  final_sha="$(sha256sum "$archive" | awk '{print $1}')"
+  [[ "$final_sha" == "$archive_sha" ]] || die "$(sd_msg "Published archive digest mismatch; archive preserved for inspection." "Контрольная сумма опубликованного архива не совпадает. Архив сохранён для проверки.")"
+  python3 "$SD_ROOT/lib/backup_archive.py" "$archive" "$REMNAWAVE_DIR" "${MTProxyL_DIR:-/opt/mtproxyl}" "$HAPROXY_CONFIG" "$SD_ROOT/config" \
+    || die "$(sd_msg "Published archive failed final-path validation; archive preserved for inspection." "Опубликованный архив не прошёл проверку по конечному пути. Архив сохранён для проверки.")"
+
   rm -f -- "$tmp"
-  info "$(sd_msg "Backup created: $archive" "Резервная копия создана: $archive")"
+  python3 "$SD_ROOT/lib/backup_operation_journal.py" append \
+    --state-dir "$STATE_DIR" --operation-id "$operation_id" --event verified \
+    --plan-digest "$digest" --destination "$BACKUP_DIR" --archive "$archive" \
+    --archive-sha256 "$archive_sha" \
+    || die "$(sd_msg "Backup is valid, but its final journal update failed; recovery is required." "Архив корректен, но финальная запись журнала не удалась. Требуется восстановление состояния.")"
+  info "$(sd_msg "Backup created and verified: $archive" "Резервная копия создана и проверена: $archive")"
 }
 
 list_backups() {

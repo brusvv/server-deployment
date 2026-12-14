@@ -92,6 +92,24 @@ def _append(state: Path, record: dict[str, Any]) -> None:
         os.close(fd)
 
 
+def prepare_state(args: argparse.Namespace) -> None:
+    state = _secure_state_dir(args.state_dir)
+    lock_path = state / "backup-create.lock"
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise JournalError(f"cannot safely open backup operation lock: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
+            raise JournalError("backup operation lock must be a regular file owned by the effective user")
+        os.fchmod(fd, 0o600)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def append_event(args: argparse.Namespace) -> None:
     if not OP_RE.fullmatch(args.operation_id):
         raise JournalError("invalid operation_id")
@@ -239,6 +257,17 @@ def reconcile(args: argparse.Namespace) -> int:
                 "recovered": True,
             })
             if valid:
+                if staging_raw:
+                    staging = _safe_owned_staging(staging_raw, backup_dir, operation_id)
+                    if staging is not None:
+                        stage_hash = hashlib.sha256(staging.read_bytes()).hexdigest()
+                        if stage_hash == expected_sha:
+                            staging.unlink()
+                            dir_fd = os.open(backup_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                            try:
+                                os.fsync(dir_fd)
+                            finally:
+                                os.close(dir_fd)
                 recovered += 1
             else:
                 ambiguous += 1
@@ -268,6 +297,8 @@ def reconcile(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
+    prepare = sub.add_parser("prepare")
+    prepare.add_argument("--state-dir", required=True)
     append = sub.add_parser("append")
     append.add_argument("--state-dir", required=True)
     append.add_argument("--operation-id", required=True)
@@ -284,6 +315,9 @@ def main() -> int:
     recover.add_argument("--allowed-root", action="append", default=[])
     args = parser.parse_args()
     try:
+        if args.command == "prepare":
+            prepare_state(args)
+            return 0
         if args.command == "append":
             append_event(args)
             return 0
