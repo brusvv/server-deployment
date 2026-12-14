@@ -1067,7 +1067,7 @@
       }
     },
     {
-      "id": "remnawave.client_templates.inspect",
+      "id": "remnawave.clienttemplates.inspect",
       "domain": "remnawave",
       "kind": "inspect",
       "safety_class": "read_only",
