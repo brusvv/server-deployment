@@ -348,3 +348,8 @@ Current catalog counts: 22 registered actions; 60 menu entries / 57 distinct IDs
 CLI and contract tests now check dispatch, argument rejection, root metadata/backend enforcement and archive-validator invocation. CI for the implementation HEAD is pending. Do not mark the slice accepted until Fast/static, Integration/filesystem and Migration/API fixtures all pass on the same HEAD.
 
 Next bounded slice: inspect `remnawave.client_templates.inspect` for secret-safe output and explicit API permission handling before migrating it.
+
+
+### CI follow-up for section 15
+
+Final code HEAD: `0c5aa453d188a4f80ff9e46165dfa2f901270881`. Fast/static and Migration/API fixtures passed. Integration/filesystem failed during prerequisite setup because the official Xray GitHub Releases endpoint repeatedly returned HTTP 500 for the `.dgst` download; the integration test suite was skipped. Treat this as an infrastructure/external dependency blocker, not as a successful integration validation. Retry CI on the next branch HEAD; do not remove or weaken official Xray SHA-256 verification to get a green result.
