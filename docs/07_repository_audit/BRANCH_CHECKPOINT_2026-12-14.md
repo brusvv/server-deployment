@@ -230,3 +230,23 @@ Next: validate the source-preview slice, then migrate backup listing and cascade
 Review `backup.list` as the next read-only candidate. The existing module applies `require_root` and validates every archive during listing. Preserve both the access boundary and archive-validation semantics; do not silently make the list operation metadata-only. Keep backup creation and restore out of the read-only dispatcher migration.
 
 No VPS changes. PR #18 remains Draft and unmerged.
+
+
+## 10. Backup listing action migration — implementation HEAD `13b66133ce971caeb02a1cc35007d87c791c9e23`
+
+- Registered `backup.list` as a read-only action with `requires_root: true`.
+- Routed the TUI's backup listing through `management_action backup.list`.
+- Added CLI route `manage.sh backup list`; unknown/missing/extra arguments are rejected.
+- Preserved the existing `modules/07-backup.sh` implementation, including `require_root`.
+- Preserved per-archive validation via `lib/backup_archive.py` for every `.tar.gz` file. No metadata-only shortcut was introduced.
+- Backup creation and restore remain outside this action; restore remains fail-closed.
+- Added CLI fixture and action-contract checks for dispatcher mapping, root enforcement metadata/backend and validator invocation.
+- Counts: 22 registered actions; 60 menu entries / 57 distinct IDs; 21 shared dispatcher / 39 legacy direct; legacy safety: 3 read-only, 35 mutating, 1 destructive.
+- Remaining read-only legacy menu actions: `remnawave.client_templates.inspect`, `routing.source_updates.report`, `remnawave.users.audit`.
+- CI was running on implementation HEAD at the time of this checkpoint. Documentation commits follow; verify all checks on the latest HEAD before accepting the slice.
+
+### Next action
+
+Review `remnawave.client_templates.inspect`. Preserve Panel/API permission boundaries and ensure no API tokens, credentials or other secrets are included in output. Migrate only the read-only inspection path.
+
+No VPS changes. PR #18 remains Draft and unmerged.
