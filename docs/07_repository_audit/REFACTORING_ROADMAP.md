@@ -803,3 +803,38 @@ Implement the resolver only; do not implement apply, confirmation, Dispatcher re
 8. Add tests for local/GitHub modes, provider/override precedence, absent/present/dirty/symlink/origin mismatch, remote failures and temporary cleanup failures.
 
 After this slice, run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows. Only then proceed to lock-time revalidation and resource-specific apply boundaries. Keep artifact generation, Panel synchronization and firewall operations out of scope. No mutating CLI route is permitted.
+
+
+## 26. `routing.dlc.prepare` — read-only resolver and target-observation checkpoint (2026-12-14)
+
+Implementation HEAD before this documentation update: `903b3380f126dbced0fa52b7007b0b613b6a8635`.
+
+The read-only resolver is implemented in `lib/routing/dlc_prepare.py` and registered in the fast test suite. It resolves GitHub generation source in an isolated temporary clone, resolves the immutable commit SHA, validates the source manifest, inspects generation/DLC targets independently, and builds an `ActionPlanV2` with per-resource ownership and typed observations. Local generation source is represented as external; GitHub snapshot and pinned DLC are managed.
+
+Resolver regressions now cover:
+- local mode and GitHub mode using a temporary bare Git remote;
+- immutable commit resolution without creating or changing managed target paths;
+- temporary clone cleanup failure (fail closed);
+- absolute path normalization;
+- symlink target rejection;
+- mismatched DLC origin rejection;
+- dirty DLC checkout observation without modifying its contents or HEAD.
+
+Exact-HEAD CI for `903b3380...`:
+- Push Fast/static: **PASS**.
+- Push Integration/filesystem: **PASS**.
+- PR Fast/static: **PASS**.
+- PR Integration/filesystem: **PASS**.
+- PR Migration/API fixtures: **PASS**.
+
+The implementation is still intentionally read-only. No apply method, lock-time plan revalidation, partial-outcome orchestration, ActionResult mapping, Dispatcher registration or menu migration is claimed complete.
+
+Next bounded slice:
+1. Introduce a resource-scoped lock/revalidation boundary that uses the same lock identity as the existing generation snapshot and DLC checkout writers; do not create a parallel lock namespace.
+2. Under each lock, re-read existence, canonical origin, HEAD and worktree cleanliness, then compare the complete observation against the confirmed plan. Stale state must fail before mutation.
+3. Add real two-process tests proving lock serialization and re-observation after lock acquisition.
+4. Only then add separate apply functions and explicit partial outcomes for the two resources.
+5. Map recovery exceptions to common `ActionResult.RECOVERY_REQUIRED` with exit code 2 and a concrete recovery reference.
+6. Migrate the current TUI menu callsite through Dispatcher only after the resource execution contract and fault matrix pass.
+
+Do not add a mutating CLI route. Artifact generation, Panel synchronization and firewall operations remain out of scope. PR #18 remains Draft and unmerged; production remains untouched.

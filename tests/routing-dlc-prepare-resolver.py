@@ -138,7 +138,7 @@ class ResolverTests(unittest.TestCase):
                        check=True, capture_output=True, text=True)
         git(target, "config", "user.email", "test@example.invalid")
         git(target, "config", "user.name", "Resolver Test")
-        (target / "tracked.txt").write_text("baseline\\n", encoding="utf-8")
+        (target / "tracked.txt").write_text("baseline\n", encoding="utf-8")
         git(target, "add", "tracked.txt")
         git(target, "commit", "-m", "baseline")
         git(target, "remote", "add", "origin", origin)
@@ -154,14 +154,14 @@ class ResolverTests(unittest.TestCase):
     def test_dirty_dlc_checkout_is_observed_not_modified(self):
         expected_origin = self.manifest["dlc"]["repository"]
         self._create_checkout(self.dlc_target, expected_origin)
-        (self.dlc_target / "tracked.txt").write_text("operator edit\\n", encoding="utf-8")
+        (self.dlc_target / "tracked.txt").write_text("operator edit\n", encoding="utf-8")
         before = git(self.dlc_target, "rev-parse", "HEAD")
         plan = self.build("local")
         self.assertFalse(plan.resources[1].worktree_clean)
         self.assertEqual(plan.resources[1].observed_head, before)
         self.assertEqual(
             (self.dlc_target / "tracked.txt").read_text(encoding="utf-8"),
-            "operator edit\\n",
+            "operator edit\n",
         )
 
     def test_symlink_target_fails_closed(self):

@@ -671,3 +671,23 @@ Exact-HEAD CI:
 Next: implement the strictly read-only resolver specified in [ROUTING_DLC_PREPARE_ACTION_DESIGN.md](ROUTING_DLC_PREPARE_ACTION_DESIGN.md). Resolve GitHub branch/manifest data in isolated temporary storage; local generation source remains external and read-only; inspect managed targets independently; clean temporary material on every path and fail closed on cleanup ambiguity. Do not fetch or checkout either managed target during plan construction.
 
 No VPS, Panel, nода, service, firewall or production configuration was touched.
+
+
+## Read-only routing DLC resolver — exact-HEAD CI accepted (2026-12-14)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Code HEAD reviewed: `903b3380f126dbced0fa52b7007b0b613b6a8635`  
+PR #18: open, Draft, unmerged.
+
+Added a read-only `routing.dlc.prepare` resolver and fast-suite tests. GitHub source manifest resolution occurs in isolated temporary storage and resolves an immutable commit SHA. The resolver inspects the generation snapshot and pinned DLC checkout without fetching, checking out, creating or modifying either target. Local generation source has external ownership; managed GitHub snapshot and DLC checkout have managed ownership.
+
+Additional regressions cover temporary cleanup failure, path normalization, DLC origin mismatch and dirty DLC checkout observation without mutation. The test fixture strings were normalized to actual newline characters in the following documentation/test-only commit.
+
+Exact-HEAD CI for code HEAD `903b3380...`:
+- Push Fast/static: **PASS**, job [152010592202](https://github.com/brusvv/server-deployment/actions/runs/49389801106/job/152010592202).
+- Push Integration/filesystem: **PASS**, job [152010592987](https://github.com/brusvv/server-deployment/actions/runs/49389801106/job/152010592987).
+- PR Fast/static: **PASS**, job [152010550455](https://github.com/brusvv/server-deployment/actions/runs/49389790184/job/152010550455).
+- PR Integration/filesystem: **PASS**, job [152010550852](https://github.com/brusvv/server-deployment/actions/runs/49389790184/job/152010550852).
+- PR Migration/API fixtures: **PASS**, run [49389800924](https://github.com/brusvv/server-deployment/actions/runs/49389800924).
+
+Next: establish lock-time revalidation using the existing lock identity for each resource; then add process-level concurrency tests, separate apply boundaries, partial results and recovery mapping. No Dispatcher or menu migration yet. No mutating CLI route. No VPS, Panel, нода, service, firewall or production configuration touched.
