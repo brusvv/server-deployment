@@ -381,3 +381,28 @@ Validated PR head `30612e91426744d480e9c62cfbc3045674e184c6`:
 - Migration/API fixtures: **PASS** (run [49288554199](https://github.com/brusvv/server-deployment/actions/runs/49288554199)).
 
 The first fast/static attempt on the earlier implementation head caught the action-ID naming contract; the identifier was normalized to `remnawave.clienttemplates.inspect` and the complete three-check set passed on the head above. The implementation slice is accepted. No live Panel or VPS validation is claimed.
+
+
+## Source refresh — read-only routing update report migration (2026-12-14)
+
+Implementation HEAD: `675ed692346a6cb5a4a71d6bd69a36fd52d1d5b1` (all required CI checks passed).
+
+- Registered `routing.sourceupdates.report` as a read-only action and moved the source-update report menu entry to the shared dispatcher.
+- CLI: `manage.sh routing updates report`; missing and extra arguments are rejected. The existing `routing updates status --json` route remains unchanged.
+- The backend still reads the existing Markdown report from the same state path. No source refresh, candidate approval, rollback or scheduler operation is invoked.
+- Review found that the old generic exception handler persisted a FAILED result even when the `report` read failed. That would have violated the read-only contract. The report path now has a dedicated read-only branch: missing report returns `NO_REPORT`; existing report is displayed; unsafe symlink/non-regular paths or read failures return an error without calling `persist()` or writing state.
+- Added regression coverage for missing, existing and symlinked report paths, asserting that no state persistence occurs. Added CLI argument/dispatch and action-contract checks.
+- Catalog: **24** registered actions; **60** menu entries / **57** distinct action IDs; **23** shared-dispatcher / **37** legacy-direct entries. Legacy-direct safety classes: **1** read-only, **35** mutating and **1** destructive.
+- The sole remaining read-only legacy menu action is `remnawave.users.audit` (`manage_users_audit`).
+
+### CI follow-up — source-update report action
+
+Validated PR head `675ed692346a6cb5a4a71d6bd69a36fd52d1d5b1`:
+
+- Fast/static regressions: **PASS** (run [49289229286](https://github.com/brusvv/server-deployment/actions/runs/49289229286)).
+- Integration/filesystem regressions: **PASS** in the same run; HAProxy setup and latest official Xray installation plus published SHA-256 verification passed.
+- Migration/API fixtures: **PASS** (run [49289229148](https://github.com/brusvv/server-deployment/actions/runs/49289229148)).
+
+No live VPS/source refresh was performed. No scheduler, Panel template or firewall changes were made.
+
+Next bounded slice: inspect `remnawave.users.audit` for read-only behavior and secret-safe output before migrating its TUI callsite and CLI route. Do not include user creation, modification or deletion.
