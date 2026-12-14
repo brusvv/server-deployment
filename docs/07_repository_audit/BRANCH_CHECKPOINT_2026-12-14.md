@@ -316,3 +316,39 @@ Validated PR head `675ed692346a6cb5a4a71d6bd69a36fd52d1d5b1`:
 No live VPS/source refresh was performed. No scheduler, Panel template or firewall changes were made.
 
 Next bounded slice: inspect `remnawave.users.audit` for read-only behavior and secret-safe output before migrating its TUI callsite and CLI route. Do not include user creation, modification or deletion.
+
+
+## Source refresh — final read-only menu action migration (2026-12-14)
+
+Implementation HEAD: `7dbee48368568166885a9dd72819f027d3dca955` (all required CI checks passed).
+
+- Migrated `remnawave.users.audit` to the shared Action Dispatcher. The Data Transfer TUI no longer invokes the user-migration module directly.
+- Added `manage.sh remnawave users audit`. The CLI requires an interactive TTY; the action also declares `requires_root: true`, and the existing module enforces root before running.
+- The action is intentionally interactive because it asks for the target Panel URL and a target Panel API token through `/dev/tty`. The token is not passed in CLI arguments, printed or persisted.
+- Hardened the audit's transient data handling: `umask 077`, private temporary directory, mode-0600 auth file, token unset after writing the auth config, and automatic temp-directory cleanup. Source user credentials are no longer passed to `jq` through process arguments; one protected per-user temp file is used instead, avoiding repeated parsing of the full user export.
+- Kept the audit read-only: the source database queries are SELECT-only, target API calls are GET-only, and the audit does not create, update or delete users or Panel objects. Existing warnings and limitations remain visible: no target-side HWID/history reconciliation and no accumulated-counter equivalence guarantee.
+- Added TTY dispatch fixtures, root/TTY/action contract assertions and secret-handling regression checks.
+- Catalog: **25** registered actions; **60** menu entries / **57** distinct action IDs; **24** shared-dispatcher / **36** legacy-direct entries. Legacy-direct safety classes: **0** read-only, **35** mutating and **1** destructive. All read-only menu actions now use the shared dispatcher.
+
+### CI follow-up — final read-only action
+
+Validated PR head `7dbee48368568166885a9dd72819f027d3dca955`:
+
+- Fast/static regressions: **PASS** (run [49290736921](https://github.com/brusvv/server-deployment/actions/runs/49290736921)).
+- Integration/filesystem regressions: **PASS** in the same run; HAProxy setup and latest official Xray installation plus published SHA-256 verification passed.
+- Migration/API fixtures: **PASS** (run [49290743347](https://github.com/brusvv/server-deployment/actions/runs/49290743347)).
+
+No live source database or target Panel audit was run. No VPS, Panel, scheduler, subscription or firewall state was changed.
+
+## Next phase — mutation lifecycle and CLI/TUI UX
+
+The read-only migration batch is complete. Do not move the remaining 35 mutating or one destructive legacy menu entries into the generic dispatcher until the shared mutation lifecycle is implemented and tested:
+
+1. Build a typed plan with exact target resources, preconditions, diffs and expected side effects.
+2. Show the plan and require explicit confirmation appropriate to the risk.
+3. Revalidate state and ownership immediately before applying.
+4. Apply through one backend operation with an operation journal and idempotency/retry contract.
+5. Verify the resulting state and expose partial/ambiguous outcomes.
+6. Provide a bounded recovery/rollback path where technically safe; destructive operations must remain separately gated.
+
+Next implementation step: audit the remaining mutating action catalog and group it by resource lifecycle, then choose one bounded workflow to implement the plan/confirm/apply/verify contract end to end. Preserve the current menu as a stable interface until that lifecycle is proven.
