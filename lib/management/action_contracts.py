@@ -547,40 +547,6 @@ class ResourceOutcome:
 
 
 @dataclass(frozen=True, slots=True)
-class ResourceOutcome:
-    """Operator-safe result for one independently applied plan resource."""
-
-    resource_id: str
-    status: str
-    changed: bool
-    message_code: str
-    recovery_reference: str | None = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.resource_id, str) or not _RESOURCE_RE.fullmatch(self.resource_id):
-            raise ActionContractError("resource outcome resource_id is invalid")
-        if self.status not in {"succeeded", "failed", "recovery_required", "skipped"}:
-            raise ActionContractError("resource outcome status is invalid")
-        if type(self.changed) is not bool:
-            raise ActionContractError("resource outcome changed must be a boolean")
-        if not isinstance(self.message_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", self.message_code):
-            raise ActionContractError("resource outcome message_code is invalid")
-        if self.status == "recovery_required" and not self.recovery_reference:
-            raise ActionContractError("recovery-required resource outcome needs a recovery_reference")
-        if self.recovery_reference is not None:
-            ActionPlan._safe_texts((self.recovery_reference,), "resource recovery_reference")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "resource_id": self.resource_id,
-            "status": self.status,
-            "changed": self.changed,
-            "message_code": self.message_code,
-            "recovery_reference": self.recovery_reference,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class ActionResult:
     """Normalized outcome; messages must be operator-safe and contain no secrets."""
 
