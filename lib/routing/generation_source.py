@@ -60,19 +60,35 @@ def _git(root: Path, *args: str, timeout: int = 300) -> str:
     return _run(["git", "-C", str(root), *args], timeout=timeout)
 
 
-def read_source_config(path: str | Path | None = None) -> dict[str, Any]:
+_READ_FROM_PATH = object()
+
+
+def read_source_config(
+    path: str | Path | None = None, *, raw_content: bytes | None | object = _READ_FROM_PATH
+) -> dict[str, Any]:
     target = Path(path or CONFIG_FILE)
-    _no_symlinks(target, "generation-source config")
-    if not target.exists():
-        return {"schema_version": 1, "source": "local"}
+    if raw_content is _READ_FROM_PATH:
+        _no_symlinks(target, "generation-source config")
+        if not target.exists():
+            return {"schema_version": 1, "source": "local"}
+        try:
+            if not target.is_file() or target.stat().st_size > 16 * 1024:
+                raise GenerationSourceError("generation-source config must be a regular file up to 16 KiB")
+            raw = target.read_bytes()
+        except GenerationSourceError:
+            raise
+        except OSError as exc:
+            raise GenerationSourceError(f"cannot read generation-source config: {exc}") from exc
+    else:
+        raw = raw_content
+        if raw is None:
+            return {"schema_version": 1, "source": "local"}
+        if not isinstance(raw, bytes) or len(raw) > 16 * 1024:
+            raise GenerationSourceError("generation-source config must be bytes up to 16 KiB")
     try:
-        if not target.is_file() or target.stat().st_size > 16 * 1024:
-            raise GenerationSourceError("generation-source config must be a regular file up to 16 KiB")
-        document = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except GenerationSourceError:
-        raise
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise GenerationSourceError(f"cannot read generation-source config: {exc}") from exc
+        document = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise GenerationSourceError(f"cannot parse generation-source config: {exc}") from exc
     if (not isinstance(document, dict)
             or set(document) - {"schema_version", "source", "updated_at"}
             or document.get("schema_version") != 1

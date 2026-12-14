@@ -72,7 +72,8 @@ def _inspect(*, resource_id: str, kind: str, target: Path, repository: str,
 
 
 def _github_source(repository: str, branch: str, provider_path: Path,
-                   overrides_path: Path) -> tuple[str, dict[str, Any]]:
+                   overrides_path: Path, provider_raw: bytes | None,
+                   overrides_raw: bytes | None) -> tuple[str, dict[str, Any]]:
     temp_root = Path(tempfile.mkdtemp(prefix="sd-dlc-plan-"))
     source = temp_root / "source"
     primary: Exception | None = None
@@ -93,7 +94,8 @@ def _github_source(repository: str, branch: str, provider_path: Path,
         manifest = load_source_manifest(
             source / generation_source.MANIFEST_RELATIVE,
             overrides_path=overrides_path, provider_config_path=provider_path,
-            repository_root=source,
+            repository_root=source, provider_config_raw=provider_raw,
+            overrides_raw=overrides_raw,
         )
         return commit, manifest
     except Exception as exc:
@@ -113,8 +115,8 @@ def _github_source(repository: str, branch: str, provider_path: Path,
 
 
 
-def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservation:
-    """Fingerprint one config file without following symlinks in any path component."""
+def read_config_file_secure(path: str | Path, config_id: str) -> tuple[bytes | None, ConfigFileObservation]:
+    """Read config bytes and fingerprint them from the same no-follow file descriptor."""
     candidate = Path(path)
     if not candidate.is_absolute() or candidate != Path(os.path.normpath(str(candidate))):
         raise RoutingDLCPreparePlanError("configuration path must be absolute and normalized")
@@ -129,7 +131,7 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
                 next_fd = os.open(component, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) |
                                   getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
             except FileNotFoundError:
-                return ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
+                return None, ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
             except OSError as exc:
                 raise RoutingDLCPreparePlanError(
                     f"unsafe configuration path component for {config_id}: {component}"
@@ -140,7 +142,7 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
             file_fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
                               getattr(os, "O_CLOEXEC", 0), dir_fd=dir_fd)
         except FileNotFoundError:
-            return ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
+            return None, ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
         except OSError as exc:
             raise RoutingDLCPreparePlanError(f"cannot safely open configuration file {config_id}") from exc
         before = os.fstat(file_fd)
@@ -148,7 +150,7 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
             raise RoutingDLCPreparePlanError(f"configuration file is not regular: {config_id}")
         if before.st_size > 4 * 1024 * 1024:
             raise RoutingDLCPreparePlanError(f"configuration file exceeds size limit: {config_id}")
-        digest, size = hashlib.sha256(), 0
+        digest, size, chunks = hashlib.sha256(), 0, []
         while True:
             chunk = os.read(file_fd, 65536)
             if not chunk:
@@ -157,6 +159,7 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
             if size > 4 * 1024 * 1024:
                 raise RoutingDLCPreparePlanError(f"configuration file exceeds size limit: {config_id}")
             digest.update(chunk)
+            chunks.append(chunk)
         after = os.fstat(file_fd)
         before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns,
                            before.st_ctime_ns, before.st_mode)
@@ -164,14 +167,20 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
                           after.st_ctime_ns, after.st_mode)
         if before_identity != after_identity or size != after.st_size:
             raise RoutingDLCPreparePlanError(f"configuration file changed while being observed: {config_id}")
-        return ConfigFileObservation(
+        observation = ConfigFileObservation(
             config_id=config_id, path=str(candidate), observed_state=ConfigFileState.PRESENT,
             content_sha256=digest.hexdigest(), mode=stat.S_IMODE(after.st_mode), size_bytes=size,
         )
+        return b"".join(chunks), observation
     finally:
         if file_fd is not None:
             os.close(file_fd)
         os.close(dir_fd)
+
+
+def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservation:
+    """Compatibility fingerprint API; planner uses secure bytes directly."""
+    return read_config_file_secure(path, config_id)[1]
 
 
 def _resource_lock_path(resource: ResourceObservation) -> Path:
@@ -263,22 +272,27 @@ def build_routing_dlc_prepare_plan(
     state_dir = Path(dlc_state_dir or os.environ.get("STATE_DIR", "/var/lib/server-deployment")).expanduser().absolute()
     config_ids = ("generation.selector", "source.provider", "source.overrides")
     config_paths = (config_path, provider_path, override_path)
-    config_before = tuple(
-        observe_config_file(path, config_id)
+    config_reads = tuple(
+        read_config_file_secure(path, config_id)
         for path, config_id in zip(config_paths, config_ids)
     )
-    mode = generation_source.read_source_config(config_path)["source"]
+    config_raw = tuple(item[0] for item in config_reads)
+    config_before = tuple(item[1] for item in config_reads)
+    generation_raw, provider_raw, overrides_raw = config_raw
+    mode = generation_source.read_source_config(config_path, raw_content=generation_raw)["source"]
     repo = repository_url or generation_source.REPOSITORY_URL
 
     try:
-        load_provider_config(provider_path)
-        load_source_override(override_path)
+        load_provider_config(provider_path, raw_content=provider_raw)
+        load_source_override(override_path, raw_content=overrides_raw)
     except Exception as exc:
         raise RoutingDLCPreparePlanError(f"provider/override configuration is invalid: {exc}") from exc
 
     if mode == "github":
         branch = generation_source._active_branch(local_root, repo)
-        generation_commit, manifest = _github_source(repo, branch, provider_path, override_path)
+        generation_commit, manifest = _github_source(
+            repo, branch, provider_path, override_path, provider_raw, overrides_raw
+        )
         generation_target, generation_repo = snapshot, repo
         generation_ref, generation_owner = branch, "managed"
         generation_kind = "generation_snapshot"
@@ -290,7 +304,8 @@ def build_routing_dlc_prepare_plan(
         manifest = load_source_manifest(
             local_root / generation_source.MANIFEST_RELATIVE,
             overrides_path=override_path, provider_config_path=provider_path,
-            repository_root=local_root,
+            repository_root=local_root, provider_config_raw=provider_raw,
+            overrides_raw=overrides_raw,
         )
         generation_target, generation_ref, generation_owner = local_root, "local-working-tree", "external"
         generation_kind = "local_generation_source"
@@ -311,7 +326,7 @@ def build_routing_dlc_prepare_plan(
                  repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
     )
     config_after = tuple(
-        observe_config_file(path, config_id)
+        read_config_file_secure(path, config_id)[1]
         for path, config_id in zip(config_paths, config_ids)
     )
     if config_after != config_before:

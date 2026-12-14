@@ -166,22 +166,42 @@ def _private_path(path: Path) -> None:
             raise SourceProviderError(f"Symlink in domain provider path: {component}")
 
 
+_READ_FROM_PATH = object()
+
+
 def load_provider_config(
-    path: str | Path = DEFAULT_PROVIDER_FILE,
+    path: str | Path = DEFAULT_PROVIDER_FILE, *, raw_content: bytes | None | object = _READ_FROM_PATH,
 ) -> tuple[dict[str, Any] | None, str | None]:
     target = Path(path)
     _private_path(target)
-    if not target.exists():
-        return None, None
-    try:
-        info = target.stat()
+    if raw_content is _READ_FROM_PATH:
+        if not target.exists():
+            return None, None
+        try:
+            info = target.stat()
+            if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+                raise SourceProviderError("Domain provider config must be a regular file with mode 0600")
+            if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
+                raise SourceProviderError("Domain provider directory must have mode 0700")
+            if info.st_size <= 0 or info.st_size > 64 * 1024:
+                raise SourceProviderError("Domain provider config is empty or too large")
+            raw = target.read_bytes()
+        except SourceProviderError:
+            raise
+        except OSError as exc:
+            raise SourceProviderError(f"Cannot read domain provider config: {exc}") from exc
+    else:
+        raw = raw_content
+        if raw is None:
+            return None, None
+        if not isinstance(raw, bytes) or not raw or len(raw) > 64 * 1024:
+            raise SourceProviderError("Domain provider config is empty or too large")
+        info = target.stat(follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
             raise SourceProviderError("Domain provider config must be a regular file with mode 0600")
         if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
             raise SourceProviderError("Domain provider directory must have mode 0700")
-        if info.st_size <= 0 or info.st_size > 64 * 1024:
-            raise SourceProviderError("Domain provider config is empty or too large")
-        raw = target.read_bytes()
+    try:
         parsed = yaml.safe_load(raw.decode("utf-8"))
     except SourceProviderError:
         raise

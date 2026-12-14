@@ -58,6 +58,7 @@ _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 _RELEASE_RE = re.compile(r"^[0-9]{14}$")
 _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9!._-]{0,127}$")
 _ALLOWED_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
+_READ_FROM_PATH = object()
 
 
 class DLCExpansionError(ValueError):
@@ -241,6 +242,8 @@ def load_source_manifest(
     overrides_path: str | Path | None = DEFAULT_OVERRIDE_FILE,
     provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
     repository_root: str | Path | None = None,
+    provider_config_raw: bytes | None | object = _READ_FROM_PATH,
+    overrides_raw: bytes | None | object = _READ_FROM_PATH,
 ) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
@@ -257,7 +260,12 @@ def load_source_manifest(
         raise DLCExpansionError(f"cannot read source manifest {manifest_path}: {exc}") from exc
 
     try:
-        provider_config, provider_digest = load_provider_config(provider_config_path)
+        if provider_config_raw is _READ_FROM_PATH:
+            provider_config, provider_digest = load_provider_config(provider_config_path)
+        else:
+            provider_config, provider_digest = load_provider_config(
+                provider_config_path, raw_content=provider_config_raw
+            )
     except Exception as exc:
         raise DLCExpansionError(f"active domain provider config is invalid: {exc}") from exc
     if provider_config is not None:
@@ -398,7 +406,12 @@ def load_source_manifest(
     effective = root
     if overrides_path is not None:
         try:
-            effective = apply_source_override(root, path=overrides_path)
+            if overrides_raw is _READ_FROM_PATH:
+                effective = apply_source_override(root, path=overrides_path)
+            else:
+                effective = apply_source_override(
+                    root, path=overrides_path, raw_content=overrides_raw
+                )
         except Exception as exc:
             if isinstance(exc, DLCExpansionError):
                 raise
