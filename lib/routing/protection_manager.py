@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import stat
 import shutil
 import subprocess
 import sys
