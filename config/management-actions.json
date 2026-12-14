@@ -920,6 +920,52 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.clientwhitelist.sourcespreview",
+      "domain": "routing",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "sources",
+          "client-whitelist-preview"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_domain_sources_menu",
+        "translation_key": "manage_routing_source_preview",
+        "purpose": "Preview the resolved Client Whitelist source set and domain counts without building or changing artifacts."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "client-source-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
