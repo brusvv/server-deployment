@@ -230,13 +230,13 @@ def main() -> None:
 
     # Every identity and observation field is digest-bound.
     variants = [
-        ResourceObservation(**(generation.to_dict() | {"repository": "https://github.com/example/other.git"})),
-        ResourceObservation(**(generation.to_dict() | {"requested_ref": "release"})),
-        ResourceObservation(**(generation.to_dict() | {"desired_commit": "d" * 40})),
-        ResourceObservation(**(generation.to_dict() | {"target_path": "/var/lib/other/snapshot"})),
-        ResourceObservation(**(generation.to_dict() | {"observed_head": "e" * 40})),
-        ResourceObservation(**(generation.to_dict() | {"observed_origin": "https://github.com/example/fork.git"})),
-        ResourceObservation(**(generation.to_dict() | {"worktree_clean": False})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "repository": "https://github.com/example/other.git"})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "requested_ref": "release"})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "desired_commit": "d" * 40})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "target_path": "/var/lib/other/snapshot"})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "observed_head": "e" * 40})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "observed_origin": "https://github.com/example/fork.git"})),
+        ResourceObservation(**(generation.to_dict() | {"observed_state": generation.observed_state, "worktree_clean": False})),
     ]
     for changed_observation in variants:
         changed_plan = ActionPlanV2.build(
