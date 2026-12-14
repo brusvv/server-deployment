@@ -782,6 +782,52 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "routing.clientwhitelist.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-whitelist",
+          "status"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_whitelist_status",
+        "purpose": "Inspect the reversible Client Whitelist lifecycle state without reading or changing Panel templates."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
