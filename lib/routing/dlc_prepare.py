@@ -1,14 +1,17 @@
 """Read-only planner for routing.dlc.prepare."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from management.action_contracts import ActionPlanV2, ObservedResourceState, ResourceObservation
 from routing import generation_source
@@ -99,6 +102,78 @@ def _github_source(repository: str, branch: str, provider_path: Path,
             if primary:
                 message = f"{primary}; {message}"
             raise RoutingDLCPreparePlanError(message) from cleanup
+
+
+
+def _resource_lock_path(resource: ResourceObservation) -> Path:
+    target = Path(resource.target_path)
+    return target.parent / ("." + target.name + ".lock")
+
+
+@contextmanager
+def locked_resource_revalidation(
+    plan: ActionPlanV2,
+    resource_id: str,
+) -> Iterator[ResourceObservation]:
+    """Hold the writer's existing resource lock and reject a stale observation.
+
+    External resources are read-only inputs and are re-observed without acquiring
+    a managed-checkout lock. Managed resources use the exact sibling lock path
+    shared by generation_source and protection_manager.
+    """
+    if not isinstance(plan, ActionPlanV2) or not plan.verify_digest():
+        raise RoutingDLCPreparePlanError("invalid or tampered routing DLC prepare plan")
+    expected = next((item for item in plan.resources if item.resource_id == resource_id), None)
+    if expected is None:
+        raise RoutingDLCPreparePlanError(f"resource is not part of this plan: {resource_id}")
+    target = Path(expected.target_path)
+    owner = next((item.ownership for item in plan.targets if item.target_id == resource_id), None)
+    if owner not in {"managed", "external"}:
+        raise RoutingDLCPreparePlanError(f"resource has unsupported ownership: {resource_id}")
+
+    lock_fd: int | None = None
+    if owner == "managed":
+        _safe_path(target.parent, f"{resource_id} lock parent")
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock_path = _resource_lock_path(expected)
+        _safe_path(lock_path, f"{resource_id} lock")
+        try:
+            lock_fd = os.open(
+                lock_path,
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
+                raise RoutingDLCPreparePlanError(f"resource lock is not a regular file: {lock_path}")
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except Exception:
+            if lock_fd is not None:
+                os.close(lock_fd)
+            raise
+
+    try:
+        observed = _inspect(
+            resource_id=expected.resource_id,
+            kind=expected.resource_kind,
+            target=target,
+            repository=expected.repository,
+            requested_ref=expected.requested_ref,
+            desired_commit=expected.desired_commit,
+        )
+        if observed != expected:
+            raise RoutingDLCPreparePlanError(
+                f"stale resource observation for {resource_id}; rebuild the plan before applying"
+            )
+        if owner == "managed" and observed.observed_state == ObservedResourceState.PRESENT:
+            if observed.worktree_clean is not True:
+                raise RoutingDLCPreparePlanError(
+                    f"managed resource is dirty and cannot be applied: {resource_id}"
+                )
+        yield observed
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
 
 
 def build_routing_dlc_prepare_plan(

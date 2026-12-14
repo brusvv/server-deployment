@@ -164,6 +164,30 @@ class ResolverTests(unittest.TestCase):
             "operator edit\n",
         )
 
+
+    def test_locked_revalidation_uses_shared_sibling_lock_and_accepts_fresh_state(self):
+        plan = self.build("local")
+        with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc") as observed:
+            self.assertEqual(observed.observed_state, ObservedResourceState.ABSENT)
+        lock = self.dlc_target.parent / ".domain-list-community.lock"
+        self.assertTrue(lock.is_file())
+        self.assertEqual(os.stat(lock).st_mode & 0o777, 0o600)
+
+    def test_locked_revalidation_rejects_stale_dlc_target(self):
+        plan = self.build("local")
+        self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "stale resource observation"):
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+                self.fail("stale plan must not reach apply body")
+
+    def test_locked_revalidation_rejects_dirty_managed_checkout(self):
+        self._create_checkout(self.dlc_target, self.manifest["dlc"]["repository"])
+        plan = self.build("local")
+        (self.dlc_target / "tracked.txt").write_text("dirty\\n", encoding="utf-8")
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "stale resource observation"):
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:dlc"):
+                self.fail("changed observation must fail before apply")
+
     def test_symlink_target_fails_closed(self):
         link = self.root / "snapshot"
         link.symlink_to(self.local, target_is_directory=True)
