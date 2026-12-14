@@ -288,7 +288,7 @@
     },
     {
       "menu_key": "manage_client_templates_inspect",
-      "action_id": "remnawave.client_templates.inspect",
+      "action_id": "remnawave.clienttemplates.inspect",
       "domain": "remnawave",
       "safety_class": "read_only",
       "implementation": "shared_dispatcher",
