@@ -270,6 +270,13 @@ def write_source_override(
             os.fsync(directory_fd)
         finally:
             os.close(directory_fd)
+        final_info = target.stat()
+        if (
+            target.read_bytes() != content
+            or not stat.S_ISREG(final_info.st_mode)
+            or stat.S_IMODE(final_info.st_mode) != 0o600
+        ):
+            raise DomainSourceError("domain source override failed final read-back or permission verification")
     except Exception:
         try:
             os.unlink(temporary)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -464,6 +465,7 @@ def _backup_domain_source_file(
     *,
     backup_dir: str | Path,
 ) -> Path:
+    """Publish an immutable, verified backup without replacing an existing name."""
     _reject_symlink_components(source, "domain source override")
     if not source.is_file():
         raise ProtectionManagerError(_operator_text(f"Domain source override is not a regular file: {source}", f"Файл переопределения источников доменов не является обычным файлом: {source}"))
@@ -471,32 +473,62 @@ def _backup_domain_source_file(
     if info.st_size > 256 * 1024:
         raise ProtectionManagerError(_operator_text("Domain source override exceeds 256 KiB.", "Файл переопределения источников доменов превышает 256 КиБ."))
     raw = source.read_bytes()
+    expected_digest = hashlib.sha256(raw).hexdigest()
     target_dir = Path(backup_dir).expanduser().absolute()
     _reject_symlink_components(target_dir, "domain source backup")
     target_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target_dir, 0o700)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    target = target_dir / f"client-whitelist-sources-{stamp}.yaml"
-    sequence = 1
-    while target.exists():
-        target = target_dir / f"client-whitelist-sources-{stamp}-{sequence}.yaml"
-        sequence += 1
-    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target_dir))
+    descriptor, temporary = tempfile.mkstemp(prefix=".client-whitelist-sources.", dir=str(target_dir))
+    temporary_path = Path(temporary)
+    published: Path | None = None
     try:
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    except Exception:
+
+        sequence = 0
+        while published is None:
+            suffix = "" if sequence == 0 else f"-{sequence}"
+            candidate = target_dir / f"client-whitelist-sources-{stamp}{suffix}.yaml"
+            try:
+                # A hard link is an atomic no-overwrite publication on this filesystem.
+                os.link(temporary_path, candidate)
+                published = candidate
+            except FileExistsError:
+                sequence += 1
+
+        directory_fd = os.open(target_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
-            os.unlink(temporary)
-        except OSError:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+        backup_raw = published.read_bytes()
+        backup_info = published.stat()
+        if (
+            hashlib.sha256(backup_raw).hexdigest() != expected_digest
+            or backup_raw != raw
+            or not stat.S_ISREG(backup_info.st_mode)
+            or stat.S_IMODE(backup_info.st_mode) != 0o600
+        ):
+            raise ProtectionManagerError(_operator_text(
+                "The domain source backup failed read-back verification and was preserved for inspection.",
+                "Резервная копия источников доменов не прошла проверку чтением и сохранена для проверки."
+            ))
+        return published
+    except Exception:
+        if published is not None:
+            # Never remove a published backup after an ambiguous verification failure.
             pass
         raise
-    return target
+    finally:
+        try:
+            temporary_path.unlink()
+        except OSError:
+            pass
 
 
 def save_domain_source_overrides(
@@ -506,6 +538,7 @@ def save_domain_source_overrides(
     override_file: str | Path = DEFAULT_DOMAIN_SOURCE_FILE,
     repo_dir: str | Path | None = None,
     backup_dir: str | Path | None = None,
+    expected_old_digest: str | None | object = ...,
 ) -> dict[str, Any]:
     """Validate a complete source edit, verify pinned DLC tags and save privately."""
     if confirmed is not True:
@@ -530,34 +563,60 @@ def save_domain_source_overrides(
 
     target = Path(override_file).expanduser().absolute()
     _reject_symlink_components(target, "domain source override")
-    old_override, old_digest = load_source_override(target)
-    canonical_before = (
-        yaml.safe_dump(old_override, allow_unicode=True, sort_keys=False)
-        if old_override is not None else None
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(target.parent, 0o700)
+    lock_path = target.parent / ".client-whitelist-overrides.lock"
+    _reject_symlink_components(lock_path, "domain source override lock")
+    lock_fd = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
     )
-    canonical_after = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False)
-    if canonical_before == canonical_after:
-        return {
-            "mode": "NO_CHANGE",
-            "override_file": str(target),
-            "override_sha256": old_digest,
-            "backup": None,
-            "changes_saved": False,
-        }
-
     backup = None
-    if target.exists():
-        chosen_backup_dir = backup_dir or (
-            remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups" / "domain-sources"
-        )
-        backup = _backup_domain_source_file(target, backup_dir=chosen_backup_dir)
-
     try:
-        digest = write_source_override(validated, path=target)
-    except DomainSourceError as exc:
-        raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
+        os.fchmod(lock_fd, 0o600)
+        lock_info = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock_info.st_mode) or stat.S_IMODE(lock_info.st_mode) != 0o600:
+            raise ProtectionManagerError(_operator_text(
+                "Domain source lock file is not a private regular file.",
+                "Файл блокировки источников доменов не является приватным обычным файлом."
+            ))
+        with os.fdopen(os.dup(lock_fd), "r+") as lock_stream:
+            fcntl.flock(lock_stream.fileno(), fcntl.LOCK_EX)
+            old_override, old_digest = load_source_override(target)
+            if expected_old_digest is not ... and old_digest != expected_old_digest:
+                raise ProtectionManagerError(_operator_text(
+                    "The source override changed while the editor was open; reopen it and review the current version.",
+                    "Файл источников изменился, пока редактор был открыт; откройте его заново и проверьте актуальную версию."
+                ))
+            canonical_before = (
+                yaml.safe_dump(old_override, allow_unicode=True, sort_keys=False)
+                if old_override is not None else None
+            )
+            canonical_after = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False)
+            if canonical_before == canonical_after:
+                return {
+                    "mode": "NO_CHANGE",
+                    "override_file": str(target),
+                    "override_sha256": old_digest,
+                    "backup": None,
+                    "changes_saved": False,
+                }
 
-    effective, _ = _load_generation_manifest(overrides_path=target)
+            if target.exists():
+                chosen_backup_dir = backup_dir or (
+                    remnawave_api.DEFAULT_STATE_DIR / "routing" / "backups" / "domain-sources"
+                )
+                backup = _backup_domain_source_file(target, backup_dir=chosen_backup_dir)
+
+            try:
+                digest = write_source_override(validated, path=target)
+            except DomainSourceError as exc:
+                raise ProtectionManagerError(_operator_text(f"Could not save domain source overrides: {exc}", f"Не удалось сохранить переопределения источников доменов: {exc}")) from exc
+
+            effective, _ = _load_generation_manifest(overrides_path=target)
+    finally:
+        os.close(lock_fd)
     return {
         "mode": "DOMAIN_SOURCE_OVERRIDES_SAVED",
         "generation_source": _generation_source_details(generation_context),
@@ -587,6 +646,7 @@ def edit_domain_source_overrides(
         raise ProtectionManagerError(_operator_text("Domain source editing requires an interactive TTY.", "Редактирование источников доменов требует интерактивного терминала."))
 
     current_manifest, _ = _load_generation_manifest(overrides_path=override_file)
+    editor_expected_digest = current_manifest.get("_source_overrides_sha256")
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(current_manifest)
     current_document = render_source_document(current_manifest)
     editor_header = (
@@ -675,6 +735,7 @@ def edit_domain_source_overrides(
             confirmed=True,
             override_file=override_file,
             repo_dir=selected_repo,
+            expected_old_digest=editor_expected_digest,
         )
     finally:
         try:
