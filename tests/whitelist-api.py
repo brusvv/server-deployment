@@ -524,6 +524,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert dynamic_info["dynamic_proxy_panel_ready"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
     assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
+    # The inspection result is operator-facing and must never serialize the
+    # shared API credential or any authorization header.
+    serialized_inspection = json.dumps(dynamic_info, ensure_ascii=False)
+    assert "test-token-not-a-real-secret" not in serialized_inspection
+    assert "Authorization" not in serialized_inspection
+    assert "token" not in dynamic_info
     assert dynamic_info["required_outbounds"]["direct"]["valid"] is True
     assert dynamic_info["required_outbounds"]["block"]["valid"] is True
     assert dynamic_info["proxy_resolution"] == {
