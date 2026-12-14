@@ -461,7 +461,7 @@
       }
     },
     {
-      "id": "protection.xray_server_guard.inspect",
+      "id": "protection.xrayserverguard.inspect",
       "domain": "protection",
       "kind": "inspect",
       "safety_class": "read_only",
@@ -517,7 +517,7 @@
       }
     },
     {
-      "id": "protection.xray_server_guard.preview",
+      "id": "protection.xrayserverguard.preview",
       "domain": "protection",
       "kind": "preview",
       "safety_class": "read_only",
