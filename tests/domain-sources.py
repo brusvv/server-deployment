@@ -310,4 +310,52 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("invalid source edit was persisted")
     assert override_path.read_bytes() == new_bytes
 
+
+# The editor's original raw digest is a compare-and-swap precondition. A stale
+# editor must not overwrite a newer writer's document.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    override_path = root / "state" / "routing" / "sources" / "client-whitelist-overrides.yaml"
+    backup_dir = root / "backups"
+    first = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["domain:first.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    second = {
+        **first,
+        "client_whitelist": {
+            "extra_domains": ["domain:second.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    fake_data = root / "dlc" / "data"
+    fake_data.mkdir(parents=True)
+    with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
+         patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+        pm.save_domain_source_overrides(
+            first, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+        _, editor_digest = load_source_override(override_path)
+        pm.save_domain_source_overrides(
+            second, confirmed=True, override_file=override_path, backup_dir=backup_dir
+        )
+        current_bytes = override_path.read_bytes()
+        try:
+            pm.save_domain_source_overrides(
+                first,
+                confirmed=True,
+                override_file=override_path,
+                backup_dir=backup_dir,
+                expected_old_digest=editor_digest,
+            )
+        except pm.ProtectionManagerError as exc:
+            assert "changed while the editor was open" in str(exc)
+        else:
+            raise AssertionError("stale editor overwrote a newer domain source document")
+        assert override_path.read_bytes() == current_bytes
+
 print("Runtime Client Whitelist domain source tests passed.")
