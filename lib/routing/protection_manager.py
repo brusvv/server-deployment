@@ -641,7 +641,7 @@ def save_domain_source_overrides(
 
             try:
                 digest = write_source_override(validated, path=target)
-            except DomainSourceError as exc:
+            except (DomainSourceError, OSError) as exc:
                 try:
                     current_raw = target.read_bytes()
                     current_digest = hashlib.sha256(current_raw).hexdigest()
