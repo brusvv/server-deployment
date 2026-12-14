@@ -2,7 +2,7 @@
 
 **Repository:** `brusvv/server-deployment`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Latest source baseline reviewed:** `b6703cd433dd08126b04babbf3a08dd8fec3c0f1`  
+**Latest source baseline reviewed:** `64484a716fd9d8cf32ca0da1af00fe6a06eae4ed`  
 **Source commit time:** 2026-12-13 23:51:30 UTC  
 **Purpose:** current-state handoff for repository architecture and refactoring work.
 
@@ -32,15 +32,15 @@ transactional restore.
 
 ### 2.1 Management UI and CLI
 
-Verified at source HEAD `b6703cd`:
+Verified at source HEAD `64484a7`:
 
 - `installer/manage.sh` remains the TUI facade/home-menu entrypoint.
 - Task-area screens are split into System, Routing, Network and Integrations
   modules; Routing is a facade plus five focused modules.
-- `config/management-actions.json` contains 10 registered read-only actions.
+- `config/management-actions.json` contains 12 registered read-only actions.
 - `config/management-menu-actions.json` contains 60 entries and 57 distinct
-  action IDs: 9 `shared_dispatcher`, 51 `legacy_direct`.
-- Of the 51 legacy entries: 15 are read-only, 35 mutating and 1 destructive.
+  action IDs: 11 `shared_dispatcher`, 49 `legacy_direct`.
+- Of the 49 legacy entries: 13 are read-only, 35 mutating and 1 destructive.
 - `installer/management-actions.sh` is still a handwritten allow-listed Bash
   `case` dispatcher; `installer/management-cli.sh` is still a separate
   handwritten command router. JSON metadata is validated against these maps,
@@ -50,7 +50,7 @@ Verified at source HEAD `b6703cd`:
   navigation/visibility/subprocess graph.
 - Mutating CLI operations remain intentionally unavailable.
 
-The exact remaining 15 read-only legacy entries and ordered migration work
+The exact remaining 13 read-only legacy entries and ordered migration work
 are recorded in [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md)
 and [Refactoring Roadmap](REFACTORING_ROADMAP.md).
 
@@ -150,10 +150,10 @@ Do not treat the completion of a source-file split, a green CI run or a successf
 
 ## 5. Current management UI/CLI continuation
 
-The detailed source-backed UI/action inventory is current at `b6703cd`.
-The next bounded batch is to move Server RU Guard read-only inspect/preview,
-rollback-preview, backup-list and allowlist inspection, plus nftables preview,
-through the common action boundary. This has **not** yet been implemented.
+The detailed source-backed UI/action inventory is current at `64484a7`.
+Server RU Guard inspect and preview now use the common action boundary.
+The next bounded batch is rollback-preview, backup-list and allowlist inspection,
+plus nftables preview. These remaining actions have **not** yet been migrated.
 Preserve existing behavior and parameters; CLI profile selection must be
 explicit, while the current TUI-only `StealConfig` default stays in the UI
 adapter. Do not route apply, update or rollback through the read-only actions.
