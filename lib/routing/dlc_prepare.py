@@ -303,13 +303,15 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
             _safe_path(target.parent, "generation snapshot parent")
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if expected.observed_state == ObservedResourceState.ABSENT:
+                # Mark the target as owned before invoking clone: Git may leave
+                # a partial directory when transport or checkout setup fails.
+                created = True
                 subprocess.run(
                     ["git", "clone", "--quiet", "--no-checkout", "--depth=1",
                      "--single-branch", "--branch", expected.requested_ref,
                      expected.repository, str(target)],
                     check=True, capture_output=True, text=True, timeout=180,
                 )
-                created = True
                 os.chmod(target, 0o700)
             else:
                 _git(target, "fetch", "--quiet", "--depth=1", "origin", expected.desired_commit,
