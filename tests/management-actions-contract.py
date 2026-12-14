@@ -71,7 +71,7 @@ def main() -> None:
                 assert 'chmod 600 "$auth_config"' in audit_body
                 assert "unset token" in audit_body
                 assert "trap " in audit_body and 'rm -rf "$tmpdir"' in audit_body
-                assert '--slurpfile source "$source_json"' in audit_body
+                assert '--slurpfile source "$user_match"' in audit_body
                 assert '--argjson source "$user_line"' not in audit_body
                 assert not re.search(r"(?im)^\s*(?:INSERT|UPDATE|DELETE)\b", audit_body)
             else:
