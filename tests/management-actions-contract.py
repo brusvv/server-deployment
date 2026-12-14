@@ -76,6 +76,11 @@ def main() -> None:
             assert 'python3 "$ROOT_DIR/lib/routing/client_protection.py" status' not in tui
             assert "management_action routing.clientwhitelist.inspect" in tui
 
+        if action_id in {"routing.clientprotection.preview", "routing.clientwhitelist.disablepreview"}:
+            expected_argv = "preview" if action_id == "routing.clientprotection.preview" else "disable-preview"
+            assert f'python3 "$ROOT_DIR/lib/routing/client_protection.py" {expected_argv}' not in tui
+            assert f"management_action {action_id}" in tui
+
         if action_id.startswith("protection.xrayserverguard.") and action_id != "protection.xrayserverguard.apply":
             for direct_command in ("inspect", "preview", "rollback-preview", "list-backups", "allowlist-status"):
                 assert f'python3 "$ROOT_DIR/lib/routing/server_guard.py" {direct_command}' not in tui, (action_id, direct_command)
