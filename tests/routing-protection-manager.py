@@ -614,8 +614,12 @@ try:
         with patch.object(pm.sys, "stdin", TtyIO("")), patch.object(pm.sys, "stdout", menu_output):
             result = pm.select_domain_source_provider(input_fn=lambda prompt: "0")
         assert result["mode"] == "CANCELLED"
-        assert expected_heading in menu_output.getvalue()
-        assert "\nClient Whitelist" not in menu_output.getvalue()
+        output_text = menu_output.getvalue()
+        assert expected_heading in output_text
+        if language == "en":
+            assert "Источник доменов Client Whitelist:" not in output_text
+        else:
+            assert "Client Whitelist domain source provider:" not in output_text
 finally:
     if _original_language is None:
         pm.os.environ.pop("SD_LANGUAGE", None)
