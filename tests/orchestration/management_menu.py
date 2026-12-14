@@ -265,7 +265,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
             assert all(label in plain for label in nft_labels), plain
             manage_source = management_source()
             assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
-            assert 'management_action protection.nftables_guard.preview' in manage_source
+            assert 'management_action protection.nftablesguard.preview' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview' not in manage_source
         if inputs.startswith(b"4"):
