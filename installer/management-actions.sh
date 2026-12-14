@@ -189,6 +189,10 @@ management_action() {
       (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.inspect does not accept arguments.\\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/client_protection.py" status
       ;;
+    remnawave.client_templates.inspect)
+      (($# == 0)) || { printf 'ERROR: remnawave.client_templates.inspect does not accept arguments.\\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray
+      ;;
     protection.nftablesguard.preview)
       (($# == 0)) || { printf 'ERROR: protection.nftablesguard.preview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview
