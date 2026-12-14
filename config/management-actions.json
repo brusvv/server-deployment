@@ -738,7 +738,7 @@
       }
     },
     {
-      "id": "protection.nftables_guard.preview",
+      "id": "protection.nftablesguard.preview",
       "domain": "protection",
       "kind": "preview",
       "safety_class": "read_only",
