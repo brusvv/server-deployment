@@ -1065,6 +1065,50 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "remnawave.client_templates.inspect",
+      "domain": "remnawave",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "subscriptions",
+          "inspect-xray-template"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_client_subscriptions_menu",
+        "translation_key": "manage_client_templates_inspect",
+        "purpose": "Read-only inspection of the selected Xray Subscription Template, outbound tags, Remnawave directives and Panel Host binding."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/whitelist/api.py",
+        "argv": [
+          "inspect-client-xray"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
     }
   ]
 }
