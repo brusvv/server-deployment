@@ -2,6 +2,7 @@
 """Unit tests for typed management ActionPlan and ActionResult contracts."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import sys
 from pathlib import Path
@@ -30,6 +31,14 @@ def expect_error(callback, fragment: str) -> None:
 
 
 def main() -> None:
+    contracts_tree = ast.parse((ROOT / "lib/management/action_contracts.py").read_text(encoding="utf-8"))
+    resource_outcome_definitions = [
+        node for node in contracts_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ResourceOutcome"
+    ]
+    assert len(resource_outcome_definitions) == 1, (
+        "action_contracts.py must define ResourceOutcome exactly once at module scope"
+    )
     target = PlanTarget(
         "file:/etc/haproxy/haproxy.cfg",
         "managed",

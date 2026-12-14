@@ -766,9 +766,11 @@ Since the previous audit, the common contract has advanced:
 
 Important boundary: this is not yet a complete DLC prepare executor. The menu still calls `protection_manager.py prepare-dlc` directly. There is no registered `routing.dlc.prepare` action, no shared-dispatcher migration and no complete plan → confirm → apply → verify orchestration consuming the new planner. The planner's precondition fingerprints for generation/provider/override configuration are currently encoded as strings rather than typed, lock-revalidated file observations. The writer lock lease API and lock-time freshness checks still need to be resolved before apply.
 
-### Additional source finding
+### ResourceOutcome contract cleanup
 
-`lib/management/action_contracts.py` contains two identical `ResourceOutcome` class definitions (lines 516 and 550 at this HEAD). The second definition shadows the first. Runtime behavior is currently equivalent, but the duplicate should be removed and a regression/static assertion should prevent duplicate top-level contract definitions.
+The duplicate top-level `ResourceOutcome` definition reported by the preceding audit was removed in commit `9067f210c85aff5b595f99dd5f00137b3bff94cf`. The module now contains one authoritative definition. A static AST regression is being added to prevent duplicate top-level declarations.
+
+The common result contract now preserves the legacy schema-v1 representation when no per-resource outcomes are present and uses schema v2 when those outcomes are serialized.
 
 ### Provider selection remains an unfinished mutation boundary
 
@@ -795,3 +797,15 @@ Measured sub-indicators:
 - all catalogued read-only actions have been migrated, but full navigation/subprocess/external-tool coverage is not established.
 
 The percentage must be revised after each substantial implementation batch. Do not interpret 45% as 45% of features being production-ready.
+
+
+## routing.dlc.prepare — partial outcomes accepted; typed config observations next (2026-12-15)
+
+Exact reviewed HEAD: `9067f210c85aff5b595f99dd5f00137b3bff94cf`.
+
+- Duplicate `ResourceOutcome` definition removed.
+- `PARTIAL` status and per-resource outcomes are present; legacy results retain schema-v1 serialization, results with resource outcomes use schema v2.
+- Exact-HEAD CI: shell checks run [49412230972](https://github.com/brusvv/server-deployment/actions/runs/49412230972) — Fast/static **PASS**, Integration/filesystem **PASS**; migration/API run [49412230942](https://github.com/brusvv/server-deployment/actions/runs/49412230942) — **PASS**.
+- PR #18 remains open, Draft and unmerged. No production changes.
+
+Next: add unique top-level contract AST regression; add typed config observations as a new plan schema version without changing v1/v2 digests; implement no-follow config reads and absent-file markers; define lock-time config revalidation; then implement lease-aware exact-commit writers and the partial/recovery fault matrix. TUI/Dispatcher migration remains blocked until those tests pass.

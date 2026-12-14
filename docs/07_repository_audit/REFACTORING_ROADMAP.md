@@ -919,3 +919,23 @@ This section supersedes older immediate-next-step descriptions and action counts
 ### Completion estimate
 
 Overall refactor is estimated at **45% complete (40–50% uncertainty)**. This is a weighted estimate, not a claim that 45% of the code or features are complete. Read-only management routing is substantially complete; mutating workflow migration, end-to-end UI/CLI contracts, target navigation and system lifecycle/runtime acceptance remain the major unfinished work.
+
+
+## routing.dlc.prepare — partial outcomes accepted; typed config observations next (2026-12-15)
+
+Exact reviewed HEAD: `9067f210c85aff5b595f99dd5f00137b3bff94cf`.
+
+- Removed the duplicate `ResourceOutcome` class definition; only one top-level definition remains.
+- `ActionStatus.PARTIAL` and validated per-resource outcomes are present. Results without resource outcomes retain the legacy schema-v1 shape; results with outcomes serialize as schema v2.
+- Exact-HEAD validation:
+  - Push shell checks run [49412230972](https://github.com/brusvv/server-deployment/actions/runs/49412230972): Fast/static **PASS**, Integration/filesystem **PASS**.
+  - Remnawave migration/API fixtures run [49412230942](https://github.com/brusvv/server-deployment/actions/runs/49412230942): **PASS**.
+- PR #18 remains open, Draft and unmerged. No production changes.
+
+Next implementation boundary:
+1. Add a top-level AST regression for unique action-contract declarations.
+2. Introduce typed config-file observations in a new plan schema version; keep v1/v2 canonical serialization and the v1 golden digest unchanged.
+3. Read configuration through no-follow file descriptors, reject symlinks/non-regular files, and bind both present and absent states into the plan digest.
+4. Revalidate config observations at apply time under a defined config lock/CAS boundary.
+5. Then implement a lock lease that carries the exact resource lock through writer execution; no same-flock reacquisition.
+6. Only after the two-resource fault matrix passes, register and migrate the TUI callsite through Dispatcher. No mutating CLI route.
