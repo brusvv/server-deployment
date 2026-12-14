@@ -38,6 +38,10 @@ management_action() {
       }
       python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status
       ;;
+    routing.clientwhitelist.sourcespreview)
+      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.sourcespreview does not accept arguments.\\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview
+      ;;
     routing.sources.list)
       { (($# == 0)) || { (($# == 1)) && [[ "$1" == --json ]]; }; } || {
         printf 'ERROR: routing.sources.list accepts only optional --json.\n' >&2
