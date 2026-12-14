@@ -320,8 +320,10 @@ with tempfile.TemporaryDirectory() as temp:
             commands.append(command[command.index("-C") + 2:])
         return real_run(command, **kwargs)
 
-    with patch.object(pm, "load_source_manifest", return_value=newer_manifest),
-         patch.object(pm.subprocess, "run", side_effect=record_git):
+    with (
+        patch.object(pm, "load_source_manifest", return_value=newer_manifest),
+        patch.object(pm.subprocess, "run", side_effect=record_git),
+    ):
         data = pm.ensure_pinned_dlc_checkout(checkout)
 
     head = real_run(["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -408,8 +410,10 @@ with tempfile.TemporaryDirectory() as temp:
                 return subprocess.CompletedProcess(command, 1, "", "injected restore failure")
         return original_run(command, **kwargs)
 
-    with patch.object(pm, "load_source_manifest", return_value=newer_manifest),
-         patch.object(pm.subprocess, "run", side_effect=inject_checkout_failure):
+    with (
+        patch.object(pm, "load_source_manifest", return_value=newer_manifest),
+        patch.object(pm.subprocess, "run", side_effect=inject_checkout_failure),
+    ):
         try:
             pm.ensure_pinned_dlc_checkout(checkout)
         except pm.DLCCheckoutRecoveryRequired as exc:
