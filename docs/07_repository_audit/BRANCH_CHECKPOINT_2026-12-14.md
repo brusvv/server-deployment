@@ -707,3 +707,12 @@ Exact-HEAD CI:
 The next bounded slice is a regression proving that the generation snapshot and DLC checkout locks are independent, followed by apply orchestration with lock retention across mutation and typed partial/recovery outcomes. Do not migrate the menu or register the action in Dispatcher before the apply/fault matrix is accepted.
 
 PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.
+
+
+## routing.dlc.prepare — apply-boundary audit (2026-12-15)
+
+Exact reviewed HEAD: `51c1b94acd9ec12e2ef91c5a15fa7450395bdd5c`.
+
+The generation and DLC lock-independence regression is complete and all three CI workflows on this exact HEAD passed (push shell, PR shell, PR Migration/API fixtures). Before implementing the executor, refactor the existing writer entry points to accept/retain the lock already acquired by `locked_resource_revalidation`; they currently reacquire their own flock and must not be called naively from inside the revalidation context. The executor must also revalidate selector/provider/override fingerprints, preserve per-resource partial outcomes, and map recovery exceptions to the common result contract. See the roadmap for the ordered next slice.
+
+PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.

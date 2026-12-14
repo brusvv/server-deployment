@@ -851,6 +851,23 @@ Exact implementation HEAD: `69fc1098de43128d2a61419e4022117fdb07fb1b`.
 - Multiprocess lock regression uses the `spawn` start method to avoid inherited lock descriptors; waiter blocks, then rejects the stale observation after lock release.
 - Resolver tests are explicitly executed by `tests/ci-fast.sh`.
 
-Next: add an explicit independence regression for generation and DLC resource locks, then implement the apply boundary while retaining each writer's exact lock identity across revalidation and mutation. Preserve partial outcomes; do not claim cross-resource atomicity. Avoid creating checkout parents as an incidental planning side effect unless the plan explicitly authorizes that state-directory preparation. No Dispatcher/menu migration yet.
+The independent-lock regression is now present and passed on exact HEAD `51c1b94acd9ec12e2ef91c5a15fa7450395bdd5c`. Next: introduce lock-aware internal writer primitives so the action executor can retain the existing generation/DLC lock descriptor from revalidation through mutation without reacquiring the same flock. Then bind config/provider/override fingerprints into apply-time validation, add per-resource outcomes and fault injection, and only afterward migrate the TUI callsite. Preserve partial outcomes; do not claim cross-resource atomicity.
 
 PR #18 remains open, Draft and unmerged. No VPS, Panel, нода, service, firewall or production configuration was touched.
+
+
+## routing.dlc.prepare — independent lock regression accepted; apply boundary audit (2026-12-15)
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact implementation HEAD before this documentation update: `51c1b94acd9ec12e2ef91c5a15fa7450395bdd5c`.
+
+The independent generation-snapshot/DLC lock regression is implemented. It verifies distinct sibling lock paths, simultaneous acquisition, and private lock-file permissions. Exact-HEAD validation is green:
+- Push shell checks run [49401317631](https://github.com/brusvv/server-deployment/actions/runs/49401317631): Fast/static and Integration/filesystem **PASS**.
+- PR shell checks run [49401327270](https://github.com/brusvv/server-deployment/actions/runs/49401327270): Fast/static and Integration/filesystem **PASS**.
+- PR Migration/API fixtures run [49401327335](https://github.com/brusvv/server-deployment/actions/runs/49401327335): **PASS**.
+
+Apply-boundary review found a necessary refactor before orchestration: both existing writers acquire their own flock internally (`generation_source._sync_snapshot()` via `_snapshot_lock()` and `protection_manager.ensure_pinned_dlc_checkout()` via `_checkout_lock()`). Calling either writer inside `locked_resource_revalidation()` would reacquire the same resource lock through a second file descriptor and can self-block. The next implementation slice must extract lock-aware internal apply primitives (or pass the already-held descriptor) so revalidation and mutation share one uninterrupted lock lifetime. Do not paper over this by releasing/reacquiring the lock between validation and mutation.
+
+Additional apply requirements: bind/recheck the generation selector, provider configuration and source-override fingerprints (currently recorded as human-readable plan preconditions, not machine-validated at apply); preserve separate per-resource outcomes; report generation-success/DLC-failure as an explicit partial result; map `DLCCheckoutRecoveryRequired` to `RECOVERY_REQUIRED` with the exact path; and avoid cross-resource rollback. Keep parent-directory creation an explicit apply-time preparation step, not a side effect of read-only planning.
+
+No Dispatcher/menu migration, no mutating CLI route, no VPS/Panel/нода/service/firewall changes. PR #18 remains open, Draft and unmerged.
