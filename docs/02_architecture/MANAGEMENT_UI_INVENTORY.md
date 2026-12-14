@@ -534,3 +534,36 @@ Tests in `tests/source-provider.py` cover lock mode, stale plan, concurrent comp
 Current inventory: 27 registered actions (25 read-only, two mutating); 60 menu entries / 56 distinct IDs; 29 shared-dispatcher / 31 legacy-direct entries. Legacy-direct entries: 30 mutating, one destructive.
 
 Push Fast/static and Integration/filesystem passed on implementation HEAD (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was still running at documentation time. Migration/API fixtures passed (run `49330885837`).
+
+
+## Next candidate audit: `routing.sources.edit` — 2026-12-14
+
+The next candidate for the shared mutation lifecycle is the existing editor workflow in `installer/management/menus/routing-domain-sources.sh`.
+
+Backend call graph:
+
+`protection_manager.py sources-edit` → `edit_domain_source_overrides()` → editor staging file → YAML validation → unified diff → explicit `SAVE` → `save_domain_source_overrides()` → `write_source_override()`.
+
+Target: `STATE_DIR/routing/sources/client-whitelist-overrides.yaml`.
+
+Already implemented:
+
+- Real TTY requirement.
+- Private staging file (0600) in a private staging directory (0700).
+- Strict YAML schema validation with duplicate-key rejection.
+- Unified diff and exact `SAVE` confirmation.
+- Validation of DLC tags against the active pinned checkout and preview expansion before save.
+- Private backup of the previous override before replacement.
+- Post-write effective-manifest reload and explicit `generated_artifact_must_be_rebuilt: true`.
+- No Panel or firewall mutation.
+
+Missing lifecycle guarantees:
+
+- No lock spans the original-state read, backup and replacement.
+- The old digest is read but not used for stale-editor compare-and-swap.
+- Backup publication uses exists-then-replace, without no-overwrite publication, directory fsync or read-back digest verification.
+- Override publication has no parent-directory fsync or final byte/mode verification in the writer.
+- A post-replace failure is not normalized to `recovery_required`.
+- The editor diff is not bound to a typed plan/candidate digest.
+
+This is a suitable second config-only vertical slice, but it is more complex than generation-source selection because it also creates a backup and performs a pinned-DLC preflight. Preserve the existing editor/diff/`SAVE` UX; do not migrate until the backup and override publication boundaries have fault-injection and concurrency acceptance.

@@ -213,3 +213,21 @@ Lifecycle and safeguards:
 Tests cover concurrent competing plans, stale-plan rejection, failure before replace and post-replace read-back failure. The action has no CLI entrypoint. Restore remains disabled.
 
 Push Fast/static and Integration/filesystem passed on the implementation HEAD (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was in progress at the time of this update (run `49330885953`). Migration/API fixtures passed (run `49330885837`).
+
+
+### Next candidate: domain source override editor
+
+Candidate action: `routing.sources.edit` (currently legacy-direct).
+
+The workflow is configuration-only with a derived-artifact invalidation effect. It already has a TTY editor, strict YAML validation, unified diff, exact `SAVE` confirmation, pinned-DLC tag preflight and a private backup of the previous override. It does not change Panel templates or firewall state.
+
+Do not migrate yet. Required work before Dispatcher registration:
+
+- Lock the read/backup/replace sequence and compare the current override digest against the editor's original snapshot.
+- Bind the candidate YAML digest and original-state fingerprint into ActionPlan.
+- Make backup publication no-overwrite, fsync its directory and verify its digest.
+- Add parent-directory fsync and final byte/mode read-back to override publication.
+- Normalize post-replace uncertainty as `recovery_required`.
+- Add stale-editor, concurrent-save, backup-collision, backup-write failure, replace failure and post-replace verification fault tests.
+
+Preserve the current editor/diff/`SAVE` interaction. Saving must only update the local override and mark the generated artifact stale; artifact generation and Panel synchronization remain separate actions.

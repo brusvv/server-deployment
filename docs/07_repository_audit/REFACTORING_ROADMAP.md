@@ -535,7 +535,7 @@ Tests are registered in the fast suite and test manifest. The test matrix covers
 
 The first config-only vertical slice is implemented and push CI passed on `4d9643bab9279ec14aecfe8054c1a86889c4ec26`. The matching PR Fast/static job also passed; PR Integration/filesystem was still running when this checkpoint was written.
 
-The next step is not to migrate another mutating action immediately. First complete the source-selection acceptance and review the backend contract for any gaps. Then select one additional config-only action only after auditing its actual menu callsite, file ownership, preconditions, atomic-write behavior, reload semantics and recovery boundary.
+The next candidate has been source-audited: `routing.sources.edit` in `installer/management/menus/routing-domain-sources.sh`. It is a local override-file workflow with an existing editor diff and explicit `SAVE` confirmation, but its save path needs a compare-and-swap lock, hardened backup publication, read-back and typed outcomes before migration. Keep this as the next vertical slice; do not combine it with provider switching or Client Whitelist generation/update.
 
 No restore path or mutating CLI route is enabled. The source-selection action is TUI-only.
 
@@ -563,3 +563,34 @@ Acceptance tests cover successful read-back, lock permissions, stale-plan reject
 Push CI on the implementation HEAD passed Fast/static and Integration/filesystem (run `49330869928`). Matching PR Fast/static passed; PR Integration/filesystem was in progress at the time of this documentation update. Migration/API fixtures passed (run `49330885837`).
 
 No other mutating action was migrated in this increment.
+
+
+## 19. Next config-only candidate audit — domain source overrides
+
+The next candidate is the existing `routing.sources.edit` action in `installer/management/menus/routing-domain-sources.sh::manage_domain_source_settings_menu`.
+
+Call graph:
+
+`TUI manage_run` → `protection_manager.py sources-edit` → `edit_domain_source_overrides()` → local editor and diff → explicit `SAVE` → `save_domain_source_overrides()` → `write_source_override()` → `STATE_DIR/routing/sources/client-whitelist-overrides.yaml`.
+
+Confirmed behavior:
+
+- Requires a real interactive TTY before opening the editor.
+- Writes a private 0600 staging file in a 0700 staging directory.
+- Parses the edited YAML with duplicate-key rejection and validates the full schema.
+- Shows a unified diff and requires the exact word `SAVE`.
+- Verifies selected DLC tags against the active pinned checkout and expands them before saving.
+- Makes a private backup of the existing override before replacing it.
+- Re-loads the effective manifest after writing and marks the generated artifact as requiring rebuild.
+- Does not PATCH Panel templates or change firewall state.
+
+Gaps before dispatcher migration:
+
+1. No lock spans the read/backup/replace sequence.
+2. The digest of the original override is read but not used as a compare-and-swap precondition; another writer can change the file while the editor is open.
+3. Backup name allocation uses exists-then-replace and is not a no-overwrite publication primitive; the backup directory is not fsynced and backup bytes are not independently read-back verified.
+4. The override writer uses atomic replace but does not itself fsync the parent directory or verify final bytes/mode.
+5. A failure after replacing the override but before effective-manifest verification is not normalized as `recovery_required`.
+6. The current UI has a diff and `SAVE` confirmation, but no typed ActionPlan that binds the old-state fingerprint and candidate-document digest.
+
+Next implementation boundary: preserve editor and diff UX, create a typed plan after validating the edited document, bind the candidate document SHA-256 into the plan, acquire a lock before rechecking the original override digest, publish a verified backup without overwrite, atomically replace and read back the override, and return a typed result. Keep pinned-checkout verification/expansion as preflight and do not trigger artifact rebuild or Panel synchronization as part of saving.

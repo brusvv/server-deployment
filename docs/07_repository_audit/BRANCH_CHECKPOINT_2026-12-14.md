@@ -454,3 +454,18 @@ Exact implementation-HEAD CI:
 Current action inventory: 27 registry actions (25 read-only, two mutating); 60 menu entries / 56 distinct action IDs; 29 shared-dispatcher and 31 legacy-direct entries. The 31 remaining legacy-direct entries comprise 30 mutating and one destructive action.
 
 Next: complete the matching PR Integration/filesystem check, then audit the next candidate from the real menu/backend call graph. Do not expose mutating CLI routes or enable restore. PR #18 remains Draft; no VPS or production state was touched.
+
+
+## Next vertical-slice audit — domain source override editor
+
+Reviewed the actual `routing.sources.edit` path. It is a suitable second config-only candidate, but it is not yet migrated.
+
+- Menu: `manage_domain_source_settings_menu` calls `python3 lib/routing/protection_manager.py sources-edit` directly.
+- Backend: `edit_domain_source_overrides()` opens a private staging file, validates edited YAML, displays a unified diff and requires exact `SAVE`.
+- Save path: `save_domain_source_overrides()` validates DLC tags against the active pinned checkout, creates a private backup of the previous override, then calls `write_source_override()`.
+- Target: `STATE_DIR/routing/sources/client-whitelist-overrides.yaml`.
+- Effects: local override file changes and generated Client Whitelist artifact becomes stale; no Panel PATCH or firewall change occurs.
+
+Identified gaps: no lock over read/backup/replace, original digest is not used for compare-and-swap, backup name selection is racy, backup directory is not fsynced/read-back verified, override writer lacks parent-directory fsync/read-back mode verification, and post-replace failure is not normalized as recovery-required.
+
+Next: bind both the original override fingerprint and candidate-document digest into ActionPlan; keep editor/diff/`SAVE`; add serialized CAS, verified no-overwrite backup publication, atomic override replacement/read-back, and fault/concurrency tests before Dispatcher registration. Do not combine source editing with provider switching or artifact/Panel synchronization.
