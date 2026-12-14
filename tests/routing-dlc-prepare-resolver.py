@@ -120,6 +120,36 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
 
+    def test_generation_apply_rejects_non_fast_forward_snapshot_update(self):
+        # Create an existing managed snapshot at the current commit.
+        subprocess.run(
+            ["git", "clone", "--quiet", self.bare.as_uri(), str(self.snapshot)],
+            check=True, capture_output=True, text=True,
+        )
+        old_head = git(self.snapshot, "rev-parse", "HEAD")
+
+        # Publish an unrelated commit in the same remote object database.
+        git(self.local, "checkout", "--orphan", "unrelated")
+        (self.local / "tracked.txt").write_text("unrelated history\\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt")
+        git(self.local, "commit", "-m", "unrelated generation history")
+        unrelated = git(self.local, "rev-parse", "HEAD")
+        git(self.local, "push", self.bare.as_uri(), "HEAD:refs/heads/unrelated")
+
+        with mock.patch.object(
+            dlc_prepare, "_github_source",
+            return_value=(unrelated, self.manifest),
+        ), mock.patch.object(
+            dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
+        ):
+            plan = self.build("github", self.bare.as_uri())
+            outcome = dlc_prepare.apply_generation_snapshot(plan)
+
+        self.assertEqual(outcome.status, "failed")
+        self.assertFalse(outcome.changed)
+        self.assertEqual(git(self.snapshot, "rev-parse", "HEAD"), old_head)
+        self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
+
     def test_generation_apply_uses_planned_sha_after_branch_moves(self):
         with mock.patch.object(
             dlc_prepare, "_github_source",
