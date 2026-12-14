@@ -316,34 +316,65 @@ def _active_branch(root: Path, repository_url: str) -> str:
     return branch
 
 
-def _sync_snapshot(repository_url: str, branch: str, snapshot: Path) -> str:
+def _snapshot_lock(snapshot: Path) -> int:
+    """Acquire the lock for one snapshot checkout, outside the Git worktree."""
     _no_symlinks(snapshot, "GitHub generation snapshot")
-    snapshot.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(snapshot.parent, 0o700)
-    if snapshot.exists():
-        if not snapshot.is_dir() or snapshot.is_symlink():
-            raise GenerationSourceError(f"GitHub snapshot path is not a real directory: {snapshot}")
-        if _git(snapshot, "status", "--porcelain", "--untracked-files=all"):
-            raise GenerationSourceError("GitHub generation snapshot has local changes; refusing to overwrite it")
-        actual = _git(snapshot, "remote", "get-url", "origin")
-        if _canonical_remote(actual) != _canonical_remote(repository_url):
-            raise GenerationSourceError("GitHub snapshot origin does not match the expected repository")
-        _git(snapshot, "fetch", "--quiet", "--depth=1", "origin", branch)
-        _git(snapshot, "checkout", "--quiet", "--detach", "FETCH_HEAD", timeout=120)
-    else:
-        _run([
-            "git", "clone", "--quiet", "--depth", "1",
-            "--single-branch", "--branch", branch, repository_url, str(snapshot)
-        ])
-        os.chmod(snapshot, 0o700)
-    commit = _git(snapshot, "rev-parse", "--verify", "HEAD")
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise GenerationSourceError("GitHub snapshot did not resolve to a full commit SHA")
-    manifest = snapshot / MANIFEST_RELATIVE
-    _no_symlinks(manifest, "GitHub source manifest")
-    if not manifest.is_file():
-        raise GenerationSourceError(f"GitHub snapshot does not contain {MANIFEST_RELATIVE.as_posix()}")
-    return commit
+    parent = snapshot.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(parent, 0o700)
+    lock_path = parent / ("." + snapshot.name + ".lock")
+    _no_symlinks(lock_path, "GitHub generation snapshot lock")
+    fd = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise GenerationSourceError("GitHub snapshot lock must be a regular file")
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _sync_snapshot(repository_url: str, branch: str, snapshot: Path) -> str:
+    """Synchronize one isolated checkout under its resource-scoped lock."""
+    lock_fd = _snapshot_lock(snapshot)
+    try:
+        _no_symlinks(snapshot, "GitHub generation snapshot")
+        if snapshot.exists():
+            if not snapshot.is_dir() or snapshot.is_symlink():
+                raise GenerationSourceError(f"GitHub snapshot path is not a real directory: {snapshot}")
+            if _git(snapshot, "status", "--porcelain", "--untracked-files=all"):
+                raise GenerationSourceError("GitHub generation snapshot has local changes; refusing to overwrite it")
+            actual = _git(snapshot, "remote", "get-url", "origin")
+            if _canonical_remote(actual) != _canonical_remote(repository_url):
+                raise GenerationSourceError("GitHub snapshot origin does not match the expected repository")
+            _git(snapshot, "fetch", "--quiet", "--depth=1", "origin", branch)
+            fetched_commit = _git(snapshot, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+            if not re.fullmatch(r"[0-9a-f]{40}", fetched_commit):
+                raise GenerationSourceError("GitHub snapshot fetch did not resolve to a full commit SHA")
+            _git(snapshot, "checkout", "--quiet", "--detach", fetched_commit, timeout=120)
+        else:
+            _run([
+                "git", "clone", "--quiet", "--depth", "1",
+                "--single-branch", "--branch", branch, repository_url, str(snapshot)
+            ])
+            os.chmod(snapshot, 0o700)
+        commit = _git(snapshot, "rev-parse", "--verify", "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise GenerationSourceError("GitHub snapshot did not resolve to a full commit SHA")
+        manifest = snapshot / MANIFEST_RELATIVE
+        _no_symlinks(manifest, "GitHub source manifest")
+        if not manifest.is_file():
+            raise GenerationSourceError(f"GitHub snapshot does not contain {MANIFEST_RELATIVE.as_posix()}")
+        return commit
+    finally:
+        os.close(lock_fd)
 
 
 def prepare_generation_source(
