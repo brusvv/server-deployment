@@ -19,6 +19,13 @@ printf 'backup fixture: %s\n' "$1"
 printf '%s\n' "$@" > "$SD_TEST_BACKUP_CAPTURE"
 SH
 chmod +x "$TMP/modules/07-backup.sh"
+cat > "$TMP/modules/09-remnawave-user-migration.sh" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == audit && $# -eq 1 ]] || exit 2
+printf '%s\n' "$@" > "$SD_TEST_USERS_AUDIT_CAPTURE"
+printf 'users audit fixture\n'
+SH
+chmod +x "$TMP/modules/09-remnawave-user-migration.sh"
 cp "$ROOT/installer/manage.sh" "$TMP/installer/manage.sh"
 MENU_SOURCES=("$ROOT/installer/manage.sh" "$ROOT"/installer/management/menus/*.sh)
 cp "$ROOT/manage.sh" "$TMP/manage.sh"
@@ -44,6 +51,7 @@ export PATH="$TMP/bin:$PATH"
 export SD_TEST_CAPTURE="$TMP/captured-args"
 export SD_TEST_CASCADE_CAPTURE="$TMP/cascade-captured-role"
 export SD_TEST_BACKUP_CAPTURE="$TMP/backup-captured-args"
+export SD_TEST_USERS_AUDIT_CAPTURE="$TMP/users-audit-captured-args"
 export SD_TEST_PREFLIGHT_CAPTURE="$TMP/preflight-args"
 cat > "$TMP/install.sh" <<'SH'
 #!/usr/bin/env bash
@@ -116,6 +124,16 @@ grep -q "status --json" <<<"$help"
 grep -q "preflight config" <<<"$help"
 grep -q "diagnostics cascade-audit --role A|B" <<<"$help"
 echo "[management-cli] help passed"
+grep -q "remnawave users audit" <<<"$help"
+set +e
+"$TMP/manage.sh" remnawave users audit </dev/null > "$TMP/users-audit-no-tty.out" 2> "$TMP/users-audit-no-tty.err"; users_audit_no_tty=$?
+set -e
+[[ "$users_audit_no_tty" -eq 2 ]]
+command -v script >/dev/null 2>&1 || { echo "script utility is required for TTY CLI fixture" >&2; exit 1; }
+script -q -e -c "'$TMP/manage.sh' remnawave users audit" /dev/null > "$TMP/users-audit-pty.out"
+grep -q "users audit fixture" "$TMP/users-audit-pty.out"
+grep -qx "audit" "$SD_TEST_USERS_AUDIT_CAPTURE"
+echo "[management-cli] interactive Remnawave users audit TTY dispatch passed"
 "$TMP/manage.sh" diagnostics cascade-audit --role A > "$TMP/cascade-audit.out"
 grep -qx "A" "$SD_TEST_CASCADE_CAPTURE"
 grep -q "cascade audit fixture: A" "$TMP/cascade-audit.out"
