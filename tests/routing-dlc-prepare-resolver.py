@@ -43,6 +43,9 @@ class ResolverTests(unittest.TestCase):
         self.snapshot = self.root / "snapshot"
         self.dlc_state = self.root / "state"
         self.dlc_target = self.dlc_state / "routing" / "sources" / "domain-list-community"
+        self.bare = self.root / "remote.git"
+        subprocess.run(["git", "clone", "--bare", str(self.local), str(self.bare)],
+                       check=True, capture_output=True, text=True)
         self.manifest = {
             "dlc": {
                 "repository": "https://github.com/v2fly/domain-list-community.git",
@@ -55,7 +58,7 @@ class ResolverTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def build(self, mode="local"):
+    def build(self, mode="local", repository_url="https://github.com/example/source.git"):
         patches = [
             mock.patch.object(dlc_prepare.generation_source, "read_source_config",
                               return_value={"schema_version": 1, "source": mode}),
@@ -69,6 +72,9 @@ class ResolverTests(unittest.TestCase):
         for patcher in patches:
             patcher.start()
             self.addCleanup(patcher.stop)
+        active_branch = mock.patch.object(dlc_prepare.generation_source, "_active_branch", return_value="main")
+        active_branch.start()
+        self.addCleanup(active_branch.stop)
         return dlc_prepare.build_routing_dlc_prepare_plan(
             generation_config_path=self.config,
             generation_snapshot_path=self.snapshot,
@@ -76,7 +82,7 @@ class ResolverTests(unittest.TestCase):
             provider_config_path=self.provider,
             overrides_path=self.overrides,
             local_repository_root=self.local,
-            repository_url="https://github.com/example/source.git",
+            repository_url=repository_url,
         )
 
     def test_local_source_is_external_and_read_only(self):
@@ -97,6 +103,33 @@ class ResolverTests(unittest.TestCase):
         plan = self.build("local")
         self.assertFalse(plan.resources[0].worktree_clean)
         self.assertEqual((self.local / "tracked.txt").read_text(encoding="utf-8"), "operator edit\n")
+
+
+    def test_github_source_resolves_remote_branch_without_touching_targets(self):
+        plan = self.build("github", self.bare.as_uri())
+        self.assertEqual(plan.targets[0].ownership, "managed")
+        self.assertEqual(plan.resources[0].desired_commit, self.commit)
+        self.assertEqual(plan.resources[0].observed_state, ObservedResourceState.ABSENT)
+        self.assertFalse(self.snapshot.exists())
+        self.assertFalse(self.dlc_target.exists())
+
+    def test_github_source_cleanup_failure_fails_closed(self):
+        temp_root = self.root / "resolver-temp"
+        def make_temp_dir(prefix):
+            temp_root.mkdir()
+            return str(temp_root)
+        with mock.patch.object(dlc_prepare.tempfile, "mkdtemp", side_effect=make_temp_dir), \\
+             mock.patch.object(dlc_prepare.shutil, "rmtree", side_effect=OSError("injected cleanup failure")):
+            with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "temporary source cleanup failed"):
+                self.build("github", self.bare.as_uri())
+        self.assertTrue(temp_root.exists())
+
+    def test_safe_path_normalizes_parent_components(self):
+        candidate = self.root / "nested" / ".." / "normalized-target"
+        self.assertEqual(
+            dlc_prepare._safe_path(candidate, "test"),
+            self.root / "normalized-target",
+        )
 
     def test_symlink_target_fails_closed(self):
         link = self.root / "snapshot"

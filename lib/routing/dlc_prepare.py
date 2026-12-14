@@ -35,7 +35,7 @@ def _git(root: Path, *args: str, timeout: int = 60) -> str:
 
 
 def _safe_path(value: str | Path, label: str) -> Path:
-    path = Path(value).expanduser().absolute()
+    path = Path(os.path.abspath(Path(value).expanduser()))
     for part in (path, *path.parents):
         if part.is_symlink():
             raise RoutingDLCPreparePlanError(f"symlink in {label} path: {part}")
