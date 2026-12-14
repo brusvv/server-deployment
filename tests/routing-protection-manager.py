@@ -420,10 +420,27 @@ with tempfile.TemporaryDirectory() as temp:
             target_commit = command[6]
             if target_commit == new_pin and injected_failures["new_checkout"] == 0:
                 injected_failures["new_checkout"] += 1
-                return subprocess.CompletedProcess(command, 1, "", "injected checkout failure")
-            if target_commit == old_pin:
+                failure = subprocess.CompletedProcess(
+                    command, 1, "", "injected checkout failure"
+                )
+            elif target_commit == old_pin:
                 injected_failures["restore"] += 1
-                return subprocess.CompletedProcess(command, 1, "", "injected restore failure")
+                failure = subprocess.CompletedProcess(
+                    command, 1, "", "injected restore failure"
+                )
+            else:
+                failure = None
+            if failure is not None:
+                # subprocess.run(check=True) raises; returning a non-zero
+                # CompletedProcess would incorrectly simulate success.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(
+                        failure.returncode,
+                        command,
+                        output=failure.stdout,
+                        stderr=failure.stderr,
+                    )
+                return failure
         return original_run(command, **kwargs)
 
     with (
