@@ -581,3 +581,27 @@ CI on exact HEAD:
 Do not treat this as complete `routing.dlc.prepare` transactionalization. Both checkouts are serialized independently, but common immutable plans/results, two-resource orchestration/partial-state handling, process-level concurrency and full fault matrix remain open. The existing Domain Sources menu still calls `prepare-dlc` directly; Dispatcher registration and CLI exposure have not been added.
 
 PR #18 remains open, Draft, unmerged. No production/VPS changes were made.
+
+
+## Routing checkout CI and ActionPlan design checkpoint — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Exact code HEAD: `d5cfe756e2ad8afb8fcd3629c1683371d00a2d35`  
+PR: [#18](https://github.com/brusvv/server-deployment/pull/18) — open, Draft, unmerged.
+
+The corrected provider-prompt localization regression in commit `d5cfe75` is green on the exact HEAD:
+- Push shell checks: **PASS**, run [49361281617](https://github.com/brusvv/server-deployment/actions/runs/49361281617); Fast/static and Integration/filesystem jobs both succeeded.
+- PR shell checks: **PASS**, run [49361292223](https://github.com/brusvv/server-deployment/actions/runs/49361292223); Fast/static and Integration/filesystem jobs both succeeded.
+- PR Remnawave user migration fixtures: **PASS**, run [49361292283](https://github.com/brusvv/server-deployment/actions/runs/49361292283).
+
+The routing checkout audit confirms:
+- Generation-source snapshot synchronization is protected by its own sibling flock and checks out the fetched immutable commit SHA.
+- DLC checkout preparation is protected by a separate sibling flock, fetches the exact manifest pin before ancestry validation, rejects dirty/non-fast-forward states, and attempts rollback/cleanup on failure.
+- `DLCCheckoutRecoveryRequired` already exposes the checkout path, but the current `prepare-dlc` CLI branch does not yet convert this exception into the common typed result.
+- Important side effect remains: `_load_generation_manifest()` calls `prepare_generation_source()`; in GitHub mode that synchronizes the generation snapshot before the DLC checkout. The current menu still calls `prepare-dlc` directly.
+
+Added the design gate in [ROUTING_DLC_PREPARE_ACTION_DESIGN.md](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and linked it from the roadmap. It specifies read-only plan resolution, immutable typed checkout observations, versioned digest compatibility, per-resource revalidation, explicit partial outcomes, multi-process concurrency/fault tests and TUI-only Dispatcher migration. This is a design/documentation checkpoint, not a claim that the workflow has been migrated.
+
+Next implementation slice: add the versioned typed resource-observation contract with v1 golden-digest compatibility tests. Do not change `routing.dlc.prepare` execution or menu wiring until that contract and the two-resource plan/application boundaries are tested.
+
+No VPS, Panel, node, service, firewall or production configuration was touched.

@@ -1,0 +1,182 @@
+# Routing DLC prepare — action and resource lifecycle design
+
+**Date:** 2026-12-14  
+**Reviewed code HEAD:** `d5cfe756e2ad8afb8fcd3629c1683371d00a2d35`  
+**Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Status:** design gate; no Dispatcher migration yet.
+
+## 1. Purpose and non-goals
+
+Convert the existing Domain Sources “Prepare pinned DLC” operation into a plan-driven, TUI-only management action without hiding two independently mutable Git worktrees inside one opaque backend call.
+
+In scope:
+- the GitHub generation-source snapshot under the state directory;
+- the pinned Client Whitelist DLC checkout;
+- plan preview, explicit confirmation, stale-state detection, locking, typed outcomes and recovery guidance.
+
+Out of scope:
+- generating the Client Whitelist artifact;
+- syncing Remnawave Subscription Templates or Config Profiles;
+- firewall/nftables changes;
+- service reloads, VPS changes or production acceptance;
+- any mutating CLI route.
+
+## 2. Current call graph and side effects
+
+Current TUI callsite:
+
+```text
+manage_domain_sources_menu
+  -> python3 lib/routing/protection_manager.py prepare-dlc
+     -> _load_generation_manifest()
+        -> prepare_generation_source()
+           -> (GitHub mode) _sync_snapshot()
+     -> ensure_pinned_dlc_checkout()
+```
+
+The key architectural issue is that `_load_generation_manifest()` is not a read-only resolver in GitHub mode. It calls `prepare_generation_source()`, which synchronizes the generation-source snapshot before the separate DLC checkout is prepared. Thus the current menu operation can mutate resource A and then fail on resource B.
+
+The code already has separate resource locks:
+- generation snapshot: `generation_source.py::_snapshot_lock()`, sibling lock outside the worktree;
+- DLC checkout: `protection_manager.py::_checkout_lock()`, sibling lock outside the worktree.
+
+The current DLC backend also has exact-pin validation, clean-tree/origin checks, fast-forward-only update, rollback attempt for an existing checkout, and cleanup attempt for a newly cloned checkout. `DLCCheckoutRecoveryRequired` carries the exact checkout path. However, the `prepare-dlc` CLI branch still returns a legacy JSON object on success and lets exceptions escape through the generic top-level handler; it does not yet map the failure into the shared `ActionResult` contract.
+
+## 3. Resource model
+
+Treat the two worktrees as distinct resources, even when one user-visible operation coordinates them.
+
+| Resource | Identity | Desired state | Independent lock |
+|---|---|---|---|
+| Generation snapshot | canonical absolute snapshot path + canonical repository | exact resolved branch commit containing the selected generation manifest | sibling snapshot lock |
+| DLC checkout | canonical absolute checkout path + manifest repository | exact immutable DLC commit from the resolved manifest | sibling DLC lock |
+
+A plan target must bind at least:
+- resource kind and canonical absolute target path;
+- ownership classification;
+- canonical repository URL;
+- requested ref (branch for generation source; immutable commit for DLC fetch);
+- resolved immutable desired commit SHA;
+- observed state marker: `absent`, `present` or `unknown`;
+- if present: observed HEAD and canonical origin; whether the worktree is clean;
+- a digest of the complete observed state.
+
+An absent checkout is not represented by a missing/empty hash alone. It must be an explicit state marker. Unknown must never be treated as absent. A present-but-unreadable or conflicting checkout is a planning failure, not a target that can be “adopted” implicitly.
+
+## 4. Read-only plan resolution
+
+Plan construction must not call the current side-effecting `prepare_generation_source()` path for GitHub mode.
+
+Proposed resolver:
+1. Read the selected generation-source config and validate it.
+2. For local mode, read the configured local manifest and record the installed repository HEAD when available. Do not write to the installed repository.
+3. For GitHub mode, validate the configured remote and active branch, then resolve the branch to a full immutable commit. Fetch/read the manifest in an isolated temporary directory or temporary bare repository; never fetch into the managed snapshot target during planning.
+4. Validate the manifest and resolve the provider ID, DLC repository, DLC ref and exact commit.
+5. Inspect both managed target paths without modifying them. Record absent/present/unknown, HEAD, origin and clean-tree state. Reject symlinks, unexpected origins and dirty worktrees according to existing policy.
+6. Build a single reviewed plan containing both target observations. The resolved remote commits and all target observations participate in the digest.
+
+Temporary fetch material must be cleaned on every exit path. If cleanup fails, report a concrete recovery reference and do not proceed to confirmation. No plan may rely on a mutable name such as `FETCH_HEAD` after the immutable SHA has been resolved.
+
+## 5. Versioned ActionPlan compatibility
+
+The existing generic contract emits schema version 1 and computes its digest from the current target fields. Existing serialized v1 plans must retain their exact representation and digest semantics.
+
+Do not add new optional keys to v1 canonical payloads. Implement a versioned extension (or a dedicated typed resource observation included by a new plan schema) with these requirements:
+- v1 plans built by existing callers serialize and verify byte-for-byte as before;
+- v2 explicitly identifies its schema version and includes typed resource metadata in canonical digest input;
+- unknown schema versions and unknown resource-state markers fail closed;
+- metadata keys/values are normalized and deterministic; duplicate keys are rejected;
+- sensitive values and secret-like metadata are rejected;
+- golden digest fixtures prove v1 compatibility and v2 determinism;
+- changing repository, ref, desired commit, target path, observed state, observed HEAD or origin changes the v2 digest.
+
+Do not overload free-form `preconditions` or `expected_effects` strings as the authoritative machine-readable resource identity. They remain operator-readable explanations only.
+
+## 6. Apply and lock protocol
+
+The plan is a snapshot, not a lock reservation. Confirmation must apply exactly that plan or fail stale.
+
+For each resource:
+1. Acquire only that resource's sibling exclusive flock.
+2. Recheck path components and symlink policy under lock.
+3. Re-read existence, origin, HEAD and worktree cleanliness.
+4. Compare the observed state with the plan. If any value differs, return stale/failed without mutating that resource.
+5. Fetch/checkout only the immutable desired commit recorded in the plan.
+6. Verify final HEAD, origin, clean state and required manifest files before releasing the lock.
+
+Never hold both resource locks for the entire workflow unless a future deadlock analysis proves that a fixed global lock order is necessary. Independent locks preserve isolation and allow unrelated operations on the other checkout.
+
+## 7. Orchestration and partial outcomes
+
+The two resource updates are not one atomic filesystem transaction. The operator-visible result must reflect that.
+
+Recommended order: generation snapshot first, DLC checkout second, because the manifest pin belongs to the resolved generation source.
+
+The orchestration result must include per-resource outcomes and a top-level normalized status:
+- both already match / both verified: `VERIFIED`, `changed=false` when no checkout changed;
+- both completed with changes: `VERIFIED`, `changed=true`;
+- user declined before apply: `CANCELLED`, no changes;
+- first resource stale before mutation: `FAILED`, no changes;
+- first resource succeeds and second fails before mutation: `FAILED`, `changed=true`, with explicit partial-state message identifying the generation snapshot as updated;
+- either resource cannot restore its previous state or cannot clean an unverified new clone: `RECOVERY_REQUIRED`, exit code 2, exact affected path as recovery reference;
+- a later failure must never erase an earlier successful resource outcome from the report.
+
+Do not attempt an automatic cross-resource rollback. Rolling back a successfully synchronized generation snapshot after a DLC failure could itself fail and would obscure the actual state. The next invocation must inspect both resources and build a fresh plan.
+
+## 8. Error and result mapping
+
+Map domain exceptions at the action boundary:
+- stale observed target → `ActionStatus.FAILED`, stable stale message code;
+- operator decline → `ActionStatus.CANCELLED`;
+- ordinary fetch/validation failure with known safe state → `ActionStatus.FAILED`;
+- `DLCCheckoutRecoveryRequired` → `ActionStatus.RECOVERY_REQUIRED`, `recovery_reference=<exact checkout path>`;
+- generation snapshot recovery/cleanup ambiguity, if introduced → same recovery-required mapping with its exact path.
+
+Use the common exit contract: success/verified 0, cancelled 130, failed 1, recovery-required 2. Never print exception details containing secrets; operator-safe detail can be logged separately after sanitization.
+
+## 9. Required acceptance tests
+
+### Contract
+- v1 golden serialized plan and digest remain unchanged;
+- v2 deterministic digest and schema validation;
+- every resource identity/observation field changes the digest;
+- duplicate targets/metadata, unknown markers, malformed SHAs and secret-like values rejected.
+
+### Locking and concurrency
+- use two real OS processes and a shared temporary target, not only mocked flock calls;
+- process B blocks while process A owns the generation lock, then re-reads observed state after acquiring it;
+- repeat independently for DLC lock;
+- different resource locks do not block each other;
+- lock files remain regular, no-follow, mode 0600 and outside the worktree.
+
+### Fault matrix
+- remote resolution/fetch failure before mutation;
+- generation snapshot clone/fetch/checkout/final manifest verification failure;
+- DLC fetch/ancestry/checkout/final verification failure;
+- existing-checkout rollback success and rollback failure;
+- new-clone cleanup success and cleanup failure;
+- interruption after generation snapshot success but before DLC starts;
+- interruption after DLC checkout but before result serialization;
+- stale plan for each target independently;
+- partial result preserves the first resource's successful outcome.
+
+### UI and dispatcher
+- registry action is mutating, root-required, TTY-required and TUI-only;
+- no CLI route exists;
+- dispatcher validates empty argument contract, TTY and root;
+- backend independently validates TTY/root and the approved plan;
+- existing menu label/navigation remains unchanged;
+- tests assert the menu no longer invokes `prepare-dlc` directly.
+
+## 10. Implementation sequence
+
+1. Add typed versioned resource observations and golden compatibility tests; no workflow behavior changes in this slice.
+2. Add read-only plan resolver for local and GitHub source modes, including temporary remote manifest resolution and cleanup tests.
+3. Add a plan/apply boundary for generation snapshot synchronization with lock-time revalidation.
+4. Add a plan/apply boundary for DLC checkout with lock-time revalidation and common typed outcomes.
+5. Add orchestration with explicit per-resource and partial outcomes.
+6. Complete real-process concurrency and fault matrix.
+7. Register `routing.dlc.prepare` as TUI-only and migrate the current menu callsite through the shared dispatcher.
+8. Update action inventory, roadmap and branch checkpoint; run both shell CI workflows and migration/API fixtures on the exact final HEAD.
+
+No implementation stage may add a mutating CLI route or combine artifact generation, Panel synchronization or firewall work into this action.

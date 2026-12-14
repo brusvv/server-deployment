@@ -626,6 +626,9 @@ No VPS or production state was touched. PR #18 remains Draft and unmerged.
 
 ## 20. Next mutating candidate audit — pinned DLC preparation
 
+
+> **Superseded audit snapshot:** the findings below describe the state before the independent checkout locks and fault handling were implemented. For the current implementation and remaining work, see §21 and [the routing prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+
 The next audit candidate is `routing.dlc.prepare`, currently invoked directly by the Domain Sources menu.
 
 Call graph:
@@ -708,3 +711,26 @@ The two Git checkouts have been given separate resource-scoped locks. This is a 
 6. Keep artifact generation, Panel template synchronization and firewall changes outside this action.
 
 No VPS, Panel, node, service, firewall or production configuration was touched. PR #18 remains Draft and unmerged.
+
+
+## 22. `routing.dlc.prepare` — verified checkout hardening and next design gate (2026-12-14)
+
+Exact code HEAD reviewed: `d5cfe756e2ad8afb8fcd3629c1683371d00a2d35`.
+
+The previous §20 audit is historical. The two mutable Git worktrees now have independent sibling locks, and the checkout regression suite covers exact pinning, dirty-tree refusal and rollback failure. Exact-HEAD CI is green (see the branch checkpoint).
+
+The remaining work is no longer “add a lock”; it is to make the workflow plan-driven and explicit about its two resource boundaries:
+
+1. Resolve the generation source and the manifest pin without mutating either managed checkout. For GitHub mode, resolve an immutable branch commit and read/validate the manifest from an isolated temporary fetch; do not make plan construction call the current side-effecting `prepare_generation_source()` path.
+2. Build one immutable preview containing distinct typed observations for the generation snapshot and DLC checkout. Each target must bind canonical repository, ref, desired commit, absolute target path, ownership, and observed state (explicit `absent`, `present`, or `unknown`; when present, include the observed HEAD and origin). These values must participate in the digest.
+3. Keep the two lock boundaries independent. Revalidate each target's observed state under its own lock immediately before mutation; reject stale plans rather than silently rebuilding them after confirmation.
+4. Apply in a documented order and preserve partial outcomes. If the generation snapshot is updated but the DLC checkout fails, report that the first resource changed and the second did not complete; do not claim atomic rollback across unrelated worktrees.
+5. Map `DLCCheckoutRecoveryRequired` into common `ActionResult.RECOVERY_REQUIRED` with the exact checkout path. A recovery-required result must dominate any generic failure and use exit code 2.
+6. Add true multi-process lock tests and fault injection for fetch, checkout, final verification, rollback and new-clone cleanup. Verify that a waiting process re-reads state after acquiring the lock.
+7. Only then register `routing.dlc.prepare` as TUI-only and route the existing menu callsite through `management_action`. Do not add a mutating CLI route.
+
+Contract compatibility decision: do not silently change the canonical schema of existing v1 plans. The design document proposes an explicit versioned extension for typed checkout observations; existing v1 serialized plans and digests must remain byte-for-byte stable. The implementation must prove this with golden digest fixtures before migration.
+
+Scope remains limited to source snapshot and DLC checkout preparation. Artifact generation, Panel template synchronization, firewall changes, VPS and production remain out of scope.
+
+Design: [Routing DLC prepare action design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
