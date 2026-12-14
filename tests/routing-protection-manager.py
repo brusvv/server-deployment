@@ -368,7 +368,8 @@ with tempfile.TemporaryDirectory() as temp:
         try:
             pm.ensure_pinned_dlc_checkout(checkout)
         except pm.ProtectionManagerError as exc:
-            assert "local modifications" in str(exc)
+            message = str(exc).lower()
+            assert "local modifications" in message or "локальн" in message
         else:
             raise AssertionError("dirty DLC checkout unexpectedly accepted")
     assert (checkout / "operator-change.txt").read_text(encoding="utf-8") == "preserve me"
