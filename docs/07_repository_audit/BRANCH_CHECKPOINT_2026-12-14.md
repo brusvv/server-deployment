@@ -379,3 +379,18 @@ Implementation HEAD: `e83988106915e657ddcf65096576613649d6ccf5`.
 - CI exact HEAD: push Fast/static + Integration/filesystem **PASS** (run [49323278206](https://github.com/brusvv/server-deployment/actions/runs/49323278206)); PR Fast/static + Integration/filesystem **PASS** (run [49323296546](https://github.com/brusvv/server-deployment/actions/runs/49323296546)); Migration/API fixtures **PASS** (run [49323296568](https://github.com/brusvv/server-deployment/actions/runs/49323296568)).
 - Backup creation lifecycle acceptance is complete for the currently defined fault matrix. The next step is a mutation-specific action contract and TUI-only dispatcher registration of `backup.create`. CLI exposure, restore and all other mutating actions remain disabled/out of scope.
 - PR #18 remains Draft. No VPS or production state was touched.
+
+
+## TUI-only backup action dispatcher checkpoint — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
+
+- The backup creation lifecycle passed the fault-injection and concurrency acceptance matrix on HEAD `e839881`.
+- `backup.create` is now registered as a mutating, root-required, TTY-required, TUI-only action. The existing Backups menu calls the shared allow-listed dispatcher; its presentation and labels are unchanged.
+- The dispatcher independently rejects non-TTY invocation. The backend still enforces root and its own `/dev/tty` confirmation. No CLI route exists.
+- Registry and menu catalog now contain 26 actions, including 25 read-only and one mutating action. The menu catalog has 25 shared-dispatcher entries and 35 legacy-direct entries (34 mutating, one destructive).
+- Exact-HEAD CI: push Fast/static + Integration/filesystem **PASS** (run [49324772334](https://github.com/brusvv/server-deployment/actions/runs/49324772334)); PR Fast/static + Integration/filesystem **PASS** (run [49324792593](https://github.com/brusvv/server-deployment/actions/runs/49324792593)); Migration/API fixtures **PASS** (run [49324792585](https://github.com/brusvv/server-deployment/actions/runs/49324792585)).
+- Remaining next step: typed plan/result contract. Restore, mutating CLI and other mutating menu actions remain disabled/unmigrated.
+
+PR #18 remains Draft. No VPS or production state was touched.

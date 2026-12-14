@@ -455,3 +455,26 @@ At PR HEAD `2935dc6302bfb0d1511a37ddc9e75ba2b547e357`:
 - Legacy-direct safety classes: 35 mutating, 1 destructive, 0 read-only.
 
 The remaining mutations are grouped by resource lifecycle in [Mutating Action Inventory](../07_repository_audit/MUTATING_ACTION_INVENTORY.md). The first vertical slice is `backup.create`, not because it is the most important feature but because it offers a contained local filesystem workflow with an existing validator and test fixtures. It must gain plan, explicit confirmation, precondition revalidation, private operation journaling, final-path verification and bounded recovery before being moved to the shared dispatcher. Restore remains fail-closed.
+
+
+## Latest verified implementation — 2026-12-14
+
+Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
+
+The management action registry now contains **26 actions**: 25 read-only actions and one mutating action, `backup.create`. The backup creation action is explicitly TUI-only:
+
+- The Backups screen calls `management_action backup.create`; the former direct module invocation has been removed.
+- The allow-listed dispatcher rejects non-TTY invocation before calling the backend.
+- The backend continues to enforce root, real `/dev/tty` approval, stale-plan rejection, exclusive locking, journal/reconciliation and final-path verification.
+- The action metadata declares its mutation lifecycle and explicitly disables CLI exposure. There is no `backup create` CLI route.
+- Restore remains disabled.
+
+Current menu catalog: 60 entries / 57 distinct action IDs; 25 shared-dispatcher entries and 35 legacy-direct entries. The remaining legacy-direct safety classes are 34 mutating and one destructive. All read-only actions remain on the shared dispatcher.
+
+Acceptance on exact HEAD:
+
+- Push Fast/static + Integration/filesystem: **PASS**, run [49324772334](https://github.com/brusvv/server-deployment/actions/runs/49324772334).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49324792593](https://github.com/brusvv/server-deployment/actions/runs/49324792593).
+- Migration/API fixtures: **PASS**, run [49324792585](https://github.com/brusvv/server-deployment/actions/runs/49324792585).
+
+The dispatcher is still an allow-listed Bash case statement, not a generic mutation engine. The next refactoring step is a typed plan/result contract that preserves operation status, cancellation, recovery-required and verified outcomes without moving backend safety policy into menu code.

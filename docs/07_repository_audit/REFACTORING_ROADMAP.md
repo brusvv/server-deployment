@@ -500,3 +500,16 @@ Fault-injection acceptance is now implemented and green:
 Recovery was verified to remove only the operation-owned unpublished temporary file, and to retain and validate the final archive after an ambiguous publication boundary. Push and PR Fast/static + Integration/filesystem and Migration/API fixtures all passed on this exact HEAD. Detailed evidence is in [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md).
 
 The backup creation lifecycle has passed its current acceptance gates. Next, introduce an explicit mutation-specific action contract and register `backup.create` as a TUI-only dispatcher action. Keep CLI exposure disabled. The backend must continue enforcing root, real TTY approval, plan revalidation, exclusive locking, journal/recovery and final-path verification; the dispatcher is not allowed to bypass these safeguards. Do not migrate any other mutating action in this increment.
+
+
+## TUI-only mutation registration — 2026-12-14
+
+Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
+
+The fully fault-tested `backup.create` operation is now the first mutating action registered in the shared allow-listed dispatcher, but only for the TUI. The registry declares the plan/confirmation/revalidation/journal/recovery/verification requirements; the dispatcher adds a TTY boundary; the existing backend remains the enforcement point for root, explicit confirmation and filesystem safety. The CLI has no create route.
+
+The Backups menu no longer invokes `modules/07-backup.sh create` directly. Its existing label and menu structure are unchanged. Registry and menu-catalog tests now accept a mutating TUI-only action while continuing to require read-only actions to use their existing contracts.
+
+Exact-HEAD push and PR Fast/static + Integration/filesystem checks passed, as did Migration/API fixtures. See [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) and [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md).
+
+Next: define a small typed plan/result contract for normalized success, cancellation, failure, recovery-required and verified outcomes. Do not build a generic rollback framework or expose mutating CLI routes. Then apply the contract to one config-only workflow, keeping its preconditions and file-ownership rules in the backend.

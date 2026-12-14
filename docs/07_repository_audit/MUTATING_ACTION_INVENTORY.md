@@ -175,3 +175,20 @@ The backup creation lifecycle now passes its planned failure and concurrency acc
 ### Next bounded step — TUI-only mutation action contract
 
 Do not expose `backup.create` through the CLI. Extend the management action contract with an explicit mutating/TUI-only shape, then register `backup.create` in the allow-listed dispatcher and migrate only its existing TUI callsite. The backend remains responsible for mandatory TTY approval, root enforcement, stale-plan rejection, journal/recovery and final-path verification. Add contract tests proving that no CLI route exists and that the legacy direct menu call is gone. Preserve the current menu layout.
+
+
+### TUI-only dispatcher registration — `backup.create`
+
+Implementation HEAD: `cd869095264d568e1159cca5a95eca2573a2c4b1`.
+
+- Registered `backup.create` in `config/management-actions.json` as `mutating`, `mutates_host: true`, `requires_root: true`, `requires_tty: true`, with `entrypoints: ["tui"]` only.
+- Added explicit mutation metadata for plan, interactive confirmation, pre-apply revalidation, journal, recovery and final-path verification.
+- Added an allow-listed dispatcher case with an independent TTY gate.
+- Migrated the existing Backups TUI callsite from direct module execution to `management_action backup.create`.
+- Updated the menu catalog to `shared_dispatcher` while keeping `cli_exposure: not_exposed`.
+- Extended registry/catalog tests for the first mutating TUI-only action, no direct menu call and no-TTY rejection.
+- No CLI route was added; backup restore remains disabled.
+
+Exact-HEAD CI: push Fast/static + Integration/filesystem **PASS** (run [49324772334](https://github.com/brusvv/server-deployment/actions/runs/49324772334)); PR Fast/static + Integration/filesystem **PASS** (run [49324792593](https://github.com/brusvv/server-deployment/actions/runs/49324792593)); Migration/API fixtures **PASS** (run [49324792585](https://github.com/brusvv/server-deployment/actions/runs/49324792585)).
+
+The reusable typed plan/result model is not implemented yet. Next: define that contract without moving backend policy into the UI, then select a bounded config-only workflow for the next migration.
