@@ -192,7 +192,14 @@ Menu label не является dispatch key. Стабильная action defin
 
 Меню получает разрешённые действия из registry по snapshot. Скрытая кнопка не является security boundary: workflow повторно проверяет все preconditions.
 
-Группы действий: Overview/status; Diagnostics/inspection; Install/profile lifecycle; Ingress and web routing; Routing and protection; Remnawave/API integrations; Backups/recovery; Component lifecycle/uninstall. Не добавлять меню на каждую фичу — группировать по цели оператора и жизненному циклу компонента.
+Группировка пользовательской навигации и рекомендуемые русские названия
+зафиксированы в [Management Navigation and Overview Contract](../02_architecture/MANAGEMENT_NAVIGATION_AND_OVERVIEW.md).
+Это рабочее направление для TUI, а не окончательный неизменяемый список
+экранов. Не создавать параллельные группы меню: Migration располагается в
+Remnawave → Пользователи, Subscription Response Rules — в Remnawave →
+Подписки и шаблоны, а диагностика — в соответствующей области системы или
+входящего трафика. Для Remnawave Nodes использовать русские формы «нода» и
+«ноды».
 
 ## 10. Python decomposition — по ответственности, не по размеру
 

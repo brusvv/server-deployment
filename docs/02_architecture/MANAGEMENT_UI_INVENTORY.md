@@ -1,7 +1,7 @@
 # Management UI Inventory and Action Mapping
 
 > Source inventory verified at branch checkpoint
-> `629b44b0b88230826aa0731b91fdb6e36dd40eed` (2026-12-14).
+> `f1ad68942b86bceab1356f63f507c132d5b70836` (2026-12-14).
 > This document records current source paths and implemented routes; it does
 > not claim that every menu action has a shared CLI implementation.
 
@@ -31,6 +31,10 @@ Source: `installer/manage.sh::manage_menu`.
 
 The current prompt advertises `1–9/0`; the previous 1–8 range mismatch is
 not present at this checkpoint.
+
+This table is the **implemented source navigation**, not the target menu.
+For the proposed task-oriented hierarchy and naming rules, see
+[Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AND_OVERVIEW.md).
 
 ## Extracted screen modules
 
@@ -111,7 +115,7 @@ dispatcher.
 
 ## Current implementation hazards
 
-1. 52 catalogued menu entries still use direct legacy handlers.
+1. 51 catalogued menu entries still use direct legacy handlers.
 2. The CLI parser, JSON action metadata, menu catalog and Bash dispatcher are
    maintained separately and can drift.
 3. `manage_run` provides generic terminal output rather than a structured

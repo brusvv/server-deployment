@@ -124,26 +124,33 @@ contract, ownership evidence, tests and appropriate recovery behaviour.
 
 ## 5. Management TUI: task-oriented information architecture
 
-Recommended top-level navigation:
+The agreed working direction is documented in
+[Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AND_OVERVIEW.md).
+It is a design baseline, not a frozen 100% menu specification. Use it to place
+current and future capabilities; refine labels and grouping when the complete
+navigation/action graph is reconciled.
 
-1. **Overview** — host, profile, components, health, pending recovery and
-   actionable warnings.
-2. **Remnawave** — Panel, local Node, remote Nodes, API connectivity and
-   configuration profile diagnostics.
-3. **Ingress & Routing** — MTProxyL, HAProxy, Xray, WEB/Selfmask, listeners,
-   SNI map, provider ownership and route readiness.
-4. **Protection** — Client Whitelist, Xray Server Guard, nftables Guard,
-   source status and last apply result.
-5. **WARP / MASQUE** — current configuration, route, readiness and actions.
-6. **Backups** — create, list, verify and documented restore/recovery status.
-7. **Migration** — source/target inspection, plan, transfer and verification.
-8. **System** — dependencies, ports, services, filesystem, container health,
-   firewall and operation journal.
-9. **Update** — current version/ref, available update, plan and apply.
+The Russian top-level labels are:
 
-These are user-facing groups, not a required one-to-one mapping to modules.
-A section appears only when its capability is available; unavailable actions
-show the missing prerequisite rather than disappearing without explanation.
+1. **Обзор** (Overview).
+2. **Remnawave**.
+3. **Входящий трафик** (Ingress).
+4. **Маршрутизация и защита** (Routing & Protection).
+5. **Туннели и внешние соединения** (Tunnels & External Connections).
+6. **Резервные копии** (Backups).
+7. **Система и обслуживание** (System & Maintenance).
+
+0 — Выход (Exit) is navigation, not a domain. The canonical navigation contract
+defines the recommended second-level grouping, placement of migration and
+external tools, terminology, and feature-availability rules. Do not create
+parallel top-level sections for Migration, Diagnostics, External Panels, API
+or individual components when they belong inside one of these domains.
+
+A section or action is shown only when its capability is registered or when
+a meaningful blocked state needs to be explained. Do not present an
+unimplemented workflow as an available command. In particular, backup restore
+and component removal remain unavailable until their respective safety and
+recovery contracts pass.
 
 ### 5.1 Ingress UX
 

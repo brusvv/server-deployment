@@ -15,21 +15,126 @@ Menu numbers and translated labels are presentation only. They are never action 
 
 The current TUI is preserved during migration. The existing 60 manage_run callsite labels are cataloged in config/management-menu-actions.json. New screens should use stable navigation IDs and action IDs from their first commit.
 
-## 2. Target top-level information architecture
+## 2. Target information architecture
 
-The target layout is task-oriented and separates operational domains that are currently mixed:
+> This is the agreed **working direction** for the management TUI, not a 100% final menu specification. Use it as the default guide when redesigning screens and placing existing or future capabilities. Names, grouping and depth may be refined after the complete screen/action inventory; do not force every feature into this exact tree.
 
-1. **Overview** — one read-only host/deployment/component snapshot, critical warnings and recovery state.
-2. **Remnawave** — Panel, local/remote Nodes, API connectivity, users and subscription/configuration-profile diagnostics.
-3. **Ingress & Routing** — frontend provider, MTProxyL engine, HAProxy, Xray, WEB/Selfmask, listeners, SNI routes and topology.
-4. **Protection** — Client Whitelist, Xray Server Guard, nftables Guard, source status and last apply result.
-5. **WARP & Bridge** — WARP/MASQUE and bridge configuration/readiness.
-6. **Backups** — create, list, validate and explicit restore/recovery status. Restore stays unavailable until its safety contract is implemented.
-7. **Migration** — user migration, audit, source/target checks and transfer verification.
-8. **System & Diagnostics** — dependencies, ports, services, filesystem, container health, logs and doctor checks.
-9. **Update** — current revision, update availability, plan and apply, only when update workflow is implemented.
+The menu is organized around operator tasks and operational areas, not source files, scripts or a flat list of products. The first screen is Overview. The remaining top-level sections are:
 
-Do not display a nonfunctional placeholder. A group is shown when at least one capability is registered; unavailable child actions explain their missing prerequisite.
+1. **Обзор (Overview)** — host, installation profile, deployment/component state, critical warnings and pending recovery.
+2. **Remnawave** — Panel, нода/ноды, users, subscription delivery, templates and API access.
+3. **Входящий трафик (Ingress)** — ingress topology, HAProxy provider, SNI routes, MTProto, Xray and web routes.
+4. **Маршрутизация и защита (Routing & Protection)** — client routing, domain/list sources, scheduled updates, Xray Server Guard, nftables Guard and route inspection.
+5. **Туннели и внешние соединения (Tunnels & External Connections)** — Cascade A → B, Shadowsocks Bridge and WARP/MASQUE.
+6. **Резервные копии (Backups)** — project archive creation, inventory and validation; restore/recovery only when its safety workflow is implemented.
+7. **Система и обслуживание (System & Maintenance)** — configuration checks, server audit, services/containers, ports/processes, logs/reports, project version/update and project removal when supported.
+
+0 — Выход (Exit) is the navigation exit, not a domain section.
+
+### 2.1 Remnawave
+
+- **Панель и ноды**
+  - Panel status and API reachability;
+  - local нода and remote ноды;
+  - Node connectivity, Config Profiles and node-specific diagnostics.
+- **Пользователи**
+  - user inspection and audit;
+  - related-data audit;
+  - migration to another Panel and migration verification.
+- **Подписки и шаблоны**
+  - Subscription Settings and Response Rules;
+  - Subscription Templates and the mapping between response formats and templates;
+  - subscription delivery settings and supported client formats.
+- **API и токены доступа**
+  - Panel API connection;
+  - scoped tokens, consumers, permissions and token validation.
+- **Инструменты eGamesAPI**
+  - launch and inspect the external eGamesAPI management tools that belong to the Remnawave workflow.
+
+User migration belongs under **Remnawave → Пользователи**, not in a separate top-level Migration section. Subscription Response Rules belong under **Remnawave → Подписки и шаблоны**: they govern subscription responses, not client-side domain/IP routing.
+
+### 2.2 Входящий трафик
+
+- **Схема входящего трафика** — current/desired topology, frontend provider, listeners, backends and route relationships.
+- **HAProxy и SNI**
+  - select or inspect the frontend provider: **HAProxy под управлением MTProxyL** or **Внешний HAProxy**;
+  - discover HAProxy, inspect capabilities and establish ownership evidence;
+  - manage SNI routes and backend mapping;
+  - inspect PROXY Protocol sender and receiver independently;
+  - inspect HTTP → HTTPS redirects, ACME and config validation;
+  - show plan/apply/reload/history only where those workflows are actually available.
+- **MTProto (MTProxyL / Telemt)**
+  - inspect the selected MTProto engine and its runtime capabilities;
+  - inspect service, listener, backend and WEB/Selfmask/FakeTLS readiness;
+  - open the MTProxyL CLI as a contextual external tool when installed.
+- **Xray**
+  - inspect inbounds/outbounds relevant to the incoming path;
+  - inspect loopback listeners and the HAProxy → Xray connection;
+  - inspect PROXY Protocol receiver configuration and end-to-end evidence.
+- **Веб-маршруты** — Panel, Subscription Page, Node and other configured web/SNI destinations, including their actual backend (for example the Remnawave Nginx Unix socket).
+- **Проверка входящего трафика** — listener/port conflicts, backend readiness and end-to-end checks.
+
+The HAProxy frontend provider and the MTProto engine are **independent choices**. External HAProxy is not a child feature of MTProxyL; MTProxyL-managed HAProxy is one possible provider relationship. Discovering an external service is not permission to adopt or modify it.
+
+Remnawave Nginx is normally a web/backend integration in the documented topology, not automatically a competing public ingress provider. The UI must show its real role and socket/listener arrangement instead of presenting it as an interchangeable HAProxy option.
+
+### 2.3 Маршрутизация и защита
+
+- **Клиентская маршрутизация** — Client Whitelist, generated client rules and subscription/template routing data.
+- **Источники доменов и списков** — provider selection, local/custom sources, source preview and provenance.
+- **Обновление списков** — schedules, update runs, reports, approval of pending changes and rollback.
+- **Защита Xray** — Xray Server Guard inspection, preview, apply and rollback.
+- **Защита firewall** — nftables Guard inspection, preview and supported apply/update actions.
+- **Проверка маршрутов** — Domain Route Inspector and per-domain/inbound route diagnostics.
+
+Keep client-side routing separate from server-side protection. Keep Subscription Response Rules under Remnawave: they select subscription response formats and do not replace client routing rules.
+
+### 2.4 Туннели и внешние соединения
+
+- **Каскад A → B**
+  - VPS A — Entry;
+  - VPS B — Panel + Exit;
+  - Shadowsocks Bridge;
+  - A → B connectivity and routing checks;
+  - clearly identified manual eGamesAPI steps while end-to-end automation is incomplete.
+- **WARP / MASQUE** — configuration, Xray outbound, connectivity and readiness.
+- **Проверка соединений** — route/connectivity diagnostics for the supported external paths.
+
+MTProto is not part of the A → B Shadowsocks Bridge. Client-facing VLESS/XHTTP, the inter-server Shadowsocks transport and the Telegram MTProto path are separate traffic paths and should remain separate in the UI.
+
+### 2.5 Резервные копии
+
+- **Создать резервную копию**;
+- **Список резервных копий**;
+- **Проверить архив**;
+- **Восстановление** — show as unavailable/blocked with the exact reason until staged, no-follow, journaled and rollback-capable restore is implemented.
+
+Do not describe the current project .tar.gz archive as a full server or database backup. It does not include PostgreSQL data, Docker volumes, provider firewall state or the full VPS disk. Component-specific rollback/backups remain within the relevant component workflow.
+
+### 2.6 Система и обслуживание
+
+- **Проверка конфигурации** — settings validation and installer preflight.
+- **Аудит сервера** — host inventory and role-specific A/B audit.
+- **Службы и контейнеры** — systemd, Docker and Compose inventory/health.
+- **Порты и процессы** — listeners, sockets, processes and conflicts.
+- **Журналы и отчёты** — logs, diagnostics and support bundle.
+- **Версия и обновление проекта** — current revision, update check, plan and apply when implemented.
+- **Удаление Server Deployment** — self-removal, with explicit scope and preservation summary.
+
+Component uninstall/removal must not be presented as an available operation until resource ownership and its transaction/recovery contract are implemented. The current fail-closed inventory command is not a functional uninstall feature.
+
+### 2.7 Naming and navigation rules
+
+- Main-menu labels describe an operator domain or goal; second-level labels describe a task/capability; component-specific controls belong one level deeper.
+- Prefer short, recognizable Russian labels. Keep official product/protocol names where they add precision: Remnawave, HAProxy, Xray, MTProxyL, Telemt, WARP, MASQUE, nftables, SNI.
+- Use **«нода»** in the singular and **«ноды»** in the plural for Remnawave Nodes. Do not use «узел/узлы» as the Russian UI term. Existing code identifiers, API fields and upstream English names such as node/Node are not renamed by this wording rule.
+- Keep action labels verb-led where they represent an operation: «Проверить архив», «Создать резервную копию», «Обновить список». Keep navigation labels noun/task-led: «Пользователи», «Подписки и шаблоны», «Порты и процессы».
+- Do not create top-level sections for Migration, Diagnostics, External Panels, API, Update or individual technologies when they naturally belong under an existing domain.
+- Do not show a nonfunctional placeholder. When a capability exists but is blocked by a safety/precondition gate, show it as unavailable only when that helps the operator understand the limitation, and explain the precise reason.
+- Keep external CLIs contextual: MTProxyL CLI belongs on the MTProto screen; eGamesAPI tools belong under Remnawave. Returning from an external tool must report its exit status.
+- Menu numbers, labels and hierarchy are presentation. They must never become action IDs, CLI command names or persistent identifiers.
+
+The actual current menu remains a separate source inventory in [Management UI Inventory](MANAGEMENT_UI_INVENTORY.md). This target hierarchy does not claim that all listed screens or workflows are implemented today.
 
 ## 3. Overview snapshot contract
 
