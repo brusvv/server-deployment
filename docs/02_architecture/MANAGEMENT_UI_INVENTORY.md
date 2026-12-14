@@ -1,16 +1,12 @@
 # Management UI Inventory and Action Mapping
 
-> Source inventory verified at branch checkpoint
-> `b6703cd433dd08126b04babbf3a08dd8fec3c0f1` (2026-12-14).
-> This document records current source paths and implemented routes; it does
-> not claim that every menu action has a shared CLI implementation.
+> Historical source inventory checkpoint: `b6703cd433dd08126b04babbf3a08dd8fec3c0f1` (2026-12-14).
+> The current focused source re-audit is recorded in the later sections: implementation HEAD `4d9643bab9279ec14aecfe8054c1a86889c4ec26`, with source-editor candidate audit added on documentation HEAD `28ce08a8e9c2167025195e4056ff4dee16ff7c5c`.
+> The repository-wide file-by-file audit remains open; this document does not claim that all tracked source files have been reviewed.
 
 ## Purpose
 
-Keep a current, source-backed map of management navigation and executable
-actions. Menu numbers and translated labels are presentation only. Stable
-action IDs are the dispatch contract; navigation nodes are not executable
-actions.
+Keep a source-backed map of management navigation and executable actions. Menu numbers and translated labels are presentation only. Stable action IDs are the dispatch contract; navigation nodes are not executable actions. The sections near the top describe the actual implementation at the earlier checkpoint; the later dated sections supersede those counts where they differ. Current measured state: 27 registered actions (25 read-only, two mutating TUI-only), 60 menu catalog entries / 56 distinct action IDs, 29 shared-dispatcher and 31 legacy-direct entries (30 mutating, one destructive).
 
 ## Current top-level management navigation
 
