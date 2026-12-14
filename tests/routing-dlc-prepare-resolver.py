@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing import dlc_prepare
-from management.action_contracts import ObservedResourceState, action_plan_from_dict
+from management.action_contracts import ConfigFileState, ObservedResourceState, action_plan_from_dict
 
 
 def git(path: Path, *args: str) -> str:
@@ -99,6 +99,37 @@ class ResolverTests(unittest.TestCase):
             repository_url=repository_url,
         )
 
+
+    def test_config_observation_binds_present_and_absent_files(self):
+        import hashlib
+        present = self.root / "settings.yaml"
+        present.write_text("source: local\n", encoding="utf-8")
+        os.chmod(present, 0o600)
+        observed = dlc_prepare.observe_config_file(present, "settings")
+        self.assertEqual(observed.observed_state, ConfigFileState.PRESENT)
+        self.assertEqual(observed.content_sha256, hashlib.sha256(b"source: local\n").hexdigest())
+        self.assertEqual(observed.mode, 0o600)
+        self.assertEqual(observed.size_bytes, len(b"source: local\n"))
+        absent = dlc_prepare.observe_config_file(self.root / "absent.yaml", "absent")
+        self.assertEqual(absent.observed_state, ConfigFileState.ABSENT)
+        self.assertIsNone(absent.content_sha256)
+
+    def test_config_observation_rejects_symlink_file_and_parent(self):
+        real = self.root / "real.yaml"
+        real.write_text("safe: true\n", encoding="utf-8")
+        link = self.root / "linked.yaml"
+        link.symlink_to(real)
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "cannot safely open"):
+            dlc_prepare.observe_config_file(link, "linked")
+        parent = self.root / "linked-parent"
+        parent.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "unsafe configuration path"):
+            dlc_prepare.observe_config_file(parent / "real.yaml", "parent-link")
+
+    def test_config_observation_rejects_non_regular_file(self):
+        with self.assertRaisesRegex(dlc_prepare.RoutingDLCPreparePlanError, "not regular"):
+            dlc_prepare.observe_config_file(self.root, "directory")
+
     def test_local_source_is_external_and_read_only(self):
         before = git(self.local, "rev-parse", "HEAD")
         plan = self.build("local")
@@ -111,6 +142,8 @@ class ResolverTests(unittest.TestCase):
         self.assertFalse(self.dlc_target.exists())
         self.assertFalse(self.snapshot.exists())
         self.assertTrue(plan.verify_digest())
+        self.assertEqual(plan.to_dict()["schema_version"], 3)
+        self.assertEqual({item.config_id for item in plan.config_files}, {"generation.selector", "source.provider", "source.overrides"})
 
     def test_local_dirty_source_is_observed_not_modified(self):
         (self.local / "tracked.txt").write_text("operator edit\n", encoding="utf-8")

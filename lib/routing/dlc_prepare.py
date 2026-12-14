@@ -13,7 +13,8 @@ import tempfile
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from management.action_contracts import ActionPlanV2, ObservedResourceState, ResourceObservation
+from management.action_contracts import (ActionPlanV3, ConfigFileObservation, ConfigFileState,
+                                         ObservedResourceState, ResourceObservation)
 from routing import generation_source
 from routing.domain_sources import DEFAULT_OVERRIDE_FILE, load_source_override
 from routing.source_provider import DEFAULT_PROVIDER_FILE, load_provider_config, checkout_path
@@ -111,6 +112,68 @@ def _github_source(repository: str, branch: str, provider_path: Path,
 
 
 
+
+def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservation:
+    """Fingerprint one config file without following symlinks in any path component."""
+    candidate = Path(path)
+    if not candidate.is_absolute() or candidate != Path(os.path.normpath(str(candidate))):
+        raise RoutingDLCPreparePlanError("configuration path must be absolute and normalized")
+    parts = candidate.parts
+    if not parts or parts[0] != "/":
+        raise RoutingDLCPreparePlanError("configuration path must be absolute")
+    dir_fd = os.open("/", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    file_fd: int | None = None
+    try:
+        for component in parts[1:-1]:
+            try:
+                next_fd = os.open(component, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) |
+                                  getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+            except FileNotFoundError:
+                return ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
+            except OSError as exc:
+                raise RoutingDLCPreparePlanError(
+                    f"unsafe configuration path component for {config_id}: {component}"
+                ) from exc
+            os.close(dir_fd)
+            dir_fd = next_fd
+        try:
+            file_fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                              getattr(os, "O_CLOEXEC", 0), dir_fd=dir_fd)
+        except FileNotFoundError:
+            return ConfigFileObservation(config_id, str(candidate), ConfigFileState.ABSENT)
+        except OSError as exc:
+            raise RoutingDLCPreparePlanError(f"cannot safely open configuration file {config_id}") from exc
+        before = os.fstat(file_fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise RoutingDLCPreparePlanError(f"configuration file is not regular: {config_id}")
+        if before.st_size > 4 * 1024 * 1024:
+            raise RoutingDLCPreparePlanError(f"configuration file exceeds size limit: {config_id}")
+        digest, size = hashlib.sha256(), 0
+        while True:
+            chunk = os.read(file_fd, 65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > 4 * 1024 * 1024:
+                raise RoutingDLCPreparePlanError(f"configuration file exceeds size limit: {config_id}")
+            digest.update(chunk)
+        after = os.fstat(file_fd)
+        before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns,
+                           before.st_ctime_ns, before.st_mode)
+        after_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns,
+                          after.st_ctime_ns, after.st_mode)
+        if before_identity != after_identity or size != after.st_size:
+            raise RoutingDLCPreparePlanError(f"configuration file changed while being observed: {config_id}")
+        return ConfigFileObservation(
+            config_id=config_id, path=str(candidate), observed_state=ConfigFileState.PRESENT,
+            content_sha256=digest.hexdigest(), mode=stat.S_IMODE(after.st_mode), size_bytes=size,
+        )
+    finally:
+        if file_fd is not None:
+            os.close(file_fd)
+        os.close(dir_fd)
+
+
 def _resource_lock_path(resource: ResourceObservation) -> Path:
     target = Path(resource.target_path)
     return target.parent / ("." + target.name + ".lock")
@@ -190,8 +253,8 @@ def build_routing_dlc_prepare_plan(
     overrides_path: str | Path | None = None,
     local_repository_root: str | Path | None = None,
     repository_url: str | None = None,
-) -> ActionPlanV2:
-    """Resolve desired immutable commits and inspect targets without modifying them."""
+) -> ActionPlanV3:
+    """Resolve immutable commits and no-follow config observations without target mutation."""
     config_path = _safe_path(generation_config_path or generation_source.CONFIG_FILE, "generation config")
     snapshot = _safe_path(generation_snapshot_path or generation_source.SNAPSHOT_DIR, "generation snapshot")
     provider_path = _safe_path(provider_config_path or DEFAULT_PROVIDER_FILE, "provider config")
@@ -243,14 +306,16 @@ def build_routing_dlc_prepare_plan(
         _inspect(resource_id="checkout:dlc", kind="pinned_dlc", target=dlc_target,
                  repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
     )
-    config_hash = generation_source._source_config_fingerprint(config_path)
-    return ActionPlanV2.build(
+    config_files = (
+        observe_config_file(config_path, "generation.selector"),
+        observe_config_file(provider_path, "source.provider"),
+        observe_config_file(override_path, "source.overrides"),
+    )
+    return ActionPlanV3.build(
         "routing.dlc.prepare", resources=observations,
         ownership_by_resource={"checkout:generation": generation_owner, "checkout:dlc": "managed"},
+        config_files=config_files,
         preconditions=(
-            "Generation source selector SHA256: " + config_hash,
-            "Provider configuration SHA256: " + provider_hash,
-            "Source overrides SHA256: " + override_hash,
             "Targets must be revalidated under their resource locks before apply",
             "Planning performs no target fetch, checkout, creation, or local source mutation",
         ),
