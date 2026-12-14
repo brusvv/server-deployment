@@ -13,7 +13,7 @@ A menu item is one of three different things:
 
 Menu numbers and translated labels are presentation only. They are never action identifiers or a CLI API.
 
-The current TUI is preserved during migration. The existing 60 manage_run callsite labels are cataloged in config/management-menu-actions.json. New screens should use stable navigation IDs and action IDs from their first commit.
+The current TUI is preserved during migration. config/management-menu-actions.json catalogs 60 manage_run callsite labels; it is not a complete navigation graph and does not include every state probe, direct call or external-tool hand-off. No Navigation Registry/manifest exists yet. New screens should use stable navigation IDs and action IDs from their first commit.
 
 ## 2. Target information architecture
 
@@ -127,7 +127,7 @@ Component uninstall/removal must not be presented as an available operation unti
 
 - Main-menu labels describe an operator domain or goal; second-level labels describe a task/capability; component-specific controls belong one level deeper.
 - Prefer short, recognizable Russian labels. Keep official product/protocol names where they add precision: Remnawave, HAProxy, Xray, MTProxyL, Telemt, WARP, MASQUE, nftables, SNI.
-- Use **«нода»** in the singular and **«ноды»** in the plural for Remnawave Nodes. Do not use «узел/узлы» as the Russian UI term. Existing code identifiers, API fields and upstream English names such as node/Node are not renamed by this wording rule.
+- For Remnawave Nodes, use **«нода»** in the singular and **«ноды»** in the plural in Russian UI labels and documentation. Keep upstream identifiers and API field names such as node/Node unchanged.
 - Keep action labels verb-led where they represent an operation: «Проверить архив», «Создать резервную копию», «Обновить список». Keep navigation labels noun/task-led: «Пользователи», «Подписки и шаблоны», «Порты и процессы».
 - Do not create top-level sections for Migration, Diagnostics, External Panels, API, Update or individual technologies when they naturally belong under an existing domain.
 - Do not show a nonfunctional placeholder. When a capability exists but is blocked by a safety/precondition gate, show it as unavailable only when that helps the operator understand the limitation, and explain the precise reason.
@@ -135,6 +135,23 @@ Component uninstall/removal must not be presented as an available operation unti
 - Menu numbers, labels and hierarchy are presentation. They must never become action IDs, CLI command names or persistent identifiers.
 
 The actual current menu remains a separate source inventory in [Management UI Inventory](MANAGEMENT_UI_INVENTORY.md). This target hierarchy does not claim that all listed screens or workflows are implemented today.
+
+### 2.8 Current implementation snapshot — source re-audit 2026-12-14
+
+Latest focused source baseline: branch HEAD 4d9643bab9279ec14aecfe8054c1a86889c4ec26. The agreed target tree above remains a working direction; it has not been implemented in the TUI.
+
+- installer/manage.sh still renders the old nine-item menu: Backups, Diagnostics, Routing, Network services, Data transfer, Remnawave API setup, External panels, Uninstall and Overview. Overview remains option 9.
+- config/management-actions.json contains 27 actions: 25 read-only and two mutating TUI-only actions (backup.create and routing.generation.source.select).
+- config/management-menu-actions.json contains 60 entries and 56 distinct action IDs: 29 shared_dispatcher and 31 legacy_direct. The 31 legacy entries comprise 30 mutating and one destructive entry.
+- All catalogued read-only menu actions use the shared dispatcher. The generation-source selector is now the second mutating dispatcher action.
+- The generation-source selector displays a fingerprinted ActionPlan, requires y/yes on a real TTY, uses flock, revalidates the SHA-256 fingerprint, atomically replaces the config, fsyncs the parent directory and verifies read-back/permissions. Tests cover stale plans, concurrent writers, pre-publication failure and recovery_required after post-publication verification failure. It has no durable journal or automatic rollback.
+- backup.create retains its separate specialized operation journal and reconciliation. That journal is not shared with generation-source selection.
+- The JSON registry/catalog remain validated metadata; the runtime dispatcher and CLI parser are still handwritten Bash case statements.
+- No Navigation Registry exists. The 60-entry menu-catalog test covers manage_run labels, not every visible option, navigation branch, state probe, direct subprocess, external tool or self-removal path.
+- The management TUI still globally requires root, despite many read-only action definitions declaring requires_root false.
+- The overview provider remains partial and conservative; it does not prove complete ingress readiness or active protection.
+
+The complete current callsite/action inventory and exact-HEAD evidence are maintained in Management UI Inventory and the latest Branch checkpoint.
 
 ## 3. Overview snapshot contract
 
@@ -238,7 +255,7 @@ manage.sh migration users audit|plan|run
 manage.sh update check|plan|apply
 ```
 
-This grammar is a target, not a claim that the commands are currently implemented. status maps to system.overview.inspect; doctor is a diagnostic suite with explicit check IDs; inspect remains read-only. Mutating commands are not exposed until their workflow safety gates are complete.
+This grammar is a target, not a claim that the commands are currently implemented. Status maps to system.overview.inspect; doctor is a diagnostic suite with explicit check IDs; inspect remains read-only. The current CLI has no manage.sh backup create or generation-source selection route. Both mutating actions are TUI-only. The separate install.sh backup create maintenance entrypoint remains protected by root and real-TTY confirmation.
 
 ## 6. Action lifecycle and CLI exposure
 

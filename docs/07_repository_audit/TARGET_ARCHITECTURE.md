@@ -193,7 +193,7 @@ Menu label не является dispatch key. Стабильная action defin
 Меню получает разрешённые действия из registry по snapshot. Скрытая кнопка не является security boundary: workflow повторно проверяет все preconditions.
 
 Группировка пользовательской навигации и рекомендуемые русские названия
-зафиксированы в [Management Navigation and Overview Contract](../02_architecture/MANAGEMENT_NAVIGATION_AND_OVERVIEW.md).
+(включая «нода» / «ноды») зафиксированы в [Management Navigation and Overview Contract](../02_architecture/MANAGEMENT_NAVIGATION_AND_OVERVIEW.md).
 Это рабочее направление для TUI, а не окончательный неизменяемый список
 экранов. Не создавать параллельные группы меню: Migration располагается в
 Remnawave → Пользователи, Subscription Response Rules — в Remnawave →
@@ -305,6 +305,8 @@ These are concrete gaps observed in the current implementation, not claims that 
 3. **Settings ownership assumes the effective user owns the checkout config directory.** loader.py and writer.py compare directory/file ownership with os.geteuid(). A root-run management command against a non-root-owned checkout may be rejected. Define an explicit trusted-owner policy (for example root-owned config for privileged execution, or a separately validated project owner) and test root/non-root execution before wiring the adapter into every command.
 4. **Uninstall ownership is not yet implemented.** `modules/09-uninstall-components.sh` now performs read-only discovery and exits before confirmation or mutation. Its former destructive implementation has been removed rather than left dormant. Component removal is intentionally unavailable until a durable ownership ledger, resource-creation records and explicit adoption workflow are implemented. The separate self-removal action is independent.
 5. **The source index is stale.** docs/02_architecture/SOURCE_MODULE_INDEX.md does not list the current modules 10–15 and does not fully reflect the current package/test tree. Treat the index as a generated/validated artifact, or add a CI contract that fails when tracked entrypoints are missing from it.
-6. **Restore UI/documentation drift was found and corrected in this branch.** The restore backend is fail-closed, but the management menu still exposed a restore selector and README/platform docs described extraction as available. The selector was removed and backup docs now state that restore is disabled. The direct CLI restore entrypoint remains intentionally present but exits without filesystem mutation.
+6. **Restore remains fail-closed.** The backup restore entrypoint validates the archive and exits without modifying destination files. The backup.create journal is not a restore journal; restore still needs private staging, no-follow application, a restore-specific journal, rollback/recovery and fault injection.
+7. **Generation-source is the first consumer of typed ActionPlan/ActionResult.** It uses plan, explicit TTY approval, flock, CAS, atomic replace, directory fsync and read-back, but has no durable journal or automatic rollback if verification fails after replacement.
+8. **The next config editor candidate is not yet safe to migrate.** routing.sources.edit has private staging and explicit SAVE, but lacks a lock spanning read/backup/replace, stale-plan CAS, no-overwrite backup publication, complete fsync/read-back verification and normalized recovery_required handling.
 
 The next architecture batch should resolve items 2–5 with focused tests and ADRs. It must not broaden into a mass rewrite.

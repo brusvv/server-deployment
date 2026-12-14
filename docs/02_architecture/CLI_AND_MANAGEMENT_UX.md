@@ -1,7 +1,7 @@
 # CLI, Installer and Management UX Architecture
 
 > Status: TARGET / architectural decisions for `feature/mtproxyl-haproxy-nginx-inspector`.
-> Baseline inspected: `449ca9769d0dc95d19cceb50ede58ad45c2c9b7b`.
+> Historical baseline: `449ca9769d0dc95d19cceb50ede58ad45c2c9b7b`. The current focused management UI/CLI re-audit is recorded in Section 19.
 > This document extends the current installer/profile architecture. It does not
 > replace the existing module, inspector, workflow or ownership boundaries.
 
@@ -483,7 +483,7 @@ See also: [Management Navigation and Overview Contract](MANAGEMENT_NAVIGATION_AN
 `lib/system_overview.py` emits the `system.overview.inspect` envelope with host facts, bounded Docker/Compose probes, known Remnawave Compose container state/health, HAProxy SNI-bootstrap status, and a bounded local Routing & Protection readiness summary. It does not call remote APIs or mutate host state. Overall status and the broader ingress/protection components remain `UNKNOWN`; the bootstrap subcomponent is explicitly optional, and readiness does not prove that protection is enforced. Missing/partial container topology, missing health data and provider timeouts are represented conservatively. Ownership is never inferred: the ownership ledger is read-only, never auto-initialized, and its validity does not prove live resource ownership. The TUI renders the same snapshot through the temporary Overview entry (option 9); navigation ordering remains deferred.
 
 
-## 17. UI/UX and command-path audit refresh — 2026-12-14
+## 17. Historical UI/UX and command-path audit refresh — 2026-12-14 (superseded)
 
 This checkpoint is based on source review at branch HEAD
 `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`. It refreshes the measured
@@ -663,3 +663,53 @@ The UI/CLI refactor is complete only when:
 
 A green CI run for a narrow change is evidence only for the commands in that
 run; it does not establish completion of the broader UI/UX/CLI refactor.
+
+
+## 19. Current management UI/CLI source re-audit — exact implementation HEAD 4d9643bab9279ec14aecfe8054c1a86889c4ec26
+
+The focused review covers management entrypoints, TUI screens, action metadata, dispatcher, CLI parser, relevant tests, typed contracts and backup/generation-source mutation paths. It is not a file-by-file audit of all 326 tracked blobs.
+
+### 19.1 Current structure and measured state
+
+- Root manage.sh preserves separate entrypoints: no arguments open TUI; explicit arguments enter the CLI adapter.
+- The TUI still globally requires root and still displays the old nine-item management menu. Overview is item 9, not the landing screen.
+- Screens remain split into System, Network, Routing and Integrations modules; Routing is a facade plus five task modules.
+- config/management-actions.json has 27 actions: 25 read-only, two mutating and TUI-only.
+- config/management-menu-actions.json has 60 labels / 56 distinct action IDs; 29 shared_dispatcher and 31 legacy_direct. The legacy entries are 30 mutating and one destructive.
+- All catalogued read-only menu actions use the shared dispatcher. The two mutating actions are backup.create and routing.generation.source.select.
+- The JSON registry/catalog remain contract metadata; the runtime allow-list is a handwritten Bash case dispatcher and the CLI remains a separate handwritten command router.
+
+### 19.2 The generation-source typed workflow
+
+The new action routing.generation.source.select replaces the previous separate local/GitHub menu action IDs. It is TUI-only, root-required and TTY-required. The TUI uses one stable action ID with the source as a validated enum argument.
+
+The backend displays a state-fingerprinted ActionPlan, requires explicit y/yes approval on a real TTY, then applies through an exclusive flock, CAS fingerprint revalidation, same-directory atomic replacement, parent-directory fsync, read-back and permission verification. It returns an ActionResult, including cancelled, verified, failed and recovery_required states.
+
+Tests cover successful selection, stale-plan rejection, concurrent plans (only one applies), failure before replacement and recovery_required after an injected post-replacement read-back failure. GitHub snapshot synchronization remains separate from the selector transaction.
+
+The workflow has no durable per-operation journal and no automatic rollback after the file has been replaced but final verification fails. That state is explicitly surfaced as recovery_required for manual review; it must not be described as journaled or fully recoverable.
+
+### 19.3 Confirmed remaining gaps and boundary conditions
+
+1. **No Navigation Registry.** The current menu catalog is only a manage_run translation-key label catalog. Its test does not enumerate every navigation node, visibility condition, state probe, direct subprocess, external-tool hand-off or action outside manage_run.
+2. **Direct paths remain.** Thirty mutating legacy catalog entries and one destructive component-removal entry remain outside the shared dispatcher. Direct self-removal is also invoked outside the manage_run catalog. External eGamesAPI/MTProxyL launchers are contextual hand-offs, not registered external-tool contracts.
+3. **State policy is screen-owned.** Generation-source selection has moved to the dispatcher, but source-provider selection/edit, DLC preparation and other screen operations still include direct backend calls or local state decisions. manage_run still renders generic terminal outcomes rather than a uniform typed result presentation.
+4. **No generic mutation engine.** backup.create has a dedicated journaled lifecycle; generation-source selection consumes ActionPlan/ActionResult but has no durable journal or automated rollback.
+5. **Root policy is inconsistent by layer.** The TUI entrypoint requires root globally even though many read-only action definitions state requires_root=false. User audit and both TUI-only mutating actions legitimately require root and TTY.
+6. **Parallel backup entrypoint.** There is no manage.sh backup create route. The Backups TUI calls management_action backup.create. Separately, install.sh backup create still invokes modules/07-backup.sh create directly; the backend independently requires root and a real /dev/tty confirmation.
+7. **Self-removal is a distinct destructive route.** modules/10-uninstall-self.sh is invoked directly by the TUI and is not represented by the 60-entry manage_run catalog. It requires exact TTY confirmation and has a narrowly scoped deletion boundary. The separate component-removal action remains fail-closed.
+8. **Current Overview is partial.** It does not prove complete ingress readiness or active protection; conservative UNKNOWN is intentional.
+9. **Localization is not fully aligned with the agreed terminology.** The Russian language dictionary still contains legacy Node wording in installation/profile descriptions. New Russian UI text should consistently use «нода» / «ноды».
+
+### 19.4 Next mutation candidate: routing source editor
+
+The next candidate audit is routing.sources.edit in installer/management/menus/routing-domain-sources.sh. Its backend stages a private YAML file, validates the schema and duplicate keys, shows a unified diff, requires exact SAVE confirmation, validates DLC tags against the active pinned checkout and previews expansion before replacing the active overrides file.
+
+It is not yet ready for migration into the shared dispatcher. The original-state digest is read but is not used as a stale-editor compare-and-swap. No lock spans initial read, backup and replacement. Backup publication lacks no-overwrite semantics, directory fsync and read-back digest verification; active override publication lacks parent-directory fsync and final byte/mode verification. Post-replace uncertainty is not normalized to recovery_required, and the diff is not bound to a typed plan/candidate digest. Preserve the existing editor/diff/SAVE UX while these safety gaps are addressed and fault-injection/concurrency tests are added.
+
+### 19.5 CI evidence
+
+Implementation HEAD 4d9643bab9279ec14aecfe8054c1a86889c4ec26 passed push, PR and migration fixtures (runs 49330869928, 49330885953 and 49330885837).
+
+The following documentation HEAD 2e05923b8ffce0fd7a3160936acf26edc8c90a2e also passed push, PR and migration checks (runs 49331845281, 49331863320 and 49331863312 respectively). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
+
