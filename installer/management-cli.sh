@@ -27,6 +27,7 @@ Usage:
   manage.sh routing subscriptions inspect-xray-template
   manage.sh routing sources --json|client-whitelist-preview
   manage.sh routing updates status --json
+  manage.sh routing updates report
   manage.sh ingress haproxy-bootstrap status [--json]
   manage.sh ingress mtproxyl inspect [--json]
   manage.sh ingress providers inspect [--runtime-report PATH] [--json]
@@ -66,6 +67,8 @@ Commands:
       Read-only preview of the resolved Client Whitelist source set.
   routing updates status --json
       Read-only scheduled routing source-update status (JSON).
+  routing updates report
+      Read-only last routing source-update report.
   ingress haproxy-bootstrap status [--json]
       Read-only status of the managed SNI bootstrap lifecycle.
   ingress mtproxyl inspect [--json]
@@ -160,9 +163,18 @@ case "$1" in
         esac
         ;;
       updates)
-        [[ "${3:-}" == status && "${4:-}" == --json && $# -eq 4 ]] || fail_usage "expected: routing updates status --json"
         source "$ROOT_DIR/installer/management-actions.sh"
-        management_action routing.sourceupdates.inspect --json
+        case "${3:-}" in
+          status)
+            [[ "${4:-}" == --json && $# -eq 4 ]] || fail_usage "expected: routing updates status --json"
+            management_action routing.sourceupdates.inspect --json
+            ;;
+          report)
+            [[ $# -eq 3 ]] || fail_usage "expected: routing updates report"
+            management_action routing.sourceupdates.report
+            ;;
+          *) fail_usage "expected: routing updates status --json|report" ;;
+        esac
         ;;
       subscriptions)
         [[ "${3:-}" == inspect-xray-template && "$#" -eq 3 ]] || fail_usage "expected: routing subscriptions inspect-xray-template"
