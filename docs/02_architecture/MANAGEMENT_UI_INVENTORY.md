@@ -242,3 +242,31 @@ The remaining 10 read-only legacy entries are:
 ### Next bounded slice
 
 Migrate nftables Guard preview only after checking whether its current preview path in the TUI calls `nft_guard.py preview` or `protection_manager.py nftables-guard-preview`, and preserve its current JSON contract. Then continue with Client Whitelist read-only inspection/preview actions. Do not migrate apply/update/rollback in this read-only batch.
+
+
+## Source refresh — nftables Guard preview migration (2026-12-14)
+
+Latest implementation baseline: `4844c0369cb131bfb72b7cc034b6b80c01e7ecea`.
+
+- Action registry: **16** unique read-only actions.
+- Menu catalog: **60** entries / **57** distinct action IDs.
+- Implementation mapping: **15** `shared_dispatcher` / **45** `legacy_direct`.
+- Legacy safety breakdown: **9 read-only**, **35 mutating**, **1 destructive**.
+- `protection.nftables_guard.preview` now owns the nftables Guard read-only preview.
+- Both the TUI status probe and the selected Preview action call the same dispatcher action, which invokes `protection_manager.py nftables-guard-preview`. This removes the prior split between `nft_guard.py preview` and `protection_manager.py nftables-guard-preview` at the menu boundary while preserving the existing preview function and JSON fields.
+- CLI route: `manage.sh routing protection nftables-guard preview`.
+- Contract and PTY assertions now require the shared dispatcher and reject the previous direct backend invocations.
+
+Remaining read-only legacy menu actions:
+
+1. `backup.list` (`manage_backup_list`);
+2. `cascade.audit` (`manage_audit`);
+3. `routing.client_whitelist.preview_sources` (`manage_routing_source_preview`);
+4. `routing.client_whitelist.inspect` (`manage_client_whitelist_status`);
+5. `routing.client_protection.preview` (`manage_client_protection_preview`);
+6. `routing.client_protection.disable_preview` (`manage_client_whitelist_disable_preview`);
+7. `remnawave.client_templates.inspect` (`manage_client_templates_inspect`);
+8. `routing.source_updates.report` (`manage_routing_auto_report`);
+9. `remnawave.users.audit` (`manage_users_audit`).
+
+CI for this code baseline is running: migration/API fixtures have passed; Fast/static and Integration/filesystem are in progress. Do not mark the nftables slice accepted until both complete successfully on this code HEAD.
