@@ -24,6 +24,7 @@ Usage:
   manage.sh routing protection nftables-guard preview
   manage.sh routing protection client-whitelist status|disable-preview
   manage.sh routing protection client-protection preview
+  manage.sh routing subscriptions inspect-xray-template
   manage.sh routing sources --json|client-whitelist-preview
   manage.sh routing updates status --json
   manage.sh ingress haproxy-bootstrap status [--json]
@@ -55,6 +56,8 @@ Commands:
       Read-only check of conflicts before restoring original client templates.
   routing protection client-protection preview
       Read-only preview of Response Rules scope and Client Whitelist template changes.
+  routing subscriptions inspect-xray-template
+      Read-only inspection of Xray template outbound tags, Remnawave directives and Panel Host binding.
   routing status --json
       Read-only routing/protection status snapshot (JSON).
   routing sources --json
