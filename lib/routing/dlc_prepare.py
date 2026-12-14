@@ -79,10 +79,16 @@ def _github_source(repository: str, branch: str, provider_path: Path,
         subprocess.run(["git", "clone", "--quiet", "--depth=1", "--no-checkout",
                         "--branch", branch, repository, str(source)],
                        check=True, capture_output=True, text=True, timeout=180)
-        _git(source, "checkout", "--quiet", "--detach", "FETCH_HEAD")
-        commit = _git(source, "rev-parse", "--verify", "HEAD^{commit}")
+        # Resolve the selected remote-tracking ref to an immutable object ID.
+        # FETCH_HEAD is not a reliable checkout target after every clone transport
+        # (notably local bare/file remotes); the branch ref created by --branch is.
+        commit = _git(
+            source, "rev-parse", "--verify",
+            f"refs/remotes/origin/{branch}^{{commit}}",
+        )
         if not _SHA_RE.fullmatch(commit):
             raise RoutingDLCPreparePlanError("remote generation source did not resolve to a full commit SHA")
+        _git(source, "checkout", "--quiet", "--detach", commit)
         manifest = load_source_manifest(
             source / generation_source.MANIFEST_RELATIVE,
             overrides_path=overrides_path, provider_config_path=provider_path,
