@@ -317,3 +317,25 @@ Remaining read-only legacy menu actions:
 ### Next bounded slice
 
 Review and migrate `backup.list`. Preserve the existing root-only access boundary and archive validation semantics. The current listing validates every `.tar.gz` archive, so measure/retain that cost and do not silently downgrade it to filename-only listing. Keep create/restore out of the read-only action.
+
+
+## Source refresh — backup listing migration (2026-12-14)
+
+Implementation HEAD: `13b66133ce971caeb02a1cc35007d87c791c9e23` (CI validation pending).
+
+- Action registry: **22** registered actions.
+- Menu catalog: **60** entries / **57** distinct action IDs.
+- Implementation mapping: **21** `shared_dispatcher` / **39** `legacy_direct`.
+- Legacy safety breakdown: **3 read-only**, **35 mutating**, **1 destructive**.
+- `manage_backup_list` now dispatches `backup.list` through the shared action boundary; CLI: `manage.sh backup list`.
+- Root access is still enforced by `modules/07-backup.sh` through `require_root`. The action metadata also declares `requires_root: true`.
+- The existing `list_backups()` behavior is preserved: it enumerates `.tar.gz` files, reports size/date/format, and runs `lib/backup_archive.py` against every archive to mark it valid or invalid. This remains a full validation pass and may be expensive for large archives.
+- Backup creation and restore remain outside this read-only action. Restore remains fail-closed in the backend.
+
+Remaining read-only legacy menu actions:
+
+1. `remnawave.client_templates.inspect`;
+2. `routing.source_updates.report`;
+3. `remnawave.users.audit`.
+
+Next: review client-template inspection. Preserve any Panel/API authorization boundaries and ensure inspection output does not leak tokens or other secrets.
