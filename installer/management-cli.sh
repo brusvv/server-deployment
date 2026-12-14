@@ -165,7 +165,7 @@ case "$1" in
           nftables-guard)
             [[ "${4:-}" == preview && "$#" -eq 4 ]] || fail_usage "expected: routing protection nftables-guard preview"
             source "$ROOT_DIR/installer/management-actions.sh"
-            management_action protection.nftables_guard.preview
+            management_action protection.nftablesguard.preview
             ;;
           *) fail_usage "expected: routing protection xray-server-guard ... or nftables-guard preview" ;;
         esac
