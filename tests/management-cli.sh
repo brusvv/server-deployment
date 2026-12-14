@@ -82,6 +82,8 @@ grep -q "routing protection xray-server-guard" <<<"$help"
 grep -q "rollback-preview" <<<"$help"
 grep -q "allowlist-status" <<<"$help"
 grep -q "client-whitelist status" <<<"$help"
+grep -q "client-whitelist disable-preview" <<<"$help"
+grep -q "client-protection preview" <<<"$help"
 grep -q "routing sources --json" <<<"$help"
 grep -q "routing updates status --json" <<<"$help"
 grep -q "ingress providers inspect" <<<"$help"
@@ -192,6 +194,23 @@ set +e
 set -e
 [[ "$client_whitelist_missing" -eq 2 && "$client_whitelist_extra" -eq 2 ]]
 echo "[management-cli] Client Whitelist status argument validation passed"
+
+"$TMP/manage.sh" routing protection client-protection preview > "$TMP/client-protection-preview.json"
+grep -q "$TMP/lib/routing/client_protection.py" "$SD_TEST_CAPTURE"
+grep -qx "preview" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Client Protection preview passed"
+
+"$TMP/manage.sh" routing protection client-whitelist disable-preview > "$TMP/client-whitelist-disable-preview.json"
+grep -q "$TMP/lib/routing/client_protection.py" "$SD_TEST_CAPTURE"
+grep -qx "disable-preview" <(tail -n 1 "$SD_TEST_CAPTURE")
+echo "[management-cli] Client Whitelist disable preview passed"
+
+set +e
+"$TMP/manage.sh" routing protection client-protection preview --unexpected > "$TMP/client-protection-preview-invalid.out" 2> "$TMP/client-protection-preview-invalid.err"; client_protection_preview_invalid=$?
+"$TMP/manage.sh" routing protection client-whitelist disable-preview --unexpected > "$TMP/client-whitelist-disable-invalid.out" 2> "$TMP/client-whitelist-disable-invalid.err"; client_whitelist_disable_invalid=$?
+set -e
+[[ "$client_protection_preview_invalid" -eq 2 && "$client_whitelist_disable_invalid" -eq 2 ]]
+echo "[management-cli] Client Whitelist preview argument validation passed"
 
 
 set +e
