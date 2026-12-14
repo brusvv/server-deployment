@@ -2,7 +2,6 @@
 """Unit tests for typed management ActionPlan and ActionResult contracts."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import sys
 from pathlib import Path
@@ -44,6 +43,21 @@ def main() -> None:
         created_at="2026-12-14T12:00:00+00:00",
     )
     assert plan.verify_digest()
+    forged = plan.to_dict()
+    forged["expected_effects"] = ["Delete the operator's unmanaged files"]
+    expect_error(
+        lambda: ActionPlan(
+            action_id=plan.action_id,
+            operation_id=plan.operation_id,
+            created_at=plan.created_at,
+            targets=plan.targets,
+            preconditions=plan.preconditions,
+            expected_effects=("Delete the operator's unmanaged files",),
+            confirmation_required=plan.confirmation_required,
+            plan_sha256=plan.plan_sha256,
+        ),
+        "digest does not match",
+    )
     document = plan.to_dict()
     assert document["schema_version"] == 1
     assert document["plan_sha256"] == plan.plan_sha256

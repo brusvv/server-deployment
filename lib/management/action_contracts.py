@@ -64,6 +64,34 @@ class ActionPlan:
     confirmation_required: bool
     plan_sha256: str
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.action_id, str) or not _ACTION_RE.fullmatch(self.action_id):
+            raise ActionContractError("action_id is invalid")
+        if not isinstance(self.operation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", self.operation_id):
+            raise ActionContractError("operation_id must be a 32-character lowercase UUID hex")
+        if not isinstance(self.created_at, str):
+            raise ActionContractError("created_at must be an ISO-8601 timestamp")
+        try:
+            parsed = datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ActionContractError("created_at must be an ISO-8601 timestamp") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+            raise ActionContractError("created_at must be UTC and timezone-aware")
+        if not isinstance(self.targets, tuple) or any(not isinstance(item, PlanTarget) for item in self.targets):
+            raise ActionContractError("targets must be a tuple of PlanTarget values")
+        if len({item.resource_id for item in self.targets}) != len(self.targets):
+            raise ActionContractError("plan targets must not contain duplicate resource IDs")
+        if not isinstance(self.preconditions, tuple) or not isinstance(self.expected_effects, tuple):
+            raise ActionContractError("preconditions and expected_effects must be tuples")
+        self._safe_texts(self.preconditions, "preconditions")
+        self._safe_texts(self.expected_effects, "expected_effects")
+        if type(self.confirmation_required) is not bool:
+            raise ActionContractError("confirmation_required must be a boolean")
+        if not isinstance(self.plan_sha256, str) or not _SHA256_RE.fullmatch(self.plan_sha256):
+            raise ActionContractError("plan_sha256 must be lowercase SHA-256")
+        if not self.verify_digest():
+            raise ActionContractError("plan digest does not match its contents")
+
     @staticmethod
     def _canonical(payload: dict[str, Any]) -> bytes:
         return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
@@ -194,6 +222,10 @@ class ActionResult:
         ActionPlan._safe_texts(self.verified_checks, "verified_checks")
         if self.status == ActionStatus.RECOVERY_REQUIRED and not self.recovery_reference:
             raise ActionContractError("recovery_required result needs a recovery_reference")
+        if self.recovery_reference is not None:
+            ActionPlan._safe_texts((self.recovery_reference,), "recovery_reference")
+        if self.status == ActionStatus.CANCELLED and self.changed:
+            raise ActionContractError("cancelled result must not report changes")
         if self.status == ActionStatus.VERIFIED and not self.verified_checks:
             raise ActionContractError("verified result needs at least one verified check")
         expected_exit = {
@@ -218,6 +250,10 @@ class ActionResult:
         verified_checks: Iterable[str] = (),
         recovery_reference: str | None = None,
     ) -> "ActionResult":
+        if not isinstance(status, ActionStatus):
+            raise ActionContractError("status must be an ActionStatus")
+        if not isinstance(plan, ActionPlan):
+            raise ActionContractError("plan must be an ActionPlan")
         exit_code = {
             ActionStatus.SUCCEEDED: 0,
             ActionStatus.VERIFIED: 0,
