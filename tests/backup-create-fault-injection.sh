@@ -108,7 +108,7 @@ if run_backup_with_path "$tmp/fail-collision" >"$tmp/collision.out" 2>&1; then
 fi
 collision="$(as_root find "$tmp/backups" -maxdepth 1 -type f -name 'server-deployment-*.tar.gz' | head -n1)"
 [[ -n "$collision" ]] || { echo "Collision fixture did not create its target" >&2; exit 1; }
-grep -qx 'pre-existing collision' "$collision"
+as_root grep -qx 'pre-existing collision' "$collision"
 [[ "$(staging_count)" -eq 0 ]] || { echo "Publication collision left a staging file" >&2; exit 1; }
 
 # Crash after staging but before publication: reconciliation removes only the registered temp file.
