@@ -183,6 +183,26 @@ def observe_config_file(path: str | Path, config_id: str) -> ConfigFileObservati
     return read_config_file_secure(path, config_id)[1]
 
 
+def revalidate_plan_config_files(plan: ActionPlanV3) -> None:
+    """Reject a plan when any selector/provider/override input changed after resolution."""
+    if not isinstance(plan, ActionPlanV3) or not plan.verify_digest():
+        raise RoutingDLCPreparePlanError("invalid or tampered routing DLC prepare plan")
+    current = tuple(
+        read_config_file_secure(item.path, item.config_id)[1]
+        for item in plan.config_files
+    )
+    if current != plan.config_files:
+        changed = [
+            expected.config_id
+            for expected, observed in zip(plan.config_files, current)
+            if expected != observed
+        ]
+        names = ", ".join(changed) or "configuration"
+        raise RoutingDLCPreparePlanError(
+            f"stale configuration observation ({names}); rebuild the plan before applying"
+        )
+
+
 def _resource_lock_path(resource: ResourceObservation) -> Path:
     target = Path(resource.target_path)
     return target.parent / ("." + target.name + ".lock")
@@ -231,6 +251,8 @@ def locked_resource_revalidation(
             raise
 
     try:
+        if isinstance(plan, ActionPlanV3):
+            revalidate_plan_config_files(plan)
         observed = _inspect(
             resource_id=expected.resource_id,
             kind=expected.resource_kind,
