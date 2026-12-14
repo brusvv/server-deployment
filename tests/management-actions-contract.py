@@ -73,7 +73,7 @@ def main() -> None:
                 assert "trap " in audit_body and 'rm -rf "$tmpdir"' in audit_body
                 assert '--slurpfile source "$source_json"' in audit_body
                 assert '--argjson source "$user_line"' not in audit_body
-                assert not re.search(r"(?im)^\\s*(?:INSERT|UPDATE|DELETE)\\b", audit_body)
+                assert not re.search(r"(?im)^\s*(?:INSERT|UPDATE|DELETE)\b", audit_body)
             else:
                 raise AssertionError(f"{action_id}: unsupported shell_script adapter")
             assert (ROOT / adapter_path).is_file(), action_id
