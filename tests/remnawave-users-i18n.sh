@@ -17,11 +17,11 @@ grep -Fq 'Type yes to start' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'Remnawave related-data audit (read-only)' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'Аудит связанных данных Remnawave (только чтение)' "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'umask 077' "$ROOT/lib/remnawave-users.sh"
-grep -Fq 'chmod 600 "$auth_config"' "$ROOT/lib/remnawave-users.sh"
+grep -Fq "chmod 600 \"\$auth_config\"" "$ROOT/lib/remnawave-users.sh"
 grep -Fq 'unset token' "$ROOT/lib/remnawave-users.sh"
 grep -Fq "trap 'rm -rf \"\$tmpdir\"' EXIT" "$ROOT/lib/remnawave-users.sh"
-grep -Fq -- '--slurpfile source "$source_json"' "$ROOT/lib/remnawave-users.sh"
-if grep -Fq -- '--argjson source "$user_line"' "$ROOT/lib/remnawave-users.sh"; then
+grep -Fq -- "--slurpfile source \"\$source_json\"" "$ROOT/lib/remnawave-users.sh"
+if grep -Fq -- "--argjson source \"\$user_line\"" "$ROOT/lib/remnawave-users.sh"; then
   echo "Remnawave audit exposes source credential fields in jq process arguments" >&2
   exit 1
 fi
