@@ -31,11 +31,12 @@
       "action_id": "cascade.audit",
       "domain": "diagnostics",
       "safety_class": "read_only",
-      "implementation": "legacy_direct",
-      "cli_exposure": "not_exposed",
+      "implementation": "shared_dispatcher",
+      "cli_exposure": "exposed",
       "plan_required": false,
       "confirmation_required": false,
-      "ownership_gate": "workflow_specific"
+      "ownership_gate": "workflow_specific",
+      "notes": "read-only cascade audit; explicit role A/B required"
     },
     {
       "menu_key": "manage_validate",
