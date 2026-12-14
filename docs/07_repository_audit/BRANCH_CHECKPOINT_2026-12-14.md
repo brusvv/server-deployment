@@ -469,3 +469,21 @@ Reviewed the actual `routing.sources.edit` path. It is a suitable second config-
 Identified gaps: no lock over read/backup/replace, original digest is not used for compare-and-swap, backup name selection is racy, backup directory is not fsynced/read-back verified, override writer lacks parent-directory fsync/read-back mode verification, and post-replace failure is not normalized as recovery-required.
 
 Next: bind both the original override fingerprint and candidate-document digest into ActionPlan; keep editor/diff/`SAVE`; add serialized CAS, verified no-overwrite backup publication, atomic override replacement/read-back, and fault/concurrency tests before Dispatcher registration. Do not combine source editing with provider switching or artifact/Panel synchronization.
+
+
+## Domain source override typed lifecycle checkpoint — 2026-12-14
+
+Active branch: `feature/mtproxyl-haproxy-nginx-inspector`  
+Implementation HEAD: `b60c2f4e15b7305a7161ebee7741694189d7c920`.
+
+- The source editor now creates a typed plan binding both the old override fingerprint and candidate-document SHA-256.
+- The backend verifies the candidate digest against the confirmed plan, then acquires a lock and rechecks the old digest before writing.
+- Backup publication is no-overwrite, fsynced and read-back verified.
+- Override publication is atomic, parent-directory fsynced and read-back verified for bytes/type/mode.
+- Plan-driven outcomes use typed ActionResult states. Post-publication uncertainty is explicitly recovery-required.
+- Added success, stale-editor, concurrent-editor and post-replace failure regressions.
+- Exact HEAD CI: push Fast/static + Integration/filesystem **PASS** (run [49339762592](https://github.com/brusvv/server-deployment/actions/runs/49339762592)); PR Fast/static + Integration/filesystem **PASS** (run [49339780775](https://github.com/brusvv/server-deployment/actions/runs/49339780775)); PR Migration/API fixtures **PASS** (run [49339780762](https://github.com/brusvv/server-deployment/actions/runs/49339780762)).
+
+The action remains legacy-direct and is not yet registered with the shared Dispatcher. Next: finish fault injection for backup/publication boundaries and define actionable recovery handling; only then migrate the TUI callsite. Provider switching, artifact generation/update, Panel synchronization and firewall operations remain out of scope.
+
+PR #18 remains open, Draft, mergeable and unmerged. No VPS, Panel, firewall or production configuration was touched.

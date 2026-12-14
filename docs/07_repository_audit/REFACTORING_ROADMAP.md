@@ -565,32 +565,42 @@ Push CI on the implementation HEAD passed Fast/static and Integration/filesystem
 No other mutating action was migrated in this increment.
 
 
-## 19. Next config-only candidate audit — domain source overrides
+## 19. Domain source override lifecycle — implementation in progress
 
-The next candidate is the existing `routing.sources.edit` action in `installer/management/menus/routing-domain-sources.sh::manage_domain_source_settings_menu`.
+The second config-only mutation slice is being hardened before it is registered with the shared Dispatcher.
 
-Call graph:
+Implementation HEAD: `b60c2f4e15b7305a7161ebee7741694189d7c920`.
 
-`TUI manage_run` → `protection_manager.py sources-edit` → `edit_domain_source_overrides()` → local editor and diff → explicit `SAVE` → `save_domain_source_overrides()` → `write_source_override()` → `STATE_DIR/routing/sources/client-whitelist-overrides.yaml`.
+Implemented:
 
-Confirmed behavior:
+- The original editor workflow remains intact: private staging file, strict YAML validation, unified diff and exact `SAVE`.
+- A typed `ActionPlan` now binds the original override SHA-256 through `PlanTarget.expected_state_sha256` and the candidate document SHA-256 through the plan preconditions.
+- The candidate digest is recomputed by the save backend and must match the confirmed plan.
+- The save backend holds an exclusive `flock` across stale-state recheck, backup publication and override replacement.
+- The old fingerprint is compared under lock; stale editor sessions are rejected before backup or write.
+- Backup publication uses an atomic no-overwrite hard link, fsyncs the backup directory, and verifies bytes, SHA-256 and mode 0600.
+- Override publication remains same-directory atomic replace and now fsyncs the parent directory and verifies final bytes, regular-file type and mode 0600.
+- Successful plan-driven saves return a typed `ActionResult(VERIFIED)`; decline returns `CANCELLED`; precondition/validation failures return `FAILED`.
+- If publication may have happened but final file/effective-manifest verification fails, the result is `RECOVERY_REQUIRED` with an operation-scoped recovery reference. The potentially changed file and backup are preserved.
+- Saving changes only the local override and marks the generated artifact stale. It does not rebuild the artifact, PATCH Panel templates or change firewall state.
 
-- Requires a real interactive TTY before opening the editor.
-- Writes a private 0600 staging file in a 0700 staging directory.
-- Parses the edited YAML with duplicate-key rejection and validates the full schema.
-- Shows a unified diff and requires the exact word `SAVE`.
-- Verifies selected DLC tags against the active pinned checkout and expands them before saving.
-- Makes a private backup of the existing override before replacing it.
-- Re-loads the effective manifest after writing and marks the generated artifact as requiring rebuild.
-- Does not PATCH Panel templates or change firewall state.
+Acceptance coverage added:
 
-Gaps before dispatcher migration:
+- Typed plan success and verified result.
+- Post-replacement effective-manifest failure mapped to recovery-required, with the new file and backup preserved.
+- Stale editor compare-and-swap.
+- Two concurrent editor sessions sharing one original fingerprint: exactly one can publish and the other is rejected.
 
-1. No lock spans the read/backup/replace sequence.
-2. The digest of the original override is read but not used as a compare-and-swap precondition; another writer can change the file while the editor is open.
-3. Backup name allocation uses exists-then-replace and is not a no-overwrite publication primitive; the backup directory is not fsynced and backup bytes are not independently read-back verified.
-4. The override writer uses atomic replace but does not itself fsync the parent directory or verify final bytes/mode.
-5. A failure after replacing the override but before effective-manifest verification is not normalized as `recovery_required`.
-6. The current UI has a diff and `SAVE` confirmation, but no typed ActionPlan that binds the old-state fingerprint and candidate-document digest.
+Exact implementation-HEAD CI:
+- Push Fast/static + Integration/filesystem: **PASS**, run [49339762592](https://github.com/brusvv/server-deployment/actions/runs/49339762592).
+- PR Fast/static + Integration/filesystem: **PASS**, run [49339780775](https://github.com/brusvv/server-deployment/actions/runs/49339780775).
+- PR Migration/API fixtures: **PASS**, run [49339780762](https://github.com/brusvv/server-deployment/actions/runs/49339780762).
 
-Next implementation boundary: preserve editor and diff UX, create a typed plan after validating the edited document, bind the candidate document SHA-256 into the plan, acquire a lock before rechecking the original override digest, publish a verified backup without overwrite, atomically replace and read back the override, and return a typed result. Keep pinned-checkout verification/expansion as preflight and do not trigger artifact rebuild or Panel synchronization as part of saving.
+Still required before Dispatcher registration:
+
+1. Add explicit fault injection for backup name collision, backup write/fsync/read-back failure, override replace failure and post-replace read-back failure.
+2. Review the recovery reference contract and make the operator-facing recovery instruction actionable without silently retrying or overwriting.
+3. Only after the complete fault matrix passes, register `routing.sources.edit` as a TUI-only mutating action and migrate the existing menu callsite.
+4. Keep provider selection, artifact generation/update, Panel synchronization and firewall operations separate.
+
+No VPS or production state was touched. PR #18 remains Draft and unmerged.
