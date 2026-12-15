@@ -524,3 +524,189 @@ with tempfile.TemporaryDirectory() as temp:
     assert snapshot_file.read_text(encoding="utf-8") == "operator edit\n"
 
 print("Generation source selection and isolated snapshot tests passed.")
+
+
+# Provider selection is a two-file compare-and-swap with a durable recovery journal.
+from routing.source_provider_transaction import (  # noqa: E402
+    apply_provider_selection_plan,
+    build_provider_selection_plan,
+    read_provider_selection_state,
+)
+from routing.whitelist.dlc import load_source_manifest  # noqa: E402
+import yaml  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+
+    default_manifest = load_source_manifest(overrides_path=None, provider_config_raw=None)
+    old_provider = {
+        "schema_version": 1,
+        "provider_id": "custom",
+        "repository": "https://github.com/brusvv/routing-sources.git",
+        "ref": "main",
+        "commit": commit,
+        "tags": ["proxy"],
+    }
+    old_provider_raw = yaml.safe_dump(old_provider, allow_unicode=True, sort_keys=False).encode()
+    provider_path.write_bytes(old_provider_raw)
+    os.chmod(provider_path, 0o600)
+    before_provider, before_override = read_provider_selection_state(provider_path, override_path)
+    candidate_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(default_manifest["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(default_manifest["client_whitelist"]["extra_domains"]),
+            "extra_cidrs": list(default_manifest["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    candidate_override_raw = yaml.safe_dump(
+        candidate_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=before_provider,
+        expected_override_raw=before_override,
+    )
+    result = apply_provider_selection_plan(
+        plan,
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "verified", result.to_dict()
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == candidate_override_raw
+    assert not (state_dir / ".domain-provider-selection.transaction.json").exists()
+    assert not list(state_dir.glob("*.backup")) and not list(state_dir.glob("*.stage"))
+
+# A second-file publication failure restores both original files.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    old_provider_raw = yaml.safe_dump(old_provider, allow_unicode=True, sort_keys=False).encode()
+    old_override_raw = yaml.safe_dump(candidate_override, allow_unicode=True, sort_keys=False).encode()
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    import routing.source_provider_transaction as provider_tx
+    real_replace = provider_tx.os.replace
+    failed_once = {"value": False}
+    def fail_second_publish(source, destination):
+        if Path(destination) == override_path and not failed_once["value"]:
+            failed_once["value"] = True
+            raise OSError("injected second publication failure")
+        return real_replace(source, destination)
+    provider_tx.os.replace = fail_second_publish
+    try:
+        result = apply_provider_selection_plan(
+            plan, provider_path=provider_path, override_path=override_path,
+            provider_candidate=None, override_candidate=candidate_override_raw,
+        )
+    finally:
+        provider_tx.os.replace = real_replace
+    assert result.status.value == "failed", result.to_dict()
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == old_override_raw
+    assert not (state_dir / ".domain-provider-selection.transaction.json").exists()
+
+# A process interruption after the first rename is rolled back before retry.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    def interrupt_second_publish(source, destination):
+        if Path(destination) == override_path:
+            raise KeyboardInterrupt()
+        return real_replace(source, destination)
+    provider_tx.os.replace = interrupt_second_publish
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected process interruption did not escape")
+    finally:
+        provider_tx.os.replace = real_replace
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert journal.is_file()
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "verified", result.to_dict()
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == candidate_override_raw
+    assert not journal.exists()
+
+# A stale second resource invalidates the combined plan before either write.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    override_path.write_bytes(candidate_override_raw)
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "failed"
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == candidate_override_raw
+
+print("Provider selection transaction, rollback and interruption recovery tests passed.")
