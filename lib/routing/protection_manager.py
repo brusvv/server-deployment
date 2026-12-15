@@ -228,7 +228,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
     provider_before, override_before = read_provider_selection_state(provider_path, override_path)
     current_override, _ = load_source_override(override_path, raw_content=override_before)
 
-    print(_operator_text("\\nClient Whitelist domain source provider:", "\\nИсточник доменов Client Whitelist:"))
+    print(_operator_text("\nClient Whitelist domain source provider:", "\nИсточник доменов Client Whitelist:"))
     print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
     print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
     print("  3. " + _operator_text("Custom GitHub repository (data/<tag> files)", "Собственный репозиторий GitHub (файлы data/<tag>)"))
@@ -255,7 +255,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
     repository = ""
     ref = ""
     if choice == "2":
-        print(_operator_text("\\nRoscomVPN proxy-compatible domain categories:", "\\nКатегории RoscomVPN, совместимые с прокси:"))
+        print(_operator_text("\nRoscomVPN proxy-compatible domain categories:", "\nКатегории RoscomVPN, совместимые с прокси:"))
         for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
             print(f"  {index}. {tag}")
         print(_operator_text(
@@ -371,8 +371,8 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
 
     print_json({"action_plan": plan.to_dict()})
     print(_operator_text(
-        f"\\nSelected provider: {provider_id}\\nRepository: {repository}\\nRef: {ref}\\nCommit: {commit}\\nDLC tags: {len(tags)}\\nPreserved extra domains: {len(domains)}\\nPreserved CIDRs: {len(cidrs)}\\nBoth source files will be updated under one recoverable transaction. Generated Client Whitelist artifacts must be rebuilt separately; Panel and firewall state will not change.",
-        f"\\nВыбранный источник: {provider_id}\\nРепозиторий: {repository}\\nRef: {ref}\\nCommit: {commit}\\nDLC-тегов: {len(tags)}\\nСохранено дополнительных доменов: {len(domains)}\\nСохранено CIDR: {len(cidrs)}\\nОба файла будут изменены одной транзакцией с восстановлением. Артефакты Client Whitelist потребуется пересобрать отдельно; Panel и firewall не изменяются."
+        f"\nSelected provider: {provider_id}\nRepository: {repository}\nRef: {ref}\nCommit: {commit}\nDLC tags: {len(tags)}\nPreserved extra domains: {len(domains)}\nPreserved CIDRs: {len(cidrs)}\nBoth source files will be updated under one recoverable transaction. Generated Client Whitelist artifacts must be rebuilt separately; Panel and firewall state will not change.",
+        f"\nВыбранный источник: {provider_id}\nРепозиторий: {repository}\nRef: {ref}\nCommit: {commit}\nDLC-тегов: {len(tags)}\nСохранено дополнительных доменов: {len(domains)}\nСохранено CIDR: {len(cidrs)}\nОба файла будут изменены одной транзакцией с восстановлением. Артефакты Client Whitelist потребуется пересобрать отдельно; Panel и firewall не изменяются."
     ))
     answer = input_fn(_operator_text(
         "Apply this exact provider-selection plan? [y/N]: ",
