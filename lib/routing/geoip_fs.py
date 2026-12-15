@@ -214,6 +214,67 @@ class GeoIPTransactionFS:
             os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode,
         )
 
+    def read_regular(
+        self, directory: str, name: str, *, limit: int,
+        label: str, require_private: bool = False,
+    ) -> bytes | None:
+        """Read a bounded regular file through a pinned directory descriptor."""
+        try:
+            fd = self.open_file(directory, name, os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise GeoIPFilesystemError(f"Cannot open {label}: {name}: {exc}") from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size < 0 or info.st_size > limit:
+                raise GeoIPFilesystemError(f"{label} is not a bounded regular file: {name}")
+            if require_private and (
+                info.st_uid != os.geteuid()
+                or info.st_nlink != 1
+                or info.st_mode & 0o077
+            ):
+                raise GeoIPFilesystemError(
+                    f"{label} must be owned by the effective user, single-link and private: {name}"
+                )
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                block = os.read(fd, min(1024 * 1024, limit + 1 - total))
+                if not block:
+                    break
+                total += len(block)
+                if total > limit:
+                    raise GeoIPFilesystemError(f"{label} exceeds its size limit: {name}")
+                chunks.append(block)
+            if total != info.st_size:
+                raise GeoIPFilesystemError(f"{label} changed while being read: {name}")
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+
+    def write_exclusive(
+        self, directory: str, name: str, raw: bytes, mode: int = 0o600,
+    ) -> None:
+        """Create, write and fsync a new regular file without pathname resolution."""
+        fd = self.create_exclusive(directory, name, mode)
+        try:
+            os.fchmod(fd, mode)
+            view = memoryview(raw)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise GeoIPFilesystemError(f"Short write while creating GeoIP resource: {name}")
+                view = view[written:]
+            os.fsync(fd)
+        except Exception:
+            try:
+                self.unlink(directory, name, missing_ok=True)
+            finally:
+                os.close(fd)
+            raise
+        os.close(fd)
+
     def stat(self, directory: str, name: str) -> os.stat_result:
         return os.stat(
             self._basename(name), dir_fd=self.directory_fd(directory),
