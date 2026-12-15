@@ -46,7 +46,7 @@ def main() -> None:
                 assert requires_tty is False, action_id
             assert action.get("ownership_gate") == "not_applicable_read_only", action_id
         else:
-            assert action_id in {"backup.create", "routing.generation.source.select", "routing.sources.edit"}, action_id
+            assert action_id in {"backup.create", "routing.generation.source.select", "routing.sources.edit", "routing.dlc.prepare"}, action_id
             assert action.get("mutates_host") is True
             assert requires_tty is True and action.get("requires_root") is True
             assert entrypoints == {"tui"}
@@ -228,6 +228,34 @@ def main() -> None:
             assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
             assert "requires an interactive TTY" in no_tty.stderr
 
+        if action_id == "routing.dlc.prepare":
+            assert action.get("safety_class") == "mutating"
+            assert action.get("entrypoints") == ["tui"]
+            assert action.get("requires_tty") is True and action.get("requires_root") is True
+            assert action.get("adapter", {}).get("argv") == ["prepare-dlc-action"]
+            assert action.get("mutation", {}).get("locks") == [
+                "generation-snapshot-exclusive-flock", "pinned-dlc-checkout-exclusive-flock"
+            ]
+            assert action.get("mutation", {}).get("cli_exposure") == "disabled"
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc-action' in dispatcher
+            assert "management_action routing.dlc.prepare" in tui
+            assert "routing.dlc.prepare" not in cli
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc' not in tui
+            no_tty = subprocess.run(
+                [
+                    "bash", "-c",
+                    'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action routing.dlc.prepare',
+                    "management-action-tty-test", str(ROOT),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
+            assert "requires an interactive TTY" in no_tty.stderr
+
         if action_id == "routing.generation.source.select":
             assert action.get("safety_class") == "mutating"
             assert action.get("entrypoints") == ["tui"]
@@ -308,7 +336,7 @@ def main() -> None:
 
         result = action.get("result", {})
         assert result.get("success_exit_codes") == [0], action_id
-        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else [1]
+        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else ([1, 2, 3, 130] if action_id == "routing.dlc.prepare" else [1])
         assert result.get("failure_exit_codes") == expected_failure_codes, action_id
         assert result.get("usage_exit_code") == 2, action_id
 
