@@ -1279,3 +1279,47 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 5. Keep Xray Resource Directory activation, RemnaNode/Config Profile changes, reload/restart and VPS mutations out of scope until separately audited and explicitly approved.
 
 **Current disposition:** backend transaction passes the exact-head CI gate, but is not yet a user-facing CLI/TUI action and does not activate runtime GeoIP.
+
+ 
+## 39. Current branch refresh — GeoIP crash recovery and refactoring baseline (2026-12-15)
+
+Exact branch HEAD: `f6835ee21bd868cb2c7264a677b6224fb7a3090a`.
+
+### Current validation
+
+- Push shell checks: **PASS**, run [49447902834](https://github.com/brusvv/server-deployment/actions/runs/49447902834).
+- PR shell checks: **PASS**, run [49447911453](https://github.com/brusvv/server-deployment/actions/runs/49447911453).
+- Remnawave user migration fixtures: **PASS**, run [49447911545](https://github.com/brusvv/server-deployment/actions/runs/49447911545).
+- PR #18 remains open and Draft; current base is `feature/sni-cutover-manager-design`. No live VPS, Panel, node or firewall acceptance is implied.
+
+### GeoIP transaction follow-up
+
+The orphan stage/backup cleanup from §38 is implemented. Recovery runs under the dedicated GeoIP lock, reconciles the journal first, then removes only exact transaction-temp filename matches that are regular files owned by the effective user, have one hard link, have no group/other permission bits and are at least 24 hours old. It fsyncs the affected target directory after deletion. The test verifies an old private orphan is removed while a recent file and unrelated operator data are preserved.
+
+The scan currently stops after 128 matching candidate names per target directory. It does **not** cap the number of unrelated directory entries traversed before those matches; add an independent total-entry budget before describing the directory traversal itself as strictly bounded.
+
+Crash-recovery regression now interrupts at each durable pre-commit boundary (`PREPARED`, `APPLYING`, provider-config publication and artifact publication), invokes recovery, and verifies that the exact original config/cache pair is restored and the journal removed. The test also retains the earlier post-first-replacement crash scenario, successful rollback after a later publication failure, committed-pair cleanup recovery, stale-state checks, path-alias checks and isolation from GeoSite/Client Whitelist state.
+
+The backend remains deliberately isolated:
+- no registered action or menu entry;
+- no shared-dispatcher or CLI route;
+- no Xray Resource Directory activation;
+- no Remnawave Config Profile mutation or service reload;
+- result remains `runtime_active: false`.
+
+### Current management/action metrics
+
+- 30 registered actions: 25 read-only, five mutating.
+- 60 menu callsites / 56 distinct action IDs.
+- 32 shared-dispatcher and 28 legacy-direct callsites.
+- All 24 read-only callsites use the dispatcher.
+- Eight mutating callsites use the dispatcher; 27 mutating and one destructive callsite remain direct.
+- All registered mutating actions are TUI-only.
+
+The completed and remaining mutation workflows, limitations and continuation order are summarized in the current branch checkpoint and management UI inventory.
+
+### Completion estimate
+
+Overall repository refactor: **approximately 50% complete (47–53% uncertainty range)**. This is a weighted estimate and does not mean half of the user-visible feature set is production-ready.
+
+Next, prioritize full Client Whitelist input-plan/lock coverage and honest local-artifact-versus-Panel partial outcomes. Keep GeoIP runtime activation as a separate change after the backend transaction and resource-path ownership have been independently audited.
