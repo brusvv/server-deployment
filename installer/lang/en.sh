@@ -202,6 +202,7 @@ declare -gA MENU_TEXT=(
   [manage_done]="Operation completed."
   [manage_failed]="Operation failed."
   [manage_cancelled]="Cancelled; no changes were applied."
+  [manage_partial]="Partially completed; review the resource outcomes above."
   [manage_root_required]="Run the installer with sudo to manage this server."
   [manage_invalid]="Invalid selection."
   [press_enter]="Press Enter to continue..."
