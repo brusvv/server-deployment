@@ -578,7 +578,7 @@ Next: re-audit the remaining mutating legacy-direct actions by resource lifecycl
 
 ---
 
-## Current management UI/action inventory — implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` (2026-12-15)
+## Current management UI/action inventory — implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`; branch inventory refreshed at `d8344afd5ade24f6a86c523555304b6528466c6b` (2026-12-15)
 
 This source refresh supersedes the older inventory counts above.
 
