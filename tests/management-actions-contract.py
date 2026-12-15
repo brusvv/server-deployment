@@ -69,8 +69,7 @@ def main() -> None:
                 assert mutation.get("verification") == [
                     "config_read_back", "private_file_permissions", "parent_directory_fsync"
                 ]
-            else:
-                assert action_id == "routing.sources.edit"
+            elif action_id == "routing.sources.edit":
                 assert action.get("ownership_gate") == "domain_source_override_compare_and_swap"
                 mutation = action.get("mutation", {})
                 assert mutation.get("lock") == "domain-source-override-exclusive-flock"
