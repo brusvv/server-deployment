@@ -74,4 +74,6 @@ Added deterministic tests proving that after opening a directory FD, renaming th
 
 **Integration status:** this is a foundational primitive only. `geoip_cache.py` still uses path-based operations for lock, journal, target publication, recovery and cleanup. The transaction is not yet descriptor-relative and must not be described as race-resistant. The next slice must pin all required directory FDs before acquiring the lock and then convert lock/journal operations without mixing pathname and dirfd operations in a transaction.
 
-**Validation:** CI for exact HEAD `05e0555f8dd5244951f3192e430b7f2fcb4a3072` is pending; no acceptance claim is made until Fast/static, Integration/filesystem and Migration/API fixtures finish.
+**Follow-up validation:** the helper was subsequently hardened to fail closed when the platform lacks the required dirfd/no-follow primitives (commit `5cf765eee60b5e1b2b82334f819fecf5895384e4`). Exact-HEAD CI for that commit passed: Push Fast/static and Integration/filesystem (run `49645426668`); PR Fast/static and Integration/filesystem (run `49645441460`); PR Migration/API fixtures (run `49645441482`). The PR remains Draft and mergeable.
+
+**Remaining limitation:** these checks validate the preparatory helper only. `geoip_cache.py` still performs transaction lock, journal, staging, publication, rollback, recovery and orphan cleanup through pathnames. No transaction-level TOCTOU closure is claimed.
