@@ -613,6 +613,10 @@ def build_routing_dlc_prepare_plan(
         _inspect(resource_id="checkout:dlc", kind="pinned_dlc", target=dlc_target,
                  repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
     )
+    if generation_owner == "external" and observations[0].worktree_clean is not True:
+        raise RoutingDLCPreparePlanError(
+            "local generation source must have a clean worktree so its manifest is bound to HEAD"
+        )
     config_after = tuple(
         read_config_file_secure(path, config_id)[1]
         for path, config_id in zip(config_paths, config_ids)
