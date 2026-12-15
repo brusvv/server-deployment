@@ -2,7 +2,7 @@
 
 **Latest implementation baseline:** `c90c9f63e7766c4b7214feaa90158ac3f8538937` (2026-12-14; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore are fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions, `backup.create` and `routing.generation.source.select` use the shared dispatcher; the typed plan/result contract is consumed by the first config-only mutation workflow. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
+**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and four mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md) and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
 
 ## 1. Execution policy
 
@@ -807,6 +807,8 @@ After this slice, run exact-HEAD Fast/static, Integration/filesystem and Migrati
 
 ## 26. `routing.dlc.prepare` — read-only resolver and target-observation checkpoint (2026-12-14)
 
+> Historical resolver-only checkpoint. The apply primitives, orchestration, TUI dispatcher integration and current CI evidence are recorded in §27 below.
+
 Implementation HEAD before this documentation update: `903b3380f126dbced0fa52b7007b0b613b6a8635`.
 
 The read-only resolver is implemented in `lib/routing/dlc_prepare.py` and registered in the fast test suite. It resolves GitHub generation source in an isolated temporary clone, resolves the immutable commit SHA, validates the source manifest, inspects generation/DLC targets independently, and builds an `ActionPlanV2` with per-resource ownership and typed observations. Local generation source is represented as external; GitHub snapshot and pinned DLC are managed.
@@ -898,23 +900,53 @@ This section supersedes older immediate-next-step descriptions and action counts
 ### Verified progress
 
 - All catalogued read-only management actions have moved to the shared dispatcher.
-- Three mutating actions have bounded typed lifecycles: `backup.create`, `routing.generation.source.select`, and `routing.sources.edit`.
+- Four mutating TUI-only actions have bounded typed lifecycles: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, and `routing.dlc.prepare`.
 - The common result contract now supports `PARTIAL` and per-resource outcomes.
-- `ActionPlanV2` and the read-only `routing.dlc.prepare` planner have been added, including independent resource observations and lock-time stale-state checks.
-- Current action inventory: 28 registered actions (25 read-only, three mutating); 60 menu callsites (30 shared, 30 legacy); legacy-direct callsites comprise 29 mutating and one destructive.
-- Exact current HEAD CI is green: push shell checks run 49411179376, PR shell checks run 49411164396, migration fixtures run 49411179306.
+- `ActionPlanV3` and the full `routing.dlc.prepare` planner/apply/orchestrator lifecycle are implemented, including secure manifest fingerprints, independent resource locks, exact-SHA/fast-forward checks and typed partial/recovery outcomes.
+- Current action inventory: 29 registered actions (25 read-only, four mutating); 60 menu callsites (31 shared, 29 legacy); legacy-direct callsites comprise 28 mutating and one destructive.
+- Exact implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` passed PR Fast/static + Integration/filesystem (run 49426329904) and Migration/API fixtures (run 49426329876).
 
 ### Next implementation order
 
-1. Remove the duplicate `ResourceOutcome` definition and add a contract/static regression.
-2. Finish the DLC prepare plan/apply boundary: typed configuration fingerprints, safe lock lease ownership, lock-time config/manifest revalidation, exact-commit writer primitives, per-resource partial outcomes, and recovery-path preservation. Keep it out of the dispatcher until its fault matrix passes.
-3. Convert provider selection into a multi-file transactional workflow covering provider config and source overrides. Preserve existing prompts but add one combined plan, explicit confirmation, lock/CAS, staged publication, final verification and recovery handling.
-4. Continue migration of the remaining 29 mutating legacy callsites in bounded resource-lifecycle groups; do not bulk-route them.
-5. Define and implement a common TUI/CLI result renderer for verified, cancelled, failed, partial and recovery-required results. Keep mutating CLI routes disabled until each workflow has its own acceptance.
-6. Make action metadata reduce duplicated CLI/dispatcher definitions without dynamic evaluation or arbitrary function dispatch.
-7. Reconcile the complete navigation graph, visibility predicates, state probes and external-tool handoffs; then implement the target task-oriented menu.
-8. Continue P0 work on transactional restore and ownership-aware uninstall. Both remain fail-closed.
-9. Complete the remaining configuration, Remnawave API, MTProxyL/HAProxy, routing/firewall, migration, WARP/MASQUE and cascade lifecycle audits and disposable-VM/runtime acceptance.
+1. Convert provider selection into a multi-file transactional workflow covering provider config and source overrides. Preserve existing prompts but add one combined plan, explicit confirmation, lock/CAS, staged publication, final verification and recovery handling.
+2. Continue migration of the remaining 28 mutating legacy callsites in bounded resource-lifecycle groups; do not bulk-route them.
+3. Define and implement a common TUI result renderer for verified, cancelled, failed, partial and recovery-required outcomes. The current `manage_run()` special-cases partial/recovery feedback only for `routing.dlc.prepare`; do not imply a uniform typed renderer exists.
+4. Make action metadata reduce duplicated CLI/dispatcher definitions without dynamic evaluation or arbitrary function dispatch.
+5. Reconcile the complete navigation graph, visibility predicates, state probes and external-tool handoffs; then implement the target task-oriented menu.
+6. Continue P0 work on transactional restore and ownership-aware uninstall. Both remain fail-closed.
+7. Complete the remaining configuration, Remnawave API, MTProxyL/HAProxy, routing/firewall, migration, WARP/MASQUE and cascade lifecycle audits and disposable-VM/runtime acceptance.
+
+## 27. `routing.dlc.prepare` — apply lifecycle and dispatcher migration (2026-12-15)
+
+Implementation HEAD: `204b36345347b478024d300f7961d05257ef2b09`.
+
+### Delivered
+
+- `ActionPlanV3` resolves Generation and DLC as separate resources with independent ownership/observations and exact planned commit SHAs.
+- Config reads use the secure single-FD/no-follow path. In local Generation mode, the manifest bytes are securely read once, those exact bytes are passed to the YAML parser, and their fingerprint is included in the plan. Dirty local worktrees remain supported; changing the manifest after preview invalidates the plan.
+- Generation and DLC apply primitives use independent sibling flock files held through fetch/checkout/final verification. New Generation clones are non-shallow; existing shallow snapshots are deepened before fast-forward ancestry checks.
+- Both resources fetch and verify the exact planned commit. Existing checkouts advance only by fast-forward. New-clone cleanup and existing-checkout rollback are attempted on failure; unverifiable cleanup/rollback returns `RECOVERY_REQUIRED` with the affected path.
+- The in-process orchestrator preserves both resource outcomes. If Generation succeeds and DLC fails, it returns `PARTIAL`; it never performs cross-resource rollback. No durable journal is claimed.
+- The Domain Sources menu now invokes `management_action routing.dlc.prepare`. The action is registered as mutating, root-required, TTY-required and TUI-only. The allow-listed dispatcher validates arguments, TTY and root; the Python adapter independently enforces root/TTY, displays the plan and asks for explicit confirmation. The legacy direct `prepare-dlc` parser branch was removed.
+- `manage_run()` distinguishes exit code 3 as partial completion and exit code 2 for this action as recovery-required, with English and Russian messages.
+
+### Regression coverage
+
+Tests in `tests/routing-dlc-prepare-resolver.py` cover secure config/manifest observations, local dirty-source support, stale local manifest rejection, exact-SHA Generation/DLC checkouts, branch movement after planning, shallow-history deepening, fast-forward rejection, lock lifetime for both resources, DLC idempotency, rollback/cleanup fault injection, orchestrator partial/recovery semantics and local Git fixtures. `tests/management-actions-contract.py` verifies registry metadata, TUI-only exposure, dispatcher guards, removal of the legacy route and partial/recovery UI feedback.
+
+### Exact-HEAD CI
+
+For implementation HEAD `204b36345347b478024d300f7961d05257ef2b09`:
+
+- PR Fast/static regressions: **PASS**, run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904).
+- PR Integration/filesystem regressions: **PASS**, same run.
+- Migration/API fixtures: **PASS**, run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876).
+
+CI proves repository tests only. No VPS, Panel, firewall, live traffic or production state was touched. PR #18 remains Draft and unmerged.
+
+### Next bounded implementation slice
+
+Provider selection (`routing.sources.provider.select`) remains legacy-direct and writes provider config and source overrides separately. Audit it as a multi-file transaction: bind both original fingerprints and candidate digests, lock the complete read/validate/publish sequence, stage both files, verify both final paths, and define recovery for partial publication. Do not combine provider selection with Client Whitelist artifact generation, Panel synchronization or firewall changes.
 
 ### Completion estimate
 
