@@ -603,4 +603,4 @@ The menu wrapper now distinguishes partial completion and recovery-required resu
 
 Provider selection remains legacy-direct and performs separate writes to provider configuration and source overrides. It is the next bounded multi-file mutation workflow to audit.
 
-The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Branch Checkpoint](../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md).
+The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).
