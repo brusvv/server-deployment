@@ -142,8 +142,8 @@ Latest focused source baseline: branch HEAD 4d9643bab9279ec14aecfe8054c1a86889c4
 
 - installer/manage.sh still renders the old nine-item menu: Backups, Diagnostics, Routing, Network services, Data transfer, Remnawave API setup, External panels, Uninstall and Overview. Overview remains option 9.
 - config/management-actions.json contains 27 actions: 25 read-only and two mutating TUI-only actions (backup.create and routing.generation.source.select).
-- config/management-menu-actions.json contains 60 entries and 56 distinct action IDs: 29 shared_dispatcher and 31 legacy_direct. The 31 legacy entries comprise 30 mutating and one destructive entry.
-- All catalogued read-only menu actions use the shared dispatcher. The generation-source selector is now the second mutating dispatcher action.
+- config/management-menu-actions.json contains 60 entries and 56 distinct action IDs: 31 shared_dispatcher and 29 legacy_direct. The 29 legacy entries comprise 28 mutating and one destructive entry.
+- All catalogued read-only menu actions and four mutating TUI-only actions use the shared dispatcher: `backup.create`, `routing.generation.source.select`, `routing.sources.edit` and `routing.dlc.prepare`.
 - The generation-source selector displays a fingerprinted ActionPlan, requires y/yes on a real TTY, uses flock, revalidates the SHA-256 fingerprint, atomically replaces the config, fsyncs the parent directory and verifies read-back/permissions. Tests cover stale plans, concurrent writers, pre-publication failure and recovery_required after post-publication verification failure. It has no durable journal or automatic rollback.
 - backup.create retains its separate specialized operation journal and reconciliation. That journal is not shared with generation-source selection.
 - The JSON registry/catalog remain validated metadata; the runtime dispatcher and CLI parser are still handwritten Bash case statements.
@@ -255,7 +255,7 @@ manage.sh migration users audit|plan|run
 manage.sh update check|plan|apply
 ```
 
-This grammar is a target, not a claim that the commands are currently implemented. Status maps to system.overview.inspect; doctor is a diagnostic suite with explicit check IDs; inspect remains read-only. The current CLI has no manage.sh backup create or generation-source selection route. Both mutating actions are TUI-only. The separate install.sh backup create maintenance entrypoint remains protected by root and real-TTY confirmation.
+This grammar is a target, not a claim that the commands are currently implemented. Status maps to system.overview.inspect; doctor is a diagnostic suite with explicit check IDs; inspect remains read-only. The current CLI has no manage.sh backup create or generation-source selection route and exposes no mutating management actions. All four registered mutating actions are TUI-only. The separate install.sh backup create maintenance entrypoint remains protected by root and real-TTY confirmation.
 
 ## 6. Action lifecycle and CLI exposure
 
