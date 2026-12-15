@@ -1416,3 +1416,14 @@ The repository-wide refactoring estimate remains approximately 50% (47–53% unc
 - This remains preparatory infrastructure, not transaction integration. `geoip_cache.py` remains path-based for lock, journal, staging, publication, rollback, recovery and cleanup. Do not claim TOCTOU closure.
 - Next: implement one transaction-scoped filesystem context that pins state/routing/sources/cache/transaction directory FDs and provides descriptor-relative primitives for every resource operation. Migrate the transaction as a cohesive unit; do not mix pathname and dirfd operations within a transaction.
 - ActionPlan/ActionResult, CLI/TUI, Xray activation and production mutation remain gated.
+
+
+## GeoIP descriptor-relative transaction context — implementation slice 2 (2026-12-16)
+
+- Added `GeoIPTransactionFS` to pin the state/routing/sources/cache/geoip-transactions directory FDs and expose basename-only descriptor-relative filesystem operations.
+- Added deterministic directory-substitution tests for routing, cache and transaction directories, plus FD lifecycle and fail-closed capability tests.
+- Tightened capability detection to cover the required dirfd and FD-listing operations. Corrected the rename wrapper to call the checked `os.rename` primitive.
+- Slice 1 exact HEAD `5cf765e` passed Push/PR Fast/static, Integration/filesystem and PR Migration/API fixtures. Slice 2 context/test HEAD `aebd858` passed the same three CI categories. Corrective HEAD `81353dd` is pending exact-head validation.
+- **Not integrated:** `geoip_cache.py` remains pathname-based. This context does not yet protect the actual transaction. Do not claim TOCTOU closure.
+- Next: migrate the complete apply/recovery transaction to the context in one cohesive change, preserving phase ordering, rollback/recovery semantics, orphan limits and all existing fault-injection tests. No mixed pathname/dirfd transaction.
+- GeoIP remains isolated; `runtime_active: false`. ActionPlan/ActionResult and CLI/TUI remain gated.
