@@ -196,8 +196,13 @@ def load_provider_config(
             return None, None
         if not isinstance(raw, bytes) or not raw or len(raw) > 64 * 1024:
             raise SourceProviderError("Domain provider config is empty or too large")
-        info = target.stat(follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+        try:
+            info = target.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and (
+            not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+        ):
             raise SourceProviderError("Domain provider config must be a regular file with mode 0600")
         if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
             raise SourceProviderError("Domain provider directory must have mode 0700")
