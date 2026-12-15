@@ -601,6 +601,6 @@ The local Generation manifest is securely read once and the exact bytes passed t
 
 The menu wrapper now distinguishes partial completion and recovery-required results in English and Russian. Detailed design and fault-injection coverage are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
 
-Provider selection remains legacy-direct and performs separate writes to provider configuration and source overrides. It is the next bounded multi-file mutation workflow to audit.
+Provider selection remains legacy-direct and performs separate writes to provider configuration and source overrides. The current backend writes/removes the provider file before publishing the override file, without a combined lock/CAS, final plan confirmation or rollback/journal. It reads the previous override before prompting, so a concurrent editor can be overwritten. The provider writer lacks parent-directory fsync/read-back; the v2fly removal path lacks directory fsync. It bypasses the safer override editor save helper. See §28 of [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md) for the audited file paths and required transaction contract.
 
 The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).
