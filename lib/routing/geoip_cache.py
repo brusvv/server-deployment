@@ -41,6 +41,7 @@ _ABSENT = "absent"
 _MAX_JOURNAL_BYTES = 64 * 1024
 _ORPHAN_MIN_AGE_SECONDS = 24 * 60 * 60
 _MAX_ORPHANS_PER_DIRECTORY = 128
+_MAX_DIRECTORY_ENTRIES_SCANNED = 4096
 _PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
 
 
@@ -265,11 +266,13 @@ def _cleanup_orphaned_stages(config: Path, artifact: Path, *, now: float | None 
         except FileNotFoundError:
             continue
         inspected = 0
+        scanned = 0
         changed = False
         try:
             for entry in entries:
-                if inspected >= _MAX_ORPHANS_PER_DIRECTORY:
+                if scanned >= _MAX_DIRECTORY_ENTRIES_SCANNED or inspected >= _MAX_ORPHANS_PER_DIRECTORY:
                     break
+                scanned += 1
                 if not pattern.fullmatch(entry.name):
                     continue
                 inspected += 1

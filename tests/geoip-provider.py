@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -523,5 +524,54 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
         assert config_path.read_bytes() == before_config, f"{crash_point}: config not restored"
         assert artifact_path.read_bytes() == before_artifact, f"{crash_point}: cache not restored"
         assert not journal.exists(), f"{crash_point}: recovered journal was not cleaned"
+
+
+
+# The orphan cleaner also has a hard total-entry budget, not only a match budget.
+import routing.geoip_cache as geoip_cache_module  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    late_candidate = config_path.parent / ("." + config_path.name + "." + "c" * 32 + ".stage")
+    late_candidate.write_bytes(b"must remain outside scan budget")
+    os.chmod(late_candidate, 0o600)
+    old = __import__("time").time() - 48 * 60 * 60
+    os.utime(late_candidate, (old, old))
+
+    class FakeEntry:
+        def __init__(self, name: str):
+            self.name = name
+
+    class FakeScan:
+        def __init__(self, entries):
+            self._entries = iter(entries)
+            self.closed = False
+        def __iter__(self):
+            return self
+        def __next__(self):
+            return next(self._entries)
+        def close(self):
+            self.closed = True
+
+    scans = []
+    def bounded_scandir(path):
+        if Path(path) == config_path.parent:
+            entries = [FakeEntry(f"unrelated-{i}") for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)]
+            entries.append(FakeEntry(late_candidate.name))
+        else:
+            entries = []
+        scan = FakeScan(entries)
+        scans.append(scan)
+        return scan
+
+    with patch.object(geoip_cache_module.os, "scandir", side_effect=bounded_scandir):
+        removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    assert removed == 0
+    assert late_candidate.exists(), "candidate beyond total scan budget must not be inspected"
+    assert all(scan.closed for scan in scans), "scandir handles must always be closed"
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
