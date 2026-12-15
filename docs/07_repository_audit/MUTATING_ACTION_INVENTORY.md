@@ -260,3 +260,34 @@ The shared result contract has `ActionStatus.PARTIAL`, `ResourceOutcome`, and pe
 The duplicate `ResourceOutcome` definition reported by the earlier audit is resolved; the current `lib/management/action_contracts.py` contains one definition. Keep contract changes covered by the dedicated fast/static regression.
 
 Exact-HEAD CI is green for code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`: [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49433598008) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49433597968).
+
+ 
+## Current mutating-action baseline — exact branch HEAD `f6835ee21bd868cb2c7264a677b6224fb7a3090a` (2026-12-15)
+
+The current counts are unchanged from the code/test baseline `decc083`; the later commits in this branch add GeoIP provider/cache backend work, not new management action callsites.
+
+| Metric | Current |
+|---|---:|
+| Registered actions | 30 |
+| Read-only registered actions | 25 |
+| Mutating registered actions | 5 |
+| Catalogued menu callsites | 60 |
+| Distinct action IDs | 56 |
+| Shared-dispatcher callsites | 32 |
+| Legacy-direct callsites | 28 |
+| Legacy mutating callsites | 27 |
+| Legacy destructive callsites | 1 |
+
+All read-only callsites use the shared dispatcher. Eight mutating callsites are already migrated: `backup.create`, four Generation source-selection entries, `routing.sources.edit`, `routing.dlc.prepare` and `routing.sources.provider.select`. The remaining 27 mutating and one destructive callsites stay legacy-direct. Every registered mutating action is TUI-only; there is no mutating CLI route.
+
+### New backend that is not yet an action
+
+The Xray GeoIP provider/cache work adds a separate backend transaction, but no action ID, menu callsite or dispatcher route. It must not be counted as a migrated mutation. Its cache/config transaction reports `runtime_active: false` and does not touch the live Xray Resource Directory or Panel.
+
+### Priority remains
+
+1. Client Whitelist build/update: complete the typed all-input preview and lock/revalidation boundary; distinguish committed local artifact/sidecar from the independent Panel-template outcome and return explicit `PARTIAL` when appropriate.
+2. Client protection apply/disable/reconcile: separate local artifacts, Panel writes and lifecycle enforcement into independently observable resource outcomes.
+3. Server Guard, nftables, HAProxy/Xray inbound, WARP and Bridge: require capability and ownership evidence, scoped plan, explicit confirmation, revalidation, journal, read-back/runtime verification and recovery.
+4. Remnawave API setup/user migration and source-update apply/schedule paths: add workflow-specific secret-safe identities, resumability and recovery.
+5. Component removal and backup restore: remain fail-closed until ownership, staged publication/extraction and recovery acceptance are complete.
