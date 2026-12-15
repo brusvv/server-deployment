@@ -565,7 +565,9 @@ Push CI on the implementation HEAD passed Fast/static and Integration/filesystem
 No other mutating action was migrated in this increment.
 
 
-## 19. Domain source override lifecycle — implementation in progress
+## 19. Domain source override lifecycle — migrated to shared dispatcher (2026-12-14)
+
+> Historical implementation checkpoint. The migration is complete; current inventory and continuation order are in the verified-progress section and §27.
 
 The second config-only mutation slice is being hardened before it is registered with the shared Dispatcher.
 
@@ -612,7 +614,7 @@ Dispatcher registration completed:
 - The action result contract includes exit code 2 for `recovery_required`; the registry reflects this non-success outcome.
 - The menu catalog marks this callsite as `shared_dispatcher`.
 
-Updated inventory: **28** registered actions (25 read-only, three mutating); **60** menu entries / **56** distinct action IDs; **30** shared-dispatcher / **30** legacy-direct entries. The remaining legacy-direct entries comprise 29 mutating and one destructive action.
+Historical inventory at this checkpoint: **28** registered actions (25 read-only, three mutating); **60** menu entries / **56** distinct action IDs; **30** shared-dispatcher / **30** legacy-direct entries. Current counts are recorded in §27.
 
 Exact implementation-HEAD CI:
 - Push Fast/static + Integration/filesystem: **PASS**, run [49343597593](https://github.com/brusvv/server-deployment/actions/runs/49343597593).
@@ -627,7 +629,7 @@ No VPS or production state was touched. PR #18 remains Draft and unmerged.
 ## 20. Next mutating candidate audit — pinned DLC preparation
 
 
-> **Superseded audit snapshot:** the findings below describe the state before the independent checkout locks and fault handling were implemented. For the current implementation and remaining work, see §21 and [the routing prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+> **Superseded audit snapshot:** the findings below describe the state before the independent checkout locks and fault handling were implemented. For the current implementation and remaining work, see §27 and [the routing prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
 
 The next audit candidate is `routing.dlc.prepare`, currently invoked directly by the Domain Sources menu.
 
@@ -666,6 +668,8 @@ The current implementation is only an audit candidate; no code migration has bee
 
 
 ## 21. Pinned DLC and generation-source checkout lifecycle — 2026-12-14
+
+> Historical backend-hardening checkpoint; superseded by the full plan/apply/orchestrator and dispatcher implementation in §27.
 
 Implementation HEAD: `9dfa3aacf6c7ad225d274fca4b46906a6b81545b`.
 
