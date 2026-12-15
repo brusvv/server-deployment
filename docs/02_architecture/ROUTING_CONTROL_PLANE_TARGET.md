@@ -220,6 +220,125 @@ The Remnawave subscription delivery layer should be treated as a separate adapte
 
 Current Remnawave documentation describes Mihomo, Xray JSON, sing-box and Base64 as the four principal subscription format families, while also documenting Stash and legacy Clash targets. This repository should support the principal formats first and make additional dialects explicit compatibility adapters.
 
+### User-managed Client Registry (custom client names)
+
+The operator must be able to add, rename, disable, clone and remove client identities without a code change. The list of client application names is user data, not a hard-coded enum.
+
+Keep three distinct registries/concepts:
+
+1. **Client identity registry** — free-form application names and the rules used to recognize subscription requests.
+2. **Core / compiler registry** — known engines and the formats that can be generated (Mihomo, sing-box, Xray JSON, Base64, Stash, etc.).
+3. **Capability registry** — versioned, evidence-backed features supported by a specific application/core/version combination.
+
+Adding an unknown application name must not require adding a new compiler when it consumes an already supported format. For example, an administrator can register `MyCustomClash`, identify it as a Mihomo-based client and map it to the existing Mihomo compiler. A genuinely new proprietary format still requires a dedicated compiler/adapter and tests; a custom name alone cannot create format support.
+
+#### Required client record
+
+Each client identity should support:
+
+- immutable machine `id` (slug/UUID), freely editable `display_name`, optional vendor, notes and enabled state;
+- one or more **variants** (for example Android, iOS, desktop, legacy app version), each independently detectable and mappable to a target;
+- one or more request matchers over subscription request headers;
+- explicit target compiler and output format;
+- optional Remnawave response type and selected Subscription Template;
+- target capability profile and tested app/core version;
+- sample User-Agent/header values, test evidence, last verification time and operator-provided notes;
+- stable ordering/priority and explicit fallback behavior.
+
+A suggested human-editable representation:
+
+```yaml
+clients:
+  - id: my-custom-vpn
+    display_name: "My Custom VPN"
+    vendor: "Example"
+    enabled: true
+    variants:
+      - id: android
+        label: "Android"
+        enabled: true
+        match:
+          operator: AND
+          conditions:
+            - header: user-agent
+              operator: CONTAINS
+              value: "mycustomvpn/"
+              case_sensitive: false
+            - header: x-device-os
+              operator: EQUALS
+              value: android
+              case_sensitive: false
+        target:
+          compiler: sing-box
+          format: sing-box-json
+          remnawave_response_type: SINGBOX
+          template_id: "<resolved-template-id>"
+        verification:
+          status: operator-tested
+          sample_user_agents:
+            - "MyCustomVPN/2.4.0 Android"
+          tested_app_version: "2.4.0"
+          tested_core_version: "1.12.x"
+```
+
+This is an illustrative target schema, not a currently accepted configuration file. The actual contract must be versioned and validated before implementation.
+
+#### Detection and Remnawave Response Rules
+
+Remnawave Response Rules are ordered from top to bottom; processing stops at the first matching rule. Conditions can inspect request headers such as `user-agent` and `x-device-os`, use AND/OR logic and supported comparison operators, and then select a response type and optional Subscription Template.
+
+Therefore:
+
+- Generate a distinct response rule for each enabled client variant that requires a different format/template.
+- Generate rule names from the user-defined display name and variant label, but use stable internal IDs for identity and updates.
+- Keep specific signatures above generic signatures and the catch-all fallback last.
+- Detect overlapping or shadowed matchers before apply; require an explicit operator decision when ambiguity remains.
+- Provide a **Test Client Match** function: paste sample headers, show every matching variant, the winning rule, selected response type/template and any fallback.
+- Provide a read-only import workflow where an operator can paste observed request headers from Remnawave's subscription-request inspector and save them as test fixtures.
+- Do not silently infer an engine from a friendly app name. The operator chooses or confirms the core/format mapping.
+- Treat User-Agent and other client-supplied headers as untrusted identification hints, never as authentication or authorization.
+
+Regex matchers should be an advanced option with input validation and bounded/safe matching. Prefer exact, prefix or substring matching for ordinary cases. Header names must be validated; missing headers must not accidentally match.
+
+#### Unknown clients and fallback
+
+Support a configurable default policy for requests that match no custom client variant:
+
+- use a chosen safe default response profile;
+- return a configured block/error response where appropriate; or
+- preserve the existing Remnawave fallback behavior.
+
+There must be exactly one clearly identified catch-all/fallback behavior per response-routing scope. Never silently send an unknown client a template whose format is unverified. Show fallback selection and its impact in the preview.
+
+#### Registry UI / operator flow
+
+The Routing UI should expose:
+
+1. **Add client** — enter any display name and optional vendor.
+2. **Add variant** — e.g. Android / iOS / desktop / legacy; allow multiple variants.
+3. **Detect client** — choose header, operator, value and case sensitivity; paste sample headers.
+4. **Select runtime and format** — choose an existing compiler target; mark the mapping unverified until tested.
+5. **Select template** — load available templates from Remnawave and choose the matching one when required.
+6. **Test matching** — show collisions, rule order and the actual winning variant for supplied headers.
+7. **Preview delivery** — show the generated Response Rule, response type, template and representative output-validation result.
+8. **Save disabled / enable after verification** — adding an entry must not immediately rewrite live Response Rules.
+9. **Apply / verify** — use the common deployment lifecycle and read the resulting rules back from Remnawave.
+
+CRUD actions should be exposed through stable action IDs and the same workflows in TUI and CLI. The menu must not make user-defined client names into executable identifiers.
+
+#### Capability and compatibility states
+
+Do not confuse "registered" with "supported". Track at least:
+
+- `REGISTERED` — name and matchers saved;
+- `MAPPED` — mapped to a known compiler/output format;
+- `UNVERIFIED` — mapping exists but has no test evidence;
+- `VERIFIED` — sample delivery and target validation passed for a declared version;
+- `INCOMPATIBLE` — target or requested policy features cannot be represented;
+- `DISABLED` — excluded from generated Response Rules.
+
+The registry should distinguish operator-provided evidence from automated verification. A successful response-format test does not prove that the client correctly applies every routing feature.
+
 ## 8. Deployment lifecycle
 
 The default deployment workflow is:
