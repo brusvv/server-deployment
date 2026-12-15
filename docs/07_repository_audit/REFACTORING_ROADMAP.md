@@ -1158,3 +1158,28 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 - The next Fast/static run on `8b4a4c3` passed the GeoIP provider tests but exposed a separate fixture assumption in `tests/routing-source-data.py`: it indexed the optional `_source_overrides_sha256` key even when no override document was applied. Changed the fixture to use the optional lookup; commit `fc7cc1efe0cb4786b9e61bcbb64d144c0ca7cb88`. Exact-head CI is pending.
 
 - The completed `74b2aa2` CI run had Integration/filesystem SUCCESS; Fast/static reached a third pre-existing test-contract issue after both GeoIP and optional-override checks passed. The stale-renderer fixture called `write_expansion()` without `expected_manifest`, which intentionally selects structural-only provenance validation; the assertion expected comparison against the current source manifest. Updated the fixture to pass `expected_manifest=manifest`, matching the stale-DLC test immediately below. Fix committed as `339ed0a327dfdb2b9222bab5a6e28f6dcdc142ed`. Await exact-HEAD CI.
+
+## 35. GeoIP Preview Plan — read-only freshness contract (2026-12-15)
+
+### Implemented
+
+- Added `build_geoip_preview_plan()` to the independent Xray GeoIP provider module.
+- The plan binds the exact XTLS release tag, Lite/Full asset identity, official asset/checksum URLs, database SHA-256 and size, protobuf entry count, actual parsed category inventory and operator-selected tags.
+- The candidate `geoip-provider.yaml` document is normalized and its exact serialized SHA-256 is included, without writing it.
+- The plan captures the current GeoIP provider-config digest and current artifact-target digest (including explicit absent state). Both paths are checked for symlinks and bounded regular-file reads.
+- Added canonical plan SHA-256 and `revalidate_geoip_preview_plan()`. Revalidation rejects a modified plan, changed provider config or changed target artifact.
+- Offline tests cover valid preview, no-write behavior, config/target staleness and plan tampering.
+
+### Explicit limitations
+
+- This is a read-only preview/freshness contract, not an apply transaction.
+- It does not publish the downloaded bytes, write provider config, create an artifact cache, touch the Xray Resource Directory, patch Config Profiles, reload Xray or restart RemnaNode.
+- The artifact target is caller-supplied and must be a future project-managed cache path; it is not assumed to be the active Xray data path.
+- The runtime resource directory, mounted paths, persistent ownership and active `geoip.dat` location remain unverified. No runtime publication target is approved.
+- A future apply workflow still needs a resource-scoped lock, verified staged bytes, durable journal, atomic config/artifact transaction, rollback and crash-recovery tests. It must preserve GeoSite state byte-for-byte.
+
+### CI evidence
+
+- The preceding exact head `bfa5339ef0e70419f217320d7376c147bf5994cd` completed both shell-check runs successfully and the Remnawave migration/API fixtures successfully.
+- The Preview Plan implementation and its new tests are committed after that head; their CI is pending and must pass on the new exact head before this slice is accepted.
+
