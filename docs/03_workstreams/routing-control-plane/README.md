@@ -69,6 +69,8 @@ The Client Registry must let an operator:
 
 A new client that uses a known format (for example a custom app built on Mihomo or sing-box) must be registerable without writing code. A new proprietary output format still requires a compiler adapter and tests.
 
+Keep compiler output and delivery channel separate: e.g. v2rayN custom routing JSON may be published as a remote rules URL while the subscription body remains XRAY_BASE64. A client may be registered as manual-only until its request signature is known; automatic per-client Response Rule selection requires a distinguishable request header or another verified delivery mechanism.
+
 Important Remnawave behavior: Response Rules are ordered, stop at the first match, and support request-header conditions. Keep specific client variants above broad matchers and the catch-all fallback last. User-Agent is untrusted metadata, not authentication.
 
 See the User-managed Client Registry section in the target architecture for the proposed record schema, states and workflow.
