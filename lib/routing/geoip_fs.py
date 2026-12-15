@@ -138,4 +138,113 @@ def open_child_directory(
         raise
 
 
-__all__ = ["GeoIPFilesystemError", "open_directory", "open_child_directory"]
+class GeoIPTransactionFS:
+    """Pin every directory used by one GeoIP transaction.
+
+    The context owns all descriptors it opens. Callers must use the descriptor-
+    relative methods below for every transaction resource and must not fall
+    back to pathname operations while this context is active.
+    """
+
+    _DIRECTORIES = ("routing", "sources", "cache", "geoip-transactions")
+
+    def __init__(self, state_root: str | os.PathLike[str], *, create: bool = True):
+        self.state_root = Path(state_root)
+        self._fds: dict[str, int] = {}
+        self._closed = False
+        root_fd = open_directory(self.state_root, create=create, private=True)
+        self._fds["state"] = root_fd
+        try:
+            routing_fd = open_child_directory(root_fd, "routing", create=create, private=True)
+            self._fds["routing"] = routing_fd
+            for name in ("sources", "cache", "geoip-transactions"):
+                self._fds[name] = open_child_directory(
+                    routing_fd, name, create=create, private=True,
+                )
+        except Exception:
+            self.close()
+            raise
+
+    def __enter__(self) -> "GeoIPTransactionFS":
+        if self._closed:
+            raise GeoIPFilesystemError("GeoIP transaction filesystem context is closed")
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for fd in reversed(tuple(self._fds.values())):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._fds.clear()
+
+    def directory_fd(self, directory: str) -> int:
+        if self._closed:
+            raise GeoIPFilesystemError("GeoIP transaction filesystem context is closed")
+        try:
+            return self._fds[directory]
+        except KeyError as exc:
+            raise GeoIPFilesystemError(f"Unknown GeoIP transaction directory: {directory}") from exc
+
+    @staticmethod
+    def _basename(name: str) -> str:
+        if not name or name in (".", "..") or "/" in name or "\\\\" in name:
+            raise GeoIPFilesystemError("GeoIP transaction resource must be a single basename")
+        return name
+
+    def open_file(
+        self, directory: str, name: str, flags: int = os.O_RDONLY, mode: int = 0o600,
+    ) -> int:
+        name = self._basename(name)
+        return os.open(
+            name, flags | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            mode, dir_fd=self.directory_fd(directory),
+        )
+
+    def create_exclusive(self, directory: str, name: str, mode: int = 0o600) -> int:
+        return self.open_file(
+            directory, name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode,
+        )
+
+    def stat(self, directory: str, name: str) -> os.stat_result:
+        return os.stat(
+            self._basename(name), dir_fd=self.directory_fd(directory),
+            follow_symlinks=False,
+        )
+
+    def replace(
+        self, source_directory: str, source_name: str,
+        target_directory: str, target_name: str,
+    ) -> None:
+        os.replace(
+            self._basename(source_name), self._basename(target_name),
+            src_dir_fd=self.directory_fd(source_directory),
+            dst_dir_fd=self.directory_fd(target_directory),
+        )
+
+    def unlink(self, directory: str, name: str, *, missing_ok: bool = False) -> None:
+        try:
+            os.unlink(self._basename(name), dir_fd=self.directory_fd(directory))
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
+
+    def fsync_directory(self, directory: str) -> None:
+        os.fsync(self.directory_fd(directory))
+
+    def list_names(self, directory: str) -> list[str]:
+        return os.listdir(self.directory_fd(directory))
+
+
+__all__ = [
+    "GeoIPFilesystemError", "GeoIPTransactionFS",
+    "open_directory", "open_child_directory",
+]
+
