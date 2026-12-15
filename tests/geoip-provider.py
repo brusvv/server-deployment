@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
+from routing.geoip_fs import (  # noqa: E402
+    GeoIPFilesystemError, open_child_directory, open_directory,
+)
 
 
 from routing.geoip_provider import (  # noqa: E402
@@ -1193,3 +1196,64 @@ with tempfile.TemporaryDirectory() as temp:
     assert external_backup_alias.read_bytes() == backup.read_bytes()
     assert backup.exists()
     assert journal.exists()
+
+
+# Descriptor-relative traversal pins the directory inode across pathname swaps.
+with tempfile.TemporaryDirectory(prefix="geoip-dirfd-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    routing = state / "routing"
+    moved = state / "routing-pinned"
+    outside = root / "outside"
+    routing.mkdir(parents=True, mode=0o700)
+    outside.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    os.chmod(routing, 0o700)
+    os.chmod(outside, 0o700)
+
+    routing_fd = open_directory(routing, private=True)
+    try:
+        routing.rename(moved)
+        routing.symlink_to(outside, target_is_directory=True)
+        pinned_fd = os.open(
+            "created-through-pinned-fd",
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=routing_fd,
+        )
+        try:
+            os.write(pinned_fd, b"pinned-directory")
+            os.fsync(pinned_fd)
+        finally:
+            os.close(pinned_fd)
+        assert (moved / "created-through-pinned-fd").read_bytes() == b"pinned-directory"
+        assert not (outside / "created-through-pinned-fd").exists()
+    finally:
+        os.close(routing_fd)
+
+    try:
+        open_directory(routing / "child", create=True, private=True)
+    except GeoIPFilesystemError:
+        pass
+    else:
+        raise AssertionError("GeoIP directory traversal followed a substituted parent symlink")
+
+# Child directories are created and opened relative to the pinned parent FD.
+with tempfile.TemporaryDirectory(prefix="geoip-child-dirfd-") as temp:
+    root = Path(temp)
+    parent = root / "state"
+    parent.mkdir(mode=0o700)
+    os.chmod(parent, 0o700)
+    parent_fd = open_directory(parent, private=True)
+    child_fd = -1
+    try:
+        child_fd = open_child_directory(parent_fd, "transactions", create=True, private=True)
+        child_info = os.fstat(child_fd)
+        assert child_info.st_uid == os.geteuid()
+        assert child_info.st_mode & 0o077 == 0
+    finally:
+        if child_fd >= 0:
+            os.close(child_fd)
+        os.close(parent_fd)
+
+print("GeoIP descriptor-relative filesystem traversal tests passed.")
