@@ -93,6 +93,8 @@ def _single_varint(fields: list[tuple[int, int, Any]], number: int, *, default: 
 
 def _parse_cidr(raw: bytes) -> None:
     fields = list(_fields(raw))
+    if any(number == 1 and wire != 2 for number, wire, _ in fields) or any(number == 2 and wire != 0 for number, wire, _ in fields):
+        raise GeoIPProviderError("GeoIP database contains a CIDR field with an invalid wire type")
     ip_values = [value for number, wire, value in fields if number == 1 and wire == 2]
     if len(ip_values) != 1 or not isinstance(ip_values[0], bytes) or len(ip_values[0]) not in (4, 16):
         raise GeoIPProviderError("GeoIP database contains a CIDR with an invalid IP address")
@@ -103,6 +105,8 @@ def _parse_cidr(raw: bytes) -> None:
 
 def _parse_geoip_entry(raw: bytes) -> str:
     fields = list(_fields(raw))
+    if any((number == 1 and wire != 2) or (number == 2 and wire != 2) or (number == 3 and wire != 0) for number, wire, _ in fields):
+        raise GeoIPProviderError("GeoIP database entry contains a field with an invalid wire type")
     code_values = [value for number, wire, value in fields if number == 1 and wire == 2]
     if len(code_values) != 1 or not isinstance(code_values[0], bytes):
         raise GeoIPProviderError("GeoIP database entry has no unique category code")
@@ -128,6 +132,8 @@ def inspect_geoip_database(raw: bytes) -> dict[str, Any]:
     if not isinstance(raw, bytes) or not raw or len(raw) > _MAX_DATABASE_BYTES:
         raise GeoIPProviderError("GeoIP database is empty, not bytes, or exceeds the 64 MiB limit")
     fields = list(_fields(raw))
+    if any(number == 1 and wire != 2 for number, wire, _ in fields):
+        raise GeoIPProviderError("GeoIPList entry field has an invalid wire type")
     entries = [value for number, wire, value in fields if number == 1 and wire == 2]
     if not entries or len(entries) > _MAX_ENTRIES:
         raise GeoIPProviderError("File is not a non-empty Xray GeoIPList or exceeds the entry limit")
