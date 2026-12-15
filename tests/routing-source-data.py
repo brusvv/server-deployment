@@ -314,7 +314,11 @@ with tempfile.TemporaryDirectory() as temp:
         source_metadata=stale_renderer_source,
     )
     try:
-        write_expansion(root / "state" / "stale-renderer.txt", stale_renderer_artifact)
+        write_expansion(
+            root / "state" / "stale-renderer.txt",
+            stale_renderer_artifact,
+            expected_manifest=manifest,
+        )
     except DLCExpansionError as exc:
         assert "renderer_tags" in str(exc)
     else:
