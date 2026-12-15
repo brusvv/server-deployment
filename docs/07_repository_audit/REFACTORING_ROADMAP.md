@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest implementation/test baseline:** `decc083954a9c2e89b384e7c51fddeb1bca0ccfa` (2026-12-15; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
+**Latest implementation/test baseline:** `59e6612400e216c6f2596d7814cdecf2678a9480` (2026-12-15; exact source HEAD validated by both PR Fast/static + Integration/filesystem runs and Remnawave Migration/API fixtures).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
@@ -1252,3 +1252,30 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 - The first Fast/static run after adding the transaction module reached the new GeoIP transaction test and exposed a mismatch between the Preview Plan's absent-file representation (`null`) and the transaction journal's explicit absent marker (`absent`).
 - Added a boundary normalizer so plan fingerprints and journal fingerprints compare consistently without changing the public preview schema.
 - The failing run is evidence of a test-discovered implementation defect, not an accepted green result. The fix is on the newer head and requires a fresh exact-head CI run.
+
+
+## 38. GeoIP cache transaction — CI acceptance and remaining hardening (2026-12-15)
+
+### Exact-head validation
+
+- Source HEAD: `59e6612400e216c6f2596d7814cdecf2678a9480`.
+- Both `shell checks` workflow runs completed with Fast/static and Integration/filesystem jobs successful.
+- `Remnawave user migration fixtures` completed successfully.
+- The integration log confirms local HAProxy PROXY v1/v2 emission and Xray `acceptProxyProtocol` acceptance. This does not prove a full VLESS/REALITY handshake, Nginx client-IP behavior or production-node acceptance.
+
+### Transaction hardening now covered
+
+- Durable file metadata fsync after replacement.
+- Post-staging revalidation of both target fingerprints, refusing publication if a non-cooperating writer changed either target.
+- Cleanup failure after durable COMMITTED preserves the committed pair and journal for later recovery; it does not enter rollback.
+- Regression coverage for cleanup recovery, symlink/hard-link aliases, target mutation during staging, and byte-for-byte preservation of GeoSite and Client Whitelist state.
+
+### Remaining gates — do not expose CLI yet
+
+1. Define and test a bounded orphan stage/backup cleanup policy for process interruption before durable journal creation; alternatively document deliberate retention and operator visibility.
+2. Add fault injection around journal writes, each rename/fsync boundary and lock contention.
+3. Review path-component race resistance and strict journal-state invariants; add tests for malformed or adversarial journal/stage combinations.
+4. After the backend contract is complete, integrate it through the typed ActionPlan/ActionResult dispatcher, with inspect/preview/apply/recover separated and runtime_active=false visible in every result.
+5. Keep Xray Resource Directory activation, RemnaNode/Config Profile changes, reload/restart and VPS mutations out of scope until separately audited and explicitly approved.
+
+**Current disposition:** backend transaction passes the exact-head CI gate, but is not yet a user-facing CLI/TUI action and does not activate runtime GeoIP.
