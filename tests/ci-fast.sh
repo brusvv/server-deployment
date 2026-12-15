@@ -44,6 +44,7 @@ python3 -m py_compile \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
+  lib/routing/geoip_provider.py \\
   lib/routing/source_provider_transaction.py \
   lib/routing/generation_source.py \
   lib/management/action_contracts.py \
@@ -98,6 +99,7 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
+  tests/geoip-provider.py \\
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
@@ -153,6 +155,7 @@ python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
+python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
