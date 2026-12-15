@@ -90,3 +90,17 @@ The capability guard now checks the dirfd support actually required by the conte
 **Integration status:** this is still a filesystem abstraction and regression slice. `geoip_cache.py` has not yet been migrated and continues to use pathname-based transaction operations. No transaction-level TOCTOU closure is claimed. The next implementation must migrate the full apply/recovery lifecycle to one context, including lock, journal, target reads, stages/backups, publication, rollback and orphan cleanup; do not activate the context around the existing pathname transaction.
 
 **Validation:** slice 1 exact-HEAD CI passed on `5cf765eee60b5e1b2b82334f819fecf5895384e4`. Slice 2 initial context exact-HEAD CI passed on `aebd8586ebd09013d9359ad54ede9cf12127fc35`. The corrective `os.rename` commit `81353ddeb6783e6aeeaf960afc3c8abfd39f928e` requires its own exact-HEAD CI before acceptance.
+
+
+## Implementation slice 3 — bounded descriptor-relative file I/O
+
+Commits: `81af0c5b52f3c3ed8b26377766204821abba3ee5` (basename separator validation), `68e8c362f78a1df4ce79d9873541c4ac49dd0fc9` (bounded read and exclusive write primitives), and `6f4df304fadd7be6047c40f911fc8d6285810426` (I/O regressions).
+
+- Tightened `GeoIPTransactionFS._basename()` to reject either POSIX or Windows path separators. The regression explicitly covers a single backslash.
+- Added `read_regular()`: opens relative to the pinned directory FD with no-follow semantics, verifies regular-file type and size, optionally enforces effective-UID ownership, single-link and private mode, reads with a hard byte limit, and checks the byte count against the opened file's initial size.
+- Added `write_exclusive()`: creates with `O_CREAT | O_EXCL | O_NOFOLLOW` through the pinned directory FD, applies mode using `fchmod`, handles partial writes, fsyncs the opened file, and removes the newly created entry on write failure.
+- Added tests for bounded reads, missing files, oversize rejection, exclusive-create collision and unchanged existing contents.
+
+**Integration status:** these are reusable transaction primitives only. `geoip_cache.py` still uses pathname operations and has not been migrated. No transaction-level TOCTOU closure is claimed. Next is the cohesive migration of the complete apply/recovery lifecycle; the new helpers must be used consistently for lock, journal, targets, staging, backup, publication, rollback and orphan cleanup.
+
+The exact commit `064188b65974a2b8d7c16f235213295f992c4011` passed Push shell checks, PR shell checks and PR Migration/API fixtures (runs `49658952678`, `49658965491`, `49658965547`). The subsequent slice-3 commits require their own exact-HEAD CI.
