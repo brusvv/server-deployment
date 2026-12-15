@@ -444,13 +444,13 @@ def apply_geoip_preview_plan(
             ):
                 _discard_unjournaled(entries, config, artifact)
                 raise GeoIPTransactionError("GeoIP config or cache changed while staging; rebuild the preview plan")
-        except GeoIPTransactionError:
-            raise
         except Exception as exc:
             try:
                 _discard_unjournaled(entries, config, artifact)
             except Exception as cleanup_exc:
                 raise GeoIPRecoveryRequired("GeoIP targets were not changed, but unjournaled staging cleanup is incomplete") from cleanup_exc
+            if isinstance(exc, GeoIPTransactionError):
+                raise
             raise GeoIPTransactionError(f"Cannot revalidate GeoIP targets after staging: {exc}") from exc
 
         doc = {
