@@ -1,9 +1,9 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-15  
-**Reviewed code HEAD:** `11b2999bca8b7e8cc932ad4619707df230368510`  
+**Reviewed code HEAD:** `457ff3ac767c35c0677f128e7e43ada816d32e0d`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Status:** resolver, secure config observations, both resource apply primitives and in-process orchestration implemented; dispatcher/menu migration and execution validation remain pending.
+**Status:** resolver, both resource apply primitives, orchestration, TUI-only CLI boundary, action registry, allow-listed dispatcher and menu migration implemented; CI validation is pending.
 
 ## 1. Purpose and non-goals
 
@@ -23,7 +23,7 @@ Out of scope:
 
 ## 2. Current call graph and side effects
 
-Current TUI callsite:
+Former legacy call graph (the menu no longer uses this path):
 
 ```text
 manage_domain_sources_menu
@@ -34,7 +34,21 @@ manage_domain_sources_menu
      -> ensure_pinned_dlc_checkout()
 ```
 
-The key architectural issue is that `_load_generation_manifest()` is not a read-only resolver in GitHub mode. It calls `prepare_generation_source()`, which synchronizes the generation-source snapshot before the separate DLC checkout is prepared. Thus the current menu operation can mutate resource A and then fail on resource B.
+Current TUI call graph:
+
+```text
+manage_domain_sources_menu
+  -> management_action routing.dlc.prepare
+     -> installer/management-actions.sh (strict allow-list, TTY + root)
+        -> protection_manager.py prepare-dlc-action
+           -> build_routing_dlc_prepare_plan() (read-only resolution)
+           -> operator reviews both resource targets and confirms
+           -> execute_routing_dlc_prepare(plan)
+              -> apply_generation_snapshot(plan)
+              -> apply_dlc_checkout(plan)
+```
+
+The legacy `prepare-dlc` parser action and its direct mutating branch have been retired. The new adapter is registered as TUI-only, validates TTY/root independently, and requires explicit confirmation of the displayed plan. The old helper functions remain available to unrelated internal flows, but this menu operation no longer calls them.
 
 The code already has separate resource locks:
 - generation snapshot: `generation_source.py::_snapshot_lock()`, sibling lock outside the worktree;
@@ -156,15 +170,16 @@ Use the common `ActionResult` exit contract: success/verified 0, cancelled 130, 
 - `apply_dlc_checkout(plan)` applies only `checkout:dlc` under its independent sibling lock. It fetches and verifies the exact planned commit, requires a fast-forward from an existing checkout, checks out detached at that SHA, and verifies HEAD/origin/clean state. It removes an unverified new clone or attempts to restore the previous HEAD; ambiguous cleanup/rollback returns `recovery_required` with the checkout path.
 - `execute_routing_dlc_prepare(plan)` runs Generation first and DLC second, preserving both `ResourceOutcome` values. It stops after a Generation failure, returns `PARTIAL` (exit 3) if Generation succeeded but DLC failed, and returns `RECOVERY_REQUIRED` (exit 2) with the affected path when cleanup/rollback cannot be verified. It does not attempt cross-resource rollback.
 - Regression coverage now includes exact-SHA creation for both resources, Generation branch advancement after planning, rejection of non-fast-forward Generation updates, DLC idempotent rerun from a freshly resolved plan, preservation of a successful Generation outcome when DLC fails, stopping after Generation recovery-required, DLC rollback success/failure injection, and second-open flock assertions that both Generation and DLC locks remain held during clone mutation. These tests are present in `tests/routing-dlc-prepare-resolver.py`; execution is being validated through the branch CI runs, not assumed from the presence of the tests.
-- This is still not a complete user-facing action: there is no durable journal, no TUI dispatcher/menu migration, no action registry entry, and no CLI boundary integration. The apply functions and orchestrator are domain primitives only.
+- The user-facing action is now wired through `config/management-actions.json`, the allow-listed `installer/management-actions.sh` dispatcher and the existing Domain Sources menu callsite. It remains TUI-only, root-required and TTY-required. No durable journal is implemented or claimed; per-resource outcomes are returned in-process, and a subsequent plan must reconcile actual checkout state after interruption.
 - `locked_resource_revalidation()` protects one resource at a time and revalidates every `ActionPlanV3` config-file fingerprint before yielding. Both resource apply primitives perform their fetch/checkout/verification inside their respective lock scopes. The orchestration preserves outcomes in memory only; there is no durable partial-result persistence.
-- `lib/routing/protection_manager.py` still uses the legacy `prepare-dlc` branch and `_load_generation_manifest()` / `ensure_pinned_dlc_checkout()` flow.
-- `installer/management/menus/routing-domain-sources.sh` still calls the Python `prepare-dlc` command directly.
-- `config/management-actions.json` has no `routing.dlc.prepare` registration; `installer/management-actions.sh` has no allow-listed dispatch case.
+- `lib/routing/protection_manager.py` now exposes `prepare-dlc-action` as a TTY/root-gated adapter and no longer exposes the legacy `prepare-dlc` parser branch.
+- `installer/management/menus/routing-domain-sources.sh` now calls `management_action routing.dlc.prepare`; its visible label and menu position are unchanged.
+- `config/management-actions.json` registers `routing.dlc.prepare` as mutating, root-required, TTY-required and TUI-only; `installer/management-actions.sh` validates empty arguments, TTY and root before invoking the adapter.
+- `tests/management-actions-contract.py` and `config/management-menu-actions.json` now assert the registry/dispatcher/menu contract and that the legacy direct call is gone.
 - The current `ActionResult` model already defines `ResourceOutcome`, `PARTIAL` exit code 3 and recovery references. The implementation and this document must use those real codes.
-- Added `revalidate_plan_config_files()` and a regression that changes the provider config after plan creation; the lock-boundary now rejects it before yielding to a future apply body. This is a stale-input guard, not a substitute for a config-writer lock spanning the full apply.
-- `ActionResult` provides structured per-resource result output, but it does not persist progress across process interruption. Before executor implementation, decide whether durable recovery is necessary for Git worktree sync. At minimum, make each resource operation independently idempotent and ensure a subsequent plan accurately observes any completed first step; do not claim durable journal recovery unless a journal exists and is tested.
-- Do not claim `flock` is held unless the lock descriptor remains open through the mutation. The current context manager closes its FD on exit; executor must place the mutation inside the context.
+- `revalidate_plan_config_files()` and its regression reject provider/config changes after plan creation before either resource mutation. This is a stale-input guard, not a substitute for a config-writer lock spanning the full apply.
+- `ActionResult` provides structured per-resource result output, but it does not persist progress across process interruption. Keep each resource operation independently idempotent and ensure a subsequent plan accurately observes any completed first step; do not claim durable journal recovery unless a journal exists and is tested.
+- Both apply functions keep the lock descriptor open for the entire fetch/checkout/verification mutation by performing the work inside `locked_resource_revalidation()`; second-open lock tests cover both Generation and DLC clone paths.
 
 ### Fault matrix
 - remote resolution/fetch failure before mutation;
