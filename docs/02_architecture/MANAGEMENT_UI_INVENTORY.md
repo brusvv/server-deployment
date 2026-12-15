@@ -571,40 +571,36 @@ Exact implementation HEAD `3bbe91a7926d0877bd558297ce9e50a4daccce7f`: push Fast/
 Next: re-audit the remaining mutating legacy-direct actions by resource lifecycle and select one bounded workflow. Do not bulk-migrate unrelated actions.
 
 
-## Next candidate audit — `routing.dlc.prepare`
+## Historical audit snapshot — `routing.dlc.prepare`
 
-The remaining Domain Sources menu action `routing.dlc.prepare` is a possible next mutation slice, but should not be migrated as a single opaque operation.
-
-Its current call graph is the menu → `protection_manager.py prepare-dlc` → `_load_generation_manifest()` → `prepare_generation_source()` (GitHub mode) → `ensure_pinned_dlc_checkout()`.
-
-It may mutate two separate local Git checkouts: the generation-source snapshot and the pinned DLC checkout. Both `_sync_snapshot()` and `ensure_pinned_dlc_checkout()` currently lack an exclusive lock spanning Git fetch/checkout. The DLC checkout implementation already rejects symlinks, mismatched origins, dirty trees and non-fast-forward updates; it verifies the exact pinned commit and attempts to restore the previous commit if post-checkout verification fails.
-
-Missing lifecycle guarantees include typed plan/confirmation, a lock spanning inspect/fetch/checkout, typed recovery-required handling if rollback fails, and separation of the two checkout resources. Recommendation: split generation snapshot sync from DLC checkout preparation, then bind provider/repository/commit/target/current HEAD into a typed plan and add lock/revalidation/fault tests before Dispatcher registration.
-
-No code migration has been made for `routing.dlc.prepare`.
+> Superseded by the implementation checkpoint in the current inventory section below and [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md). The former direct `prepare-dlc` call graph and missing-lock findings no longer describe the current branch.
 
 
 ---
 
-## Current management UI/action inventory — exact HEAD `57ca31edbd0e9474f0a486cfb721e6936b3e6dbe` (2026-12-15)
+## Current management UI/action inventory — implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` (2026-12-15)
 
 This source refresh supersedes the older inventory counts above.
 
-- Registry: 28 actions (25 read-only, three mutating).
+- Registry: 29 actions (25 read-only, four mutating).
 - Menu catalog: 60 callsites / 56 unique action IDs.
-- Shared dispatcher: 30 callsites.
-- Legacy direct: 30 callsites (29 mutating, one destructive).
+- Shared dispatcher: 31 callsites.
+- Legacy direct: 29 callsites (28 mutating, one destructive).
 - All catalogued read-only actions use the shared dispatcher.
-- Mutating TUI-only pilots: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`.
-- Remaining notable legacy actions: `routing.sources.provider.select`, `routing.dlc.prepare`, Client Whitelist update/reconcile/apply/disable, Response Rules configuration, Xray Server Guard apply/update/rollback, nftables apply/update, source-update scheduling/execution/approval/rollback, HAProxy/Xray inbound configuration, WARP, Bridge, Remnawave API configuration and user migration.
+- Mutating TUI-only actions: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`.
+- Remaining notable legacy actions: `routing.sources.provider.select`, Client Whitelist update/reconcile/apply/disable, Response Rules configuration, Xray Server Guard apply/update/rollback, nftables apply/update, source-update scheduling/execution/approval/rollback, HAProxy/Xray inbound configuration, WARP, Bridge, Remnawave API configuration and user migration.
 - The target top-level task-oriented menu is still not implemented. Current source navigation remains the older menu arrangement.
 - The catalog remains a callsite inventory, not a complete navigation graph, state-probe map or external-tool handoff contract.
 - CLI parsing and the shared dispatcher remain separately maintained handwritten Bash routers; JSON action metadata is not yet the executable source of truth.
 
-### New typed contracts and current DLC boundary
+### `routing.dlc.prepare` — migrated multi-resource workflow
 
-`ActionPlanV2` binds typed resource observations; `ActionResult` supports partial per-resource outcomes. The new `lib/routing/dlc_prepare.py` currently resolves and validates a read-only plan for the generation snapshot and pinned DLC checkout. The TUI callsite still invokes the old `prepare-dlc` backend directly. Do not describe the DLC operation as migrated or transactionally complete.
+The Domain Sources menu now routes through the shared dispatcher. The action is TUI-only, root-required and TTY-required; the legacy direct `prepare-dlc` parser branch has been retired. The backend displays a plan for the Generation snapshot and pinned DLC checkout, requires explicit confirmation, revalidates config/manifest observations, and holds separate resource locks through exact-SHA fetch/checkout and verification.
 
-Provider selection also remains legacy-direct and performs separate writes to provider configuration and source overrides. It needs a combined multi-file mutation workflow before it can move to the shared dispatcher.
+The local Generation manifest is securely read once and the exact bytes passed to the YAML parser are fingerprinted in the plan. Dirty local worktrees remain supported; changing the manifest after preview makes the plan stale. Existing managed checkouts advance only by fast-forward, shallow Generation snapshots are deepened before ancestry validation, and failed apply operations attempt resource-specific rollback or cleanup. The orchestrator preserves both outcomes and returns typed `PARTIAL` or `RECOVERY_REQUIRED` results without cross-resource rollback. There is no durable journal.
+
+The menu wrapper now distinguishes partial completion and recovery-required results in English and Russian. Detailed design and fault-injection coverage are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+
+Provider selection remains legacy-direct and performs separate writes to provider configuration and source overrides. It is the next bounded multi-file mutation workflow to audit.
 
 The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Branch Checkpoint](../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md).
