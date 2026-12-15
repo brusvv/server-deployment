@@ -77,6 +77,8 @@ assert validate_selected_tags(["ru"], inventory["tags"]) == ["ru"]
 
 for invalid in (
     dict(base, repository="https://github.com/attacker/geoip"),
+    dict(base, provider_id=[]),
+    dict(base, edition=[]),
     dict(base, edition="full"),
     dict(base, asset="geosite.dat"),
     dict(base, sha256="A" * 64),
