@@ -909,7 +909,7 @@ This section supersedes older immediate-next-step descriptions and action counts
 - `ActionPlanV3` and the full `routing.dlc.prepare` planner/apply/orchestrator lifecycle are implemented, including secure manifest fingerprints, independent resource locks, exact-SHA/fast-forward checks and typed partial/recovery outcomes.
 - `routing.sources.provider.select` uses a two-file compare-and-swap plan bound to provider/override/manifest paths and SHA-256 observations, deterministic locks, staged private files, a durable phase journal, verified rollback and retry reconciliation.
 - Current action inventory: 30 registered actions (25 read-only, five mutating); 60 menu callsites (32 shared, 28 legacy); legacy-direct callsites comprise 27 mutating and one destructive.
-- Code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596` passed Fast/static and Integration/filesystem in push run [49431578195](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49430330159); Migration/API fixtures passed in [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49430330383).
+- Code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c` passed Fast/static and Integration/filesystem in PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590); Migration/API fixtures passed in [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49432758612).
 
 ### Next implementation order
 
@@ -931,7 +931,7 @@ The migration in §29 addresses those findings with path/content fingerprints, d
 
 ## 29. `routing.sources.provider.select` — journaled transaction and dispatcher migration (2026-12-15)
 
-Implementation and regression HEAD: `9c236554be79b08b5c6ea4188b4efab8f0e2c596`.
+Implementation and regression HEAD: `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`.
 
 ### Delivered
 
@@ -950,11 +950,11 @@ Implementation and regression HEAD: `9c236554be79b08b5c6ea4188b4efab8f0e2c596`.
 
 ### Exact-HEAD CI
 
-For code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596`:
+For code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`:
 
-- Fast/static regressions: **PASS**, push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159).
+- Fast/static regressions: **PASS**, push run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590) and PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590).
 - Integration/filesystem regressions: **PASS**, same two runs.
-- Migration/API fixtures: **PASS**, run [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383).
+- Migration/API fixtures: **PASS**, run [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49432758612).
 
 These are repository CI checks. No VPS, Remnawave Panel, firewall, live traffic or production state was touched. PR #18 remains Draft and unmerged.
 

@@ -82,9 +82,9 @@ tests/management-actions-contract.py and tests/management-menu-catalog.py cover 
 
 ## Verified CI
 
-At code/test HEAD 9c236554be79b08b5c6ea4188b4efab8f0e2c596:
+At code/test HEAD 540fef8259e8dd84d5cc38b8ad0f530bdba1815c:
 
-- Fast/static and Integration/filesystem: push run https://github.com/brusvv/server-deployment/actions/runs/49431578195, PR run https://github.com/brusvv/server-deployment/actions/runs/49432758590.
+- Fast/static and Integration/filesystem: PR run https://github.com/brusvv/server-deployment/actions/runs/49432758590.
 - Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49432758612.
 
 CI validates repository behavior only. No VPS, Panel, firewall or live traffic was changed.
