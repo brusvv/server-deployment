@@ -1,7 +1,7 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-15  
-**Reviewed code HEAD:** `0da12b8434e4a518bfe2bb50b59376f3454c0985`  
+**Reviewed code HEAD:** `6989b46113ae17024a37a9393d75b56004e6f1b9`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Status:** resolver, both resource apply primitives, orchestration, TUI-only CLI boundary, action registry, allow-listed dispatcher and menu migration implemented; CI validation is pending.
 
@@ -48,7 +48,7 @@ manage_domain_sources_menu
               -> apply_dlc_checkout(plan)
 ```
 
-The legacy `prepare-dlc` parser action and its direct mutating branch have been retired. The new adapter is registered as TUI-only, validates TTY/root independently, and requires explicit confirmation of the displayed plan. The shared `manage_run()` wrapper now distinguishes exit code 3 as a partial completion in both English and Russian instead of labeling it as a generic failure. The old helper functions remain available to unrelated internal flows, but this menu operation no longer calls them.
+The legacy `prepare-dlc` parser action and its direct mutating branch have been retired. The new adapter is registered as TUI-only, validates TTY/root independently, and requires explicit confirmation of the displayed plan. The shared `manage_run()` wrapper now distinguishes exit code 3 as a partial completion and exit code 2 for this action as recovery-required, with English and Russian messages instead of generic failure labels. The old helper functions remain available to unrelated internal flows, but this menu operation no longer calls them.
 
 The code already has separate resource locks:
 - generation snapshot: `generation_source.py::_snapshot_lock()`, sibling lock outside the worktree;
