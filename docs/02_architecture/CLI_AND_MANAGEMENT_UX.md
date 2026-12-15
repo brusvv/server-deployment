@@ -674,9 +674,9 @@ The focused review covers management entrypoints, TUI screens, action metadata, 
 - Root manage.sh preserves separate entrypoints: no arguments open TUI; explicit arguments enter the CLI adapter.
 - The TUI still globally requires root and still displays the old nine-item management menu. Overview is item 9, not the landing screen.
 - Screens remain split into System, Network, Routing and Integrations modules; Routing is a facade plus five task modules.
-- config/management-actions.json has 27 actions: 25 read-only, two mutating and TUI-only.
-- config/management-menu-actions.json has 60 labels / 56 distinct action IDs; 29 shared_dispatcher and 31 legacy_direct. The legacy entries are 30 mutating and one destructive.
-- All catalogued read-only menu actions use the shared dispatcher. The two mutating actions are backup.create and routing.generation.source.select.
+- config/management-actions.json has 29 actions: 25 read-only, four mutating and TUI-only.
+- config/management-menu-actions.json has 60 labels / 56 distinct action IDs; 31 shared_dispatcher and 29 legacy_direct. The legacy entries are 28 mutating and one destructive.
+- All catalogued read-only menu actions use the shared dispatcher. The four mutating actions are `backup.create`, `routing.generation.source.select`, `routing.sources.edit` and `routing.dlc.prepare`.
 - The JSON registry/catalog remain contract metadata; the runtime allow-list is a handwritten Bash case dispatcher and the CLI remains a separate handwritten command router.
 
 ### 19.2 The generation-source typed workflow
@@ -689,27 +689,31 @@ Tests cover successful selection, stale-plan rejection, concurrent plans (only o
 
 The workflow has no durable per-operation journal and no automatic rollback after the file has been replaced but final verification fails. That state is explicitly surfaced as recovery_required for manual review; it must not be described as journaled or fully recoverable.
 
-### 19.3 Confirmed remaining gaps and boundary conditions
+### 19.3 The multi-resource `routing.dlc.prepare` workflow
+
+The Domain Sources menu now invokes `management_action routing.dlc.prepare`. The action is registered as mutating, root-required, TTY-required and TUI-only. The legacy direct `prepare-dlc` parser route has been retired; the adapter independently checks root/TTY, displays the reviewed two-resource plan and requires explicit y/yes confirmation.
+
+The resolver binds secure config observations and, in local-source mode, fingerprints the exact manifest bytes passed to the YAML parser. Dirty local worktrees remain supported; a manifest change after preview invalidates the plan. Generation snapshot and pinned DLC checkout are separate resources with independent locks held through mutation. Both use the exact planned commit SHA; existing checkouts advance only by fast-forward, shallow Generation snapshots are deepened before ancestry checks, and failed apply attempts perform resource-specific rollback or cleanup. The orchestrator preserves both outcomes and returns `PARTIAL` or `RECOVERY_REQUIRED` without cross-resource rollback.
+
+The TUI gives exit code 3 a partial-completion message and exit code 2 for this action a recovery-required message in English and Russian. There is no durable journal; interruption recovery is based on re-observing actual resource state and manual recovery paths. The implementation and fault-injection tests are documented in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+
+### 19.4 Confirmed remaining gaps and boundary conditions
 
 1. **No Navigation Registry.** The current menu catalog is only a manage_run translation-key label catalog. Its test does not enumerate every navigation node, visibility condition, state probe, direct subprocess, external-tool hand-off or action outside manage_run.
-2. **Direct paths remain.** Thirty mutating legacy catalog entries and one destructive component-removal entry remain outside the shared dispatcher. Direct self-removal is also invoked outside the manage_run catalog. External eGamesAPI/MTProxyL launchers are contextual hand-offs, not registered external-tool contracts.
-3. **State policy is screen-owned.** Generation-source selection has moved to the dispatcher, but source-provider selection/edit, DLC preparation and other screen operations still include direct backend calls or local state decisions. manage_run still renders generic terminal outcomes rather than a uniform typed result presentation.
-4. **No generic mutation engine.** backup.create has a dedicated journaled lifecycle; generation-source selection consumes ActionPlan/ActionResult but has no durable journal or automated rollback.
+2. **Direct paths remain.** Twenty-eight mutating legacy catalog entries and one destructive component-removal entry remain outside the shared dispatcher. Direct self-removal is also invoked outside the manage_run catalog. External eGamesAPI/MTProxyL launchers are contextual hand-offs, not registered external-tool contracts.
+3. **State policy is still partly screen-owned.** Provider selection and other remaining screen operations still include direct backend calls or local state decisions. Generation-source selection, source editing and DLC preparation now use the dispatcher. manage_run has action-specific partial/recovery feedback for DLC preparation, but not a uniform typed result renderer for every action.
+4. **No generic mutation engine.** backup.create has a dedicated journaled lifecycle; generation-source selection and source editing consume typed plans/results without a durable journal; DLC preparation uses ActionPlanV3 and per-resource outcomes but has no durable journal or cross-resource rollback.
 5. **Root policy is inconsistent by layer.** The TUI entrypoint requires root globally even though many read-only action definitions state requires_root=false. User audit and both TUI-only mutating actions legitimately require root and TTY.
 6. **Parallel backup entrypoint.** There is no manage.sh backup create route. The Backups TUI calls management_action backup.create. Separately, install.sh backup create still invokes modules/07-backup.sh create directly; the backend independently requires root and a real /dev/tty confirmation.
 7. **Self-removal is a distinct destructive route.** modules/10-uninstall-self.sh is invoked directly by the TUI and is not represented by the 60-entry manage_run catalog. It requires exact TTY confirmation and has a narrowly scoped deletion boundary. The separate component-removal action remains fail-closed.
 8. **Current Overview is partial.** It does not prove complete ingress readiness or active protection; conservative UNKNOWN is intentional.
 9. **Localization is not fully aligned with the agreed terminology.** The Russian language dictionary still contains legacy Node wording in installation/profile descriptions. New Russian UI text should consistently use «нода» / «ноды».
 
-### 19.4 Next mutation candidate: routing source editor
+### 19.5 Next mutation candidate: routing source provider selection
 
-The next candidate audit is routing.sources.edit in installer/management/menus/routing-domain-sources.sh. Its backend stages a private YAML file, validates the schema and duplicate keys, shows a unified diff, requires exact SAVE confirmation, validates DLC tags against the active pinned checkout and previews expansion before replacing the active overrides file.
+The next candidate is `routing.sources.provider.select` in the Domain Sources menu. It writes provider configuration and source overrides as separate files. Before migration, treat both files as one multi-file transaction: bind both original fingerprints and candidate digests into one plan, lock the complete read/validate/publish sequence, stage both files, verify both final paths and define recovery if only one publication succeeds. Preserve the existing provider-selection UX; do not combine this with whitelist artifact generation or Panel synchronization.
 
-It is not yet ready for migration into the shared dispatcher. The original-state digest is read but is not used as a stale-editor compare-and-swap. No lock spans initial read, backup and replacement. Backup publication lacks no-overwrite semantics, directory fsync and read-back digest verification; active override publication lacks parent-directory fsync and final byte/mode verification. Post-replace uncertainty is not normalized to recovery_required, and the diff is not bound to a typed plan/candidate digest. Preserve the existing editor/diff/SAVE UX while these safety gaps are addressed and fault-injection/concurrency tests are added.
+### 19.6 CI evidence
 
-### 19.5 CI evidence
-
-Implementation HEAD 4d9643bab9279ec14aecfe8054c1a86889c4ec26 passed push, PR and migration fixtures (runs 49330869928, 49330885953 and 49330885837).
-
-The following documentation HEAD 2e05923b8ffce0fd7a3160936acf26edc8c90a2e also passed push, PR and migration checks (runs 49331845281, 49331863320 and 49331863312 respectively). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
+Implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` passed PR Fast/static and Integration/filesystem regressions (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)) and Migration/API fixtures (run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876)). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
 
