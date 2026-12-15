@@ -52,6 +52,27 @@ The examples are not an exhaustive supported-client promise. Add a versioned cli
 
 Official reference: [Remnawave client list](https://docs.rw/clients/), [Templates and core format families](https://docs.rw/learn-en/templates/).
 
+## User-defined client names
+
+Client application names must be administrator-managed data, not a closed enum in code.
+
+The Client Registry must let an operator:
+
+- enter any display name (including a private/custom app or fork);
+- add separate Android/iOS/desktop/legacy variants;
+- define request-header matchers such as User-Agent and x-device-os;
+- map each variant to an existing compiler target and output format;
+- select the corresponding Remnawave response type and template;
+- test matching against sample headers, detect overlaps and preview rule ordering;
+- keep a new client disabled until its mapping is verified;
+- configure an explicit unknown-client fallback.
+
+A new client that uses a known format (for example a custom app built on Mihomo or sing-box) must be registerable without writing code. A new proprietary output format still requires a compiler adapter and tests.
+
+Important Remnawave behavior: Response Rules are ordered, stop at the first match, and support request-header conditions. Keep specific client variants above broad matchers and the catch-all fallback last. User-Agent is untrusted metadata, not authentication.
+
+See the User-managed Client Registry section in the target architecture for the proposed record schema, states and workflow.
+
 ## Work phases
 
 1. Baseline inventory and current/target mapping.
