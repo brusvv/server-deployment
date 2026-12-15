@@ -564,7 +564,22 @@ def apply_geoip_preview_plan(
         if fault_hook:
             fault_hook("prepared")
         doc["phase"] = "APPLYING"
-        _write_journal(journal, doc)
+        try:
+            _write_journal(journal, doc)
+        except Exception as exc:
+            # Publication must not begin until APPLYING is durably recorded.
+            # The prior PREPARED journal (or the newly replaced APPLYING
+            # journal) is sufficient to reconcile because neither target has
+            # been replaced yet.
+            try:
+                _recover_locked(config, artifact, journal)
+            except Exception as recovery_exc:
+                raise GeoIPRecoveryRequired(
+                    f"GeoIP APPLYING journal update failed and automatic reconciliation is incomplete: {journal}"
+                ) from recovery_exc
+            raise GeoIPTransactionError(
+                f"GeoIP APPLYING journal update failed before target publication; original config/cache preserved: {exc}"
+            ) from exc
         if fault_hook:
             fault_hook("applying")
         try:
