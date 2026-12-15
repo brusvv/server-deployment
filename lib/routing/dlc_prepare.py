@@ -589,11 +589,17 @@ def build_routing_dlc_prepare_plan(
         generation_repo = _git(local_root, "remote", "get-url", "origin")
         if not _SHA_RE.fullmatch(generation_commit) or not generation_repo:
             raise RoutingDLCPreparePlanError("local generation source has no valid HEAD/origin")
+        manifest_path = local_root / generation_source.MANIFEST_RELATIVE
+        manifest_raw, manifest_observation = read_config_file_secure(
+            manifest_path, "generation.manifest"
+        )
+        if manifest_raw is None:
+            raise RoutingDLCPreparePlanError("local generation source manifest is absent")
         manifest = load_source_manifest(
-            local_root / generation_source.MANIFEST_RELATIVE,
+            manifest_path,
             overrides_path=override_path, provider_config_path=provider_path,
-            repository_root=local_root, provider_config_raw=provider_raw,
-            overrides_raw=overrides_raw,
+            repository_root=local_root, manifest_raw=manifest_raw,
+            provider_config_raw=provider_raw, overrides_raw=overrides_raw,
         )
         generation_target, generation_ref, generation_owner = local_root, "local-working-tree", "external"
         generation_kind = "local_generation_source"
@@ -613,10 +619,6 @@ def build_routing_dlc_prepare_plan(
         _inspect(resource_id="checkout:dlc", kind="pinned_dlc", target=dlc_target,
                  repository=dlc_repo, requested_ref=dlc_ref, desired_commit=dlc_commit),
     )
-    if generation_owner == "external" and observations[0].worktree_clean is not True:
-        raise RoutingDLCPreparePlanError(
-            "local generation source must have a clean worktree so its manifest is bound to HEAD"
-        )
     config_after = tuple(
         read_config_file_secure(path, config_id)[1]
         for path, config_id in zip(config_paths, config_ids)
@@ -626,6 +628,15 @@ def build_routing_dlc_prepare_plan(
             "configuration changed while resolving the plan; retry after the files are stable"
         )
     config_files = config_after
+    if mode == "local":
+        current_manifest_observation = read_config_file_secure(
+            local_root / generation_source.MANIFEST_RELATIVE, "generation.manifest"
+        )[1]
+        if current_manifest_observation != manifest_observation:
+            raise RoutingDLCPreparePlanError(
+                "local generation manifest changed while resolving the plan"
+            )
+        config_files += (current_manifest_observation,)
     return ActionPlanV3.build(
         "routing.dlc.prepare", resources=observations,
         ownership_by_resource={"checkout:generation": generation_owner, "checkout:dlc": "managed"},
