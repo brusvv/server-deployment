@@ -8,13 +8,15 @@ it does not download, activate, or replace a runtime database.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import stat
 import tempfile
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_PROVIDER_FILE = DEFAULT_STATE_DIR / "routing" / "sources" / "geoip-provider.yaml"
@@ -141,6 +143,110 @@ def inspect_geoip_database(raw: bytes) -> dict[str, Any]:
         "sha256": hashlib.sha256(raw).hexdigest(),
         "size_bytes": len(raw),
     }
+
+
+
+def _read_remote(url: str, *, limit: int, opener=urlopen) -> bytes:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"api.github.com", "github.com"} or parsed.username or parsed.password or parsed.fragment:
+        raise GeoIPProviderError("GeoIP release URL is not an approved HTTPS GitHub URL")
+    request = Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "server-deployment-geoip-provider",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    try:
+        with opener(request, timeout=30) as response:
+            raw = response.read(limit + 1)
+    except Exception as exc:
+        raise GeoIPProviderError(f"Cannot retrieve GeoIP release resource: {exc}") from exc
+    if len(raw) > limit:
+        raise GeoIPProviderError("GeoIP release resource exceeds its size limit")
+    return raw
+
+
+def _validate_release_asset_url(url: Any, release: str, asset: str) -> str:
+    if not isinstance(url, str):
+        raise GeoIPProviderError("GeoIP release asset has no download URL")
+    parsed = urlsplit(url)
+    expected_path = f"/XTLS/Xray-rules-dat/releases/download/{release}/{asset}"
+    if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.path != expected_path or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        raise GeoIPProviderError("GeoIP release asset URL does not match the pinned XTLS release and asset")
+    return url
+
+
+def discover_xray_release(*, release: str | None = None, edition: str = "lite", opener=urlopen) -> dict[str, Any]:
+    """Resolve one official Xray-rules-dat release asset and its upstream SHA-256."""
+    if edition not in _BUILTIN_ASSETS:
+        raise GeoIPProviderError("Xray GeoIP edition must be lite or full")
+    if release is not None and (not isinstance(release, str) or not _RELEASE_RE.fullmatch(release)):
+        raise GeoIPProviderError("Requested Xray GeoIP release tag is invalid")
+    endpoint = "https://api.github.com/repos/XTLS/Xray-rules-dat/releases/"
+    endpoint += "latest" if release is None else "tags/" + quote(release, safe="")
+    try:
+        metadata = json.loads(_read_remote(endpoint, limit=1024 * 1024, opener=opener).decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise GeoIPProviderError("Xray GeoIP release metadata is not valid JSON") from exc
+    if not isinstance(metadata, dict) or metadata.get("draft") is not False or metadata.get("prerelease") is not False:
+        raise GeoIPProviderError("Xray GeoIP release is not a published stable release")
+    tag = metadata.get("tag_name")
+    if not isinstance(tag, str) or not _RELEASE_RE.fullmatch(tag) or (release is not None and tag != release):
+        raise GeoIPProviderError("Xray GeoIP release tag does not match the requested pin")
+    asset_name = _BUILTIN_ASSETS[edition]
+    checksum_name = asset_name + ".sha256sum"
+    assets = metadata.get("assets")
+    if not isinstance(assets, list):
+        raise GeoIPProviderError("Xray GeoIP release has no asset inventory")
+    by_name = {item.get("name"): item for item in assets if isinstance(item, dict) and isinstance(item.get("name"), str)}
+    binary = by_name.get(asset_name)
+    checksum = by_name.get(checksum_name)
+    if not isinstance(binary, dict) or not isinstance(checksum, dict):
+        raise GeoIPProviderError(f"Xray release is missing {asset_name} or its SHA-256 file")
+    size = binary.get("size")
+    if type(size) is not int or size <= 0 or size > _MAX_DATABASE_BYTES:
+        raise GeoIPProviderError("Xray GeoIP release asset size is invalid or exceeds the database limit")
+    asset_url = _validate_release_asset_url(binary.get("browser_download_url"), tag, asset_name)
+    checksum_url = _validate_release_asset_url(checksum.get("browser_download_url"), tag, checksum_name)
+    checksum_raw = _read_remote(checksum_url, limit=1024, opener=opener)
+    pattern = rb"\\s*([0-9a-f]{64})\\s+\\*?" + re.escape(asset_name.encode("ascii")) + rb"\\s*"
+    match = re.fullmatch(pattern, checksum_raw)
+    if match is None:
+        raise GeoIPProviderError("Xray GeoIP SHA-256 asset has an invalid or mismatched filename")
+    return {
+        "provider_id": "xray-rules-dat",
+        "repository": XRAY_RULES_REPOSITORY,
+        "release": tag,
+        "edition": edition,
+        "asset": asset_name,
+        "asset_url": asset_url,
+        "checksum_url": checksum_url,
+        "sha256": match.group(1).decode("ascii"),
+        "size_bytes": size,
+        "published_at": metadata.get("published_at"),
+    }
+
+
+def download_xray_geoip(discovery: dict[str, Any], *, opener=urlopen) -> tuple[bytes, dict[str, Any]]:
+    """Download a discovered official asset, enforce size/SHA-256 and parse GeoIPList."""
+    if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
+        raise GeoIPProviderError("GeoIP download requires an Xray release discovery result")
+    edition = discovery.get("edition")
+    asset = _BUILTIN_ASSETS.get(edition)
+    release = discovery.get("release")
+    if asset is None or not isinstance(release, str) or not _RELEASE_RE.fullmatch(release) or discovery.get("asset") != asset:
+        raise GeoIPProviderError("GeoIP release discovery result has an invalid edition, tag or asset")
+    url = _validate_release_asset_url(discovery.get("asset_url"), release, asset)
+    digest = discovery.get("sha256")
+    size = discovery.get("size_bytes")
+    if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest) or type(size) is not int or size <= 0 or size > _MAX_DATABASE_BYTES:
+        raise GeoIPProviderError("GeoIP release discovery result has invalid size or SHA-256")
+    raw = _read_remote(url, limit=_MAX_DATABASE_BYTES, opener=opener)
+    if len(raw) != size:
+        raise GeoIPProviderError("Downloaded GeoIP asset size does not match the release metadata")
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise GeoIPProviderError("Downloaded GeoIP asset SHA-256 does not match the upstream checksum")
+    inspection = inspect_geoip_database(raw)
+    return raw, {**discovery, **inspection}
 
 
 def validate_selected_tags(selected: Any, available: list[str]) -> list[str]:
@@ -305,7 +411,7 @@ def provider_summary(path: str | Path = DEFAULT_PROVIDER_FILE) -> dict[str, Any]
 
 __all__ = [
     "DEFAULT_PROVIDER_FILE", "GeoIPProviderError", "XRAY_RULES_REPOSITORY",
-    "inspect_geoip_database", "load_provider_config", "provider_summary",
+    "discover_xray_release", "download_xray_geoip", "inspect_geoip_database", "load_provider_config", "provider_summary",
     "validate_provider_artifact", "validate_provider_document",
     "validate_selected_tags", "write_provider_config",
 ]
