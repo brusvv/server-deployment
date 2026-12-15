@@ -611,9 +611,10 @@ try:
     for language, expected_heading in (("en", "Client Whitelist domain source provider:"), ("ru", "Источник доменов Client Whitelist:")):
         pm.os.environ["SD_LANGUAGE"] = language
         menu_output = TtyIO()
-        with patch.object(pm.sys, "stdin", TtyIO("")), patch.object(pm.sys, "stdout", menu_output):
+        with patch.object(pm.sys, "stdin", TtyIO("")), patch.object(pm.sys, "stdout", menu_output), patch.object(pm.os, "geteuid", return_value=0):
             result = pm.select_domain_source_provider(input_fn=lambda prompt: "0")
-        assert result["mode"] == "CANCELLED"
+        assert result.status.value == "cancelled"
+        assert result.exit_code == 130
         output_text = menu_output.getvalue()
         assert expected_heading in output_text
         if language == "en":
