@@ -1006,3 +1006,38 @@ Next implementation boundary:
 4. Revalidate config observations at apply time under a defined config lock/CAS boundary.
 5. Then implement a lock lease that carries the exact resource lock through writer execution; no same-flock reacquisition.
 6. Only after the two-resource fault matrix passes, register and migrate the TUI callsite through Dispatcher. No mutating CLI route.
+
+
+## 31. Client Whitelist local artifact pair — transaction foundation (2026-12-15)
+
+### Verified implementation delta
+
+- `lib/routing/whitelist/dlc.py` now contains a dedicated local artifact/sidecar transaction path used by the existing `write_expansion()` API.
+- The artifact and `<artifact>.manifest.json` are treated as one local resource under a shared per-artifact `flock` lock.
+- Prior bytes are staged as private rollback backups; candidate bytes are staged before publication. A durable phase journal records `PREPARED`, `APPLYING`, `COMMITTED`, `ROLLED_BACK` or `RECOVERY_REQUIRED`.
+- Each publication is read back by SHA-256. A publication exception triggers verified restoration of both prior states. If restoration cannot be verified, the journal remains and `WhitelistArtifactRecoveryRequired` is raised.
+- `recover_expansion_transaction(path)` reconciles a prior journal under the same lock. Panel template synchronization remains a separate resource and is not included in this local transaction.
+- Regression additions in `tests/whitelist-api.py` cover a sidecar publication failure with full rollback, a failed rollback followed by recovery, and repeated identical publication.
+
+### Exact GitHub state
+
+- `2391ff2ae87c763325fe07a4b663ad45aae3637a` — transaction implementation.
+- `e5e0cffab92864a5c457e4e62488a8899f5d9b66` — initial transaction tests.
+- `284f019381e2461d99521d4f31facb43ad573059` — test import correction; this was the observed PR head at this checkpoint.
+- PR #18 remains open, Draft, unmerged. Run `49436455020` (Fast/static + Integration/filesystem) and `49436455040` (Migration/API) were observed in progress; no PASS is claimed for this transaction change.
+
+### Important limitations / next work
+
+This is the transaction foundation, not completion of §30. The current generator still has a source-provenance contract that must be reconciled carefully: local manifests may contain valid uncommitted edits, while the published output must remain bound to the exact input bytes used for expansion. The current transaction serializes the artifact metadata but does not yet include typed source-file fingerprints in an `ActionPlan` or acquire the Generation/DLC/config source locks around plan revalidation and artifact generation. The writer also currently returns the legacy digest string; the mutating workflow still does not expose a typed resource outcome.
+
+Next bounded steps:
+1. Run the exact-head CI and inspect failures; fix any syntax, behavior, test-order or fixture defects before further refactoring.
+2. Add a plan model for the artifact pair: absolute target paths, before fingerprints including absent states, candidate artifact/sidecar digests, pinned Generation/DLC commits, source-manifest bytes/digest, RU-zone digest and provider/override/manual-source fingerprints.
+3. Make source reads no-follow and bind the actual bytes parsed; allow supported dirty local Generation manifests but reject any post-preview change.
+4. Hold source/resource locks continuously through revalidation, expansion and staged publication; avoid nested same-flock acquisitions.
+5. Extend fault injection to crashes after each journal phase, missing/corrupt backups, staged-file tampering, journal tampering, symlink/non-regular target and lock contention.
+6. Add a read-only Panel template preview bound to lifecycle state and exact template IDs/fingerprint. Keep Panel writes after local transaction commit and preserve Panel's existing compensating rollback as a separate outcome.
+7. Convert the orchestration to `ActionPlan` / `ActionResult` with explicit `PARTIAL` and `RECOVERY_REQUIRED` outcomes; only then register the TUI action in the allow-listed dispatcher and retire `client-update` direct routing.
+8. Update the action inventory, management menu inventory and this roadmap with exact-head evidence after CI passes.
+
+No menu migration, no Panel API mutation, no VPS/service/firewall changes and no production deployment have been performed in this slice.
