@@ -109,7 +109,12 @@ def _ensure_parent(parent: Path, *, create: bool = True) -> None:
     _check_path(parent, "provider transaction directory")
     if create:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    info = parent.stat()
+    try:
+        info = parent.stat()
+    except FileNotFoundError:
+        if create:
+            raise
+        return
     if not stat.S_ISDIR(info.st_mode):
         raise ProviderTransactionError("provider transaction parent is not a directory")
     if stat.S_IMODE(info.st_mode) & 0o077:
