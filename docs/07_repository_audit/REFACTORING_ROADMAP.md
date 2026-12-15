@@ -1213,3 +1213,36 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 3. Add deterministic fault injection at each journal/rename/fsync boundary, plus concurrency and unchanged-counterpart tests.
 4. Run Fast/static and Integration/filesystem CI on the exact new head before adding any dispatcher or menu action.
 5. Keep runtime activation as a separate future project requiring a verified resource-directory ownership/persistence audit.
+
+## 37. GeoIP cache transaction — first implementation slice (2026-12-15)
+
+### Implemented
+
+- Added `lib/routing/geoip_cache.py` as a separate GeoIP transaction boundary; no reuse of Client Whitelist private journal helpers.
+- Added a dedicated private state layout:
+  - `routing/sources/geoip-provider.yaml`
+  - `routing/cache/geoip.dat`
+  - `routing/geoip-transactions/geoip-cache.transaction.json`
+- Apply validates exact preview paths and enforces the layout under one state root; symlink paths and hard-link aliases are rejected.
+- The lock spans pending-journal recovery, preview freshness revalidation, release/binary revalidation, staging, publication and read-back.
+- The journal records before/after digests and adjacent stage/backup basenames for both resources. Recovery rolls back incomplete transactions and only cleans a committed transaction after both after-digests match.
+- Added offline tests for successful publication, stale preview rejection, process interruption after first replacement followed by recovery, and rollback after an injected post-second-replacement failure.
+- Added `geoip_cache.py` to the Fast/static `py_compile` list.
+
+### Safety boundary
+
+- Publication targets a managed cache only. The result explicitly reports `runtime_active: false`.
+- No Xray Resource Directory, Config Profile, RemnaNode container, service, firewall, GeoSite provider or Client Whitelist runtime state is touched.
+- No dispatcher or CLI action is exposed yet.
+
+### Validation status
+
+- At HEAD `97257cb`, both shell-check runs and migration fixtures passed.
+- New transaction implementation and test commits supersede that head. The current exact-head CI must complete before this implementation is accepted; cancelled superseded runs are not evidence of failure or success.
+
+### Remaining work
+
+1. Complete exact-head CI and fix any failures.
+2. Expand fault-injection coverage for all durable journal/rename/cleanup boundaries, plus lock contention, symlink/hard-link attacks and unchanged GeoSite/Client Whitelist state.
+3. Add a bounded orphan-stage cleanup strategy for interruption before the journal is durable.
+4. Only after backend acceptance, design ActionPlan/dispatcher integration; defer CLI/TUI exposure until then.
