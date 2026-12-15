@@ -404,6 +404,137 @@ def write_provider_config(document: dict[str, Any], *, path: str | Path = DEFAUL
     return hashlib.sha256(raw).hexdigest()
 
 
+
+def _path_fingerprint(path: str | Path, *, limit: int) -> str | None:
+    """Return a bounded SHA-256 for an absent or regular no-follow file."""
+    target = Path(path).expanduser().absolute()
+    _private_path(target)
+    try:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise GeoIPProviderError(f"Cannot inspect GeoIP plan path {target}: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size < 0 or info.st_size > limit:
+            raise GeoIPProviderError(f"GeoIP plan path is not a bounded regular file: {target}")
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            block = os.read(fd, min(1024 * 1024, limit + 1 - total))
+            if not block:
+                break
+            total += len(block)
+            if total > limit:
+                raise GeoIPProviderError(f"GeoIP plan path exceeds its size limit: {target}")
+            digest.update(block)
+        if total != info.st_size:
+            raise GeoIPProviderError(f"GeoIP plan path changed while being inspected: {target}")
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _canonical_plan_digest(plan: dict[str, Any]) -> str:
+    unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    encoded = json.dumps(unsigned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_geoip_preview_plan(
+    discovery: dict[str, Any],
+    raw: bytes,
+    selected_tags: list[str],
+    *,
+    config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    artifact_path: str | Path,
+) -> dict[str, Any]:
+    """Build a read-only, digest-bound plan; it never writes or activates an artifact."""
+    if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
+        raise GeoIPProviderError("GeoIP preview requires a verified Xray release discovery result")
+    edition = discovery.get("edition")
+    asset = _BUILTIN_ASSETS.get(edition)
+    release = discovery.get("release")
+    if asset is None or not isinstance(release, str) or not _RELEASE_RE.fullmatch(release):
+        raise GeoIPProviderError("GeoIP preview release metadata is invalid")
+    asset_url = _validate_release_asset_url(discovery.get("asset_url"), release, asset)
+    if discovery.get("asset") != asset:
+        raise GeoIPProviderError("GeoIP preview asset does not match the selected edition")
+    inspection = inspect_geoip_database(raw)
+    if type(discovery.get("size_bytes")) is not int or discovery["size_bytes"] != len(raw):
+        raise GeoIPProviderError("GeoIP preview database size does not match release metadata")
+    if discovery.get("sha256") != inspection["sha256"]:
+        raise GeoIPProviderError("GeoIP preview database SHA-256 does not match release metadata")
+    if not isinstance(discovery.get("checksum_url"), str):
+        raise GeoIPProviderError("GeoIP preview is missing the upstream checksum reference")
+    checksum_url = _validate_release_asset_url(discovery["checksum_url"], release, asset + ".sha256sum")
+    chosen = validate_selected_tags(selected_tags, inspection["tags"])
+    document = validate_provider_document({
+        "schema_version": 1,
+        "provider_id": "xray-rules-dat",
+        "repository": XRAY_RULES_REPOSITORY,
+        "release": release,
+        "edition": edition,
+        "asset": asset,
+        "sha256": inspection["sha256"],
+        "tags": chosen,
+    })
+    import yaml
+    candidate_config = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+    config_target = Path(config_path).expanduser().absolute()
+    artifact_target = Path(artifact_path).expanduser().absolute()
+    config, config_digest = load_provider_config(config_target)
+    del config  # The digest is the concurrency token; no existing selection is mutated.
+    plan = {
+        "schema_version": 1,
+        "operation": "geoip.provider.preview",
+        "provider_id": "xray-rules-dat",
+        "repository": XRAY_RULES_REPOSITORY,
+        "release": release,
+        "edition": edition,
+        "asset": asset,
+        "asset_url": asset_url,
+        "checksum_url": checksum_url,
+        "sha256": inspection["sha256"],
+        "size_bytes": len(raw),
+        "entry_count": inspection["entry_count"],
+        "available_tags": inspection["tags"],
+        "selected_tags": chosen,
+        "config_path": str(config_target),
+        "current_config_sha256": config_digest,
+        "candidate_config_sha256": hashlib.sha256(candidate_config).hexdigest(),
+        "artifact_path": str(artifact_target),
+        "current_artifact_sha256": _path_fingerprint(artifact_target, limit=_MAX_DATABASE_BYTES),
+        "artifact_sha256": inspection["sha256"],
+    }
+    plan["plan_sha256"] = _canonical_plan_digest(plan)
+    return plan
+
+
+def revalidate_geoip_preview_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """Verify plan integrity and reject config/artifact changes since preview."""
+    if not isinstance(plan, dict) or plan.get("schema_version") != 1 or plan.get("operation") != "geoip.provider.preview":
+        raise GeoIPProviderError("Unsupported GeoIP preview plan")
+    if plan.get("plan_sha256") != _canonical_plan_digest(plan):
+        raise GeoIPProviderError("GeoIP preview plan digest is invalid")
+    config_path = plan.get("config_path")
+    artifact_path = plan.get("artifact_path")
+    if not isinstance(config_path, str) or not isinstance(artifact_path, str):
+        raise GeoIPProviderError("GeoIP preview plan paths are invalid")
+    _, config_digest = load_provider_config(config_path)
+    if config_digest != plan.get("current_config_sha256"):
+        raise GeoIPProviderError("GeoIP provider config changed after preview; rebuild the plan")
+    artifact_digest = _path_fingerprint(artifact_path, limit=_MAX_DATABASE_BYTES)
+    if artifact_digest != plan.get("current_artifact_sha256"):
+        raise GeoIPProviderError("GeoIP artifact target changed after preview; rebuild the plan")
+    return {
+        "valid": True,
+        "plan_sha256": plan["plan_sha256"],
+        "config_unchanged": True,
+        "artifact_target_unchanged": True,
+    }
+
 def provider_summary(path: str | Path = DEFAULT_PROVIDER_FILE) -> dict[str, Any]:
     config, digest = load_provider_config(path)
     if config is None:
@@ -417,7 +548,7 @@ def provider_summary(path: str | Path = DEFAULT_PROVIDER_FILE) -> dict[str, Any]
 
 __all__ = [
     "DEFAULT_PROVIDER_FILE", "GeoIPProviderError", "XRAY_RULES_REPOSITORY",
-    "discover_xray_release", "download_xray_geoip", "inspect_geoip_database", "load_provider_config", "provider_summary",
+    "build_geoip_preview_plan", "discover_xray_release", "download_xray_geoip", "inspect_geoip_database", "load_provider_config", "provider_summary", "revalidate_geoip_preview_plan",
     "validate_provider_artifact", "validate_provider_document",
     "validate_selected_tags", "write_provider_config",
 ]
