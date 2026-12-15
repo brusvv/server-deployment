@@ -212,7 +212,11 @@ def load_source_override(
             not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
         ):
             raise DomainSourceError("domain source override must be a regular file with mode 0600")
-        if stat.S_IMODE(source.parent.stat().st_mode) & 0o077:
+        try:
+            parent_info = source.parent.stat()
+        except FileNotFoundError:
+            parent_info = None
+        if parent_info is not None and stat.S_IMODE(parent_info.st_mode) & 0o077:
             raise DomainSourceError("domain source override directory must have mode 0700")
     try:
         parsed = yaml.load(raw.decode("utf-8"), Loader=_UniqueSafeLoader)
