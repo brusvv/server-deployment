@@ -181,23 +181,45 @@ def load_source_override(
         if component.is_symlink():
             raise DomainSourceError(f"symlink in domain source override path: {component}")
     if raw_content is _READ_FROM_PATH:
-        if not source.exists():
-            return None, None
         try:
-            info = source.stat()
+            parent_info = source.parent.stat()
+            if stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise DomainSourceError("domain source override directory must have mode 0700")
+            descriptor = os.open(
+                source,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            )
+        except FileNotFoundError:
+            return None, None
+        except DomainSourceError:
+            raise
+        except OSError as exc:
+            raise DomainSourceError(f"cannot safely open domain source overrides: {exc}") from exc
+        try:
+            info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
                 raise DomainSourceError("domain source override must be a regular file")
             if stat.S_IMODE(info.st_mode) != 0o600:
                 raise DomainSourceError("domain source override must have mode 0600")
-            if stat.S_IMODE(source.parent.stat().st_mode) & 0o077:
-                raise DomainSourceError("domain source override directory must have mode 0700")
             if info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
                 raise DomainSourceError("domain source override is empty or exceeds 256 KiB")
-            raw = source.read_bytes()
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(descriptor, min(65536, _MAX_FILE_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_FILE_BYTES:
+                    raise DomainSourceError("domain source override exceeds 256 KiB")
+            raw = b"".join(chunks)
         except DomainSourceError:
             raise
         except OSError as exc:
             raise DomainSourceError(f"cannot read domain source overrides: {exc}") from exc
+        finally:
+            os.close(descriptor)
     else:
         raw = raw_content
         if raw is None:
