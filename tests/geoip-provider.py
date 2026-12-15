@@ -575,3 +575,84 @@ with tempfile.TemporaryDirectory() as temp:
     assert all(scan.closed for scan in scans), "scandir handles must always be closed"
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
+
+
+# Adversarial journal documents must fail closed before touching either target.
+class JournalCrash(BaseException):
+    pass
+
+
+def _mutate_bad_journal(document, case):
+    if case == "extra_top_level":
+        document["operator_note"] = "unexpected"
+    elif case == "extra_entry":
+        document["config"]["unexpected"] = "value"
+    elif case == "unsafe_backup_suffix":
+        document["config"]["backup_name"] += ".unexpected"
+    elif case == "unsafe_stage_name":
+        document["config"]["stage_name"] = "../outside"
+    elif case == "backup_for_absent_before":
+        document["config"]["backup_name"] = ".geoip-provider.yaml." + document["operation_id"] + ".backup"
+    elif case == "backup_name_mismatch":
+        document["config"]["backup_name"] = ".geoip-provider.yaml." + document["operation_id"] + ".stage"
+    else:
+        raise AssertionError(f"unknown malformed journal case: {case}")
+
+
+for malformed_case in (
+    "extra_top_level",
+    "extra_entry",
+    "unsafe_backup_suffix",
+    "unsafe_stage_name",
+    "backup_for_absent_before",
+    "backup_name_mismatch",
+):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+        artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+        transaction_dir = root / "state" / "routing" / "geoip-transactions"
+        config_path.parent.mkdir(parents=True)
+        artifact_path.parent.mkdir(parents=True)
+        if malformed_case != "backup_for_absent_before":
+            write_provider_config(base, path=config_path)
+            artifact_path.write_bytes(b"pre-existing geoip cache")
+            os.chmod(artifact_path, 0o600)
+        before_config = config_path.read_bytes() if config_path.exists() else None
+        before_artifact = artifact_path.read_bytes() if artifact_path.exists() else None
+        plan = build_geoip_preview_plan(
+            discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+        )
+
+        def interrupt_after_prepare(checkpoint):
+            if checkpoint == "prepared":
+                raise JournalCrash()
+
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded,
+                transaction_dir=transaction_dir,
+                fault_hook=interrupt_after_prepare,
+            )
+        except JournalCrash:
+            pass
+        else:
+            raise AssertionError("journal fixture did not stop after PREPARED")
+
+        journal = transaction_dir / "geoip-cache.transaction.json"
+        malformed = json.loads(journal.read_text(encoding="utf-8"))
+        _mutate_bad_journal(malformed, malformed_case)
+        journal.write_text(json.dumps(malformed), encoding="utf-8")
+
+        try:
+            recover_geoip_cache_transaction(
+                config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+            )
+        except GeoIPRecoveryRequired:
+            pass
+        else:
+            raise AssertionError(f"recovery accepted malformed journal: {malformed_case}")
+
+        assert (config_path.read_bytes() if config_path.exists() else None) == before_config, malformed_case
+        assert (artifact_path.read_bytes() if artifact_path.exists() else None) == before_artifact, malformed_case
+        assert journal.is_file(), f"malformed journal must be preserved: {malformed_case}"
