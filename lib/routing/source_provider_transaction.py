@@ -75,6 +75,36 @@ def _read_private(path: Path, label: str) -> bytes | None:
         os.close(fd)
 
 
+def _read_manifest(path: Path) -> bytes:
+    """Read the reviewed repository manifest once without following symlinks."""
+    _check_path(path, "source manifest")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise ProviderTransactionError(f"cannot open source manifest: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > _MAX_FILE_SIZE:
+            raise ProviderTransactionError("source manifest is not a regular file or exceeds the size limit")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            block = os.read(fd, min(65536, _MAX_FILE_SIZE + 1 - total))
+            if not block:
+                break
+            chunks.append(block)
+            total += len(block)
+            if total > _MAX_FILE_SIZE:
+                raise ProviderTransactionError("source manifest exceeds the size limit")
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def read_provider_selection_manifest(path: str | Path = DEFAULT_MANIFEST) -> bytes:
+    return _read_manifest(Path(path).expanduser().absolute())
+
+
 def _ensure_parent(parent: Path, *, create: bool = True) -> None:
     _check_path(parent, "provider transaction directory")
     if create:
@@ -320,6 +350,7 @@ def build_provider_selection_plan(
     manifest_path: str | Path = DEFAULT_MANIFEST,
     expected_provider_raw: bytes | None | object = ...,
     expected_override_raw: bytes | None | object = ...,
+    expected_manifest_raw: bytes | object = ...,
 ) -> ActionPlan:
     """Validate candidate bytes and bind both original file observations."""
     provider = Path(provider_path).expanduser().absolute()
@@ -329,6 +360,9 @@ def build_provider_selection_plan(
     _ensure_parent(provider.parent, create=False)
     old_provider = _read_private(provider, "provider config")
     old_override = _read_private(override, "domain source override")
+    manifest_raw = _read_manifest(Path(manifest_path).expanduser().absolute())
+    if expected_manifest_raw is not ... and manifest_raw != expected_manifest_raw:
+        raise ProviderTransactionError("source manifest changed while the selection inputs were being prepared")
     if expected_provider_raw is not ... and old_provider != expected_provider_raw:
         raise ProviderTransactionError("provider config changed while the selection inputs were being prepared")
     if expected_override_raw is not ... and old_override != expected_override_raw:
@@ -345,6 +379,7 @@ def build_provider_selection_plan(
         manifest_path,
         overrides_path=override,
         provider_config_path=provider,
+        manifest_raw=manifest_raw,
         provider_config_raw=provider_candidate,
         overrides_raw=override_candidate,
     )
@@ -361,6 +396,7 @@ def build_provider_selection_plan(
             "provider_candidate_sha256:" + provider_sha,
             "override_candidate_sha256:" + override_sha,
             "provider_candidate_absent:" + ("true" if provider_candidate is None else "false"),
+            "manifest_sha256:" + hashlib.sha256(manifest_raw).hexdigest(),
         ),
         expected_effects=(
             "Publish the selected provider configuration or restore the reviewed v2fly default",
@@ -403,6 +439,17 @@ def apply_provider_selection_plan(
     journal = _journal_path(parent)
     try:
         _recover_locked(provider, override)
+        manifest_raw = _read_manifest(Path(manifest_path).expanduser().absolute())
+        expected_manifest = next(
+            (item.split(":", 1)[1] for item in plan.preconditions if item.startswith("manifest_sha256:")),
+            None,
+        )
+        if expected_manifest is None or hashlib.sha256(manifest_raw).hexdigest() != expected_manifest:
+            return ActionResult.build(
+                plan, ActionStatus.FAILED,
+                message_code="PROVIDER_MANIFEST_STALE",
+                message="The reviewed source manifest changed after preview; reopen the selector and review the current state.",
+            )
         target_map = {item.resource_id: item for item in plan.targets}
         if set(target_map) != {"routing.sources.provider_config", "routing.sources.override"}:
             raise ProviderTransactionError("provider-selection plan targets do not match the two managed files")
@@ -472,6 +519,7 @@ def apply_provider_selection_plan(
                 manifest_path,
                 overrides_path=override,
                 provider_config_path=provider,
+                manifest_raw=manifest_raw,
                 provider_config_raw=provider_candidate,
                 overrides_raw=override_candidate,
             )
@@ -554,5 +602,6 @@ __all__ = [
     "ProviderTransactionRecoveryRequired",
     "apply_provider_selection_plan",
     "build_provider_selection_plan",
+    "read_provider_selection_manifest",
     "read_provider_selection_state",
 ]
