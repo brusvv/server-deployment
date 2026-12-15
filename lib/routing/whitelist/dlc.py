@@ -242,6 +242,7 @@ def load_source_manifest(
     overrides_path: str | Path | None = DEFAULT_OVERRIDE_FILE,
     provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
     repository_root: str | Path | None = None,
+    manifest_raw: bytes | object = _READ_FROM_PATH,
     provider_config_raw: bytes | None | object = _READ_FROM_PATH,
     overrides_raw: bytes | None | object = _READ_FROM_PATH,
 ) -> dict:
@@ -251,9 +252,17 @@ def load_source_manifest(
     if manifest_path.is_symlink():
         raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
     try:
-        if manifest_path.stat().st_size > 256 * 1024:
-            raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-        document = yaml.load(manifest_path.read_text(encoding="utf-8"), Loader=_UniqueSafeLoader)
+        if manifest_raw is _READ_FROM_PATH:
+            if manifest_path.stat().st_size > 256 * 1024:
+                raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
+            manifest_text = manifest_path.read_text(encoding="utf-8")
+        else:
+            if not isinstance(manifest_raw, bytes):
+                raise DLCExpansionError("source manifest raw content must be bytes")
+            if len(manifest_raw) > 256 * 1024:
+                raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
+            manifest_text = manifest_raw.decode("utf-8")
+        document = yaml.load(manifest_text, Loader=_UniqueSafeLoader)
     except DLCExpansionError:
         raise
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
