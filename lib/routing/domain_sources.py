@@ -204,8 +204,13 @@ def load_source_override(
             return None, None
         if not isinstance(raw, bytes) or not raw or len(raw) > _MAX_FILE_BYTES:
             raise DomainSourceError("domain source override is empty or exceeds 256 KiB")
-        info = source.stat(follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+        try:
+            info = source.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and (
+            not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+        ):
             raise DomainSourceError("domain source override must be a regular file with mode 0600")
         if stat.S_IMODE(source.parent.stat().st_mode) & 0o077:
             raise DomainSourceError("domain source override directory must have mode 0700")
