@@ -674,9 +674,9 @@ The focused review covers management entrypoints, TUI screens, action metadata, 
 - Root manage.sh preserves separate entrypoints: no arguments open TUI; explicit arguments enter the CLI adapter.
 - The TUI still globally requires root and still displays the old nine-item management menu. Overview is item 9, not the landing screen.
 - Screens remain split into System, Network, Routing and Integrations modules; Routing is a facade plus five task modules.
-- config/management-actions.json has 29 actions: 25 read-only, four mutating and TUI-only.
-- config/management-menu-actions.json has 60 labels / 56 distinct action IDs; 31 shared_dispatcher and 29 legacy_direct. The legacy entries are 28 mutating and one destructive.
-- All catalogued read-only menu actions use the shared dispatcher. The four mutating actions are `backup.create`, `routing.generation.source.select`, `routing.sources.edit` and `routing.dlc.prepare`.
+- config/management-actions.json has 30 actions: 25 read-only, five mutating and TUI-only.
+- config/management-menu-actions.json has 60 labels / 56 distinct action IDs; 32 shared_dispatcher and 28 legacy_direct. The legacy entries are 27 mutating and one destructive.
+- All catalogued read-only menu actions and five mutating TUI-only actions use the shared dispatcher: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare` and `routing.sources.provider.select`.
 - The JSON registry/catalog remain contract metadata; the runtime allow-list is a handwritten Bash case dispatcher and the CLI remains a separate handwritten command router.
 
 ### 19.2 The generation-source typed workflow

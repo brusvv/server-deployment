@@ -1,7 +1,7 @@
 # Mutating Action Inventory and Lifecycle Priorities
 
 **Repository:** `brusvv/server-deployment`  
-**Branch checkpoint:** `d8344afd5ade24f6a86c523555304b6528466c6b`  
+**Code/test checkpoint:** `9c236554be79b08b5c6ea4188b4efab8f0e2c596`  
 **Date:** 2026-12-15
 
 ## Purpose
@@ -10,18 +10,17 @@ This document classifies the remaining legacy mutating menu actions by the resou
 
 ## Current baseline
 
-- 29 registered actions: 25 read-only and four mutating TUI-only actions.
+- 30 registered actions: 25 read-only and five mutating TUI-only actions.
 - 60 menu catalog entries and 56 distinct action IDs.
-- 31 menu entries use the shared dispatcher; 29 remain legacy-direct.
-- Legacy-direct entries: 28 mutating and one destructive.
+- 32 menu entries use the shared dispatcher; 28 remain legacy-direct.
+- Legacy-direct entries: 27 mutating and one destructive.
 - All read-only menu actions are on the shared dispatcher.
 - Mutating CLI exposure remains disabled.
 
-CI checkpoint for implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94` (validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`):
+CI checkpoint for code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596`:
 
-- PR Fast/static regressions: **PASS** (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)).
-- PR Integration/filesystem regressions: **PASS** in the same run.
-- Migration/API fixtures: **PASS** (run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876)).
+- Fast/static and Integration/filesystem regressions: **PASS** in push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159).
+- Migration/API fixtures: **PASS** (run [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383)).
 - These checks validate source/CI behavior only; they do not establish live VPS/Panel or production acceptance.
 
 Repeated menu entries are retained in the count because the same action can appear in more than one context.
