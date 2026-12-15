@@ -978,13 +978,21 @@ with tempfile.TemporaryDirectory() as temp:
             recovery_finished.set()
 
     worker = threading.Thread(target=concurrent_recovery, daemon=True)
-    with patch.object(geoip_cache_module.fcntl, "flock", side_effect=observe_lock_attempt):
-        worker.start()
-        assert lock_attempted.wait(5), "concurrent recovery did not attempt the transaction lock"
-        assert not recovery_finished.is_set(), "recovery bypassed an already-held transaction lock"
-        real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
-        os.close(held_lock_fd)
-        worker.join(5)
-        assert not worker.is_alive(), "recovery did not resume after lock release"
+    released = False
+    worker.start()
+    try:
+        with patch.object(geoip_cache_module.fcntl, "flock", side_effect=observe_lock_attempt):
+            assert lock_attempted.wait(5), "concurrent recovery did not attempt the transaction lock"
+            assert not recovery_finished.is_set(), "recovery bypassed an already-held transaction lock"
+            real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
+            os.close(held_lock_fd)
+            released = True
+            worker.join(5)
+            assert not worker.is_alive(), "recovery did not resume after lock release"
+    finally:
+        if not released:
+            real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
+            os.close(held_lock_fd)
+            worker.join(5)
     assert recovery_finished.is_set()
     assert not worker_errors, f"concurrent recovery failed after lock release: {worker_errors!r}"
