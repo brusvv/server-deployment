@@ -234,6 +234,14 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geosite_config = root / "state" / "routing" / "sources" / "domain-provider.yaml"
+    whitelist_state = root / "state" / "client-whitelist" / "generated.txt"
+    geosite_config.parent.mkdir(parents=True, exist_ok=True)
+    whitelist_state.parent.mkdir(parents=True, exist_ok=True)
+    geosite_config.write_bytes(b"geosite-provider-state-must-remain-byte-identical")
+    whitelist_state.write_bytes(b"client-whitelist-state-must-remain-byte-identical")
+    geosite_before = geosite_config.read_bytes()
+    whitelist_before = whitelist_state.read_bytes()
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
@@ -249,6 +257,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert artifact_path.stat().st_mode & 0o777 == 0o600
     assert config_path.stat().st_mode & 0o777 == 0o600
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+    assert geosite_config.read_bytes() == geosite_before
+    assert whitelist_state.read_bytes() == whitelist_before
 
     # A plan cannot overwrite either target after a concurrent change.
     try:
@@ -330,5 +340,50 @@ with tempfile.TemporaryDirectory() as temp:
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    alias_target = root / "state" / "routing" / "cache" / "alias.dat"
+    alias_target.write_bytes(b"not-a-valid-database")
+    os.link(alias_target, artifact_path)
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+        )
+    except GeoIPTransactionError as exc:
+        assert "hard-link aliases" in str(exc)
+    else:
+        raise AssertionError("GeoIP apply accepted a hard-link alias")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    symlink_target = root / "state" / "routing" / "cache" / "real.dat"
+    symlink_target.write_bytes(b"unmanaged")
+    artifact_path.symlink_to(symlink_target)
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+        )
+    except GeoIPTransactionError as exc:
+        assert "Symlink" in str(exc)
+    else:
+        raise AssertionError("GeoIP apply accepted a symlink cache target")
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
