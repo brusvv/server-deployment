@@ -1341,4 +1341,35 @@ for unsafe_name in ("nested/file", r"nested\file", ".", "..", ""):
     else:
         raise AssertionError(f"GeoIP transaction accepted a non-basename resource: {unsafe_name!r}")
 
+# Bounded reads and exclusive writes stay relative to pinned directory FDs.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-io-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        fs.write_exclusive("cache", "bounded.bin", b"descriptor-data")
+        assert fs.read_regular(
+            "cache", "bounded.bin", limit=32, label="test resource",
+            require_private=True,
+        ) == b"descriptor-data"
+        assert fs.read_regular(
+            "cache", "missing.bin", limit=32, label="missing resource",
+        ) is None
+        try:
+            fs.read_regular("cache", "bounded.bin", limit=4, label="oversized resource")
+        except GeoIPFilesystemError as exc:
+            assert "bounded regular file" in str(exc) or "size limit" in str(exc)
+        else:
+            raise AssertionError("GeoIP descriptor read accepted a file above its size limit")
+        try:
+            fs.write_exclusive("cache", "bounded.bin", b"must-not-overwrite")
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("GeoIP exclusive writer overwrote an existing resource")
+        assert fs.read_regular(
+            "cache", "bounded.bin", limit=32, label="test resource",
+        ) == b"descriptor-data"
+
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
