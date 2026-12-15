@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
-\nfrom routing.geoip_provider import (  # noqa: E402
+
+
+from routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
     build_geoip_preview_plan,
     XRAY_RULES_REPOSITORY,
