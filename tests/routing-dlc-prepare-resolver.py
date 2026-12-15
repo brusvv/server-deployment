@@ -48,7 +48,10 @@ class ResolverTests(unittest.TestCase):
         git(self.local, "config", "user.email", "test@example.invalid")
         git(self.local, "config", "user.name", "Resolver Test")
         (self.local / "tracked.txt").write_text("baseline\n", encoding="utf-8")
-        git(self.local, "add", "tracked.txt")
+        self.local_manifest = self.local / dlc_prepare.generation_source.MANIFEST_RELATIVE
+        self.local_manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.local_manifest.write_text("manifest fixture\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt", str(self.local_manifest.relative_to(self.local)))
         git(self.local, "commit", "-m", "baseline")
         git(self.local, "remote", "add", "origin", "https://github.com/example/source.git")
         self.commit = git(self.local, "rev-parse", "HEAD")
@@ -101,15 +104,15 @@ class ResolverTests(unittest.TestCase):
         )
 
 
-    def test_local_generation_source_rejects_dirty_worktree(self):
-        (self.local / "untracked-local-manifest-input.txt").write_text(
-            "uncommitted input\\n", encoding="utf-8"
-        )
+    def test_local_manifest_change_after_plan_is_rejected(self):
+        plan = self.build("local")
+        self.local_manifest.write_text("changed manifest after plan\n", encoding="utf-8")
         with self.assertRaisesRegex(
             dlc_prepare.RoutingDLCPreparePlanError,
-            "local generation source must have a clean worktree",
+            "stale configuration observation \\(generation.manifest\\)",
         ):
-            self.build("local")
+            with dlc_prepare.locked_resource_revalidation(plan, "checkout:generation"):
+                self.fail("stale local manifest was accepted")
 
     def test_generation_snapshot_apply_checks_out_exact_planned_commit(self):
         with mock.patch.object(
@@ -450,7 +453,7 @@ class ResolverTests(unittest.TestCase):
         self.assertFalse(self.snapshot.exists())
         self.assertTrue(plan.verify_digest())
         self.assertEqual(plan.to_dict()["schema_version"], 3)
-        self.assertEqual({item.config_id for item in plan.config_files}, {"generation.selector", "source.provider", "source.overrides"})
+        self.assertEqual({item.config_id for item in plan.config_files}, {"generation.selector", "source.provider", "source.overrides", "generation.manifest"})
 
     def test_local_dirty_source_is_observed_not_modified(self):
         (self.local / "tracked.txt").write_text("operator edit\n", encoding="utf-8")
