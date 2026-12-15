@@ -99,6 +99,7 @@ from routing.source_provider_transaction import (  # noqa: E402
     ProviderTransactionError,
     apply_provider_selection_plan,
     build_provider_selection_plan,
+    read_provider_selection_manifest,
     read_provider_selection_state,
 )
 
@@ -248,6 +249,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
     provider_path = Path(DEFAULT_DOMAIN_PROVIDER_FILE).expanduser().absolute()
     override_path = Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()
     provider_before, override_before = read_provider_selection_state(provider_path, override_path)
+    manifest_before = read_provider_selection_manifest(DEFAULT_MANIFEST)
     current_override, _ = load_source_override(override_path, raw_content=override_before)
 
     provider_id = "v2fly"
@@ -302,6 +304,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
             base_manifest = load_source_manifest(
                 overrides_path=None,
                 provider_config_path=provider_path,
+                manifest_raw=manifest_before,
                 provider_config_raw=None,
             )
             tags = list(base_manifest["dlc"]["tags"])
@@ -324,6 +327,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
             base_manifest = load_source_manifest(
                 overrides_path=None,
                 provider_config_path=provider_path,
+                manifest_raw=manifest_before,
                 provider_config_raw=provider_candidate,
             )
     except (SourceProviderError, DLCExpansionError) as exc:
@@ -362,6 +366,7 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
             override_candidate=override_candidate,
             expected_provider_raw=provider_before,
             expected_override_raw=override_before,
+            expected_manifest_raw=manifest_before,
         )
     except Exception as exc:
         raise ProtectionManagerError(_operator_text(
