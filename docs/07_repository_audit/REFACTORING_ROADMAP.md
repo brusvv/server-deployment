@@ -950,7 +950,45 @@ CI proves repository tests only. No VPS, Panel, firewall, live traffic or produc
 
 ### Next bounded implementation slice
 
-Provider selection (`routing.sources.provider.select`) remains legacy-direct and writes provider config and source overrides separately. Audit it as a multi-file transaction: bind both original fingerprints and candidate digests, lock the complete read/validate/publish sequence, stage both files, verify both final paths, and define recovery for partial publication. Do not combine provider selection with Client Whitelist artifact generation, Panel synchronization or firewall changes.
+Provider selection (`routing.sources.provider.select`) remains legacy-direct. §28 records the confirmed two-file partial-apply risk, exact files/callsites and required journal/locking/fault-test contract before implementation. Do not combine provider selection with Client Whitelist artifact generation, Panel synchronization or firewall changes.
+
+## 28. `routing.sources.provider.select` — current audit and transaction design (2026-12-15)
+
+### Current call graph and files
+
+`manage_domain_source_settings_menu` currently invokes `python3 lib/routing/protection_manager.py source-provider-select` directly. The action is catalogued as legacy-direct, has no `management-actions.json` registration and has no shared-dispatcher route.
+
+The mutation spans two private files in the same state directory:
+
+- Provider selection: `routing.source_provider.DEFAULT_PROVIDER_FILE` → `routing/sources/domain-provider.yaml`.
+- Domain source overrides: `routing.domain_sources.DEFAULT_OVERRIDE_FILE` → `routing/sources/client-whitelist-overrides.yaml`.
+
+Backend: `select_domain_source_provider()` in `lib/routing/protection_manager.py`, using `write_provider_config()` / `clear_provider_config()` from `lib/routing/source_provider.py` and `write_source_override()` from `lib/routing/domain_sources.py`.
+
+### Confirmed safety gaps
+
+- There is no final plan preview or explicit y/yes confirmation. The provider menu prompts for inputs and then mutates immediately.
+- The function checks TTY but does not independently check root; it remains a direct Python parser action.
+- The previous override's domains/CIDRs are read before prompts and are not bound to a digest. A concurrent source-editor save can be overwritten by provider selection.
+- Custom/RoscomVPN flow writes the provider file first, then writes the override file. If the second write or effective-manifest verification fails, the first file can remain changed.
+- v2fly flow removes the provider file first, then writes the override file. A later failure can leave the provider reset while the old override remains.
+- `write_provider_config()` uses a single-file atomic replace but does not fsync the parent directory or verify final bytes/mode after publication. `clear_provider_config()` unlinks without parent-directory fsync.
+- `write_source_override()` has same-directory atomic replace, parent fsync and read-back checks, but this direct provider-selection path bypasses `save_domain_source_overrides()`, which is the helper that holds `.client-whitelist-overrides.lock`, performs stale-state comparison and publishes a verified backup.
+- No combined lock, two-file compare-and-swap, backup/journal, rollback or typed `RECOVERY_REQUIRED` outcome protects the pair.
+- `tests/routing-protection-manager.py` covers the provider prompt's cancellation/localization path; `tests/source-provider.py` covers provider document validation and individual file helpers, not the two-file provider-selection transaction.
+
+### Required migration contract
+
+1. Build one plan binding the exact original provider-config and override observations, selected provider/repository/ref/commit, candidate provider bytes, candidate override bytes, and the preserved extra-domain/CIDR values.
+2. Securely read both files and pass the same bytes to the existing raw-content loaders. For v2fly, bind the base manifest bytes used to derive default tags. Resolve remote refs to an immutable commit before the plan is displayed.
+3. Preview both file effects, including provider-config removal for v2fly, the exact commit/tags, preserved override counts and the generated-artifact-stale effect. Require explicit y/yes confirmation.
+4. Acquire a provider-config lock and the existing `.client-whitelist-overrides.lock` in deterministic order; hold both through stale-state revalidation, publication and final effective-manifest verification.
+5. Stage both candidate files before publication. Use private same-directory files, file and directory fsync, final byte/mode read-back, and verified backups of both original states.
+6. Because two file renames are not a single filesystem-atomic operation, add a small durable transaction journal with explicit phases and startup/retry reconciliation. If rollback or journal reconciliation cannot be verified, return `RECOVERY_REQUIRED` with the journal and both file paths; never silently report a normal failure after one file has changed.
+7. Register a TUI-only `routing.sources.provider.select` action, route only the existing provider menu callsite through the dispatcher, and retire the legacy direct parser mutation route. Preserve the current provider/category/custom-repository prompts.
+8. Add fault injection for stale provider state, stale override state, concurrent editor/provider selection, failure after first publication, second publication failure, fsync/read-back failure, rollback success/failure, and interrupted journal recovery. Assert no Panel template or firewall changes.
+
+Keep this workflow separate from Generation snapshot sync, pinned DLC checkout, Client Whitelist artifact generation, Panel synchronization and firewall protection. It is the next implementation slice; no migration has been made yet.
 
 ### Completion estimate
 
