@@ -1125,18 +1125,17 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 
 ### Explicitly not implemented yet
 
-- No release discovery, network download, checksum-file parsing or binary activation. The provider contract currently requires a pinned release, asset and digest supplied by a future preview/selection workflow.
+- Read-only release discovery, matching upstream checksum parsing and bounded binary download are now implemented. Binary activation/publication is still not implemented.
 - No CLI selector or management ActionPlan integration yet. Do not expose this provider in the menu until release discovery, plan freshness, transaction/recovery and read-back verification are implemented.
 - No Xray data-directory mutation, template changes, Panel sync, service reload, firewall or VPS changes.
 - GeoSite remains on its existing provider and transaction path; no GeoSite config or checkout is modified by this foundation.
 
 ### Next steps
 
-1. Implement read-only release discovery for the selected XTLS release: resolve the exact Lite/Full asset and its upstream checksum entry; never accept a mutable branch or unverified download URL.
-2. Add a preview plan binding release metadata, asset URL/name, expected SHA-256, actual parsed tags, current GeoIP config digest, target artifact path and current target digest.
-3. Implement a separate durable GeoIP provider/artifact transaction with stale-plan detection and recovery; keep it independent from GeoSite selection and from Client Whitelist/Panel lifecycle.
-4. Determine the repository's Xray Resource Directory/data-file ownership and active runtime paths before enabling publication. Refuse to replace unmanaged files.
-5. Add CLI actions and independent GeoIP/GeoSite status/select/clear screens only after backend actions and tests are complete.
+1. Add a preview plan binding release metadata, asset URL/name, expected SHA-256, actual parsed tags, current GeoIP config digest, target artifact path and current target digest.
+2. Implement a separate durable GeoIP provider/artifact transaction with stale-plan detection and recovery; keep it independent from GeoSite selection and from Client Whitelist/Panel lifecycle.
+3. Determine the Xray Resource Directory/data-file ownership and active runtime paths before enabling publication. Refuse to replace unmanaged files.
+4. Add CLI actions and independent GeoIP/GeoSite status/select/clear screens only after backend actions and tests are complete.
 
 
 ### GeoIP release discovery increment
@@ -1146,3 +1145,12 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 - Added bounded binary download support that verifies the release metadata size, upstream SHA-256 and Xray GeoIPList protobuf before returning the bytes and discovered category inventory. The download helper does not publish or activate the database.
 - Offline tests mock the release API, checksum and binary downloads; no live artifact is downloaded during CI.
 - The first CI attempt exposed an escaped line-continuation typo in the fast-suite registration; corrected it in `a4703dd`. The current branch HEAD is newer than the latest observed completed CI run. Wait for Fast/static and Integration/filesystem jobs on the exact current HEAD before treating this increment as validated.
+
+
+### GeoIP CI correction and runtime ownership audit (2026-12-15)
+
+- Exact failing head: `66baf46ade294fbcf7f6d67a1fcd3ffd8e558b1a`. Integration/filesystem regressions passed; Fast/static failed because the test expected `validate_provider_document()` to reject a syntactically valid tag that was not present in the selected binary.
+- This was a test-layering defect, not a parser failure: provider-document validation can validate tag syntax and uniqueness, while only `validate_provider_artifact(document, raw)` has the bytes needed to prove that a selected tag exists in the pinned GeoIP database. Moved the absent-tag assertion to the artifact-validation test.
+- Fix committed as `8b4a4c309c2d742636b142223ab6757a301d714a`. Exact-head Fast/static and Integration/filesystem jobs are running; no pass is claimed until both complete.
+- Runtime ownership audit: repository documentation confirms that Xray (`rw-core`) is managed inside the RemnaNode container by its `s6` lifecycle. The repository currently documents observed listeners and Config Profile management, but does not establish a stable, project-owned Xray Resource Directory or the active `geoip.dat` path. Therefore there is not yet a safe publication target. Do not infer a host path, write into the container, patch a Config Profile, or restart/redeploy a Node as part of this provider work.
+- Next audit boundary: establish the supported RemnaNode/Xray mechanism for Resource Directory and data-file delivery from authoritative upstream documentation or a disposable local fixture; determine whether the path is persistent and survives container recreation; then define ownership, backup and rollback before any writer is added.
