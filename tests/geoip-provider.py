@@ -69,7 +69,7 @@ assert inventory["sha256"] == hashlib.sha256(database).hexdigest()
 # Release discovery is read-only and binds metadata, checksum and asset URLs.
 asset_url = "https://github.com/XTLS/Xray-rules-dat/releases/download/2026.12.15/geoip-lite.dat"
 checksum_url = asset_url + ".sha256sum"
-checksum_body = (hashlib.sha256(database).hexdigest() + "  geoip-lite.dat\\n").encode()
+checksum_body = (hashlib.sha256(database).hexdigest() + "  geoip-lite.dat" + chr(10)).encode()
 release_body = json.dumps({
     "tag_name": "2026.12.15",
     "draft": False,
