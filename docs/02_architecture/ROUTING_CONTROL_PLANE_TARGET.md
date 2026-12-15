@@ -166,12 +166,12 @@ Do not model a client application as a compiler target. Model the runtime/core a
 
 | Target adapter | Output format | Typical client ecosystem | Priority | Notes |
 |---|---|---|---|---|
-| `mihomo` | Mihomo YAML | Clash Verge Rev, FlClash, FlClashX, Clash Meta for Android, Clash Mi, Koala Clash, Flowvy, Prizrak-Box, Rabbit Hole | P0 | Primary Clash-family target. Generate for Mihomo core capabilities, not generic historical Clash assumptions. |
+| `mihomo` | Mihomo YAML | Clash Verge Rev, FlClash, FlClashX, Clash Meta for Android, Clash Mi, Koala Clash, Flowvy, Prizrak-Box, Rabbit Hole | P0 | Separate Remnawave target: SRR `MIHOMO`, template type `MIHOMO`; modern maintained Clash-family core. |
 | `sing-box` | sing-box JSON | sing-box, NekoBox, Karing, Throne, Husi, DeskBox and other sing-box-based clients | P0 | Independent schema and runtime semantics; requires its own compiler and validator. |
 | `xray-json` | Xray JSON | Happ, INCY, V2rayTun, V2rayN and other Xray-based clients that accept full JSON | P0 | Full config delivery is distinct from a list of share links. |
 | `xray-base64` | Base64-encoded share URIs | Shadowrocket, V2Box, Streisand and broad URI-subscription clients, plus fallback for many Xray clients | P0 | Server list only. It does not carry a complete routing policy unless the client imports routing separately. |
 | `stash` | Stash YAML | Stash (Apple platforms) | P1 | Dedicated target, not merely "Mihomo YAML"; validate Stash-specific features and syntax. |
-| `clash-legacy` | Legacy Clash YAML | Clients explicitly pinned to a legacy Clash core | P2 | Compatibility-only. Do not equate this with Mihomo or assume feature parity. |
+| `clash-legacy` | Legacy Clash YAML | Only applications/cores explicitly identified as expecting legacy Clash response | P2 | Separate Remnawave target: SRR `CLASH`, template type `CLASH`, with its own Default Clash template. Keep for compatibility; do not silently map it to Mihomo. |
 | `v2rayn-rules` | v2rayN custom routing JSON | v2rayN advanced custom routing URL | P1 | Separate rule-subscription channel; not the same as XRAY_BASE64 and not automatically injected by the subscription response. |
 | `v2ray-json` | V2Ray-style JSON | Only clients that explicitly accept this legacy format | P2 | Optional compatibility adapter; avoid making it a primary format without a verified consumer. |
 | `surge`, `loon`, `quantumult-x`, `shadowrocket-native` | App-specific configuration / rule-set formats | Advanced iOS clients | P3 / evaluate | Separate adapters only after their import, remote ruleset and policy semantics are verified. Base64 URI import is not proof of native routing-format support. |
@@ -180,9 +180,10 @@ The app examples above are discovery aids, not an exhaustive compatibility guara
 
 ### Important naming distinction
 
-- **Clash** is an ecosystem name, not a single current runtime contract.
-- **Mihomo** (formerly Clash.Meta) is the maintained Clash-family core and the preferred target for modern Clash-compatible clients.
-- **Clash legacy** is a separate, optional compatibility target.
+- **Mihomo and Clash are separate Remnawave targets**, even though Mihomo is the de facto successor to the original unmaintained Clash core.
+- Remnawave's current Response Rules schema exposes distinct `MIHOMO` and `CLASH` response types. Its official template catalog contains separate `Default Mihomo` (`type: MIHOMO`) and `Default Clash` (`type: CLASH`) templates, and its default SRR configuration has separate Mihomo and Clash Core match rules.
+- The Templates overview describes Mihomo as the successor to Clash. That does not make the two Remnawave response types interchangeable. Preserve `CLASH` as a separate legacy-compatibility target and only select it for clients whose actual core/format requires it.
+- Do not classify a client as legacy Clash merely because its application name contains “Clash”. Remnawave's client catalog classifies Clash Verge Rev, FlClash, FlClashX, Clash Meta for Android and Clash Mi under Mihomo.
 - **sing-box** is an independent core and configuration model, not a Mihomo dialect.
 - **Stash** has its own output format and must not be silently treated as identical to Mihomo.
 - **Xray JSON** and **Base64 share links** are different outputs. Base64 transports nodes, not a full routing policy.
@@ -218,7 +219,7 @@ The Remnawave subscription delivery layer should be treated as a separate adapte
 4. Verify the actual response content type and body schema using representative client User-Agents.
 5. Keep client routing delivery distinct from server-side routing and from Subscription Response Rules.
 
-Current Remnawave documentation describes Mihomo, Xray JSON, sing-box and Base64 as the four principal subscription format families, while also documenting Stash and legacy Clash targets. This repository should support the principal formats first and make additional dialects explicit compatibility adapters.
+Current Remnawave Templates documentation describes Mihomo, Xray JSON, sing-box and Base64 as the four principal subscription format families, while Response Rules and the official template catalog additionally expose distinct `CLASH` and `STASH` targets (and sing-box legacy template variants). Model the actual Remnawave enums and template types explicitly: `MIHOMO`, `CLASH`, `STASH`, `SINGBOX`, `XRAY_JSON`, `XRAY_BASE64`. Do not collapse `CLASH` into `MIHOMO` because both have YAML syntax.
 
 ### User-managed Client Registry (custom client names)
 
@@ -274,6 +275,7 @@ clients:
         delivery:
           method: remnawave-subscription
           response_type: SINGBOX
+          template_type: SINGBOX
           template_id: "<resolved-template-id>"
         routing_rules:
           method: embedded-config
