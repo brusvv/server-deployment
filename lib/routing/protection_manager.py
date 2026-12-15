@@ -83,6 +83,7 @@ from routing.generation_source import (  # noqa: E402
     apply_source_selection,
 )
 from routing.source_provider import (  # noqa: E402
+    DEFAULT_PROVIDER_FILE as DEFAULT_DOMAIN_PROVIDER_FILE,
     ROSCOMVPN_REPOSITORY,
     ROSCOMVPN_PROXY_TAGS,
     SourceProviderError,
@@ -90,8 +91,15 @@ from routing.source_provider import (  # noqa: E402
     clear_provider_config,
     provider_summary,
     resolve_remote_commit,
+    validate_provider_document,
     validate_tags,
     write_provider_config,
+)
+from routing.source_provider_transaction import (  # noqa: E402
+    ProviderTransactionError,
+    apply_provider_selection_plan,
+    build_provider_selection_plan,
+    read_provider_selection_state,
 )
 
 DEFAULT_RU_ZONE = Path(
@@ -202,29 +210,43 @@ def _operator_text(english: str, russian: str) -> str:
     return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
 
 
-def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
-    """Interactively select the pinned v2fly, RoscomVPN or a custom GitHub source."""
+def select_domain_source_provider(*, input_fn=input) -> ActionResult:
+    """Preview and transactionally select the pinned v2fly, RoscomVPN or custom source."""
+    if os.geteuid() != 0:
+        raise ProtectionManagerError(_operator_text(
+            "Domain source provider selection requires root privileges.",
+            "Для выбора источника доменов требуются права root."
+        ))
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ProtectionManagerError(_operator_text("Domain source provider selection requires an interactive TTY.", "Выбор источника доменов требует интерактивного терминала."))
+        raise ProtectionManagerError(_operator_text(
+            "Domain source provider selection requires an interactive TTY.",
+            "Выбор источника доменов требует интерактивного терминала."
+        ))
 
-    current_override, _ = load_source_override()
-    previous_domains = (
-        list(current_override["client_whitelist"]["extra_domains"])
-        if current_override else None
-    )
-    previous_cidrs = (
-        list(current_override["client_whitelist"]["extra_cidrs"])
-        if current_override else None
-    )
+    provider_path = Path(DEFAULT_DOMAIN_PROVIDER_FILE).expanduser().absolute()
+    override_path = Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()
+    provider_before, override_before = read_provider_selection_state(provider_path, override_path)
+    current_override, _ = load_source_override(override_path, raw_content=override_before)
 
-    print(_operator_text("\nClient Whitelist domain source provider:", "\nИсточник доменов Client Whitelist:"))
+    print(_operator_text("\\nClient Whitelist domain source provider:", "\\nИсточник доменов Client Whitelist:"))
     print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
     print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
     print("  3. " + _operator_text("Custom GitHub repository (data/<tag> files)", "Собственный репозиторий GitHub (файлы data/<tag>)"))
     print("  0. " + _operator_text("Cancel", "Отмена"))
     choice = input_fn(_operator_text("Provider [1/2/3/0]: ", "Источник [1/2/3/0]: ")).strip()
     if choice == "0":
-        return {"mode": "CANCELLED", "provider_changed": False}
+        return ActionResult.build(
+            ActionPlan.build(
+                "routing.sources.provider.select",
+                targets=(),
+                preconditions=("No source files were changed",),
+                expected_effects=("Cancel provider selection",),
+                confirmation_required=False,
+            ),
+            ActionStatus.CANCELLED,
+            message_code="PROVIDER_SELECTION_CANCELLED",
+            message="Provider selection was cancelled; no source files were changed.",
+        )
     if choice not in {"1", "2", "3"}:
         raise ProtectionManagerError(_operator_text("Invalid source provider selection.", "Выбран некорректный источник доменов."))
 
@@ -233,41 +255,62 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
     repository = ""
     ref = ""
     if choice == "2":
-        print(_operator_text("\nRoscomVPN proxy-compatible domain categories:", "\nКатегории RoscomVPN, совместимые с прокси:"))
+        print(_operator_text("\\nRoscomVPN proxy-compatible domain categories:", "\\nКатегории RoscomVPN, совместимые с прокси:"))
         for index, tag in enumerate(ROSCOMVPN_PROXY_TAGS, start=1):
             print(f"  {index}. {tag}")
-        print(_operator_text("  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.", "  Введи номера через запятую; Enter — выбрать YouTube, Google Play и Telegram."))
+        print(_operator_text(
+            "  Use comma-separated numbers; press Enter for YouTube, Google Play and Telegram.",
+            "  Введи номера через запятую; Enter — выбрать YouTube, Google Play и Telegram."
+        ))
         raw = input_fn(_operator_text("Categories [1,2,3]: ", "Категории [1,2,3]: ")).strip() or "1,2,3"
         try:
             indices = [int(item.strip()) for item in raw.split(",")]
         except ValueError:
-            raise ProtectionManagerError(_operator_text("Categories must be comma-separated numbers.", "Номера категорий нужно разделять запятыми.")) from None
+            raise ProtectionManagerError(_operator_text(
+                "Categories must be comma-separated numbers.",
+                "Номера категорий нужно разделять запятыми."
+            )) from None
         if not indices or any(index < 1 or index > len(ROSCOMVPN_PROXY_TAGS) for index in indices):
-            raise ProtectionManagerError(_operator_text("A RoscomVPN category number is out of range.", "Номер категории RoscomVPN вне допустимого диапазона."))
+            raise ProtectionManagerError(_operator_text(
+                "A RoscomVPN category number is out of range.",
+                "Номер категории RoscomVPN вне допустимого диапазона."
+            ))
         tags = list(dict.fromkeys(ROSCOMVPN_PROXY_TAGS[index - 1] for index in indices))
         repository = ROSCOMVPN_REPOSITORY
         ref = "master"
         provider_id = "roscomvpn-geosite"
     elif choice == "3":
         from routing.source_provider import normalize_github_repository, normalize_ref
-        repository = input_fn(_operator_text("GitHub repository URL [https://github.com/brusvv/routing-sources]: ", "URL репозитория GitHub [https://github.com/brusvv/routing-sources]: ")).strip()
+        repository = input_fn(_operator_text(
+            "GitHub repository URL [https://github.com/brusvv/routing-sources]: ",
+            "URL репозитория GitHub [https://github.com/brusvv/routing-sources]: "
+        )).strip()
         repository = normalize_github_repository(repository or "https://github.com/brusvv/routing-sources")
-        ref = normalize_ref(input_fn(_operator_text("Branch or tag [main]: ", "Ветка или тег [main]: ")).strip() or "main")
-        raw_tags = input_fn(_operator_text("List tags/categories separated by commas: ", "Теги/категории через запятую: ")).strip()
+        ref = normalize_ref(input_fn(_operator_text(
+            "Branch or tag [main]: ", "Ветка или тег [main]: "
+        )).strip() or "main")
+        raw_tags = input_fn(_operator_text(
+            "List tags/categories separated by commas: ",
+            "Теги/категории через запятую: "
+        )).strip()
         tags = validate_tags([item.strip() for item in raw_tags.split(",") if item.strip()])
         provider_id = "custom"
 
     try:
         if provider_id == "v2fly":
-            clear_provider_config()
-            base_manifest = load_source_manifest(overrides_path=None)
+            provider_candidate = None
+            base_manifest = load_source_manifest(
+                overrides_path=None,
+                provider_config_path=provider_path,
+                provider_config_raw=None,
+            )
             tags = list(base_manifest["dlc"]["tags"])
             repository = base_manifest["dlc"]["repository"]
             ref = base_manifest["dlc"]["release"]
             commit = base_manifest["dlc"]["commit"]
         else:
             commit = resolve_remote_commit(repository, ref)
-            write_provider_config({
+            provider_document = validate_provider_document({
                 "schema_version": 1,
                 "provider_id": provider_id,
                 "repository": repository,
@@ -275,39 +318,86 @@ def select_domain_source_provider(*, input_fn=input) -> dict[str, Any]:
                 "commit": commit,
                 "tags": tags,
             })
-            base_manifest = load_source_manifest(overrides_path=None)
+            provider_candidate = yaml.safe_dump(
+                provider_document, allow_unicode=True, sort_keys=False
+            ).encode("utf-8")
+            base_manifest = load_source_manifest(
+                overrides_path=None,
+                provider_config_path=provider_path,
+                provider_config_raw=provider_candidate,
+            )
     except (SourceProviderError, DLCExpansionError) as exc:
-        raise ProtectionManagerError(_operator_text(f"Could not load the selected domain source provider: {exc}", f"Не удалось загрузить выбранный источник доменов: {exc}")) from exc
+        raise ProtectionManagerError(_operator_text(
+            f"Could not load the selected domain source provider: {exc}",
+            f"Не удалось загрузить выбранный источник доменов: {exc}"
+        )) from exc
 
-    domains = previous_domains if previous_domains is not None else list(base_manifest["client_whitelist"]["extra_domains"])
-    cidrs = previous_cidrs if previous_cidrs is not None else list(base_manifest["client_whitelist"]["extra_cidrs"])
+    domains = (
+        list(current_override["client_whitelist"]["extra_domains"])
+        if current_override is not None
+        else list(base_manifest["client_whitelist"]["extra_domains"])
+    )
+    cidrs = (
+        list(current_override["client_whitelist"]["extra_cidrs"])
+        if current_override is not None
+        else list(base_manifest["client_whitelist"]["extra_cidrs"])
+    )
+    override_document = validate_domain_source_document({
+        "schema_version": 1,
+        "dlc": {"tags": tags},
+        "client_whitelist": {
+            "extra_domains": domains,
+            "extra_cidrs": cidrs,
+        },
+    })
+    override_candidate = yaml.safe_dump(
+        override_document, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode("utf-8")
+
     try:
-        digest = write_source_override({
-            "schema_version": 1,
-            "dlc": {"tags": tags},
-            "client_whitelist": {
-                "extra_domains": domains,
-                "extra_cidrs": cidrs,
-            },
-        })
-        effective = load_source_manifest()
+        plan = build_provider_selection_plan(
+            provider_path=provider_path,
+            override_path=override_path,
+            provider_candidate=provider_candidate,
+            override_candidate=override_candidate,
+            expected_provider_raw=provider_before,
+            expected_override_raw=override_before,
+        )
     except Exception as exc:
-        raise ProtectionManagerError(_operator_text(f"Could not save selected domain source provider: {exc}", f"Не удалось сохранить выбранный источник доменов: {exc}")) from exc
+        raise ProtectionManagerError(_operator_text(
+            f"Could not build a safe provider-selection plan: {exc}",
+            f"Не удалось построить безопасный план выбора источника: {exc}"
+        )) from exc
 
-    return {
-        "mode": "DOMAIN_SOURCE_PROVIDER_SELECTED",
-        "provider_id": effective.get("_source_provider_id", "v2fly"),
-        "repository": effective["dlc"]["repository"],
-        "ref": ref,
-        "commit": effective["dlc"]["commit"],
-        "tags": effective["dlc"]["tags"],
-        "domain_source_override_sha256": digest,
-        "checkout": str(_active_dlc_repo_dir(effective)),
-        "prepare_required": True,
-        "generated_artifact_must_be_rebuilt": True,
-        "panel_changed": False,
-        "firewall_changed": False,
-    }
+    print_json({"action_plan": plan.to_dict()})
+    print(_operator_text(
+        f"\\nSelected provider: {provider_id}\\nRepository: {repository}\\nRef: {ref}\\nCommit: {commit}\\nDLC tags: {len(tags)}\\nPreserved extra domains: {len(domains)}\\nPreserved CIDRs: {len(cidrs)}\\nBoth source files will be updated under one recoverable transaction. Generated Client Whitelist artifacts must be rebuilt separately; Panel and firewall state will not change.",
+        f"\\nВыбранный источник: {provider_id}\\nРепозиторий: {repository}\\nRef: {ref}\\nCommit: {commit}\\nDLC-тегов: {len(tags)}\\nСохранено дополнительных доменов: {len(domains)}\\nСохранено CIDR: {len(cidrs)}\\nОба файла будут изменены одной транзакцией с восстановлением. Артефакты Client Whitelist потребуется пересобрать отдельно; Panel и firewall не изменяются."
+    ))
+    answer = input_fn(_operator_text(
+        "Apply this exact provider-selection plan? [y/N]: ",
+        "Применить именно этот план выбора источника? [y/N]: "
+    )).strip().lower()
+    if answer not in {"y", "yes"}:
+        return ActionResult.build(
+            plan, ActionStatus.CANCELLED,
+            message_code="PROVIDER_SELECTION_CANCELLED",
+            message="Provider selection was cancelled; no source files were changed.",
+        )
+
+    try:
+        return apply_provider_selection_plan(
+            plan,
+            provider_path=provider_path,
+            override_path=override_path,
+            provider_candidate=provider_candidate,
+            override_candidate=override_candidate,
+        )
+    except ProviderTransactionError as exc:
+        raise ProtectionManagerError(_operator_text(
+            f"Provider selection could not be applied safely: {exc}",
+            f"Не удалось безопасно применить выбор источника: {exc}"
+        )) from exc
 
 
 class DLCCheckoutRecoveryRequired(ProtectionManagerError):
