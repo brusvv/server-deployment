@@ -1439,3 +1439,9 @@ The repository-wide refactoring estimate remains approximately 50% (47–53% unc
 - **Not integrated:** `geoip_cache.py` still uses pathnames for its transaction lifecycle. This is not a TOCTOU closure milestone.
 - Next: migrate the complete apply/recovery lifecycle as one cohesive change, preserving PREPARED/APPLYING/COMMITTED semantics, rollback, recovery, fsync boundaries, hard-link checks and bounded orphan cleanup. Do not mix path-based and descriptor-relative operations in one transaction.
 - GeoIP remains isolated and `runtime_active: false`; CLI/TUI, ActionPlan/ActionResult, Xray activation and production mutation remain gated.
+
+
+## GeoIP descriptor-relative I/O acceptance — 2026-12-16
+
+Slice 3 is accepted at exact HEAD `288d9ef52c571339fab907411604d86e9146b246`:
+Push shell checks run [49660321364](https://github.com/brusvv/server-deployment/actions/runs/49660321364), PR shell checks run [49660331335](https://github.com/brusvv/server-deployment/actions/runs/49660331335), and PR Migration/API fixtures run [49660331321](https://github.com/brusvv/server-deployment/actions/runs/49660331321) all completed **SUCCESS**. This validates only the descriptor-relative helper and bounded file-I/O regressions. `geoip_cache.py` remains pathname-based; the complete apply/recovery transaction is not yet migrated and no TOCTOU closure is claimed. Next: cohesive full-lifecycle migration under one pinned `GeoIPTransactionFS`, then exact-HEAD Fast/static, Integration/filesystem and Migration/API acceptance. Keep GeoIP `runtime_active: false`, with no CLI/TUI, ActionPlan/ActionResult, Xray or production changes. The repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range).
