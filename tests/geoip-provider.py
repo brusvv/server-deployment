@@ -1087,3 +1087,109 @@ with tempfile.TemporaryDirectory() as temp:
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+# The transaction lock rejects a hard-link alias before chmod can affect its peer.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    transaction_dir.mkdir(parents=True)
+    external_file = root / "state" / "operator-owned-file"
+    external_file.write_bytes(b"must-not-be-chmodded-through-lock-alias")
+    os.chmod(external_file, 0o640)
+    lock_path = transaction_dir / "geoip-cache.lock"
+    os.link(external_file, lock_path)
+    try:
+        recover_geoip_cache_transaction(
+            config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+        )
+    except GeoIPTransactionError as exc:
+        assert "single-link and private" in str(exc)
+    else:
+        raise AssertionError("GeoIP transaction accepted a hard-linked lock file")
+    assert external_file.read_bytes() == b"must-not-be-chmodded-through-lock-alias"
+    assert external_file.stat().st_mode & 0o777 == 0o640
+    assert external_file.stat().st_nlink == 2
+
+
+# The journal reader rejects a hard-linked metadata file without touching it.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    transaction_dir.mkdir(parents=True)
+    external_file = root / "state" / "operator-journal-copy"
+    external_file.write_bytes(b'{"operator":"data"}')
+    os.chmod(external_file, 0o600)
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    os.link(external_file, journal)
+    try:
+        recover_geoip_cache_transaction(
+            config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+        )
+    except GeoIPRecoveryRequired as exc:
+        assert "single-link and private" in str(exc)
+    else:
+        raise AssertionError("GeoIP recovery accepted a hard-linked journal")
+    assert external_file.read_bytes() == b'{"operator":"data"}'
+    assert external_file.stat().st_nlink == 2
+    assert journal.is_file()
+
+
+# A hard-linked rollback backup is never used to overwrite a changed target.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"hard-linked-backup-original-cache")
+    os.chmod(artifact_path, 0o600)
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+
+    class BackupAliasCrash(BaseException):
+        pass
+
+    def stop_after_prepared(checkpoint):
+        if checkpoint == "prepared":
+            raise BackupAliasCrash()
+
+    try:
+        apply_geoip_preview_plan(
+            plan, discovered, downloaded,
+            transaction_dir=transaction_dir, fault_hook=stop_after_prepared,
+        )
+    except BackupAliasCrash:
+        pass
+    else:
+        raise AssertionError("GeoIP transaction did not stop after PREPARED")
+
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    document = json.loads(journal.read_text(encoding="utf-8"))
+    backup = config_path.parent / document["config"]["backup_name"]
+    external_backup_alias = root / "state" / "operator-backup-copy"
+    os.link(backup, external_backup_alias)
+    config_path.write_bytes(b"changed target forces backup restore")
+    try:
+        recover_geoip_cache_transaction(
+            config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+        )
+    except GeoIPRecoveryRequired as exc:
+        assert "single-link and private" in str(exc)
+    else:
+        raise AssertionError("GeoIP recovery used a hard-linked rollback backup")
+    assert config_path.read_bytes() == b"changed target forces backup restore"
+    assert external_backup_alias.read_bytes() == backup.read_bytes()
+    assert backup.exists()
+    assert journal.exists()
