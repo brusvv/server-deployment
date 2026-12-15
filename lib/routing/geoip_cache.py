@@ -276,19 +276,44 @@ def _lock(transaction_dir: Path) -> int:
     return fd
 
 
-def _targets(plan: dict[str, Any], config_path: str | Path | None, artifact_path: str | Path | None) -> tuple[Path, Path]:
+def _validate_layout(config: Path, artifact: Path, transaction_dir: Path) -> Path:
+    if (
+        config.name != "geoip-provider.yaml"
+        or config.parent.name != "sources"
+        or config.parent.parent.name != "routing"
+        or artifact.name != "geoip.dat"
+        or artifact.parent.name != "cache"
+        or artifact.parent.parent.name != "routing"
+    ):
+        raise GeoIPTransactionError("GeoIP targets must use routing/sources/geoip-provider.yaml and routing/cache/geoip.dat")
+    config_root = config.parents[2]
+    artifact_root = artifact.parents[2]
+    if config_root != artifact_root:
+        raise GeoIPTransactionError("GeoIP config and cache must belong to the same private state directory")
+    expected_transaction_dir = config_root / "routing" / "geoip-transactions"
+    if transaction_dir != expected_transaction_dir:
+        raise GeoIPTransactionError("GeoIP transaction journal/lock must use routing/geoip-transactions under the same state directory")
+    for component in (config_root, config_root / "routing", config.parent, artifact.parent, transaction_dir):
+        _check_path(component, label="GeoIP private state")
+        component.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(component, 0o700)
+    return config_root
+
+
+def _targets(plan: dict[str, Any], config_path: str | Path | None, artifact_path: str | Path | None, transaction_dir: Path) -> tuple[Path, Path]:
     config = Path(config_path or plan.get("config_path") or DEFAULT_PROVIDER_FILE).expanduser().absolute()
     artifact = Path(artifact_path or plan.get("artifact_path") or DEFAULT_CACHE_FILE).expanduser().absolute()
     if str(config) != plan.get("config_path") or str(artifact) != plan.get("artifact_path"):
         raise GeoIPTransactionError("GeoIP apply paths differ from the preview plan; rebuild the plan")
     if config == artifact or config in artifact.parents or artifact in config.parents:
         raise GeoIPTransactionError("GeoIP provider config and cache artifact paths overlap")
-    if config.name != "geoip-provider.yaml" or artifact.name != "geoip.dat":
-        raise GeoIPTransactionError("GeoIP apply requires the dedicated provider-config and geoip.dat cache filenames")
-    for path, label in ((config, "GeoIP config"), (artifact, "GeoIP cache")):
-        _check_path(path, label=label)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
+    _validate_layout(config, artifact, transaction_dir)
+    _check_path(config, label="GeoIP config")
+    _check_path(artifact, label="GeoIP cache")
+    config_info = config.lstat() if config.exists() else None
+    artifact_info = artifact.lstat() if artifact.exists() else None
+    if config_info and artifact_info and (config_info.st_dev, config_info.st_ino) == (artifact_info.st_dev, artifact_info.st_ino):
+        raise GeoIPTransactionError("GeoIP config and cache artifact are hard-link aliases")
     return config, artifact
 
 
@@ -305,8 +330,8 @@ def apply_geoip_preview_plan(
     """Atomically publish a verified GeoIP cache/config pair with rollback and recovery."""
     if not isinstance(plan, dict) or plan.get("plan_sha256") != _canonical_plan_digest(plan):
         raise GeoIPTransactionError("GeoIP preview plan digest is invalid")
-    config, artifact = _targets(plan, config_path, artifact_path)
     tx_dir = Path(transaction_dir).expanduser().absolute()
+    config, artifact = _targets(plan, config_path, artifact_path, tx_dir)
     journal = tx_dir / "geoip-cache.transaction.json"
     fd = _lock(tx_dir)
     try:
@@ -455,6 +480,7 @@ def recover_geoip_cache_transaction(
     tx_dir = Path(transaction_dir).expanduser().absolute()
     if config == artifact or config in artifact.parents or artifact in config.parents:
         raise GeoIPTransactionError("GeoIP recovery targets overlap")
+    _validate_layout(config, artifact, tx_dir)
     _check_path(config, label="GeoIP config")
     _check_path(artifact, label="GeoIP cache")
     _check_path(tx_dir, label="GeoIP transaction directory")
