@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
+import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
@@ -1318,5 +1319,17 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-") as temp:
         pass
     else:
         raise AssertionError("Closed GeoIP transaction filesystem context remained usable")
+
+
+
+# Platforms without the complete descriptor-relative primitive set fail closed.
+with tempfile.TemporaryDirectory(prefix="geoip-no-dirfd-") as temp:
+    with patch.object(geoip_fs_module, "_DIRFD_SUPPORTED", False):
+        try:
+            open_directory(Path(temp), private=True)
+        except GeoIPFilesystemError as exc:
+            assert "lacks required" in str(exc)
+        else:
+            raise AssertionError("GeoIP dirfd traversal did not fail closed without required primitives")
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
