@@ -662,3 +662,91 @@ for malformed_case in (
         assert (config_path.read_bytes() if config_path.exists() else None) == before_config, malformed_case
         assert (artifact_path.read_bytes() if artifact_path.exists() else None) == before_artifact, malformed_case
         assert journal.is_file(), f"malformed journal must be preserved: {malformed_case}"
+
+
+# Publication rename failures at either target must restore the exact original pair.
+for failed_target in ("config", "artifact"):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+        artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+        transaction_dir = root / "state" / "routing" / "geoip-transactions"
+        config_path.parent.mkdir(parents=True)
+        artifact_path.parent.mkdir(parents=True)
+        write_provider_config(base, path=config_path)
+        artifact_path.write_bytes(b"rename-fault-original-cache")
+        os.chmod(artifact_path, 0o600)
+        before_config = config_path.read_bytes()
+        before_artifact = artifact_path.read_bytes()
+        plan = build_geoip_preview_plan(
+            discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+        )
+        real_replace = os.replace
+        target = config_path if failed_target == "config" else artifact_path
+        injected = {"done": False}
+
+        def fail_target_stage_rename(source, destination):
+            if (
+                not injected["done"]
+                and Path(destination) == target
+                and ".stage." in Path(source).name
+            ):
+                injected["done"] = True
+                raise OSError(f"injected {failed_target} target rename failure")
+            return real_replace(source, destination)
+
+        with patch.object(geoip_cache_module.os, "replace", side_effect=fail_target_stage_rename):
+            try:
+                apply_geoip_preview_plan(
+                    plan, discovered, downloaded, transaction_dir=transaction_dir,
+                )
+            except GeoIPTransactionError as exc:
+                assert "original config/cache restored" in str(exc), str(exc)
+            else:
+                raise AssertionError(f"GeoIP transaction ignored {failed_target} rename failure")
+
+        assert injected["done"], f"{failed_target} target rename fault was not reached"
+        assert config_path.read_bytes() == before_config
+        assert artifact_path.read_bytes() == before_artifact
+        assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+# A target-file fsync failure after publication must also roll back both resources.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"fsync-fault-original-cache")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_file = geoip_cache_module._fsync_file
+    injected = {"done": False}
+
+    def fail_first_published_target_fsync(path):
+        if Path(path) in (config_path, artifact_path) and not injected["done"]:
+            injected["done"] = True
+            raise OSError("injected published target fsync failure")
+        return real_fsync_file(path)
+
+    with patch.object(geoip_cache_module, "_fsync_file", side_effect=fail_first_published_target_fsync):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPTransactionError as exc:
+            assert "original config/cache restored" in str(exc), str(exc)
+        else:
+            raise AssertionError("GeoIP transaction ignored target-file fsync failure")
+
+    assert injected["done"]
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
