@@ -227,6 +227,23 @@ def _restore(target: Path, entry: dict[str, Any], *, limit: int) -> None:
         raise GeoIPRecoveryRequired(f"GeoIP rollback read-back failed: {target}")
 
 
+def _discard_unjournaled(entries: dict[str, dict[str, Any]], config: Path, artifact: Path) -> None:
+    """Remove staged/backup files when targets were never journaled or replaced."""
+    for key, target in (("config", config), ("artifact", artifact)):
+        entry = entries.get(key, {})
+        for field in ("stage_name", "backup_name"):
+            name = entry.get(field)
+            if not name:
+                continue
+            candidate = target.parent / name
+            _check_path(candidate, label="GeoIP unjournaled staging cleanup")
+            try:
+                candidate.unlink()
+            except FileNotFoundError:
+                pass
+        _fsync_dir(target.parent)
+
+
 def _cleanup(journal: Path, doc: dict[str, Any], config: Path, artifact: Path) -> None:
     for key, target in (("config", config), ("artifact", artifact)):
         for field in ("backup_name", "stage_name"):
@@ -396,25 +413,45 @@ def apply_geoip_preview_plan(
 
         operation_id = secrets.token_hex(16)
         entries: dict[str, dict[str, Any]] = {}
-        for key, target, old, candidate in (
-            ("config", config, old_config, config_raw),
-            ("artifact", artifact, old_artifact, raw),
-        ):
-            backup_name = None
-            if old is not None:
-                backup = _write_stage(target, old, operation_id, "backup")
-                backup_name = f".{target.name}.{operation_id}.backup"
-                os.replace(backup, target.parent / backup_name)
-                _fsync_dir(target.parent)
-            stage = _write_stage(target, candidate, operation_id, "stage")
-            stage_name = stage.name
-            entries[key] = {
-                "before_sha256": _digest(old), "after_sha256": _digest(candidate),
-                "backup_name": backup_name, "stage_name": stage_name,
-            }
-            # Stage path is recorded by basename and is never trusted outside this parent.
-            if fault_hook:
-                fault_hook(f"{key}_staged")
+        try:
+            for key, target, old, candidate in (
+                ("config", config, old_config, config_raw),
+                ("artifact", artifact, old_artifact, raw),
+            ):
+                backup_name = None
+                if old is not None:
+                    backup = _write_stage(target, old, operation_id, "backup")
+                    backup_name = f".{target.name}.{operation_id}.backup"
+                    os.replace(backup, target.parent / backup_name)
+                    _fsync_dir(target.parent)
+                stage = _write_stage(target, candidate, operation_id, "stage")
+                stage_name = stage.name
+                entries[key] = {
+                    "before_sha256": _digest(old), "after_sha256": _digest(candidate),
+                    "backup_name": backup_name, "stage_name": stage_name,
+                }
+                if fault_hook:
+                    fault_hook(f"{key}_staged")
+        except Exception:
+            _discard_unjournaled(entries, config, artifact)
+            raise
+
+        # Catch non-cooperating writers that changed either target during staging.
+        try:
+            if (
+                _digest(_read_regular(config, limit=64 * 1024, label="GeoIP provider config")) != entries["config"]["before_sha256"]
+                or _digest(_read_regular(artifact, limit=_MAX_DATABASE_BYTES, label="GeoIP cache artifact")) != entries["artifact"]["before_sha256"]
+            ):
+                _discard_unjournaled(entries, config, artifact)
+                raise GeoIPTransactionError("GeoIP config or cache changed while staging; rebuild the preview plan")
+        except GeoIPTransactionError:
+            raise
+        except Exception as exc:
+            try:
+                _discard_unjournaled(entries, config, artifact)
+            except Exception as cleanup_exc:
+                raise GeoIPRecoveryRequired("GeoIP targets were not changed, but unjournaled staging cleanup is incomplete") from cleanup_exc
+            raise GeoIPTransactionError(f"Cannot revalidate GeoIP targets after staging: {exc}") from exc
 
         doc = {
             "schema_version": 1,
