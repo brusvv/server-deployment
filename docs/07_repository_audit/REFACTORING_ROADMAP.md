@@ -1137,3 +1137,12 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 3. Implement a separate durable GeoIP provider/artifact transaction with stale-plan detection and recovery; keep it independent from GeoSite selection and from Client Whitelist/Panel lifecycle.
 4. Determine the repository's Xray Resource Directory/data-file ownership and active runtime paths before enabling publication. Refuse to replace unmanaged files.
 5. Add CLI actions and independent GeoIP/GeoSite status/select/clear screens only after backend actions and tests are complete.
+
+
+### GeoIP release discovery increment
+
+- Extended `lib/routing/geoip_provider.py` with read-only XTLS release discovery for the exact `geoip-lite.dat` / `geoip-full.dat` assets. The release API response is bounded and must describe a published, non-draft, non-prerelease release.
+- The discovery path requires the exact matching `.sha256sum` release asset, validates its GitHub download URL against the pinned owner/repository, release tag and filename, and parses the checksum only when its filename matches the selected binary.
+- Added bounded binary download support that verifies the release metadata size, upstream SHA-256 and Xray GeoIPList protobuf before returning the bytes and discovered category inventory. The download helper does not publish or activate the database.
+- Offline tests mock the release API, checksum and binary downloads; no live artifact is downloaded during CI.
+- The first CI attempt exposed an escaped line-continuation typo in the fast-suite registration; corrected it in `a4703dd`. The current branch HEAD is newer than the latest observed completed CI run. Wait for Fast/static and Integration/filesystem jobs on the exact current HEAD before treating this increment as validated.
