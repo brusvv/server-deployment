@@ -996,3 +996,88 @@ with tempfile.TemporaryDirectory() as temp:
             worker.join(5)
     assert recovery_finished.is_set()
     assert not worker_errors, f"concurrent recovery failed after lock release: {worker_errors!r}"
+
+
+# APPLYING journal replacement failure reconciles the already-durable PREPARED journal.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"applying-journal-replace-original")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    real_replace = geoip_cache_module.os.replace
+    journal_replacements = {"count": 0}
+
+    def fail_applying_journal_replace(source, destination):
+        if Path(destination) == journal:
+            journal_replacements["count"] += 1
+            if journal_replacements["count"] == 2:
+                raise OSError("injected APPLYING journal replace failure")
+        return real_replace(source, destination)
+
+    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_applying_journal_replace):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPTransactionError as exc:
+            assert "APPLYING journal update failed before target publication" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction ignored APPLYING journal replace failure")
+
+    assert journal_replacements["count"] >= 3, "rollback journal was not durably written"
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not journal.exists()
+
+
+# APPLYING journal directory-fsync failure reconciles the visible APPLYING record.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"applying-journal-fsync-original")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_dir = geoip_cache_module._fsync_dir
+    tx_fsyncs = {"count": 0}
+
+    def fail_applying_journal_directory_fsync(path):
+        if Path(path) == transaction_dir:
+            tx_fsyncs["count"] += 1
+            if tx_fsyncs["count"] == 2:
+                raise OSError("injected APPLYING journal directory fsync failure")
+        return real_fsync_dir(path)
+
+    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_applying_journal_directory_fsync):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPTransactionError as exc:
+            assert "APPLYING journal update failed before target publication" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction hid APPLYING journal fsync failure")
+
+    assert tx_fsyncs["count"] >= 3, "rollback journal was not durably written"
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
