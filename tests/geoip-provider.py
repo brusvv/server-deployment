@@ -465,7 +465,9 @@ with tempfile.TemporaryDirectory() as temp:
     fresh = config_path.parent / (".geoip-provider.yaml." + "b" * 32 + ".backup")
     unrelated = config_path.parent / ".geoip-provider.yaml.operator-note"
     stale.write_bytes(b"orphan stage")
+    os.chmod(stale, 0o600)
     fresh.write_bytes(b"recent backup")
+    os.chmod(fresh, 0o600)
     unrelated.write_bytes(b"operator data")
     old = __import__("time").time() - 48 * 60 * 60
     os.utime(stale, (old, old))
