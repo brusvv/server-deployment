@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 from routing.geoip_fs import (  # noqa: E402
-    GeoIPFilesystemError, open_child_directory, open_directory,
+    GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
 
 
@@ -1255,5 +1255,68 @@ with tempfile.TemporaryDirectory(prefix="geoip-child-dirfd-") as temp:
         if child_fd >= 0:
             os.close(child_fd)
         os.close(parent_fd)
+
+
+
+# One transaction context pins routing and all managed child directories.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    outside = root / "outside"
+    outside.mkdir(mode=0o700)
+    os.chmod(outside, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        routing = state / "routing"
+        pinned_routing = state / "routing-pinned"
+        routing.rename(pinned_routing)
+        routing.symlink_to(outside, target_is_directory=True)
+
+        cache = pinned_routing / "cache"
+        pinned_cache = pinned_routing / "cache-pinned"
+        cache.rename(pinned_cache)
+        cache.symlink_to(outside, target_is_directory=True)
+
+        fd = fs.create_exclusive("cache", "dirfd-transaction-probe")
+        try:
+            os.write(fd, b"transaction-context")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        assert (pinned_cache / "dirfd-transaction-probe").read_bytes() == b"transaction-context"
+        assert not (outside / "dirfd-transaction-probe").exists()
+
+        tx_dir = pinned_routing / "geoip-transactions"
+        pinned_tx = pinned_routing / "geoip-transactions-pinned"
+        tx_dir.rename(pinned_tx)
+        tx_dir.symlink_to(outside, target_is_directory=True)
+        lock_fd = fs.create_exclusive("geoip-transactions", "geoip-cache.lock")
+        try:
+            os.write(lock_fd, b"lock")
+            os.fsync(lock_fd)
+        finally:
+            os.close(lock_fd)
+        assert (pinned_tx / "geoip-cache.lock").read_bytes() == b"lock"
+        assert not (outside / "geoip-cache.lock").exists()
+
+        fs.replace("cache", "dirfd-transaction-probe", "cache", "published.dat")
+        assert (pinned_cache / "published.dat").read_bytes() == b"transaction-context"
+        fs.unlink("cache", "published.dat")
+        fs.fsync_directory("cache")
+
+        held_fd = fs.directory_fd("sources")
+    try:
+        os.fstat(held_fd)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("GeoIP transaction filesystem context leaked a directory FD")
+    try:
+        fs.directory_fd("cache")
+    except GeoIPFilesystemError:
+        pass
+    else:
+        raise AssertionError("Closed GeoIP transaction filesystem context remained usable")
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
