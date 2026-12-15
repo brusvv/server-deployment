@@ -253,3 +253,34 @@ Additional deterministic regressions now cover:
 5. Keep Xray Resource Directory ownership/persistence, RemnaNode/Config Profile mutation, runtime activation and service restart out of scope until separately audited and explicitly approved.
 
 The result remains `runtime_active: false`. This is a private cache transaction only; it does not mark GeoIP runtime activation or the repository refactor complete.
+
+
+## 42. Hard-link protection for transaction metadata (2026-12-15)
+
+### Exact-head validation
+
+Source implementation HEAD: `72b3116cf3fa60071d9498692d6e34fa61c8a6d3`.
+
+- Push shell checks: **PASS**, run [49520695162](https://github.com/brusvv/server-deployment/actions/runs/49520695162).
+- PR shell checks: **PASS**, run [49520705731](https://github.com/brusvv/server-deployment/actions/runs/49520705731).
+- Remnawave Migration/API fixtures: **PASS**, run [49520705723](https://github.com/brusvv/server-deployment/actions/runs/49520705723).
+
+### Ownership and link-count validation
+
+- The lock file is checked through its opened descriptor before `fchmod`: it must be a regular file owned by the effective UID, have exactly one hard link and have no group/other permission bits. This prevents tightening permissions through a hard-link alias to an unrelated file.
+- Journal reads use `fstat` on the opened descriptor and require the same owner/single-link/private properties. A hard-linked journal is rejected as recovery-required before its contents are parsed.
+- Rollback backup reads apply the same private owner/single-link validation. A hard-linked backup is never used to overwrite a changed target.
+- Regressions create hard-link aliases for the lock, journal and rollback backup. They verify the lock check does not change the peer file's mode, the journal remains untouched, and recovery fails closed without consuming an aliased backup.
+
+### Remaining path-race boundary
+
+These checks validate the object actually opened and reduce hard-link abuse, but they do not close every parent-component time-of-check/time-of-use race. The current `lstat` walk plus final-component `O_NOFOLLOW` must not be described as descriptor-relative or fully race-proof. A later hardening pass must evaluate directory-FD traversal (`openat`/equivalent), descriptor-relative rename/unlink and directory ownership checks as one coherent design rather than adding isolated checks and overstating the guarantee.
+
+### Next gates
+
+1. Review parent-component races across directory creation/chmod, target staging, rename, journal and cleanup operations.
+2. Decide whether to implement a descriptor-relative filesystem layer or explicitly retain a documented trusted-private-state-directory assumption.
+3. Keep the existing backend transaction isolated until that review is complete; do not expose CLI/TUI actions or activate the cache in Xray.
+4. Keep RemnaNode/Config Profile, service lifecycle and VPS mutation outside this work.
+
+The transaction result remains `runtime_active: false`.

@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest source implementation/test baseline:** `35602e38965806182489222ea577a7c98a25cc49` (2026-12-15; push + PR Fast/static and Integration/filesystem, plus Remnawave Migration/API fixtures all PASS). Documentation updates are tracked separately and require their own exact-head CI verification.  
+**Latest source implementation/test baseline:** `72b3116cf3fa60071d9498692d6e34fa61c8a6d3` (2026-12-15; push + PR Fast/static and Integration/filesystem, plus Remnawave Migration/API fixtures all PASS). Documentation updates are tracked separately and require their own exact-head CI verification.  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
@@ -1373,3 +1373,34 @@ Source implementation/test baseline: `35602e38965806182489222ea577a7c98a25cc49`.
 4. Keep CLI/TUI exposure, Xray runtime activation, RemnaNode/Config Profile updates and service lifecycle changes deferred pending separate design and explicit approval.
 
 Repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range); this GeoIP-only increment does not justify recalculating it. The GeoIP result continues to report `runtime_active: false`.
+
+
+## 42. GeoIP transaction metadata hard-link protection (2026-12-15)
+
+Source implementation/test baseline: `72b3116cf3fa60071d9498692d6e34fa61c8a6d3`.
+
+### Exact-head CI
+
+- Push shell checks: **PASS**, run [49520695162](https://github.com/brusvv/server-deployment/actions/runs/49520695162).
+- PR shell checks: **PASS**, run [49520705731](https://github.com/brusvv/server-deployment/actions/runs/49520705731).
+- Remnawave Migration/API fixtures: **PASS**, run [49520705723](https://github.com/brusvv/server-deployment/actions/runs/49520705723).
+- PR #18 remains open, Draft and mergeable. No production VPS, Panel, firewall or service mutation was performed.
+
+### Implemented
+
+- Lock descriptor validation now checks regular-file type, effective-UID ownership, one hard link and private permissions before changing file mode.
+- Journal and rollback-backup reads use descriptor-based `fstat` validation for effective-UID ownership, single-link identity and private permissions.
+- Adversarial regressions verify hard-linked lock, journal and backup files are rejected. The lock test confirms the unrelated peer's permissions are not changed; backup recovery fails closed and preserves the journal/recovery material.
+
+### Remaining path-race review
+
+The hard-link checks do not make the entire path walk race-proof. `lstat` of components followed by path-based `mkdir`, `chmod`, `replace` and `unlink` still leaves a parent-component TOCTOU boundary if an untrusted actor can mutate the private state tree concurrently. The next design decision is whether to introduce a consistent directory-FD-relative filesystem layer (including rename/unlink) or retain an explicit trusted-private-state-directory assumption. Do not claim the current implementation is fully race-proof.
+
+### Continuation order
+
+1. Map every path-based operation in `geoip_cache.py` and classify the parent-directory trust assumption.
+2. Design descriptor-relative traversal as a cohesive transaction primitive if the threat model requires protection against concurrent parent replacement.
+3. Add deterministic path-component substitution tests for the chosen contract.
+4. Only after backend safety acceptance, proceed to typed ActionPlan/ActionResult integration. Keep CLI/TUI exposure, Xray runtime activation, RemnaNode/Config Profile updates and service lifecycle changes deferred.
+
+The repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range). This GeoIP-only increment does not change it; runtime activation remains disabled and the cache result remains `runtime_active: false`.
