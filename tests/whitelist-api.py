@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+import routing.whitelist.dlc as dlc_module  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist.api import (  # noqa: E402
@@ -975,7 +976,6 @@ with tempfile.TemporaryDirectory() as temp:
         networks=expanded.networks,
         source_metadata=copy.deepcopy(expanded.source_metadata),
     )
-    import routing.whitelist.dlc as dlc_module
     original_replace = dlc_module.os.replace
     failed = {"done": False}
     def fail_second_publication(src, dst):
