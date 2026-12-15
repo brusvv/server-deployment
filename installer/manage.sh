@@ -63,6 +63,8 @@ manage_run() {
     local status=$?
     if [[ "$status" -eq 130 ]]; then
       printf '\n  %s\n' "$(_menu_t manage_cancelled)"
+    elif [[ "$status" -eq 3 ]]; then
+      printf '\n  %s\n' "$(_menu_t manage_partial)"
     else
       printf '\n  %s (exit %s)\n' "$(_menu_t manage_failed)" "$status" >&2
     fi
