@@ -241,6 +241,10 @@ def main() -> None:
             assert "management_action routing.dlc.prepare" in tui
             assert "routing.dlc.prepare" not in cli
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc' not in tui
+            protection_manager = (ROOT / "lib" / "routing" / "protection_manager.py").read_text(encoding="utf-8")
+            assert '"prepare-dlc-action"' in protection_manager
+            assert '"prepare-dlc",' not in protection_manager
+            assert 'elif args.action == "prepare-dlc":' not in protection_manager
             no_tty = subprocess.run(
                 [
                     "bash", "-c",
