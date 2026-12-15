@@ -492,13 +492,17 @@ def apply_geoip_preview_plan(
                     backup = _write_stage(target, old, operation_id, "backup")
                     backup_name = f".{target.name}.{operation_id}.backup"
                     os.replace(backup, target.parent / backup_name)
-                    _fsync_dir(target.parent)
-                stage = _write_stage(target, candidate, operation_id, "stage")
-                stage_name = stage.name
+                # Record ownership of the backup immediately after its rename. If
+                # the following directory fsync or candidate-stage write fails,
+                # _discard_unjournaled() must know which private file to remove.
                 entries[key] = {
                     "before_sha256": _digest(old), "after_sha256": _digest(candidate),
-                    "backup_name": backup_name, "stage_name": stage_name,
+                    "backup_name": backup_name, "stage_name": None,
                 }
+                if backup_name is not None:
+                    _fsync_dir(target.parent)
+                stage = _write_stage(target, candidate, operation_id, "stage")
+                entries[key]["stage_name"] = stage.name
                 if fault_hook:
                     fault_hook(f"{key}_staged")
         except Exception:
