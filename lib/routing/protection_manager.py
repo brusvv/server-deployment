@@ -223,11 +223,6 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
             "Выбор источника доменов требует интерактивного терминала."
         ))
 
-    provider_path = Path(DEFAULT_DOMAIN_PROVIDER_FILE).expanduser().absolute()
-    override_path = Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()
-    provider_before, override_before = read_provider_selection_state(provider_path, override_path)
-    current_override, _ = load_source_override(override_path, raw_content=override_before)
-
     print(_operator_text("\nClient Whitelist domain source provider:", "\nИсточник доменов Client Whitelist:"))
     print("  1. v2fly/domain-list-community (" + _operator_text("default, manifest-pinned", "по умолчанию, версия закреплена в манифесте") + ")")
     print("  2. RoscomVPN Geosite (" + _operator_text("proxy-oriented categories", "категории для прокси") + ")")
@@ -249,6 +244,11 @@ def select_domain_source_provider(*, input_fn=input) -> ActionResult:
         )
     if choice not in {"1", "2", "3"}:
         raise ProtectionManagerError(_operator_text("Invalid source provider selection.", "Выбран некорректный источник доменов."))
+
+    provider_path = Path(DEFAULT_DOMAIN_PROVIDER_FILE).expanduser().absolute()
+    override_path = Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()
+    provider_before, override_before = read_provider_selection_state(provider_path, override_path)
+    current_override, _ = load_source_override(override_path, raw_content=override_before)
 
     provider_id = "v2fly"
     tags: list[str] = []
