@@ -528,8 +528,10 @@ print("Generation source selection and isolated snapshot tests passed.")
 
 # Provider selection is a two-file compare-and-swap with a durable recovery journal.
 from routing.source_provider_transaction import (  # noqa: E402
+    ProviderTransactionError,
     apply_provider_selection_plan,
     build_provider_selection_plan,
+    read_provider_selection_manifest,
     read_provider_selection_state,
 )
 from routing.whitelist.dlc import load_source_manifest  # noqa: E402
@@ -812,3 +814,108 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == concurrent_raw
 
 print("Provider selection transaction, rollback and interruption recovery tests passed.")
+
+
+# The plan is bound to the exact provider, override and manifest paths.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_a = root / "a"
+    state_b = root / "b"
+    state_a.mkdir(mode=0o700)
+    state_b.mkdir(mode=0o700)
+    provider_a, override_a = state_a / "domain-provider.yaml", state_a / "client-whitelist-overrides.yaml"
+    provider_b, override_b = state_b / "domain-provider.yaml", state_b / "client-whitelist-overrides.yaml"
+    for path in (provider_a, override_a, provider_b, override_b):
+        path.write_bytes(old_provider_raw if path.name == "domain-provider.yaml" else old_override_raw)
+        os.chmod(path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_a, override_path=override_a,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw, expected_override_raw=old_override_raw,
+    )
+    try:
+        apply_provider_selection_plan(
+            plan, provider_path=provider_b, override_path=override_b,
+            provider_candidate=None, override_candidate=candidate_override_raw,
+        )
+    except ProviderTransactionError:
+        pass
+    else:
+        raise AssertionError("provider plan was accepted for different target paths")
+    assert provider_b.read_bytes() == old_provider_raw
+    assert override_b.read_bytes() == old_override_raw
+
+# A source manifest edit after preview invalidates the plan before either file changes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state"
+    state_dir.mkdir(mode=0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    manifest_path = root / "client-whitelist.yaml"
+    manifest_raw = read_provider_selection_manifest()
+    manifest_path.write_bytes(manifest_raw)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+        manifest_path=manifest_path,
+        expected_provider_raw=old_provider_raw, expected_override_raw=old_override_raw,
+        expected_manifest_raw=manifest_raw,
+    )
+    manifest_path.write_bytes(manifest_raw + b"\\n# changed after preview\\n")
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+        manifest_path=manifest_path,
+    )
+    assert result.status.value == "failed"
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == old_override_raw
+
+# The custom-provider path can create both files when neither exists yet.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state"
+    state_dir.mkdir(mode=0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_doc = validate_provider_document({
+        "schema_version": 1,
+        "provider_id": "custom",
+        "repository": "https://github.com/brusvv/routing-sources.git",
+        "ref": "main",
+        "commit": commit,
+        "tags": ["proxy"],
+    })
+    provider_candidate_raw = yaml.safe_dump(
+        provider_doc, allow_unicode=True, sort_keys=False
+    ).encode()
+    custom_override = {
+        "schema_version": 1,
+        "dlc": {"tags": ["proxy"]},
+        "client_whitelist": {
+            "extra_domains": list(default_manifest["client_whitelist"]["extra_domains"]),
+            "extra_cidrs": list(default_manifest["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    custom_override_raw = yaml.safe_dump(
+        custom_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    plan = build_provider_selection_plan(
+        provider_path=provider_path, override_path=override_path,
+        provider_candidate=provider_candidate_raw, override_candidate=custom_override_raw,
+        expected_provider_raw=None, expected_override_raw=None,
+    )
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=provider_candidate_raw, override_candidate=custom_override_raw,
+    )
+    assert result.status.value == "verified", result.to_dict()
+    assert provider_path.read_bytes() == provider_candidate_raw
+    assert override_path.read_bytes() == custom_override_raw
+    assert stat.S_IMODE(provider_path.stat().st_mode) == 0o600
+
