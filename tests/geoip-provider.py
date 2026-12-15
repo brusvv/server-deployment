@@ -1333,7 +1333,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-no-dirfd-") as temp:
             raise AssertionError("GeoIP dirfd traversal did not fail closed without required primitives")
 
 # Descriptor-relative resource names reject both POSIX and Windows separators.
-for unsafe_name in ("nested/file", r"nested\\file", ".", "..", ""):
+for unsafe_name in ("nested/file", r"nested\file", ".", "..", ""):
     try:
         GeoIPTransactionFS._basename(unsafe_name)
     except GeoIPFilesystemError:
