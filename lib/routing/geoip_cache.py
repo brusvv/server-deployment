@@ -165,8 +165,13 @@ def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | 
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise GeoIPRecoveryRequired(f"GeoIP transaction journal is unreadable: {path}") from exc
+    top_keys = {
+        "schema_version", "kind", "operation_id", "phase",
+        "config_path", "artifact_path", "config", "artifact",
+    }
     if (
         not isinstance(doc, dict)
+        or set(doc) != top_keys
         or doc.get("schema_version") != 1
         or doc.get("kind") != "server-deployment-geoip-cache-transaction"
         or doc.get("phase") not in _PHASES
@@ -179,20 +184,24 @@ def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | 
         raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an invalid operation ID: {path}")
     for key, target in (("config", config), ("artifact", artifact)):
         entry = doc.get(key)
-        if not isinstance(entry, dict):
-            raise GeoIPRecoveryRequired(f"GeoIP transaction journal lacks {key} state: {path}")
+        if not isinstance(entry, dict) or set(entry) != {
+            "before_sha256", "after_sha256", "backup_name", "stage_name",
+        }:
+            raise GeoIPRecoveryRequired(f"GeoIP transaction journal has invalid {key} fields: {path}")
         for field in ("before_sha256", "after_sha256"):
             value = entry.get(field)
             if not isinstance(value, str) or (value != _ABSENT and not _SHA256_RE.fullmatch(value)):
                 raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an invalid digest: {path}")
-        for field in ("backup_name", "stage_name"):
-            value = entry.get(field)
-            if value is not None and (
-                not isinstance(value, str)
-                or Path(value).name != value
-                or not value.startswith(f".{target.name}.{op}.")
-            ):
-                raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an unsafe {field}: {path}")
+        backup_name = entry.get("backup_name")
+        expected_backup = None if entry["before_sha256"] == _ABSENT else f".{target.name}.{op}.backup"
+        if backup_name != expected_backup:
+            raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an inconsistent backup name: {path}")
+        stage_name = entry.get("stage_name")
+        if stage_name is not None and (
+            not isinstance(stage_name, str)
+            or not re.fullmatch(rf"\\.{re.escape(target.name)}\\.{op}\\.stage\\.[A-Za-z0-9]{{6}}", stage_name)
+        ):
+            raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an unsafe stage name: {path}")
     return doc
 
 
