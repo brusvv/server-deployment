@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         dlc.load_generated_expansion(output, overrides_path=override_path)
     except dlc.DLCExpansionError as exc:
-        assert "sources changed" in str(exc)
+        assert "source overrides are stale" in str(exc)
     else:
         raise AssertionError("old generated artifact survived a domain source edit")
 
