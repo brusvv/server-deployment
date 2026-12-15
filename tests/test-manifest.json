@@ -679,6 +679,19 @@
       "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting, two-file provider/override CAS, manifest/path/candidate digest binding, no-op reruns, custom provider publication, durable journal phases, rollback, first-time setup and interrupted-transaction recovery."
     },
     {
+      "id": "routing-geoip-provider",
+      "path": "tests/geoip-provider.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Validates the Xray GeoIPList protobuf wire format, enumerates actual category codes, verifies Lite/Full asset identity and SHA-256, rejects missing/duplicate tags and malformed CIDRs, and tests private independent provider configuration."
+    },
+    {
       "id": "source-auto-update-i18n",
       "path": "tests/source-auto-update-i18n.py",
       "area": "routing",
