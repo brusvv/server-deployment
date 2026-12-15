@@ -205,6 +205,11 @@ def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | 
             or not re.fullmatch(rf"\.{re.escape(target.name)}\.{op}\.stage\.[a-z0-9_]{{8}}", stage_name)
         ):
             raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an unsafe stage name: {path}")
+    stage_names = (doc["config"]["stage_name"], doc["artifact"]["stage_name"])
+    if phase == "PREPARED" and any(name is None for name in stage_names):
+        raise GeoIPRecoveryRequired(f"GeoIP PREPARED journal must retain both staged candidates: {path}")
+    if phase == "COMMITTED" and any(name is not None for name in stage_names):
+        raise GeoIPRecoveryRequired(f"GeoIP COMMITTED journal cannot retain unpublished stage names: {path}")
     return doc
 
 
