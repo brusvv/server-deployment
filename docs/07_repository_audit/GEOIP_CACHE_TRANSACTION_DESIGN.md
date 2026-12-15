@@ -1,0 +1,114 @@
+# GeoIP cache publication transaction
+
+Status: design checkpoint; implementation not yet enabled.
+
+Date: 2026-12-15
+
+## Scope and non-goals
+
+This contract covers publication of a verified Xray `geoip.dat` binary into a **project-managed cache** together with its matching `routing/sources/geoip-provider.yaml` selection.
+
+It does not activate the cache in Xray and does not resolve or modify the RemnaNode Resource Directory. It does not update GeoSite, Client Whitelist, Config Profiles, subscription templates, firewall rules, containers or services.
+
+The existing `domain-provider.yaml` remains the independent GeoSite provider state. A GeoIP transaction must never read-modify-write it, include it in a journal, or restore it during rollback.
+
+## Why this is a separate transaction
+
+The Client Whitelist transaction in `lib/routing/whitelist/dlc.py` is intentionally specialized:
+- it owns an artifact plus a generated provenance sidecar;
+- its journal schema and recovery routine validate those exact two resource roles;
+- its lock identity is derived from the whitelist output path;
+- it enforces Client Whitelist-specific provenance and output policy.
+
+GeoIP has a different pair: a provider selection document and a binary cache artifact. Importing private `_tx_*` helpers or disguising the GeoIP config as a whitelist sidecar would couple independent domains and weaken the journal's semantic validation. GeoIP therefore gets its own transaction module and schema.
+
+## Resource layout
+
+The implementation must use an explicit managed cache path, not infer an Xray runtime path. The default cache location should be a dedicated path below the application's private state directory, separate from the active Xray Resource Directory. The existing provider config remains at `routing/sources/geoip-provider.yaml` for compatibility.
+
+The transaction receives both absolute target paths from a validated plan. It must reject:
+- symlinks in any target, lock, journal, backup or staging path component;
+- non-regular existing targets;
+- targets that alias one another or overlap with the GeoSite provider path;
+- paths inside the tracked repository;
+- paths outside the allowed private state/cache roots.
+
+The lock and journal live in a dedicated GeoIP transaction state directory. Stages and backups are created adjacent to their respective target files so each final replacement is an atomic same-filesystem rename. Directory fsync is required for every affected parent after rename/unlink.
+
+## Preview/apply contract
+
+The preview plan already binds:
+- provider ID, repository, release tag, edition and exact asset;
+- official asset and checksum URLs;
+- downloaded binary SHA-256, byte length, parsed entry count and actual available tags;
+- selected tags;
+- exact provider config and cache target paths;
+- before-state digests, including explicit absent states;
+- candidate provider-config digest and canonical plan digest.
+
+Apply must not trust the plan digest as an authorization token. It must independently:
+1. validate plan schema, canonical digest, operation and exact allowed paths;
+2. validate the supplied release discovery metadata and asset/checksum URL identities;
+3. re-inspect the supplied raw bytes as Xray GeoIPList protobuf and verify size, SHA-256, available tags and selected tags against the plan;
+4. regenerate the candidate provider document and compare its serialized digest with the plan;
+5. acquire the GeoIP resource lock and keep it for recovery, revalidation, staging, publication and read-back;
+6. revalidate both before-state fingerprints while holding the lock;
+7. publish only the verified bytes and matching provider config.
+
+The plan must be rejected if either target changed after preview. A config change or cache change must not be silently overwritten.
+
+## Journal schema and phases
+
+Use a versioned, strict journal with at least:
+- `schema_version`, fixed `kind`, random operation ID and phase;
+- exact absolute provider-config and cache-artifact paths;
+- before/after SHA-256 (or explicit absent marker) for each target;
+- adjacent backup and stage basenames for each target;
+- candidate binary SHA-256 and candidate config SHA-256.
+
+Allowed phases:
+- `PREPARED`: verified backups and staged candidate files exist; no target replacement is assumed.
+- `APPLYING`: journal is durable before the first target replacement.
+- `COMMITTED`: both targets have been replaced and independently read back against their candidate digests.
+- `ROLLED_BACK`: both targets match their recorded before-state.
+- `RECOVERY_REQUIRED`: automated recovery could not prove either complete commit or complete rollback.
+
+Write journal updates through a private staged file, fsync it, atomically replace the journal, and fsync the journal directory. Journal parsing must reject unknown schema/kind/phase, malformed digests, unsafe basenames, mismatched paths, symlinks and oversized content.
+
+## Recovery policy
+
+Recovery runs under the same exclusive GeoIP lock before any new apply.
+
+- If phase is `COMMITTED` and both targets match their after-digests, cleanup is safe.
+- If both targets match their before-digests, cleanup is safe only after recording/confirming `ROLLED_BACK`.
+- Otherwise restore both targets from verified backups (or remove targets whose before-state was absent), then read back both before-digests.
+- If a required backup is absent/corrupt, a target is a symlink/non-regular file, or either read-back fails, retain the journal and all remaining recovery material, mark `RECOVERY_REQUIRED` where safely possible, and fail closed.
+- Never delete the only valid backup before both target states are proven.
+- A later apply must refuse to proceed while recovery is required.
+
+The transaction must distinguish a committed pair with cleanup pending from a failed publication. It must not report ordinary success if durable cleanup/recovery state is unresolved.
+
+## Required fault-injection coverage
+
+Tests must cover:
+1. initial publication when both targets are absent;
+2. replacement of both existing targets;
+3. config target unchanged while cache changes, and vice versa;
+4. stale config/cache state between preview and apply;
+5. wrong binary, wrong checksum, wrong asset/release, unknown selected tag;
+6. failure before journal, after PREPARED, after APPLYING, after first target replacement, after second replacement, after COMMITTED and during cleanup;
+7. process interruption/recovery at every durable phase;
+8. missing/corrupt backup, stage tampering, journal tampering and malformed phase;
+9. symlink/non-regular targets, lock and journal paths, and path aliasing;
+10. lock contention and concurrent apply attempts;
+11. byte-for-byte unchanged GeoSite config and unrelated Client Whitelist state on success, rollback and recovery.
+
+## Completion gates
+
+Do not expose a CLI action until:
+- transaction implementation and recovery tests pass;
+- exact-head Fast/static and Integration/filesystem CI pass;
+- cache path ownership, mode and persistence policy are documented;
+- status/preview can distinguish cached from runtime-active data.
+
+Do not claim runtime activation until the actual RemnaNode/Xray Resource Directory, mount persistence, ownership and restart/reload contract have been verified independently and explicitly approved.
