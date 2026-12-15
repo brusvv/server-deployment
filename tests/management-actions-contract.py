@@ -239,6 +239,8 @@ def main() -> None:
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc-action' in dispatcher
             assert "management_action routing.dlc.prepare" in tui
             assert "routing.dlc.prepare" not in cli
+            assert 'elif [[ "$status" -eq 3 ]]' in tui
+            assert "manage_partial" in en and "manage_partial" in ru
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc' not in tui
             protection_manager = (ROOT / "lib" / "routing" / "protection_manager.py").read_text(encoding="utf-8")
             assert '"prepare-dlc-action"' in protection_manager
