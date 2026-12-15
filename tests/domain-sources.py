@@ -164,6 +164,27 @@ with tempfile.TemporaryDirectory() as temp:
     assert BASE["client_whitelist"]["extra_domains"] != effective["client_whitelist"]["extra_domains"]
 
 
+# A symlinked override is rejected, and the loader uses O_NOFOLLOW plus
+# fstat on the descriptor it actually parses rather than stat/read_bytes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    real_file = root / "real.yaml"
+    link_file = root / "client-whitelist-overrides.yaml"
+    real_file.write_text(
+        "schema_version: 1\\ndlc: {tags: [youtube]}\\n"
+        "client_whitelist: {extra_domains: [], extra_cidrs: [198.51.100.0/24]}\\n",
+        encoding="utf-8",
+    )
+    real_file.chmod(0o600)
+    link_file.symlink_to(real_file)
+    try:
+        load_source_override(link_file)
+    except DomainSourceError:
+        pass
+    else:
+        raise AssertionError("symlinked source override was accepted")
+
+
 # Runtime overrides allow the operator to alter tags/domain counts while
 # retaining the pinned DLC commit, dynamic output counts, RU-zone overlap
 # validation, and SHA-bound generated-artifact provenance.
