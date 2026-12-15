@@ -169,11 +169,11 @@
       "action_id": "routing.dlc.prepare",
       "domain": "routing",
       "safety_class": "mutating",
-      "implementation": "legacy_direct",
+      "implementation": "shared_dispatcher",
       "cli_exposure": "not_exposed",
       "plan_required": true,
       "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
+      "ownership_gate": "plan_bound_generation_and_dlc_resource_revalidation"
     },
     {
       "menu_key": "manage_routing_source_preview",
