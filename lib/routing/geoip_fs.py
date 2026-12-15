@@ -16,6 +16,14 @@ class GeoIPFilesystemError(OSError):
     """A directory path cannot be opened under the GeoIP filesystem policy."""
 
 
+_DIRFD_SUPPORTED = (
+    hasattr(os, "O_DIRECTORY")
+    and hasattr(os, "O_NOFOLLOW")
+    and os.open in getattr(os, "supports_dir_fd", set())
+    and os.mkdir in getattr(os, "supports_dir_fd", set())
+)
+
+
 _DIRECTORY_FLAGS = (
     os.O_RDONLY
     | getattr(os, "O_DIRECTORY", 0)
@@ -58,6 +66,8 @@ def open_directory(
     private applies the stricter owner/mode check to the final directory.
     Existing directories are never chmodded implicitly.
     """
+    if not _DIRFD_SUPPORTED:
+        raise GeoIPFilesystemError("This platform lacks required no-follow directory-FD primitives")
     target = Path(path)
     if not target.is_absolute():
         raise GeoIPFilesystemError("GeoIP directory path must be absolute")
@@ -106,6 +116,8 @@ def open_child_directory(
     mode: int = 0o700,
 ) -> int:
     """Open one child directory relative to a pinned parent descriptor."""
+    if not _DIRFD_SUPPORTED:
+        raise GeoIPFilesystemError("This platform lacks required no-follow directory-FD primitives")
     if not name or name in (".", "..") or "/" in name or "\\" in name:
         raise GeoIPFilesystemError("GeoIP child directory name must be one basename")
     try:
