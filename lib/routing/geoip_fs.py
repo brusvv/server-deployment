@@ -19,8 +19,11 @@ class GeoIPFilesystemError(OSError):
 _DIRFD_SUPPORTED = (
     hasattr(os, "O_DIRECTORY")
     and hasattr(os, "O_NOFOLLOW")
-    and os.open in getattr(os, "supports_dir_fd", set())
-    and os.mkdir in getattr(os, "supports_dir_fd", set())
+    and all(
+        operation in getattr(os, "supports_dir_fd", set())
+        for operation in (os.open, os.mkdir, os.stat, os.unlink, os.rename)
+    )
+    and os.listdir in getattr(os, "supports_fd", set())
 )
 
 
