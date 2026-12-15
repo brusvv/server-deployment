@@ -52,6 +52,10 @@ def _digest(raw: bytes | None) -> str:
     return _ABSENT if raw is None else hashlib.sha256(raw).hexdigest()
 
 
+def _plan_digest(value: Any) -> str:
+    return _ABSENT if value is None else value
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
     try:
@@ -377,7 +381,7 @@ def apply_geoip_preview_plan(
 
         old_config = _read_regular(config, limit=64 * 1024, label="GeoIP provider config")
         old_artifact = _read_regular(artifact, limit=_MAX_DATABASE_BYTES, label="GeoIP cache artifact")
-        if _digest(old_config) != plan.get("current_config_sha256") or _digest(old_artifact) != plan.get("current_artifact_sha256"):
+        if _digest(old_config) != _plan_digest(plan.get("current_config_sha256")) or _digest(old_artifact) != _plan_digest(plan.get("current_artifact_sha256")):
             raise GeoIPTransactionError("GeoIP config or cache changed after preview; rebuild the plan")
 
         operation_id = secrets.token_hex(16)
