@@ -610,3 +610,45 @@ The workflow preserves the existing provider/category/custom-repository prompts 
 `routing.client_whitelist.update` is the next bounded multi-resource mutation to audit. It publishes the local whitelist and provenance sidecar before synchronizing Panel templates; a Panel failure currently returns exit 1 even though the artifact is already changed. See §30 of [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).
 
 The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).
+
+ 
+## Current UI/action inventory — exact branch HEAD `f6835ee21bd868cb2c7264a677b6224fb7a3090a` (2026-12-15)
+
+This section supersedes all earlier current-state counts in this document. The implemented navigation itself is unchanged; the target task-oriented hierarchy remains design-only.
+
+### Counts
+
+| Measure | Current |
+|---|---:|
+| Registered actions | 30 |
+| Read-only registered actions | 25 |
+| Mutating registered actions | 5 |
+| Menu callsites | 60 |
+| Distinct menu action IDs | 56 |
+| Shared-dispatcher callsites | 32 |
+| Legacy-direct callsites | 28 |
+| Read-only menu callsites | 24 |
+| Mutating menu callsites | 35 |
+| Destructive menu callsites | 1 |
+
+All 24 read-only menu callsites use the shared dispatcher. Eight mutating callsites are migrated: backup creation, four Generation source-selection callsites, source-override editing, pinned DLC preparation and GeoSite provider selection. The remaining 27 mutating and one destructive callsites remain legacy-direct. All five registered mutating actions are TUI-only; mutating CLI exposure remains disabled.
+
+### Current implemented mutation actions
+
+- `backup.create` — journaled local archive creation; restore is not enabled.
+- `routing.generation.source.select` — typed, locked, compare-and-swap config-only selection.
+- `routing.sources.edit` — typed and confirmed override-editor publication with backup and recovery reporting.
+- `routing.dlc.prepare` — plan-bound, per-resource-locked Generation/DLC checkout preparation with `PARTIAL` and `RECOVERY_REQUIRED` outcomes; no durable journal.
+- `routing.sources.provider.select` — journaled provider-config + override two-file transaction with deterministic lock order and recovery.
+
+### GeoIP backend status (not a management action)
+
+The new GeoIP provider and cache-transaction modules are not registered in the action registry or menu catalog. They expose backend contracts for validated Xray `geoip.dat` release discovery, protobuf inventory, digest-bound preview, journaled private cache/config publication and recovery. They explicitly do not activate the database in Xray and currently have no TUI or CLI action. Do not include them in dispatcher-coverage counts.
+
+### Remaining UI/CLI architecture work
+
+- The top-level menu remains the legacy arrangement (Backups, Diagnostics, Routing, Network services, Data transfer, Remnawave API setup, External panels, Uninstall, Overview).
+- The agreed task-oriented navigation is not implemented.
+- Dispatcher cases, CLI parsing and JSON action metadata are still maintained separately; the registry is not the executable source of truth.
+- The callsite catalog validates managed menu labels, not the full navigation graph, state probes, visibility, subprocesses or external-tool handoffs.
+- Mutating CLI commands remain intentionally unavailable pending workflow-specific plan, approval, ownership, revalidation, journal, verification and recovery contracts.
