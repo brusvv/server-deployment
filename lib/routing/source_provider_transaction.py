@@ -76,13 +76,15 @@ def _read_private(path: Path, label: str) -> bytes | None:
         os.close(fd)
 
 
-def _ensure_parent(parent: Path) -> None:
+def _ensure_parent(parent: Path, *, create: bool = True) -> None:
     _check_path(parent, "provider transaction directory")
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if create:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     info = parent.stat()
     if not stat.S_ISDIR(info.st_mode):
         raise ProviderTransactionError("provider transaction parent is not a directory")
-    os.chmod(parent, 0o700)
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise ProviderTransactionError("provider transaction directory must have mode 0700")
 
 
 def _fsync_parent(parent: Path) -> None:
@@ -290,17 +292,16 @@ def build_provider_selection_plan(
     override = Path(override_path).expanduser().absolute()
     if provider.parent != override.parent:
         raise ProviderTransactionError("provider config and override must share one state directory")
-    _ensure_parent(provider.parent)
+    _ensure_parent(provider.parent, create=False)
     old_provider = _read_private(provider, "provider config")
     old_override = _read_private(override, "domain source override")
     if provider_candidate is not None:
-        provider_doc, _ = __import__("routing.source_provider", fromlist=["load_provider_config"]).load_provider_config(
-            provider, raw_content=provider_candidate
-        )
+        from routing.source_provider import load_provider_config
+        provider_doc, _ = load_provider_config(provider, raw_content=provider_candidate)
         if provider_doc is None:
             raise ProviderTransactionError("provider candidate unexpectedly resolved to absent")
-        provider_candidate = provider_candidate
-    override_doc = validate_domain_source_document(__import__("routing.domain_sources", fromlist=["parse_domain_source_document_text"]).parse_domain_source_document_text(override_candidate))
+    from routing.domain_sources import parse_domain_source_document_text
+    validate_domain_source_document(parse_domain_source_document_text(override_candidate))
     # Validate the combined effective manifest without publishing either candidate.
     load_source_manifest(
         manifest_path,
@@ -444,7 +445,17 @@ def apply_provider_selection_plan(
                 raise ProviderTransactionError("effective domain source manifest is incomplete")
             doc["phase"] = "COMMITTED"
             _write_journal(journal, doc)
-            _cleanup_journal(parent, journal, doc)
+            try:
+                _cleanup_journal(parent, journal, doc)
+                journal_check = "transaction_journal_committed_and_cleaned"
+            except Exception:
+                return ActionResult.build(
+                    plan, ActionStatus.RECOVERY_REQUIRED,
+                    message_code="PROVIDER_SELECTION_CLEANUP_PENDING",
+                    message="Both source files were committed and verified, but transaction cleanup remains pending.",
+                    changed=(old_provider != provider_candidate or old_override != override_candidate),
+                    recovery_reference=str(journal),
+                )
             return ActionResult.build(
                 plan, ActionStatus.VERIFIED,
                 message_code="PROVIDER_SELECTION_VERIFIED",
@@ -455,7 +466,7 @@ def apply_provider_selection_plan(
                     "override_sha256_read_back",
                     "effective_manifest_loaded_from_candidate_bytes",
                     "both_resource_locks_held_through_publication",
-                    "transaction_journal_committed_and_cleaned",
+                    journal_check,
                 ),
             )
         except Exception as exc:
