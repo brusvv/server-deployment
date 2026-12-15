@@ -238,7 +238,10 @@ def _recover_locked(config: Path, artifact: Path, journal: Path) -> None:
         return
     try:
         if doc["phase"] == "COMMITTED" and _matches(config, doc["config"]["after_sha256"], limit=64 * 1024) and _matches(artifact, doc["artifact"]["after_sha256"], limit=_MAX_DATABASE_BYTES):
-            _cleanup(journal, doc, config, artifact)
+            try:
+                _cleanup(journal, doc, config, artifact)
+            except Exception as exc:
+                raise GeoIPRecoveryRequired(f"GeoIP pair is committed; cleanup remains pending at {journal}") from exc
             return
         if _matches(config, doc["config"]["before_sha256"], limit=64 * 1024) and _matches(artifact, doc["artifact"]["before_sha256"], limit=_MAX_DATABASE_BYTES):
             doc["phase"] = "ROLLED_BACK"
@@ -435,9 +438,6 @@ def apply_geoip_preview_plan(
                 raise GeoIPTransactionError("GeoIP config/cache publication read-back mismatch")
             doc["phase"] = "COMMITTED"
             _write_journal(journal, doc)
-            if fault_hook:
-                fault_hook("committed")
-            _cleanup(journal, doc, config, artifact)
         except GeoIPRecoveryRequired:
             raise
         except Exception as exc:
@@ -455,6 +455,13 @@ def apply_geoip_preview_plan(
                     pass
                 raise GeoIPRecoveryRequired(f"GeoIP pair could not be restored; preserve journal and backups at {journal}") from recovery_exc
             raise GeoIPTransactionError(f"GeoIP cache publication failed; original config/cache restored: {exc}") from exc
+
+        try:
+            if fault_hook:
+                fault_hook("committed")
+            _cleanup(journal, doc, config, artifact)
+        except Exception as exc:
+            raise GeoIPRecoveryRequired(f"GeoIP pair is committed; cleanup remains pending at {journal}") from exc
 
         return {
             "committed": True,
