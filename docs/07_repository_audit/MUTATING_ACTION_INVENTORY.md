@@ -1,7 +1,7 @@
 # Mutating Action Inventory and Lifecycle Priorities
 
 **Repository:** `brusvv/server-deployment`  
-**Code/test checkpoint:** `9a73b19912b31ff2aaa3c904d0fd004e58424889`  
+**Code/test checkpoint:** `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`  
 **Date:** 2026-12-15
 
 ## Purpose
@@ -19,8 +19,8 @@ This document classifies the remaining legacy mutating menu actions by the resou
 
 CI checkpoint for code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596`:
 
-- Fast/static and Integration/filesystem regressions: **PASS** in push run [49431578195](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49431586291](https://github.com/brusvv/server-deployment/actions/runs/49430330159).
-- Migration/API fixtures: **PASS** (run [49431586390](https://github.com/brusvv/server-deployment/actions/runs/49430330383)).
+- Fast/static and Integration/filesystem regressions: **PASS** in push run [49431578195](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49430330159).
+- Migration/API fixtures: **PASS** (run [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49430330383)).
 - These checks validate source/CI behavior only; they do not establish live VPS/Panel or production acceptance.
 
 Repeated menu entries are retained in the count because the same action can appear in more than one context.
