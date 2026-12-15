@@ -169,12 +169,15 @@ def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | 
         "schema_version", "kind", "operation_id", "phase",
         "config_path", "artifact_path", "config", "artifact",
     }
+    phase = doc.get("phase") if isinstance(doc, dict) else None
     if (
         not isinstance(doc, dict)
         or set(doc) != top_keys
+        or type(doc.get("schema_version")) is not int
         or doc.get("schema_version") != 1
         or doc.get("kind") != "server-deployment-geoip-cache-transaction"
-        or doc.get("phase") not in _PHASES
+        or not isinstance(phase, str)
+        or phase not in _PHASES
         or doc.get("config_path") != str(config)
         or doc.get("artifact_path") != str(artifact)
     ):
