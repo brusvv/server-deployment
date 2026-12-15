@@ -1194,7 +1194,6 @@ def main(argv: list[str] | None = None) -> int:
             "source-provider-select",
             "generation-source-show",
             "generation-source-set",
-            "prepare-dlc",
             "prepare-dlc-action",
             "client-source-preview",
             "client-build",
@@ -1334,21 +1333,6 @@ def main(argv: list[str] | None = None) -> int:
                 result = dlc_prepare.execute_routing_dlc_prepare(plan)
             print_json(result.to_dict())
             return result.exit_code
-        elif args.action == "prepare-dlc":
-            manifest, generation_context = _load_generation_manifest()
-            data_dir = ensure_pinned_dlc_checkout(
-                args.repo_dir, manifest_path=generation_context["manifest_path"],
-                repository_root=generation_context["repository_root"],
-            )
-            result = {
-                "mode": "PINNED_DLC_READY",
-                "generation_source": _generation_source_details(generation_context),
-                "provider_id": manifest.get("_source_provider_id", "v2fly"),
-                "repository": manifest["dlc"]["repository"],
-                "commit": manifest["dlc"]["commit"],
-                "data_dir": str(data_dir),
-                "panel_changed": False,
-            }
         elif args.action == "client-source-preview":
             result = source_preview(
                 repo_dir=args.repo_dir,
