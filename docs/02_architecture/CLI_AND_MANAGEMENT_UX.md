@@ -724,5 +724,4 @@ Before migration, bind source-manifest/DLC commit/RU-zone digests, existing arti
 ### 19.7 CI evidence
 
 Code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596` passed Fast/static and Integration/filesystem regressions in push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159), plus Migration/API fixtures in [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
-Implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`, validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`, passed PR Fast/static and Integration/filesystem regressions (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)) and Migration/API fixtures (run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876)). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
 

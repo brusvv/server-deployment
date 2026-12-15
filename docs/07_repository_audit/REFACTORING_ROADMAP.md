@@ -2,7 +2,7 @@
 
 **Latest implementation/test baseline:** `9c236554be79b08b5c6ea4188b4efab8f0e2c596` (2026-12-15; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See §27 and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) for the current implementation and CI checkpoint.
+**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
 ## 1. Execution policy
 
@@ -923,43 +923,11 @@ This section supersedes older immediate-next-step descriptions and action counts
 
 ## 28. Historical audit — `routing.sources.provider.select` (2026-12-15)
 
-> This audit is retained as historical evidence. The two-file transaction and dispatcher migration are complete; see §29 and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
+> This section records the pre-migration findings only. The current implementation is documented in §29 and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
-### Current call graph and files
+At audit time, provider selection wrote `domain-provider.yaml` and `client-whitelist-overrides.yaml` separately. It had no combined plan/confirmation, no lock covering both files, no two-file compare-and-swap and no durable recovery journal. A failure after the first write could leave provider and override state inconsistent; the old override could also be overwritten after a concurrent editor save.
 
-`manage_domain_source_settings_menu` currently invokes `python3 lib/routing/protection_manager.py source-provider-select` directly. The action is catalogued as legacy-direct, has no `management-actions.json` registration and has no shared-dispatcher route.
-
-The mutation spans two private files in the same state directory:
-
-- Provider selection: `routing.source_provider.DEFAULT_PROVIDER_FILE` → `routing/sources/domain-provider.yaml`.
-- Domain source overrides: `routing.domain_sources.DEFAULT_OVERRIDE_FILE` → `routing/sources/client-whitelist-overrides.yaml`.
-
-Backend: `select_domain_source_provider()` in `lib/routing/protection_manager.py`, using `write_provider_config()` / `clear_provider_config()` from `lib/routing/source_provider.py` and `write_source_override()` from `lib/routing/domain_sources.py`.
-
-### Confirmed safety gaps
-
-- There is no final plan preview or explicit y/yes confirmation. The provider menu prompts for inputs and then mutates immediately.
-- The function checks TTY but does not independently check root; it remains a direct Python parser action.
-- The previous override's domains/CIDRs are read before prompts and are not bound to a digest. A concurrent source-editor save can be overwritten by provider selection.
-- Custom/RoscomVPN flow writes the provider file first, then writes the override file. If the second write or effective-manifest verification fails, the first file can remain changed.
-- v2fly flow removes the provider file first, then writes the override file. A later failure can leave the provider reset while the old override remains.
-- `write_provider_config()` uses a single-file atomic replace but does not fsync the parent directory or verify final bytes/mode after publication. `clear_provider_config()` unlinks without parent-directory fsync.
-- `write_source_override()` has same-directory atomic replace, parent fsync and read-back checks, but this direct provider-selection path bypasses `save_domain_source_overrides()`, which is the helper that holds `.client-whitelist-overrides.lock`, performs stale-state comparison and publishes a verified backup.
-- No combined lock, two-file compare-and-swap, backup/journal, rollback or typed `RECOVERY_REQUIRED` outcome protects the pair.
-- `tests/routing-protection-manager.py` covers the provider prompt's cancellation/localization path; `tests/source-provider.py` covers provider document validation and individual file helpers, not the two-file provider-selection transaction.
-
-### Required migration contract
-
-1. Build one plan binding the exact original provider-config and override observations, selected provider/repository/ref/commit, candidate provider bytes, candidate override bytes, and the preserved extra-domain/CIDR values.
-2. Securely read both files and pass the same bytes to the existing raw-content loaders. For v2fly, bind the base manifest bytes used to derive default tags. Resolve remote refs to an immutable commit before the plan is displayed.
-3. Preview both file effects, including provider-config removal for v2fly, the exact commit/tags, preserved override counts and the generated-artifact-stale effect. Require explicit y/yes confirmation.
-4. Acquire a provider-config lock and the existing `.client-whitelist-overrides.lock` in deterministic order; hold both through stale-state revalidation, publication and final effective-manifest verification.
-5. Stage both candidate files before publication. Use private same-directory files, file and directory fsync, final byte/mode read-back, and verified backups of both original states.
-6. Because two file renames are not a single filesystem-atomic operation, add a small durable transaction journal with explicit phases and startup/retry reconciliation. If rollback or journal reconciliation cannot be verified, return `RECOVERY_REQUIRED` with the journal and both file paths; never silently report a normal failure after one file has changed.
-7. Register a TUI-only `routing.sources.provider.select` action, route only the existing provider menu callsite through the dispatcher, and retire the legacy direct parser mutation route. Preserve the current provider/category/custom-repository prompts.
-8. Add fault injection for stale provider state, stale override state, concurrent editor/provider selection, failure after first publication, second publication failure, fsync/read-back failure, rollback success/failure, and interrupted journal recovery. Assert no Panel template or firewall changes.
-
-Keep this workflow separate from Generation snapshot sync, pinned DLC checkout, Client Whitelist artifact generation, Panel synchronization and firewall protection. It is the next implementation slice; no migration has been made yet.
+The migration in §29 addresses those findings with path/content fingerprints, deterministic locks, staged backups, a durable phase journal, verified rollback and retry reconciliation. The original detailed call graph and required migration checklist have been superseded by the implementation design document.
 
 ## 29. `routing.sources.provider.select` — journaled transaction and dispatcher migration (2026-12-15)
 
