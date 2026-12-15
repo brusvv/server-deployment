@@ -1,6 +1,6 @@
 # GeoIP cache publication transaction
 
-Status: design checkpoint; implementation not yet enabled.
+Status: isolated backend transaction implemented; CLI/dispatcher exposure and runtime activation remain disabled.
 
 Date: 2026-12-15
 
@@ -130,10 +130,15 @@ Implemented:
 - Recovery refuses unsafe journal targets and preserves recovery material when rollback cannot be proven.
 - Result explicitly returns `runtime_active: false`; this is cache publication only.
 
-Offline regression coverage now exercises successful publication, stale-plan rejection, simulated process interruption after the first replacement, recovery to the original absent state, and rollback after failure following the second replacement. `tests/ci-fast.sh` now includes the new module in `py_compile`.
+Offline regression coverage now exercises successful publication, stale-plan rejection, simulated process interruption after the first replacement, recovery to the original absent state, rollback after failure following the second replacement, committed-pair cleanup failure and later cleanup recovery, symlink/hard-link rejection, a target changed during staging, and byte-for-byte preservation of GeoSite and Client Whitelist state.
 
-Still required before acceptance:
-- Exact-head Fast/static and Integration/filesystem CI must pass.
-- Expand fault injection across every journal/rename/cleanup boundary, plus symlink, hard-link, lock-contention and unrelated-state preservation tests.
-- Audit cleanup semantics for pre-journal interruption (orphaned temporary files are harmless to target consistency but may require bounded garbage collection).
+Validation at source HEAD `59e6612400e216c6f2596d7814cdecf2678a9480`:
+- Both `shell checks` runs completed successfully: Fast/static and Integration/filesystem jobs passed in each run.
+- `Remnawave user migration fixtures` completed successfully.
+- The Integration suite also passed its real HAProxy/Xray PROXY v1/v2 acceptance tests; these validate the isolated test receiver and do not establish full VLESS/REALITY, Nginx client-IP or production-node acceptance.
+
+Remaining before CLI/dispatcher exposure:
+- Add bounded, ownership-checked cleanup for orphan stage/backup files left by a process crash before the durable journal is created, or document a deliberate retention policy.
+- Expand fault injection at journal-write, rename, fsync and lock-contention boundaries.
+- Review transaction implementation for path-component race resistance and journal-state invariants.
 - Do not expose a CLI/dispatcher action until transaction and recovery semantics are fully tested.
