@@ -304,9 +304,8 @@ with tempfile.TemporaryDirectory() as temp:
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
     artifact_path.parent.mkdir(parents=True)
-    config_path.write_bytes(b"operator-config")
+    write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"operator-cache")
-    os.chmod(config_path, 0o600)
     os.chmod(artifact_path, 0o600)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
