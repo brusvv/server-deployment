@@ -588,6 +588,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (state_dir / ".domain-provider-selection.transaction.json").exists()
     assert not list(state_dir.glob("*.backup")) and not list(state_dir.glob("*.stage"))
 
+# First-time selection can prepare a missing private state directory without preview-side effects.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "not-created" / "routing" / "sources"
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    before_provider, before_override = read_provider_selection_state(provider_path, override_path)
+    assert before_provider is None and before_override is None
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=None,
+        expected_override_raw=None,
+    )
+    assert state_dir.exists() is False
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "verified", result.to_dict()
+    assert state_dir.stat().st_mode & 0o777 == 0o700
+    assert override_path.read_bytes() == candidate_override_raw
+    assert provider_path.exists() is False
+
 # A second-file publication failure restores both original files.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
