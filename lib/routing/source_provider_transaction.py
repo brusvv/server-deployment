@@ -257,14 +257,24 @@ def _recover_locked(provider_path: Path, override_path: Path) -> None:
                 _current_matches(provider_path, doc["provider"]["after_sha256"])
                 and _current_matches(override_path, doc["override"]["after_sha256"])
             ):
-                _cleanup_journal(parent, journal, doc)
+                try:
+                    _cleanup_journal(parent, journal, doc)
+                except Exception as exc:
+                    raise ProviderTransactionRecoveryRequired(
+                        f"committed provider transaction cleanup is pending; inspect {journal}"
+                    ) from exc
                 return
         if doc["phase"] == "ROLLED_BACK":
             if (
                 _current_matches(provider_path, doc["provider"]["before_sha256"])
                 and _current_matches(override_path, doc["override"]["before_sha256"])
             ):
-                _cleanup_journal(parent, journal, doc)
+                try:
+                    _cleanup_journal(parent, journal, doc)
+                except Exception as exc:
+                    raise ProviderTransactionRecoveryRequired(
+                        f"rolled-back provider transaction cleanup is pending; inspect {journal}"
+                    ) from exc
                 return
         _restore_entry(parent, provider_path, doc["provider"])
         _restore_entry(parent, override_path, doc["override"])
@@ -477,13 +487,17 @@ def apply_provider_selection_plan(
                 _cleanup_journal(parent, journal, doc)
                 journal_check = "transaction_journal_committed_and_cleaned"
             except Exception:
-                return ActionResult.build(
-                    plan, ActionStatus.RECOVERY_REQUIRED,
-                    message_code="PROVIDER_SELECTION_CLEANUP_PENDING",
-                    message="Both source files were committed and verified, but transaction cleanup remains pending.",
-                    changed=(old_provider != provider_candidate or old_override != override_candidate),
-                    recovery_reference=str(journal),
-                )
+                if journal.exists():
+                    return ActionResult.build(
+                        plan, ActionStatus.RECOVERY_REQUIRED,
+                        message_code="PROVIDER_SELECTION_CLEANUP_PENDING",
+                        message="Both source files were committed and verified, but transaction cleanup remains pending.",
+                        changed=(old_provider != provider_candidate or old_override != override_candidate),
+                        recovery_reference=str(journal),
+                    )
+                # The commit record was durable before journal unlink. A failed
+                # directory fsync after unlink cannot invalidate the verified file state.
+                journal_check = "transaction_commit_verified_cleanup_fsync_unconfirmed"
             return ActionResult.build(
                 plan, ActionStatus.VERIFIED,
                 message_code="PROVIDER_SELECTION_VERIFIED",
