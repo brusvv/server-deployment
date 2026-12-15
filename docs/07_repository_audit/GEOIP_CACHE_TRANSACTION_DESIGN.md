@@ -142,3 +142,26 @@ Remaining before CLI/dispatcher exposure:
 - Expand fault injection at journal-write, rename, fsync and lock-contention boundaries.
 - Review transaction implementation for path-component race resistance and journal-state invariants.
 - Do not expose a CLI/dispatcher action until transaction and recovery semantics are fully tested.
+
+ 
+## 2026-12-15 hardening follow-up — orphan cleanup and crash recovery
+
+The GeoIP cache publication transaction now includes the orphan-temp cleanup and durable crash matrix described in the implementation checkpoint below. The earlier section's first remaining gate (orphan policy) is therefore implemented, but the cleanup is intentionally narrow.
+
+### Orphan cleanup policy now implemented
+
+`recover_geoip_cache_transaction()` invokes cleanup only after journal reconciliation and while holding the dedicated GeoIP transaction lock. It considers exact transaction-generated basenames for the provider config and cache target; candidates must be regular files, owned by the effective UID, have one hard link, have no group/other permission bits and be older than the 24-hour grace period. It removes no arbitrary `.tmp` files and fsyncs the affected parent directory.
+
+The implementation caps matching candidate files at 128 per target directory. Source review found that the current loop still traverses unrelated directory entries until it finds that many matches or reaches the end. Add a separate hard cap on total entries examined (or document/validate an independently bounded directory size) before calling the directory scan strictly bounded.
+
+### Additional crash-matrix coverage
+
+The Fast/static suite now exercises interrupted execution after each durable pre-commit state: `PREPARED`, `APPLYING`, provider-config publication and artifact publication. Recovery must restore the exact prior pair and remove the resolved journal. The test suite also covers the prior first-replacement crash, second-publication rollback, committed-pair cleanup failure and later cleanup recovery.
+
+### Current status and remaining gates
+
+- Current exact branch HEAD `f6835ee21bd868cb2c7264a677b6224fb7a3090a`: push shell, PR shell and Remnawave migration/API workflows all **PASS** (runs [49447902834](https://github.com/brusvv/server-deployment/actions/runs/49447902834), [49447911453](https://github.com/brusvv/server-deployment/actions/runs/49447911453), [49447911545](https://github.com/brusvv/server-deployment/actions/runs/49447911545)).
+- Backend transaction remains offline/private-cache-only. No action/CLI/dispatcher exposure, no Xray runtime activation and no Panel/service mutation.
+- Remaining GeoIP work: total-entry scan cap; broader journal-write/rename/fsync and lock-contention fault injection; component path-race and adversarial journal-state review; action-layer inspect/preview/apply/recover integration; a separate ownership and persistence design for the effective Xray Resource Directory.
+
+Do not merge the backend/cache status with runtime activation. Do not mark the overall GeoIP feature complete.
