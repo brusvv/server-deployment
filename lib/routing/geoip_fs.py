@@ -226,7 +226,7 @@ class GeoIPTransactionFS:
         self, source_directory: str, source_name: str,
         target_directory: str, target_name: str,
     ) -> None:
-        os.replace(
+        os.rename(
             self._basename(source_name), self._basename(target_name),
             src_dir_fd=self.directory_fd(source_directory),
             dst_dir_fd=self.directory_fd(target_directory),
