@@ -1093,9 +1093,11 @@ def update_whitelist_and_templates(
             "error": str(exc),
             "panel_changed": False if lifecycle_status == "ACTIVE" else None,
         }
+    recovery_required = template_sync.get("status") == "RECOVERY_REQUIRED"
     failed = template_sync.get("mode") == "FAILED"
     return {
         "mode": (
+            "RECOVERY_REQUIRED" if recovery_required else
             "TEMPLATE_SYNC_FAILED" if failed else
             "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
             if template_sync.get("mode") == "SYNCHRONIZED"
@@ -1106,6 +1108,8 @@ def update_whitelist_and_templates(
         "panel_changed": template_sync.get("panel_changed"),
         "firewall_changed": False,
         "follow_up": (
+            "Inspect and reconcile the Client Whitelist lifecycle recovery state before any retry."
+            if recovery_required else
             "Resolve the Client Whitelist/lifecycle issue and rerun client-update."
             if failed else None
         ),
@@ -1441,6 +1445,11 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
             )
         elif args.action == "client-update":
+            # This legacy menu action is kept root/TTY-gated until its dispatcher migration.
+            if os.geteuid() != 0:
+                raise ProtectionManagerError("client-update requires root privileges")
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ProtectionManagerError("client-update requires an interactive TTY")
             # Selecting this explicit update action is the operator's authorization.
             # The lifecycle manager still performs all preflight, backup, read-back
             # and rollback checks; no second APPLY command is required.
@@ -1452,6 +1461,8 @@ def main(argv: list[str] | None = None) -> int:
                 lifecycle_state_file=args.lifecycle_state,
             )
             print_json(result)
+            if result.get("mode") == "RECOVERY_REQUIRED":
+                return 2
             if result.get("template_sync", {}).get("mode") == "FAILED":
                 return 1
             return 0

@@ -215,7 +215,7 @@ def main() -> None:
             assert "management_action routing.sources.provider.select" in tui
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select' not in tui
             assert "routing.sources.provider.select" not in cli
-            assert 'elif [[ "$status" -eq 2 && "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" ) ]]' in tui
+            assert 'elif [[ "$status" -eq 2 && ( ( "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" ) ) || ( "${1:-}" == "python3" && "${3:-}" == "client-update" ) ) ]]' in tui
             transaction_module = (ROOT / "lib" / "routing" / "source_provider_transaction.py").read_text(encoding="utf-8")
             assert "def _recover_locked" in transaction_module
             assert "RECOVERY_REQUIRED" in transaction_module

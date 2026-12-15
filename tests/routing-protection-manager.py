@@ -586,12 +586,12 @@ with patch.object(pm, "build_whitelist_artifact", return_value={
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
     )
-    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["mode"] == "RECOVERY_REQUIRED"
     assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
     assert result["template_sync"]["status"] == "RECOVERY_REQUIRED"
     assert result["panel_changed"] is None
     assert result["firewall_changed"] is False
-    assert "rerun client-update" in result["follow_up"]
+    assert "before any retry" in result["follow_up"]
 
 # Interactive provider prompts share the same RU/EN language contract.
 _original_language = pm.os.environ.get("SD_LANGUAGE")
@@ -607,6 +607,27 @@ try:
     class TtyIO(io.StringIO):
         def isatty(self):
             return True
+
+    # client-update is a legacy direct menu route: keep its backend root/TTY gate
+    # until the action is moved behind the shared dispatcher.
+    with patch.object(pm.os, "geteuid", return_value=1000), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", side_effect=AssertionError("must not run")):
+        assert pm.main(["client-update"]) == 1
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", io.StringIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", side_effect=AssertionError("must not run")):
+        assert pm.main(["client-update"]) == 1
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", return_value={
+             "mode": "RECOVERY_REQUIRED",
+             "template_sync": {"mode": "FAILED", "status": "RECOVERY_REQUIRED"},
+         }):
+        assert pm.main(["client-update"]) == 2
 
     for language, expected_heading in (("en", "Client Whitelist domain source provider:"), ("ru", "Источник доменов Client Whitelist:")):
         pm.os.environ["SD_LANGUAGE"] = language
