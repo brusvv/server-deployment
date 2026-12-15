@@ -347,13 +347,13 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    write_provider_config(base, path=config_path)
+    os.link(config_path, artifact_path)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    artifact_path.parent.mkdir(parents=True, exist_ok=True)
-    alias_target = root / "state" / "routing" / "cache" / "alias.dat"
-    alias_target.write_bytes(b"not-a-valid-database")
-    os.link(alias_target, artifact_path)
     try:
         apply_geoip_preview_plan(
             geoip_plan, discovered, downloaded,
