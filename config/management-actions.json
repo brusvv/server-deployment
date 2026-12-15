@@ -1361,6 +1361,62 @@
       }
     },
     {
+      "id": "routing.sources.provider.select",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_source_provider",
+        "purpose": "Select the pinned domain source provider and preserve local extra domains/CIDRs through one confirmed, journaled two-file transaction."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "source-provider-select"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "provider_and_override_two_file_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "locks": [
+          "provider-config-exclusive-flock",
+          "domain-source-override-exclusive-flock"
+        ],
+        "journal": "durable_phase_journal_with_interrupted_transaction_rollback",
+        "verification": [
+          "provider_config_sha256_read_back",
+          "override_sha256_read_back",
+          "effective_manifest_loaded_from_candidate_bytes",
+          "both_resource_locks_held_through_publication",
+          "parent_directory_fsync"
+        ],
+        "recovery": "journaled_two_file_rollback_or_manual_recovery_reference",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2,
+          130
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "routing.sources.edit",
       "domain": "routing",
       "kind": "configure",
