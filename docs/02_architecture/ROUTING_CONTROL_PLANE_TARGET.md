@@ -158,6 +158,68 @@ Do not promise universal cross-engine semantic equivalence. Each adapter declare
 
 A target adapter owns serialization and target-specific validation, not policy decisions.
 
+## 7.1 Client ecosystem and format compatibility
+
+Do not model a client application as a compiler target. Model the runtime/core and its configuration/subscription format separately. A GUI client may embed a core, bundle a pinned core version, or let the user replace it; the same application name can therefore have version-dependent capabilities.
+
+### Canonical client targets
+
+| Target adapter | Output format | Typical client ecosystem | Priority | Notes |
+|---|---|---|---|---|
+| `mihomo` | Mihomo YAML | Clash Verge Rev, FlClash, FlClashX, Clash Meta for Android, Clash Mi, Koala Clash, Flowvy, Prizrak-Box, Rabbit Hole | P0 | Primary Clash-family target. Generate for Mihomo core capabilities, not generic historical Clash assumptions. |
+| `sing-box` | sing-box JSON | sing-box, NekoBox, Karing, Throne, Husi, DeskBox and other sing-box-based clients | P0 | Independent schema and runtime semantics; requires its own compiler and validator. |
+| `xray-json` | Xray JSON | Happ, INCY, V2rayTun, V2rayN and other Xray-based clients that accept full JSON | P0 | Full config delivery is distinct from a list of share links. |
+| `xray-base64` | Base64-encoded share URIs | Shadowrocket, V2Box, Streisand and broad URI-subscription clients, plus fallback for many Xray clients | P0 | Server list only. It does not carry a complete routing policy unless the client imports routing separately. |
+| `stash` | Stash YAML | Stash (Apple platforms) | P1 | Dedicated target, not merely "Mihomo YAML"; validate Stash-specific features and syntax. |
+| `clash-legacy` | Legacy Clash YAML | Clients explicitly pinned to a legacy Clash core | P2 | Compatibility-only. Do not equate this with Mihomo or assume feature parity. |
+| `v2rayn-rules` | v2rayN custom routing JSON | v2rayN advanced custom routing URL | P1 | Separate rule-subscription channel; not the same as XRAY_BASE64 and not automatically injected by the subscription response. |
+| `v2ray-json` | V2Ray-style JSON | Only clients that explicitly accept this legacy format | P2 | Optional compatibility adapter; avoid making it a primary format without a verified consumer. |
+| `surge`, `loon`, `quantumult-x`, `shadowrocket-native` | App-specific configuration / rule-set formats | Advanced iOS clients | P3 / evaluate | Separate adapters only after their import, remote ruleset and policy semantics are verified. Base64 URI import is not proof of native routing-format support. |
+
+The app examples above are discovery aids, not an exhaustive compatibility guarantee. Maintain a versioned client capability registry with verified core/version, supported protocols, subscription format, rule import channel, remote ruleset capability, DNS semantics, and known limitations. Prefer core-based classification over User-Agent name alone.
+
+### Important naming distinction
+
+- **Clash** is an ecosystem name, not a single current runtime contract.
+- **Mihomo** (formerly Clash.Meta) is the maintained Clash-family core and the preferred target for modern Clash-compatible clients.
+- **Clash legacy** is a separate, optional compatibility target.
+- **sing-box** is an independent core and configuration model, not a Mihomo dialect.
+- **Stash** has its own output format and must not be silently treated as identical to Mihomo.
+- **Xray JSON** and **Base64 share links** are different outputs. Base64 transports nodes, not a full routing policy.
+
+### What the compiler should produce
+
+The canonical policy compiler must not promise a byte-for-byte or feature-for-feature translation between engines. It should compile an explicit semantic subset and emit diagnostics for unsupported or lossy behavior.
+
+For Mihomo, the adapter may need to render:
+- proxy/server definitions;
+- proxy groups and selection/fallback/load-balance strategies;
+- ordered rules;
+- rule providers and remote/local rule sets;
+- DNS and fake-IP/routing interactions where in scope;
+- provider health checks and update behavior only when explicitly modeled.
+
+For sing-box, the adapter may need to render:
+- outbounds and selector/urltest groups;
+- route rules and rule sets;
+- DNS rules and resolver dependencies;
+- rule-set download metadata and update behavior;
+- route final/default behavior.
+
+The exact supported fields must be pinned to declared target versions and tested against the corresponding core binary. Do not infer semantic equivalence from similar field names.
+
+### Remnawave delivery integration
+
+The Remnawave subscription delivery layer should be treated as a separate adapter from the routing compiler:
+
+1. Select the correct template/output type for the detected or explicitly configured client.
+2. Keep response-rule ordering and fallback behavior correct.
+3. Validate that the selected template exists and is bound to the intended Host/Squad.
+4. Verify the actual response content type and body schema using representative client User-Agents.
+5. Keep client routing delivery distinct from server-side routing and from Subscription Response Rules.
+
+Current Remnawave documentation describes Mihomo, Xray JSON, sing-box and Base64 as the four principal subscription format families, while also documenting Stash and legacy Clash targets. This repository should support the principal formats first and make additional dialects explicit compatibility adapters.
+
 ## 8. Deployment lifecycle
 
 The default deployment workflow is:
