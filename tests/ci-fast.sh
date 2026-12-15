@@ -45,6 +45,7 @@ python3 -m py_compile \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
   lib/routing/geoip_provider.py \
+  lib/routing/geoip_cache.py \
   lib/routing/source_provider_transaction.py \
   lib/routing/generation_source.py \
   lib/management/action_contracts.py \
