@@ -24,6 +24,9 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 12. [CLI and Management UX Architecture](../02_architecture/CLI_AND_MANAGEMENT_UX.md) — installer/management UX, common action contracts, CLI and TUI design.
 13. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
 
+
+14. [GeoIP transaction path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation inventory, parent-component TOCTOU findings, dirfd implementation decision and required substitution tests.
+
 ## Current checkpoint
 
 The initial repository audit below remains anchored to its historical baseline
