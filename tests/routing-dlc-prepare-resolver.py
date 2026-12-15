@@ -184,7 +184,10 @@ class ResolverTests(unittest.TestCase):
             dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
         ):
             plan = self.build("github", self.bare.as_uri())
-        lock_path = self.snapshot.parent / ("." + self.snapshot.name + ".lock")
+        generation_resource = next(
+            item for item in plan.resources if item.resource_id == "checkout:generation"
+        )
+        lock_path = dlc_prepare._resource_lock_path(generation_resource)
         real_run = subprocess.run
         observed_lock = {"held": False}
 
@@ -202,8 +205,8 @@ class ResolverTests(unittest.TestCase):
         with mock.patch.object(dlc_prepare.subprocess, "run", side_effect=inspect_lock_then_run):
             outcome = dlc_prepare.apply_generation_snapshot(plan)
 
-        self.assertEqual(outcome.status, "succeeded")
         self.assertTrue(observed_lock["held"])
+        self.assertEqual(outcome.status, "succeeded")
 
     def test_generation_apply_uses_planned_sha_after_branch_moves(self):
         with mock.patch.object(
