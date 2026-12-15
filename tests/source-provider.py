@@ -680,6 +680,58 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == candidate_override_raw
     assert not journal.exists()
 
+# A rollback failure leaves a recovery journal that the next invocation reconciles.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    real_restore = provider_tx._restore_entry
+    failed_publish = {"value": False}
+    def fail_publish_then_allow_restore(source, destination):
+        if Path(destination) == override_path and not failed_publish["value"]:
+            failed_publish["value"] = True
+            raise OSError("injected second publication failure")
+        return real_replace(source, destination)
+    def fail_rollback(parent, target, entry):
+        raise OSError("injected rollback failure")
+    provider_tx.os.replace = fail_publish_then_allow_restore
+    provider_tx._restore_entry = fail_rollback
+    try:
+        result = apply_provider_selection_plan(
+            plan, provider_path=provider_path, override_path=override_path,
+            provider_candidate=None, override_candidate=candidate_override_raw,
+        )
+    finally:
+        provider_tx.os.replace = real_replace
+        provider_tx._restore_entry = real_restore
+    assert result.status.value == "recovery_required", result.to_dict()
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert journal.is_file()
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "verified", result.to_dict()
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == candidate_override_raw
+    assert not journal.exists()
+
 # A stale second resource invalidates the combined plan before either write.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
