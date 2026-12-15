@@ -149,8 +149,6 @@ class GeoIPTransactionFS:
     back to pathname operations while this context is active.
     """
 
-    _DIRECTORIES = ("routing", "sources", "cache", "geoip-transactions")
-
     def __init__(self, state_root: str | os.PathLike[str], *, create: bool = True):
         self.state_root = Path(state_root)
         self._fds: dict[str, int] = {}
@@ -197,7 +195,7 @@ class GeoIPTransactionFS:
 
     @staticmethod
     def _basename(name: str) -> str:
-        if not name or name in (".", "..") or "/" in name or "\\\\" in name:
+        if not name or name in (".", "..") or "/" in name or "\\" in name:
             raise GeoIPFilesystemError("GeoIP transaction resource must be a single basename")
         return name
 
