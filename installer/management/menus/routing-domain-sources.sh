@@ -44,7 +44,7 @@ manage_domain_source_settings_menu() {
     printf '\n'
     choice="$(installer_menu_read "  $(_menu_t choice) [1/2/3/4/0]: ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$choice" in
-      1) manage_run "$(_menu_t manage_routing_source_provider)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select ;;
+      1) manage_run "$(_menu_t manage_routing_source_provider)" management_action routing.sources.provider.select ;;
       2) manage_generation_source_menu ;;
       3) manage_run "$(_menu_t manage_routing_sources_edit)" management_action routing.sources.edit ;;
       4) manage_run "$(_menu_t manage_routing_sources_show)" management_action routing.sources.list ;;
