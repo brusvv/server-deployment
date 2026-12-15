@@ -15,11 +15,13 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
+    build_geoip_preview_plan,
     XRAY_RULES_REPOSITORY,
     discover_xray_release,
     download_xray_geoip,
     inspect_geoip_database,
     load_provider_config,
+    revalidate_geoip_preview_plan,
     validate_provider_artifact,
     validate_provider_document,
     validate_selected_tags,
@@ -174,5 +176,48 @@ with tempfile.TemporaryDirectory() as temp:
     assert digest == stored_digest
     assert path.stat().st_mode & 0o777 == 0o600
     assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+# Preview plans bind release bytes and both mutable local inputs without writing.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "cache" / "geoip.dat"
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    assert plan["available_tags"] == ["private", "ru"]
+    assert plan["selected_tags"] == ["ru"]
+    assert plan["current_config_sha256"] is None
+    assert plan["current_artifact_sha256"] is None
+    assert revalidate_geoip_preview_plan(plan)["valid"] is True
+    assert not config_path.exists()
+    assert not artifact_path.exists()
+
+    artifact_path.parent.mkdir(parents=True)
+    artifact_path.write_bytes(b"operator changed target")
+    try:
+        revalidate_geoip_preview_plan(plan)
+    except GeoIPProviderError as exc:
+        assert "artifact target changed" in str(exc)
+    else:
+        raise AssertionError("GeoIP preview accepted a changed artifact target")
+
+    artifact_path.unlink()
+    write_provider_config(base, path=config_path)
+    try:
+        revalidate_geoip_preview_plan(plan)
+    except GeoIPProviderError as exc:
+        assert "config changed" in str(exc)
+    else:
+        raise AssertionError("GeoIP preview accepted a changed provider config")
+
+    tampered = dict(plan, selected_tags=["private"])
+    try:
+        revalidate_geoip_preview_plan(tampered)
+    except GeoIPProviderError as exc:
+        assert "plan digest is invalid" in str(exc)
+    else:
+        raise AssertionError("GeoIP preview accepted a modified plan")
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
