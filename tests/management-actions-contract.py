@@ -207,7 +207,7 @@ def main() -> None:
             assert action.get("adapter", {}).get("argv") == ["source-provider-select"]
             mutation = action.get("mutation", {})
             assert mutation.get("locks") == [
-                "provider-config-exclusive-flock", "domain-source-override-exclusive-flock"
+                "domain-source-override-exclusive-flock", "provider-config-exclusive-flock"
             ]
             assert mutation.get("journal") == "durable_phase_journal_with_interrupted_transaction_rollback"
             assert mutation.get("cli_exposure") == "disabled"

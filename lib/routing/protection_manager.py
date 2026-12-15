@@ -88,12 +88,10 @@ from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_PROXY_TAGS,
     SourceProviderError,
     checkout_path,
-    clear_provider_config,
     provider_summary,
     resolve_remote_commit,
     validate_provider_document,
     validate_tags,
-    write_provider_config,
 )
 from routing.source_provider_transaction import (  # noqa: E402
     ProviderTransactionError,

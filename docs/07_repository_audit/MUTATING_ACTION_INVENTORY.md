@@ -31,9 +31,10 @@ Repeated menu entries are retained in the count because the same action can appe
 | Family | Action IDs | Main resources / side effects | Risk and lifecycle notes |
 |---|---|---|---|
 | Backup creation | `backup.create` | New local archive and backup directory permissions | Local-only write. Existing backend validates source paths, rejects unsafe archive members, stages in the destination directory and publishes with a no-overwrite hard link. Best first end-to-end lifecycle candidate. |
-| Routing source selection | `routing.generation.source.select`, `routing.sources.provider.select`, `routing.sources.edit` | Source-provider/configuration files and selected source metadata | Config-only or metadata changes. Plan must show old/new provider, source identity, repository/ref and resulting configuration; preserve user overrides. |
+| Routing source selection | `routing.generation.source.select`, `routing.sources.edit` | Generation source configuration and domain-source override file | Config-only or metadata changes. Plans bind the original config/override digest and preserve user overrides. |
+| Routing provider selection | `routing.sources.provider.select` | `routing/sources/domain-provider.yaml` and `routing/sources/client-whitelist-overrides.yaml` | Implemented as a TUI-only journaled two-file transaction. The plan binds both target paths, both original digests, the source-manifest digest and candidate digests; sorted locks, staged backups, read-back and retry recovery protect the pair. It does not rebuild artifacts or change Panel/firewall state. |
 | Routing source preparation | `routing.dlc.prepare` | Generation snapshot and pinned DLC checkout | Implemented as two independently locked resources with exact-SHA fetch/checkout, fast-forward-only updates, rollback/cleanup attempts, typed per-resource outcomes and TUI-only dispatcher entry. It does not publish whitelist artifacts or change Panel/firewall state. |
-| Routing artifact generation | `routing.client_whitelist.update` | Generated whitelist artifacts and publication paths | Keep artifact generation/publication separate from source acquisition. Plan needs source revision/digest, generated counts and exact destination paths. Verify checksums/manifests after publication. |
+| Routing artifact generation | `routing.client_whitelist.update` | Generated whitelist plus provenance sidecar, followed by optional Panel template synchronization | Next audit: the two local artifact writes are not one journaled transaction, and Panel sync failure currently returns exit 1 after the artifact has already changed. Preserve separate resource outcomes and typed `PARTIAL`/`RECOVERY_REQUIRED` semantics. |
 | Client protection lifecycle | `routing.client_protection.apply`, `routing.client_protection.disable`, `routing.client_whitelist.reconcile`, `remnawave.client_whitelist.configure_api`, `remnawave.subscription_rules.configure` | Remnawave templates/API configuration, subscription rules, local lifecycle state | External API and/or client-impacting changes. Requires API capability checks, target/template identity, before/after diff, ownership and post-write GET verification. Disable/reconcile need distinct recovery semantics. |
 | Server protection lifecycle | `protection.xray_server_guard.apply`, `protection.xray_server_guard.update`, `protection.xray_server_guard.rollback`, `protection.nftables_guard.apply`, `protection.nftables_guard.update` | Xray config profile, host files, nftables rules and possibly live traffic | High impact. Require explicit preview, managed-resource ownership, backup identity, conflict detection, staged writes, service/ruleset validation, apply, runtime verification and a tested rollback path. Never treat a successful file write as successful protection. |
 | Scheduled source updates | `routing.source_updates.schedule.weekly`, `routing.source_updates.schedule.daily`, `routing.source_updates.enable.weekly`, `routing.source_updates.enable.daily`, `routing.source_updates.disable`, `routing.source_updates.run`, `routing.source_updates.approve`, `routing.source_updates.rollback` | Persistent schedule state, systemd timer/service and routing artifacts | Split scheduler configuration from a source refresh run. Timer changes need unit/config preflight and systemd state verification. Source runs need candidate review, approval identity and artifact rollback. |
@@ -225,23 +226,23 @@ The next configuration mutation candidate is `routing.sources.provider.select`. 
 
 ---
 
-## Current mutating-action baseline — implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`; branch inventory refreshed at `d8344afd5ade24f6a86c523555304b6528466c6b` (2026-12-15)
+## Current mutating-action baseline — code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596` (2026-12-15)
 
 The earlier counts in this inventory are historical. Recounted from the current action registry and menu catalog:
 
 | Metric | Current |
 |---|---:|
-| Registered actions | 29 |
+| Registered actions | 30 |
 | Read-only registered actions | 25 |
-| Mutating registered actions | 4 |
+| Mutating registered actions | 5 |
 | Catalogued menu callsites | 60 |
 | Distinct action IDs | 56 |
-| Shared-dispatcher callsites | 31 |
-| Legacy-direct callsites | 29 |
-| Legacy mutating callsites | 28 |
+| Shared-dispatcher callsites | 32 |
+| Legacy-direct callsites | 28 |
+| Legacy mutating callsites | 27 |
 | Legacy destructive callsites | 1 |
 
-All catalogued read-only menu callsites use the shared dispatcher. Seven mutating callsites are already on it: backup creation, four generation-source selection callsites, source-override editing and the Domain Sources `routing.dlc.prepare` action. The remaining 28 mutating and one destructive callsites remain direct. Mutating CLI exposure remains disabled.
+All catalogued read-only menu callsites use the shared dispatcher. Eight mutating callsites are already on it: backup creation, four generation-source selection callsites, source-override editing, `routing.dlc.prepare` and `routing.sources.provider.select`. The remaining 27 mutating and one destructive callsites remain direct. Mutating CLI exposure remains disabled.
 
 ### New mutation-contract work
 
@@ -249,8 +250,8 @@ The shared result contract has `ActionStatus.PARTIAL`, `ResourceOutcome`, and pe
 
 ### Priority candidates and gates
 
-1. **Provider selection** — still legacy-direct. It writes provider config and source overrides separately; treat them as one multi-file transaction before dispatcher migration.
-2. **Client Whitelist update / protection apply** — separate artifact publication, Panel/template writes and protection lifecycle; do not bundle these into one generic mutation.
+1. **Client Whitelist update** — still legacy-direct. It publishes the local artifact/sidecar and then synchronizes Panel templates; model these as separate resource outcomes and report `PARTIAL` when only the artifact succeeds.
+2. **Client protection apply / disable / reconcile** — keep artifact publication, Panel/template writes and protection lifecycle as distinct workflows; do not bundle them into one generic mutation.
 3. **Server Guard / nftables / HAProxy / Xray / WARP / Bridge** — require capability and ownership evidence, preview, conflict detection, staged apply, runtime verification and workflow-specific recovery.
 4. **User migration and API configuration** — require secret-safe inputs, stable source/target identities, per-resource journal and resumable/idempotent behavior.
 5. **Component removal and restore** — remain fail-closed; do not expose them through the generic dispatcher until ownership and recovery gates pass.
@@ -259,4 +260,4 @@ The shared result contract has `ActionStatus.PARTIAL`, `ResourceOutcome`, and pe
 
 The duplicate `ResourceOutcome` definition reported by the earlier audit is resolved; the current `lib/management/action_contracts.py` contains one definition. Keep contract changes covered by the dedicated fast/static regression.
 
-Exact-HEAD PR CI is green for implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94` (tested in PR commit `204b36345347b478024d300f7961d05257ef2b09`): [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49426329904) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49426329876).
+Exact-HEAD CI is green for code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596`: [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49430330383).

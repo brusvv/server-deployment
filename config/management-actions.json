@@ -1390,8 +1390,8 @@
         "confirmation": "interactive_tty_y_yes",
         "revalidate_before_apply": true,
         "locks": [
-          "provider-config-exclusive-flock",
-          "domain-source-override-exclusive-flock"
+          "domain-source-override-exclusive-flock",
+          "provider-config-exclusive-flock"
         ],
         "journal": "durable_phase_journal_with_interrupted_transaction_rollback",
         "verification": [

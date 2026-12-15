@@ -813,7 +813,6 @@ with tempfile.TemporaryDirectory() as temp:
     assert provider_path.read_bytes() == old_provider_raw
     assert override_path.read_bytes() == concurrent_raw
 
-print("Provider selection transaction, rollback and interruption recovery tests passed.")
 
 
 # The plan is bound to the exact provider, override and manifest paths.
@@ -919,3 +918,4 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == custom_override_raw
     assert provider_path.stat().st_mode & 0o777 == 0o600
 
+print("Provider selection transaction, path/manifest binding, custom provider, rollback and interruption recovery tests passed.")

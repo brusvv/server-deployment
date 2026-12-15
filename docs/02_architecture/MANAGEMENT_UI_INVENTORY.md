@@ -578,17 +578,17 @@ Next: re-audit the remaining mutating legacy-direct actions by resource lifecycl
 
 ---
 
-## Current management UI/action inventory — implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`; branch inventory refreshed at `d8344afd5ade24f6a86c523555304b6528466c6b` (2026-12-15)
+## Current management UI/action inventory — code/test checkpoint `9c236554be79b08b5c6ea4188b4efab8f0e2c596` (2026-12-15)
 
 This source refresh supersedes the older inventory counts above.
 
-- Registry: 29 actions (25 read-only, four mutating).
+- Registry: 30 actions (25 read-only, five mutating).
 - Menu catalog: 60 callsites / 56 unique action IDs.
-- Shared dispatcher: 31 callsites.
-- Legacy direct: 29 callsites (28 mutating, one destructive).
+- Shared dispatcher: 32 callsites.
+- Legacy direct: 28 callsites (27 mutating, one destructive).
 - All catalogued read-only actions use the shared dispatcher.
-- Mutating TUI-only actions: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`.
-- Remaining notable legacy actions: `routing.sources.provider.select`, Client Whitelist update/reconcile/apply/disable, Response Rules configuration, Xray Server Guard apply/update/rollback, nftables apply/update, source-update scheduling/execution/approval/rollback, HAProxy/Xray inbound configuration, WARP, Bridge, Remnawave API configuration and user migration.
+- Mutating TUI-only actions: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`.
+- Remaining notable legacy actions: Client Whitelist update/reconcile/apply/disable, Response Rules configuration, Xray Server Guard apply/update/rollback, nftables apply/update, source-update scheduling/execution/approval/rollback, HAProxy/Xray inbound configuration, WARP, Bridge, Remnawave API configuration and user migration.
 - The target top-level task-oriented menu is still not implemented. Current source navigation remains the older menu arrangement.
 - The catalog remains a callsite inventory, not a complete navigation graph, state-probe map or external-tool handoff contract.
 - CLI parsing and the shared dispatcher remain separately maintained handwritten Bash routers; JSON action metadata is not yet the executable source of truth.
@@ -601,6 +601,12 @@ The local Generation manifest is securely read once and the exact bytes passed t
 
 The menu wrapper now distinguishes partial completion and recovery-required results in English and Russian. Detailed design and fault-injection coverage are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
 
-Provider selection remains legacy-direct and performs separate writes to provider configuration and source overrides. The current backend writes/removes the provider file before publishing the override file, without a combined lock/CAS, final plan confirmation or rollback/journal. It reads the previous override before prompting, so a concurrent editor can be overwritten. The provider writer lacks parent-directory fsync/read-back; the v2fly removal path lacks directory fsync. It bypasses the safer override editor save helper. See §28 of [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md) for the audited file paths and required transaction contract.
+### `routing.sources.provider.select` — migrated two-file transaction
+
+The Domain Sources menu now routes through the shared dispatcher. The action is TUI-only, root-required and TTY-required. Its reviewed plan binds provider/override/manifest paths and digests, candidate bytes and the exact manifest bytes used for parsing. It holds the override editor lock and a provider-config lock through revalidation, staged publication and final effective-manifest verification. A durable phase journal supports rollback and recovery on the next invocation; no-op selections do not rewrite files.
+
+The workflow preserves the existing provider/category/custom-repository prompts and exact remote commit pinning. It does not rebuild Client Whitelist artifacts, synchronize Panel templates or change firewall state. Detailed behavior and fault-injection coverage are in [Source Provider Transaction Design](../07_repository_audit/SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
+
+`routing.client_whitelist.update` is the next bounded multi-resource mutation to audit. It publishes the local whitelist and provenance sidecar before synchronizing Panel templates; a Panel failure currently returns exit 1 even though the artifact is already changed. See §30 of [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).
 
 The complete current continuation order is in [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md); exact source and CI evidence are in [Routing DLC prepare design](../07_repository_audit/ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Refactoring Roadmap](../07_repository_audit/REFACTORING_ROADMAP.md).

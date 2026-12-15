@@ -1,8 +1,8 @@
 # Refactoring roadmap
 
-**Latest implementation baseline:** `c90c9f63e7766c4b7214feaa90158ac3f8538937` (2026-12-14; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
+**Latest implementation/test baseline:** `9c236554be79b08b5c6ea4188b4efab8f0e2c596` (2026-12-15; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and four mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See §27 and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) for the current implementation and CI checkpoint.
+**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See §27 and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) for the current implementation and CI checkpoint.
 
 ## 1. Execution policy
 
@@ -904,55 +904,26 @@ This section supersedes older immediate-next-step descriptions and action counts
 ### Verified progress
 
 - All catalogued read-only management actions have moved to the shared dispatcher.
-- Four mutating TUI-only actions have bounded typed lifecycles: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, and `routing.dlc.prepare`.
-- The common result contract now supports `PARTIAL` and per-resource outcomes.
+- Four mutating TUI-only actions have bounded typed lifecycles: `backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, and `routing.sources.provider.select`.
+- The common result contract supports `PARTIAL` and per-resource outcomes; `manage_run()` has action-specific recovery feedback for the DLC and provider transactions.
 - `ActionPlanV3` and the full `routing.dlc.prepare` planner/apply/orchestrator lifecycle are implemented, including secure manifest fingerprints, independent resource locks, exact-SHA/fast-forward checks and typed partial/recovery outcomes.
-- Current action inventory: 29 registered actions (25 read-only, four mutating); 60 menu callsites (31 shared, 29 legacy); legacy-direct callsites comprise 28 mutating and one destructive.
-- Implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`, validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`, passed PR Fast/static + Integration/filesystem (run 49426329904) and Migration/API fixtures (run 49426329876).
+- `routing.sources.provider.select` uses a two-file compare-and-swap plan bound to provider/override/manifest paths and SHA-256 observations, deterministic locks, staged private files, a durable phase journal, verified rollback and retry reconciliation.
+- Current action inventory: 30 registered actions (25 read-only, five mutating); 60 menu callsites (32 shared, 28 legacy); legacy-direct callsites comprise 27 mutating and one destructive.
+- Code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596` passed Fast/static and Integration/filesystem in push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159); Migration/API fixtures passed in [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383).
 
 ### Next implementation order
 
-1. Convert provider selection into a multi-file transactional workflow covering provider config and source overrides. Preserve existing prompts but add one combined plan, explicit confirmation, lock/CAS, staged publication, final verification and recovery handling.
-2. Continue migration of the remaining 28 mutating legacy callsites in bounded resource-lifecycle groups; do not bulk-route them.
-3. Define and implement a common TUI result renderer for verified, cancelled, failed, partial and recovery-required outcomes. The current `manage_run()` special-cases partial/recovery feedback only for `routing.dlc.prepare`; do not imply a uniform typed renderer exists.
+1. Audit and migrate `routing.client_whitelist.update` as a multi-resource workflow: transactional local artifact/sidecar publication, separate Panel template synchronization, typed partial outcomes and explicit recovery.
+2. Continue migration of the remaining 27 mutating legacy-direct callsites in bounded resource-lifecycle groups; do not bulk-route them.
+3. Define and implement a common TUI result renderer for verified, cancelled, failed, partial and recovery-required outcomes. Current recovery feedback remains action-specific.
 4. Make action metadata reduce duplicated CLI/dispatcher definitions without dynamic evaluation or arbitrary function dispatch.
 5. Reconcile the complete navigation graph, visibility predicates, state probes and external-tool handoffs; then implement the target task-oriented menu.
 6. Continue P0 work on transactional restore and ownership-aware uninstall. Both remain fail-closed.
 7. Complete the remaining configuration, Remnawave API, MTProxyL/HAProxy, routing/firewall, migration, WARP/MASQUE and cascade lifecycle audits and disposable-VM/runtime acceptance.
 
-## 27. `routing.dlc.prepare` — apply lifecycle and dispatcher migration (2026-12-15)
+## 28. Historical audit — `routing.sources.provider.select` (2026-12-15)
 
-Implementation code HEAD: `e42916f0cd483bc0b2c38808625079018aeffb94` (validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`).
-
-### Delivered
-
-- `ActionPlanV3` resolves Generation and DLC as separate resources with independent ownership/observations and exact planned commit SHAs.
-- Config reads use the secure single-FD/no-follow path. In local Generation mode, the manifest bytes are securely read once, those exact bytes are passed to the YAML parser, and their fingerprint is included in the plan. Dirty local worktrees remain supported; changing the manifest after preview invalidates the plan.
-- Generation and DLC apply primitives use independent sibling flock files held through fetch/checkout/final verification. New Generation clones are non-shallow; existing shallow snapshots are deepened before fast-forward ancestry checks.
-- Both resources fetch and verify the exact planned commit. Existing checkouts advance only by fast-forward. New-clone cleanup and existing-checkout rollback are attempted on failure; unverifiable cleanup/rollback returns `RECOVERY_REQUIRED` with the affected path.
-- The in-process orchestrator preserves both resource outcomes. If Generation succeeds and DLC fails, it returns `PARTIAL`; it never performs cross-resource rollback. No durable journal is claimed.
-- The Domain Sources menu now invokes `management_action routing.dlc.prepare`. The action is registered as mutating, root-required, TTY-required and TUI-only. The allow-listed dispatcher validates arguments, TTY and root; the Python adapter independently enforces root/TTY, displays the plan and asks for explicit confirmation. The legacy direct `prepare-dlc` parser branch was removed.
-- `manage_run()` distinguishes exit code 3 as partial completion and exit code 2 for this action as recovery-required, with English and Russian messages.
-
-### Regression coverage
-
-Tests in `tests/routing-dlc-prepare-resolver.py` cover secure config/manifest observations, local dirty-source support, stale local manifest rejection, exact-SHA Generation/DLC checkouts, branch movement after planning, shallow-history deepening, fast-forward rejection, lock lifetime for both resources, DLC idempotency, rollback/cleanup fault injection, orchestrator partial/recovery semantics and local Git fixtures. `tests/management-actions-contract.py` verifies registry metadata, TUI-only exposure, dispatcher guards, removal of the legacy route and partial/recovery UI feedback.
-
-### Exact-HEAD CI
-
-For implementation HEAD `204b36345347b478024d300f7961d05257ef2b09`:
-
-- PR Fast/static regressions: **PASS**, run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904).
-- PR Integration/filesystem regressions: **PASS**, same run.
-- Migration/API fixtures: **PASS**, run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876).
-
-CI proves repository tests only. No VPS, Panel, firewall, live traffic or production state was touched. PR #18 remains Draft and unmerged.
-
-### Next bounded implementation slice
-
-Provider selection (`routing.sources.provider.select`) remains legacy-direct. §28 records the confirmed two-file partial-apply risk, exact files/callsites and required journal/locking/fault-test contract before implementation. Do not combine provider selection with Client Whitelist artifact generation, Panel synchronization or firewall changes.
-
-## 28. `routing.sources.provider.select` — current audit and transaction design (2026-12-15)
+> This audit is retained as historical evidence. The two-file transaction and dispatcher migration are complete; see §29 and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
 ### Current call graph and files
 
@@ -989,6 +960,58 @@ Backend: `select_domain_source_provider()` in `lib/routing/protection_manager.py
 8. Add fault injection for stale provider state, stale override state, concurrent editor/provider selection, failure after first publication, second publication failure, fsync/read-back failure, rollback success/failure, and interrupted journal recovery. Assert no Panel template or firewall changes.
 
 Keep this workflow separate from Generation snapshot sync, pinned DLC checkout, Client Whitelist artifact generation, Panel synchronization and firewall protection. It is the next implementation slice; no migration has been made yet.
+
+## 29. `routing.sources.provider.select` — journaled transaction and dispatcher migration (2026-12-15)
+
+Implementation and regression HEAD: `9c236554be79b08b5c6ea4188b4efab8f0e2c596`.
+
+### Delivered
+
+- The Domain Sources provider menu now invokes `management_action routing.sources.provider.select`; the action is registered as mutating, root-required, TTY-required and TUI-only. The Python adapter independently enforces root and an interactive TTY. The direct menu callsite is retired.
+- Existing provider/category/custom-repository prompts are preserved. Remote refs are resolved to immutable commit SHAs before the plan is shown; the plan preview displays the exact provider/repository/ref/commit and preserved extra-domain/CIDR counts.
+- `ActionPlan` binds both target paths, the manifest path, original provider/override SHA-256 observations (including explicit absent-state sentinels), candidate provider/override digests and the exact source-manifest digest. The same manifest bytes are used for parsing and fingerprinting.
+- Apply revalidates the manifest and both files after acquiring the two locks. Locks are acquired in deterministic sorted-path order: `.client-whitelist-overrides.lock` then `.domain-provider.yaml.lock`. The override lock is shared with the existing source editor.
+- Both candidate files and both original-state backups are staged privately in the target directory, mode 0600, with file and parent-directory fsync. The journal is durable and records `PREPARED`, `APPLYING`, `COMMITTED`, `ROLLED_BACK` or `RECOVERY_REQUIRED`.
+- The two renames are not described as filesystem-atomic. If either publication or final effective-manifest verification fails, the operation attempts to restore both original states. If restoration cannot be verified, it returns `RECOVERY_REQUIRED` with the journal path. The next invocation reconciles an interrupted journal before accepting a new plan.
+- A no-op selection returns `SUCCEEDED` without rewriting either file. A changed provider selection does not rebuild Client Whitelist artifacts, synchronize Panel templates or change firewall state; those remain separate workflows.
+- The menu wrapper renders exit code 2 as recovery-required. The action is not exposed through the management CLI.
+
+### Regression coverage
+
+`tests/source-provider.py` covers first-time setup with an absent state directory, custom provider publication, exact candidate and manifest/path binding, no-op reruns, stale override rejection, second-file publication failure, successful rollback, rollback failure, recovery on retry and simulated process interruption. `tests/management-actions-contract.py` and `tests/management-menu-catalog.py` cover registry metadata, dispatcher guards, menu routing and recovery feedback.
+
+### Exact-HEAD CI
+
+For code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596`:
+
+- Fast/static regressions: **PASS**, push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159).
+- Integration/filesystem regressions: **PASS**, same two runs.
+- Migration/API fixtures: **PASS**, run [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383).
+
+These are repository CI checks. No VPS, Remnawave Panel, firewall, live traffic or production state was touched. PR #18 remains Draft and unmerged.
+
+## 30. `routing.client_whitelist.update` — next multi-resource audit (2026-12-15)
+
+### Current call graph
+
+The Domain Sources menu still invokes the direct Python parser action `client-update`. It is catalogued as legacy-direct and is not registered in `config/management-actions.json`.
+
+`update_whitelist_and_templates()` currently calls `build_whitelist_artifact()` first, then `client_protection.sync_active_client_whitelist()`. The local artifact builder expands the current Generation/DLC sources and RU-zone data, then calls `write_expansion()`. That writer publishes the whitelist file and its `.manifest.json` sidecar in two separate atomic writes, with the sidecar last. If the second write fails, the output may already have changed while the old sidecar no longer matches; downstream loading fails closed, but the pair is not rolled back as one transaction.
+
+When Client Whitelist lifecycle is `ACTIVE`, the workflow then previews and synchronizes Remnawave templates through `client_whitelist_lifecycle.enable_or_update()`. That lifecycle manager has its own backup, read-back and compensating rollback for Panel templates. If Panel synchronization fails, `update_whitelist_and_templates()` returns `TEMPLATE_SYNC_FAILED` and the CLI exits 1 even though the local artifact has already been published. The result is a real partial outcome, not a fully failed operation. If lifecycle is `OFF`, artifact generation succeeds without implicitly enabling protection.
+
+The current call passes no `confirm_fn` to `sync_active_client_whitelist()`; the menu selection itself is treated as authorization. The combined action has no single plan binding the source inputs, artifact pair and Panel template preview, and it has no typed `PARTIAL` result. It does not modify nftables/firewall state.
+
+### Required migration boundary
+
+1. Build the expansion in a private staging location and bind Generation/DLC commit, source-manifest digest, RU-zone digest, current artifact/sidecar fingerprints, output paths and candidate artifact/sidecar digests into one reviewed plan.
+2. Publish the artifact and sidecar as one journaled local resource. Verify both final hashes and provenance; recover or roll back if either file cannot be published or verified.
+3. Preview the Panel template diff against the staged artifact without publishing it first. Bind the lifecycle status, template identities and lifecycle plan fingerprint into the reviewed action plan.
+4. Require explicit y/yes confirmation before either resource is mutated. Preserve the existing lifecycle manager's template backup, read-back and compensating rollback.
+5. Keep local artifact and Panel synchronization as separate resource outcomes. If artifact publication succeeds but Panel synchronization fails or requires recovery, return typed `PARTIAL` or `RECOVERY_REQUIRED`; do not misreport the whole operation as a simple failure and do not silently roll back a verified artifact because the Panel is unavailable.
+6. Keep the action TUI-only until its artifact and Panel fault matrix passes. Do not combine it with Client Whitelist enable/disable/reconcile, Response Rules configuration or nftables changes.
+
+No code migration has been made for `routing.client_whitelist.update` yet. It is the next bounded mutation slice.
 
 ### Completion estimate
 

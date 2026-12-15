@@ -676,7 +676,7 @@
         "python3",
         "PyYAML"
       ],
-      "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting, two-file provider/override CAS, durable journal phases, rollback and interrupted-transaction recovery."
+      "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting, two-file provider/override CAS, manifest/path/candidate digest binding, no-op reruns, custom provider publication, durable journal phases, rollback, first-time setup and interrupted-transaction recovery."
     },
     {
       "id": "source-auto-update-i18n",
