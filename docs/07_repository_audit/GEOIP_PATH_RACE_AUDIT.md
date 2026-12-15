@@ -104,3 +104,24 @@ Commits: `81af0c5b52f3c3ed8b26377766204821abba3ee5` (basename separator validati
 **Integration status:** these are reusable transaction primitives only. `geoip_cache.py` still uses pathname operations and has not been migrated. No transaction-level TOCTOU closure is claimed. Next is the cohesive migration of the complete apply/recovery lifecycle; the new helpers must be used consistently for lock, journal, targets, staging, backup, publication, rollback and orphan cleanup.
 
 The exact commit `064188b65974a2b8d7c16f235213295f992c4011` passed Push shell checks, PR shell checks and PR Migration/API fixtures (runs `49658952678`, `49658965491`, `49658965547`). The subsequent slice-3 commits require their own exact-HEAD CI.
+
+
+## Slice 3 acceptance — exact HEAD 288d9ef (2026-12-16)
+
+The bounded descriptor-relative file-I/O slice is accepted at exact branch HEAD
+`288d9ef52c571339fab907411604d86e9146b246`:
+
+- Push `shell checks`: **SUCCESS**, run [49660321364](https://github.com/brusvv/server-deployment/actions/runs/49660321364).
+- PR `shell checks`: **SUCCESS**, run [49660331335](https://github.com/brusvv/server-deployment/actions/runs/49660331335).
+- PR `Remnawave user migration fixtures`: **SUCCESS**, run [49660331321](https://github.com/brusvv/server-deployment/actions/runs/49660331321).
+- PR #18 remains open, Draft and mergeable. No production VPS, Panel, node, firewall, Xray or service mutation was performed.
+
+This acceptance covers the reusable descriptor-relative primitives and their
+regressions only. The transaction implementation in `geoip_cache.py` remains
+pathname-based; no transaction-level TOCTOU closure is claimed. The next code
+slice is a single cohesive migration of lock, journal, target reads, backup and
+stage creation, publication, rollback/recovery and bounded orphan cleanup to
+one `GeoIPTransactionFS` context. Do not mix pathname and dirfd operations in
+a live transaction. Preserve all existing journal-phase, fsync, fault-injection,
+hard-link, backup and recovery tests. GeoIP remains isolated and
+`runtime_active: false`.
