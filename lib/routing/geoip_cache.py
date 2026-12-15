@@ -89,7 +89,9 @@ def _check_path(path: Path, *, label: str) -> None:
             raise GeoIPTransactionError(f"{label} path is not a regular file or directory: {component}")
 
 
-def _read_regular(path: Path, *, limit: int, label: str) -> bytes | None:
+def _read_regular(
+    path: Path, *, limit: int, label: str, require_private: bool = False,
+) -> bytes | None:
     _check_path(path, label=label)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -101,6 +103,14 @@ def _read_regular(path: Path, *, limit: int, label: str) -> bytes | None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size < 0 or info.st_size > limit:
             raise GeoIPTransactionError(f"{label} is not a bounded regular file: {path}")
+        if require_private and (
+            info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or info.st_mode & 0o077
+        ):
+            raise GeoIPRecoveryRequired(
+                f"{label} must be owned by the effective user, single-link and private: {path}"
+            )
         chunks: list[bytes] = []
         total = 0
         while True:
@@ -158,7 +168,7 @@ def _write_journal(path: Path, document: dict[str, Any]) -> None:
 
 
 def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | None:
-    raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal")
+    raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal", require_private=True)
     if raw is None:
         return None
     try:
@@ -231,7 +241,7 @@ def _restore(target: Path, entry: dict[str, Any], *, limit: int) -> None:
         if not backup_name:
             raise GeoIPRecoveryRequired(f"GeoIP rollback backup is missing: {target}")
         backup = target.parent / backup_name
-        raw = _read_regular(backup, limit=limit, label="GeoIP rollback backup")
+        raw = _read_regular(backup, limit=limit, label="GeoIP rollback backup", require_private=True)
         if raw is None or _digest(raw) != before:
             raise GeoIPRecoveryRequired(f"GeoIP rollback backup verification failed: {backup}")
         stage = _write_stage(target, raw, secrets.token_hex(16), "restore")
@@ -375,9 +385,17 @@ def _lock(transaction_dir: Path) -> int:
     lock_path = transaction_dir / "geoip-cache.lock"
     _check_path(lock_path, label="GeoIP transaction lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    info = os.fstat(fd)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+        or info.st_mode & 0o077
+    ):
         os.close(fd)
-        raise GeoIPTransactionError("GeoIP transaction lock is not a regular file")
+        raise GeoIPTransactionError(
+            "GeoIP transaction lock must be owned by the effective user, single-link and private"
+        )
     os.fchmod(fd, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
