@@ -181,7 +181,7 @@ The app examples above are discovery aids, not an exhaustive compatibility guara
 ### Important naming distinction
 
 - **Mihomo and Clash are separate Remnawave targets**, even though Mihomo is the de facto successor to the original unmaintained Clash core.
-- Remnawave's current Response Rules schema exposes distinct `MIHOMO` and `CLASH` response types. Its official template catalog contains separate `Default Mihomo` (`type: MIHOMO`) and `Default Clash` (`type: CLASH`) templates, and its default SRR configuration has separate Mihomo and Clash Core match rules.
+- Remnawave's current [Response Rules schema](https://docs.rw/learn-en/routing-rules/) exposes distinct `MIHOMO` and `CLASH` response types. The official [template catalog](https://github.com/remnawave/templates/blob/main/subscription-templates-list.json) contains separate `Default Mihomo` (`type: MIHOMO`) and `Default Clash` (`type: CLASH`) templates; the official [default SRR configuration](https://github.com/remnawave/templates/blob/main/remnawave-default/response-rules/srr-default-config.json) has separate Mihomo-client and Clash-core match rules.
 - The Templates overview describes Mihomo as the successor to Clash. That does not make the two Remnawave response types interchangeable. Preserve `CLASH` as a separate legacy-compatibility target and only select it for clients whose actual core/format requires it.
 - Do not classify a client as legacy Clash merely because its application name contains “Clash”. Remnawave's client catalog classifies Clash Verge Rev, FlClash, FlClashX, Clash Meta for Android and Clash Mi under Mihomo.
 - **sing-box** is an independent core and configuration model, not a Mihomo dialect.
