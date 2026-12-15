@@ -13,7 +13,6 @@ from typing import Any
 
 from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget
 from routing.domain_sources import validate_domain_source_document
-from routing.source_provider import validate_provider_document
 from routing.whitelist.dlc import DEFAULT_MANIFEST, load_source_manifest
 
 
