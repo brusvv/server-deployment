@@ -220,4 +220,116 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("GeoIP preview accepted a modified plan")
 
+
+# The independent cache transaction publishes only the provider config + managed cache.
+from routing.geoip_cache import (  # noqa: E402
+    GeoIPRecoveryRequired,
+    GeoIPTransactionError,
+    apply_geoip_preview_plan,
+    recover_geoip_cache_transaction,
+)
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    result = apply_geoip_preview_plan(
+        geoip_plan, discovered, downloaded,
+        transaction_dir=transaction_dir,
+    )
+    assert result["committed"] is True
+    assert result["runtime_active"] is False
+    assert artifact_path.read_bytes() == downloaded
+    saved_config, _ = load_provider_config(config_path)
+    assert saved_config["tags"] == ["ru"]
+    assert artifact_path.stat().st_mode & 0o777 == 0o600
+    assert config_path.stat().st_mode & 0o777 == 0o600
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+    # A plan cannot overwrite either target after a concurrent change.
+    try:
+        apply_geoip_preview_plan(geoip_plan, discovered, downloaded, transaction_dir=transaction_dir)
+    except GeoIPProviderError as exc:
+        assert "changed after preview" in str(exc)
+    else:
+        raise AssertionError("GeoIP apply accepted stale config/cache state")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+
+    class SimulatedProcessCrash(BaseException):
+        pass
+
+    def crash_after_first_replace(checkpoint: str) -> None:
+        if checkpoint == "config_published":
+            raise SimulatedProcessCrash()
+
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+            fault_hook=crash_after_first_replace,
+        )
+    except SimulatedProcessCrash:
+        pass
+    else:
+        raise AssertionError("GeoIP fault injection did not interrupt publication")
+
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    assert journal.exists(), "durable journal must survive an interrupted transaction"
+    assert config_path.exists(), "first target replacement should have happened before simulated crash"
+    assert not artifact_path.exists(), "second target must remain unpublished after simulated crash"
+    recovered = recover_geoip_cache_transaction(
+        config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+    )
+    assert recovered["recovered"] is True
+    assert not config_path.exists()
+    assert not artifact_path.exists()
+    assert not journal.exists()
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    config_path.write_bytes(b"operator-config")
+    artifact_path.write_bytes(b"operator-cache")
+    os.chmod(config_path, 0o600)
+    os.chmod(artifact_path, 0o600)
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+
+    def fail_after_second_replace(checkpoint: str) -> None:
+        if checkpoint == "artifact_published":
+            raise RuntimeError("injected post-replace failure")
+
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+            fault_hook=fail_after_second_replace,
+        )
+    except GeoIPTransactionError as exc:
+        assert "original config/cache restored" in str(exc)
+    else:
+        raise AssertionError("GeoIP transaction did not report injected failure")
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
 print("Xray GeoIP provider contract and protobuf validation passed.")
