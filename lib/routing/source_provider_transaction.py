@@ -279,6 +279,22 @@ def _recover_locked(provider_path: Path, override_path: Path) -> None:
         ) from exc
 
 
+def read_provider_selection_state(
+    provider_path: str | Path,
+    override_path: str | Path,
+) -> tuple[bytes | None, bytes | None]:
+    """Read both current private files once for parsing and plan construction."""
+    provider = Path(provider_path).expanduser().absolute()
+    override = Path(override_path).expanduser().absolute()
+    if provider.parent != override.parent:
+        raise ProviderTransactionError("provider config and override must share one state directory")
+    _ensure_parent(provider.parent, create=False)
+    return (
+        _read_private(provider, "provider config"),
+        _read_private(override, "domain source override"),
+    )
+
+
 def build_provider_selection_plan(
     *,
     provider_path: str | Path,
@@ -286,6 +302,8 @@ def build_provider_selection_plan(
     provider_candidate: bytes | None,
     override_candidate: bytes,
     manifest_path: str | Path = DEFAULT_MANIFEST,
+    expected_provider_raw: bytes | None | object = ...,
+    expected_override_raw: bytes | None | object = ...,
 ) -> ActionPlan:
     """Validate candidate bytes and bind both original file observations."""
     provider = Path(provider_path).expanduser().absolute()
@@ -295,6 +313,10 @@ def build_provider_selection_plan(
     _ensure_parent(provider.parent, create=False)
     old_provider = _read_private(provider, "provider config")
     old_override = _read_private(override, "domain source override")
+    if expected_provider_raw is not ... and old_provider != expected_provider_raw:
+        raise ProviderTransactionError("provider config changed while the selection inputs were being prepared")
+    if expected_override_raw is not ... and old_override != expected_override_raw:
+        raise ProviderTransactionError("domain source overrides changed while the selection inputs were being prepared")
     if provider_candidate is not None:
         from routing.source_provider import load_provider_config
         provider_doc, _ = load_provider_config(provider, raw_content=provider_candidate)
@@ -512,4 +534,5 @@ __all__ = [
     "ProviderTransactionRecoveryRequired",
     "apply_provider_selection_plan",
     "build_provider_selection_plan",
+    "read_provider_selection_state",
 ]
