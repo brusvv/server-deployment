@@ -1063,3 +1063,30 @@ No menu migration, no Panel API mutation, no VPS/service/firewall changes and no
 The override reader now binds the parsed bytes to a no-follow file descriptor, but this does not yet provide a single lock lease across Generation config, provider config, source manifest, manual source files, overrides, DLC checkout and RU-zone snapshot. The whitelist build must still capture all those exact inputs into a typed preview plan and revalidate them while holding the relevant source locks through expansion and local publication. Do not migrate the menu or claim a complete stale-plan guarantee until that lease and its fault-injection coverage exist.
 
 Next implementation: introduce a typed Client Whitelist build plan that records target paths, present/absent fingerprints, pinned Generation/DLC commits, manifest/provider/override/manual-file digests and RU-zone digest; then define a single ordered lock acquisition/release contract and tests for lock contention and input mutation between preview and apply.
+
+## 33. GeoIP / GeoSite source selection split — investigation checkpoint (2026-12-15)
+
+### Current architecture finding
+
+- The existing `routing.sources.provider.select` workflow is specifically a **GeoSite/domain-list provider** selector, despite its broader menu label. It writes `domain-provider.yaml` and overlays the selected repository/ref/commit/tags onto the Client Whitelist DLC manifest.
+- The current provider contract accepts V2Fly domain-list-community, RoscomVPN GeoSite, or a custom GitHub repository. Its category field is a GeoSite tag list; it is not a GeoIP source contract.
+- GeoIP is currently represented only by the `client_whitelist.geoip_proxy_tags` manifest field (empty in the checked-in manifest), manual IPv4 CIDR lists, and separate RU-zone snapshots used for overlap validation. These are not an independently selectable GeoIP provider.
+- Therefore a UI-only split would be misleading. GeoIP and GeoSite need independent provider identities, refs/commits, category selections, source validation and provenance. Their generated artifacts and consumers must remain explicitly typed; a GeoSite repository must never be treated as GeoIP data or vice versa.
+
+### Required design boundary
+
+1. Keep the existing GeoSite selector behavior and preserve legacy `domain-provider.yaml` installations through an explicit compatibility/migration path.
+2. Add a separate GeoIP provider contract and state, with its own repository/ref/commit and selected categories; do not reuse GeoSite tags or checkout paths.
+3. Make the source menu expose two independent entries: GeoIP and GeoSite. Selecting or clearing one must leave the other provider and its provenance unchanged.
+4. Identify and validate the actual GeoIP source format and supported consumers before implementing checkout or publication. Do not silently interpret generic IP CIDR text, Xray `geoip.dat`, and country-prefix snapshots as interchangeable formats.
+5. Extend ActionPlan, durable transaction journal and tests so independent provider writes are isolated; if a single combined screen edits both, its transaction must still state exactly which resource is changing.
+6. Add tests for independent selection, independent clear/default behavior, migration, invalid cross-type provider documents, stale plan detection and unchanged counterpart state.
+7. Keep GeoIP/GeoSite selection separate from Client Whitelist artifact rebuild, Panel template sync and firewall application.
+
+### CI regression discovered and corrected
+
+- Exact observed head before the test correction: `436e6c3599b92d9cac9c8ed4422e18a0ebdc08c4`.
+- Integration/filesystem job passed; Fast/static failed in `tests/domain-sources.py` because the test expected the obsolete generic text `sources changed`, while the provenance validator now correctly reports `generated whitelist source overrides are stale`.
+- Updated the assertion to match the precise fail-closed provenance error in commit `60937e2b2367a25819613930cb623aca9a516210`. New exact-head CI has not yet been observed; do not claim the fix passed until its Fast/static and Integration jobs complete.
+
+No production, VPS, Panel, firewall or live source data was changed in this investigation.
