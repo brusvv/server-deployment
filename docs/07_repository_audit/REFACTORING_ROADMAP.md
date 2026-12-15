@@ -904,7 +904,7 @@ This section supersedes older immediate-next-step descriptions and action counts
 - The common result contract now supports `PARTIAL` and per-resource outcomes.
 - `ActionPlanV3` and the full `routing.dlc.prepare` planner/apply/orchestrator lifecycle are implemented, including secure manifest fingerprints, independent resource locks, exact-SHA/fast-forward checks and typed partial/recovery outcomes.
 - Current action inventory: 29 registered actions (25 read-only, four mutating); 60 menu callsites (31 shared, 29 legacy); legacy-direct callsites comprise 28 mutating and one destructive.
-- Exact implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` passed PR Fast/static + Integration/filesystem (run 49426329904) and Migration/API fixtures (run 49426329876).
+- Implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`, validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`, passed PR Fast/static + Integration/filesystem (run 49426329904) and Migration/API fixtures (run 49426329876).
 
 ### Next implementation order
 
@@ -918,7 +918,7 @@ This section supersedes older immediate-next-step descriptions and action counts
 
 ## 27. `routing.dlc.prepare` — apply lifecycle and dispatcher migration (2026-12-15)
 
-Implementation HEAD: `204b36345347b478024d300f7961d05257ef2b09`.
+Implementation code HEAD: `e42916f0cd483bc0b2c38808625079018aeffb94` (validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`).
 
 ### Delivered
 
