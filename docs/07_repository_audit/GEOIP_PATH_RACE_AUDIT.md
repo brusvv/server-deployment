@@ -1,0 +1,57 @@
+# GeoIP transaction path-race audit
+
+Date: 2026-12-15
+
+## Scope and baseline
+
+Audited `lib/routing/geoip_cache.py` (697 lines; blob `0b2dc761fa30eb5757fa6307b84f01d1908d4954`) and `tests/geoip-provider.py` (1196 lines; blob `ceb4e9fb39d817eef65b8b3eba1f1fb271f49650`) at branch checkpoint `f78190f92974420afb5ad80c223091027e36cf1a`.
+
+That checkpoint is a documentation HEAD. The last source implementation baseline recorded by the project is `72b3116cf3fa60071d9498692d6e34fa61c8a6d3`.
+
+Existing tests cover final-component symlink/hard-link attacks, journal corruption, lock contention, publication/fsync failures and recovery. They do not yet test parent-directory substitution between validation and use.
+
+## Operation inventory
+
+| Area | Current operations | Finding |
+|---|---|---|
+| Validation | `Path.lstat()`, `Path.exists()`, `_check_path()` | Validation and use resolve the pathname separately. `exists()` follows symlinks and reports dangling symlinks as absent. |
+| Directory preparation | `Path.mkdir(parents=True)`, `os.chmod(path)` | Used by `_validate_layout()` and `_lock()` before lock acquisition. A raced parent replacement can redirect mkdir/chmod. |
+| Lock | `os.open(lock_path, O_NOFOLLOW)`, `fchmod`, `flock` | `O_NOFOLLOW` protects only the final component. Parent replacement can make callers lock different lock inodes and bypass serialization. |
+| Reads/fsync | `os.open(path, O_NOFOLLOW)`, `os.open(dir_path, O_DIRECTORY)` | `fstat` validates the opened object, but parent components are still re-resolved by pathname. |
+| Staging/publication | `tempfile.mkstemp(dir=...)`, `os.replace(path, path)`, `os.chmod(path)` | Stage, backup, journal and target operations are path-based. A parent swap can redirect them; chmod after replace re-resolves the published name. |
+| Cleanup/recovery | `Path.unlink()`, `os.unlink(entry.path)`, `os.scandir(path)`, `entry.stat(follow_symlinks=False)` | Orphan cleanup has a stat-to-unlink race. Rollback and cleanup re-resolve parent components. |
+
+## Conclusion
+
+The final-component no-follow and descriptor metadata checks are valuable, but the implementation is not resistant to concurrent parent-component substitution. The most serious boundary is lock identity: replacing the transaction directory after validation can cause two callers to lock different lock inodes. Directory creation and chmod also occur before the lock is held.
+
+Current guarantee must be described narrowly: safe only when the state-directory ancestry and private transaction directories cannot be renamed or modified by an untrusted principal during the operation. Do not call the current implementation race-proof.
+
+A process running under the same effective UID is the same discretionary-access-control principal and can generally mutate mode-0700 directories. Directory FDs do not protect against a hostile same-UID process; document this threat-model limit.
+
+## Decision: implement a cohesive dirfd layer
+
+Do not add isolated `lstat` checks as a substitute.
+
+1. Anchor traversal at an opened root directory FD. Walk each absolute component using `os.open(name, O_DIRECTORY | O_NOFOLLOW, dir_fd=parent_fd)`; validate each opened object with `fstat`. Create missing components using `os.mkdir(name, dir_fd=parent_fd)`, then reopen relative to the held parent.
+2. Define ancestry trust: ancestors must not be writable by untrusted principals. Permit only explicitly understood sticky, root-owned shared ancestors (for example `/tmp` in isolated tests). Require the managed state root and its `routing`, `sources`, `cache`, and `geoip-transactions` directories to have expected ownership and private permissions.
+3. Keep FDs for the state root and all transaction directories for the full locked operation. Open the lock relative to the held transaction-directory FD. Compare `fstat(lock_fd)` with `os.stat(lock_name, dir_fd=transactions_fd, follow_symlinks=False)` before relying on its identity.
+4. Create random stages with `O_CREAT | O_EXCL | O_NOFOLLOW` relative to the held target-directory FD. Use `os.replace(src, dst, src_dir_fd=..., dst_dir_fd=...)`, `os.unlink(name, dir_fd=...)`, `os.stat(name, dir_fd=...)`, and `os.open(name, dir_fd=...)` for every transaction resource.
+5. Apply permissions with `fchmod` on opened file descriptors, never by resolving a published pathname. Fsync the exact file and directory FDs used for publication.
+6. Make orphan scanning descriptor-relative: scan the already-open directory, inspect without following symlinks, then unlink by basename relative to that same FD. Preserve current filename, age, owner, link-count, mode and scan-budget constraints.
+7. Do not mix path-based and dirfd-relative operations within one transaction. If a required primitive is unavailable, fail closed or explicitly document the reduced guarantee.
+
+## Required regressions
+
+- Replace `routing`, `sources`, `cache`, and `geoip-transactions` after opening their parent FDs but before later operations. No outside/sibling target may be read, chmodded, overwritten or unlinked.
+- Replace the lock directory entry after opening its directory FD. The transaction must not proceed under a different lock inode or publish into a substituted directory.
+- Replace a staged basename between inspection and cleanup. Descriptor-relative unlink must not follow a symlink or affect a file in another directory.
+- Substitute journal/target parent components at publication and recovery boundaries. Either operate only through the pinned directory under the documented trust rule or fail closed with recovery material preserved.
+- Verify FD closure on success, injected failure, recovery-required and lock-contention paths.
+- Retain all current transaction fault-injection, phase, hard-link, symlink, backup, orphan-budget and unchanged-GeoSite/Client-Whitelist regressions.
+
+## Acceptance gate
+
+Implement the dirfd layer and substitution tests before ActionPlan/ActionResult integration. Then run Fast/static, Integration/filesystem and Migration/API fixtures on the exact new HEAD.
+
+No production mutation, CLI/TUI exposure, Xray activation, RemnaNode/Config Profile change or service lifecycle action is authorized by this audit. GeoIP remains isolated and `runtime_active: false`.
