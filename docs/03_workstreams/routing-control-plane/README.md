@@ -52,6 +52,18 @@ The examples are not an exhaustive supported-client promise. Add a versioned cli
 
 Official reference: [Remnawave client list](https://docs.rw/clients/), [Templates and core format families](https://docs.rw/learn-en/templates/).
 
+## Where the interface will be implemented
+
+This is a feature of the existing **Management TUI/CLI** in `server-deployment`, not a standalone web UI.
+
+- Current transitional screen: `manage.sh` → `Routing & Protection` → `Client subscriptions` (already contains client rule configuration and Remnawave template inspection).
+- Final navigation target: `manage.sh` → `Remnawave` → `Subscriptions & Templates` → `Client applications & formats`.
+- Routing policies and generated domain/IP rules remain under `Routing & Protection` → `Client routing`.
+- TUI is an interactive terminal wizard over SSH. CLI commands are non-interactive adapters over the same action/workflow contracts.
+- No separate web frontend, web server, or second management plane is planned.
+
+Client records should be persisted in an operator-managed registry under the configured state root (initial proposal: `$STATE_DIR/routing/clients/registry.yaml`), not mixed into generated artifacts or overwritten by project updates. The exact path and migration/backup ownership must be confirmed during Phase 0 before implementation. Built-in examples/defaults may live in the repository; operator-defined records remain host state.
+
 ## User-defined client names
 
 Client application names must be administrator-managed data, not a closed enum in code.
