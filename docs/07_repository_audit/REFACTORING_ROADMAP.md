@@ -1404,3 +1404,14 @@ The hard-link checks do not make the entire path walk race-proof. `lstat` of com
 4. Only after backend safety acceptance, proceed to typed ActionPlan/ActionResult integration. Keep CLI/TUI exposure, Xray runtime activation, RemnaNode/Config Profile updates and service lifecycle changes deferred.
 
 The repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range). This GeoIP-only increment does not change it; runtime activation remains disabled and the cache result remains `runtime_active: false`.
+
+
+## GeoIP filesystem hardening — implementation checkpoint (2026-12-15)
+
+- Added the first reusable descriptor-relative primitive in `lib/routing/geoip_fs.py`: absolute component-by-component traversal, no-follow directory opens, ownership/mode checks, and child creation relative to a pinned parent FD.
+- Added deterministic parent-symlink substitution and pinned-directory tests in `tests/geoip-provider.py`.
+- Registered the helper in Fast/static bytecode compilation.
+- Exact implementation HEAD: `b9b92c98cde7ee1360fea154f9a755c24b440e5c`; CI is running and is not yet accepted.
+- This is preparatory infrastructure, not transaction integration. `geoip_cache.py` remains path-based for lock, journal, staging, publication, rollback and cleanup. Do not claim TOCTOU closure.
+- Next: build one transaction-scoped filesystem context that pins state/routing/sources/cache/transaction directory FDs, then migrate lock and journal as a coherent first transaction slice. Keep all other path-based operations out of the transaction until the full conversion can be completed without mixing models.
+- ActionPlan/ActionResult, CLI/TUI, Xray activation and production mutation remain gated.
