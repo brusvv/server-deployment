@@ -261,34 +261,37 @@ def _cleanup_orphaned_stages(config: Path, artifact: Path, *, now: float | None 
             rf"\.{re.escape(target.name)}\.[0-9a-f]{{32}}\.(?:backup|stage|restore)(?:\.[A-Za-z0-9_-]+)?"
         )
         try:
-            entries = list(os.scandir(target.parent))
+            entries = os.scandir(target.parent)
         except FileNotFoundError:
             continue
         inspected = 0
         changed = False
-        for entry in entries:
-            if inspected >= _MAX_ORPHANS_PER_DIRECTORY:
-                break
-            if not pattern.fullmatch(entry.name):
-                continue
-            inspected += 1
-            try:
-                info = entry.stat(follow_symlinks=False)
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or info.st_uid != os.geteuid()
-                    or info.st_nlink != 1
-                    or info.st_mtime > cutoff
-                    or info.st_mode & 0o077
-                ):
+        try:
+            for entry in entries:
+                if inspected >= _MAX_ORPHANS_PER_DIRECTORY:
+                    break
+                if not pattern.fullmatch(entry.name):
                     continue
-                os.unlink(entry.path)
-                removed += 1
-                changed = True
-            except FileNotFoundError:
-                continue
-            except OSError:
-                continue
+                inspected += 1
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1
+                        or info.st_mtime > cutoff
+                        or info.st_mode & 0o077
+                    ):
+                        continue
+                    os.unlink(entry.path)
+                    removed += 1
+                    changed = True
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    continue
+        finally:
+            entries.close()
         if changed:
             _fsync_dir(target.parent)
     return removed
