@@ -1183,3 +1183,33 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 - The preceding exact head `bfa5339ef0e70419f217320d7376c147bf5994cd` completed both shell-check runs successfully and the Remnawave migration/API fixtures successfully.
 - The Preview Plan implementation and its new tests are committed after that head; their CI is pending and must pass on the new exact head before this slice is accepted.
 
+## 36. GeoIP cache transaction boundary — design checkpoint (2026-12-15)
+
+### Audit result
+
+- Inspected the existing Client Whitelist journal/lock/recovery implementation and the independent GeoIP provider/preview-plan code.
+- The Client Whitelist transaction is deliberately specialized for a generated artifact plus provenance sidecar. Its journal schema, lock identity, recovery validation and provenance checks are not a safe generic transaction API for GeoIP.
+- Reusing its private `_tx_*` helpers or treating `geoip-provider.yaml` as a whitelist sidecar would couple unrelated domains. GeoIP will use a dedicated transaction module, lock, journal schema and recovery entry point.
+- The GeoIP transaction resource pair is exactly: independent `geoip-provider.yaml` selection + project-managed cached Xray `geoip.dat`. GeoSite state and Client Whitelist artifacts are expressly outside its transaction boundary.
+
+### Design artifact
+
+- Added `docs/07_repository_audit/GEOIP_CACHE_TRANSACTION_DESIGN.md`.
+- The design specifies strict path ownership, lock lifetime, preview/apply revalidation, journal phases, recovery rules, fail-closed behavior and fault-injection coverage.
+- Apply must revalidate supplied release metadata and the actual protobuf bytes; the canonical preview-plan digest is an integrity check, not an authorization token.
+- Staging/backups are adjacent to each target for same-filesystem atomic replacement; journal/lock are owned by the GeoIP transaction state directory. Every affected directory must be fsynced.
+- Recovery must preserve all remaining recovery material if backups are missing/corrupt or read-back cannot prove a complete rollback. New apply is blocked while recovery is unresolved.
+
+### Explicit boundaries
+
+- This is a design checkpoint only. No GeoIP cache writer, CLI action, runtime activation or VPS mutation was added in this step.
+- The cache target remains a managed application cache, not an inferred Xray Resource Directory.
+- The actual RemnaNode/Xray resource path, mount persistence, file ownership and reload/restart contract remain unverified. No Config Profile, GeoSite provider, Client Whitelist, firewall, container or service state is touched.
+
+### Next implementation slice
+
+1. Implement the isolated GeoIP transaction module and strict journal parser/recovery.
+2. Bind apply to the existing preview plan and independently revalidate the downloaded Xray protobuf bytes under the resource lock.
+3. Add deterministic fault injection at each journal/rename/fsync boundary, plus concurrency and unchanged-counterpart tests.
+4. Run Fast/static and Integration/filesystem CI on the exact new head before adding any dispatcher or menu action.
+5. Keep runtime activation as a separate future project requiring a verified resource-directory ownership/persistence audit.
