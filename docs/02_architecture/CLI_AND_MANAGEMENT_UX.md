@@ -715,5 +715,5 @@ The next candidate is `routing.sources.provider.select` in the Domain Sources me
 
 ### 19.6 CI evidence
 
-Implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` passed PR Fast/static and Integration/filesystem regressions (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)) and Migration/API fixtures (run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876)). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
+Implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`, validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`, passed PR Fast/static and Integration/filesystem regressions (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)) and Migration/API fixtures (run [49426329876](https://github.com/brusvv/server-deployment/actions/runs/49426329876)). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
 
