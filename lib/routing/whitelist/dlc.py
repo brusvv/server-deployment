@@ -804,6 +804,9 @@ def _validate_expansion_provenance(
             raise DLCExpansionError("generated whitelist source overrides are stale")
         for key, value in expected_fields.items():
             if source.get(key) != value:
+                if key in {"dlc_tags_sha256", "renderer_tags"}:
+                    guidance = _stale_generated_whitelist_message(key)
+                    raise DLCExpansionError(f"{guidance} (provenance: {key})")
                 raise DLCExpansionError(f"generated whitelist provenance is stale or mismatched: {key}")
     else:
         for key in ("archive_sha256", "guide_sha256", "dlc_release", "dlc_commit", "dlc_tags_sha256"):
