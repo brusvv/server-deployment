@@ -13,7 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.geoip_provider import (  # noqa: E402
+from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
+\nfrom routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
     build_geoip_preview_plan,
     XRAY_RULES_REPOSITORY,
@@ -449,5 +450,27 @@ with tempfile.TemporaryDirectory() as temp:
     assert artifact_path.read_bytes() == b"concurrent operator update"
     assert not config_path.exists()
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    stale = config_path.parent / (".geoip-provider.yaml." + "a" * 32 + ".stage.orphan")
+    fresh = config_path.parent / (".geoip-provider.yaml." + "b" * 32 + ".backup")
+    unrelated = config_path.parent / ".geoip-provider.yaml.operator-note"
+    stale.write_bytes(b"orphan stage")
+    fresh.write_bytes(b"recent backup")
+    unrelated.write_bytes(b"operator data")
+    old = __import__("time").time() - 48 * 60 * 60
+    os.utime(stale, (old, old))
+    removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    assert removed == 1
+    assert not stale.exists()
+    assert fresh.exists()
+    assert unrelated.exists()
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
