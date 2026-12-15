@@ -35,6 +35,10 @@ def _digest(raw: bytes | None) -> str:
     return _ABSENT_SHA256 if raw is None else hashlib.sha256(raw).hexdigest()
 
 
+def _path_digest(path: Path) -> str:
+    return hashlib.sha256(str(path.expanduser().absolute()).encode("utf-8")).hexdigest()
+
+
 def _check_path(path: Path, label: str) -> None:
     if not path.is_absolute():
         raise ProviderTransactionError(f"{label} path must be absolute")
@@ -360,12 +364,13 @@ def build_provider_selection_plan(
     """Validate candidate bytes and bind both original file observations."""
     provider = Path(provider_path).expanduser().absolute()
     override = Path(override_path).expanduser().absolute()
+    manifest_target = Path(manifest_path).expanduser().absolute()
     if provider.parent != override.parent:
         raise ProviderTransactionError("provider config and override must share one state directory")
     _ensure_parent(provider.parent, create=False)
     old_provider = _read_private(provider, "provider config")
     old_override = _read_private(override, "domain source override")
-    manifest_raw = _read_manifest(Path(manifest_path).expanduser().absolute())
+    manifest_raw = _read_manifest(manifest_target)
     if expected_manifest_raw is not ... and manifest_raw != expected_manifest_raw:
         raise ProviderTransactionError("source manifest changed while the selection inputs were being prepared")
     if expected_provider_raw is not ... and old_provider != expected_provider_raw:
@@ -381,7 +386,7 @@ def build_provider_selection_plan(
     validate_domain_source_document(parse_domain_source_document_text(override_candidate))
     # Validate the combined effective manifest without publishing either candidate.
     load_source_manifest(
-        manifest_path,
+        manifest_target,
         overrides_path=override,
         provider_config_path=provider,
         manifest_raw=manifest_raw,
@@ -402,11 +407,14 @@ def build_provider_selection_plan(
             "override_candidate_sha256:" + override_sha,
             "provider_candidate_absent:" + ("true" if provider_candidate is None else "false"),
             "manifest_sha256:" + hashlib.sha256(manifest_raw).hexdigest(),
+            "provider_path_sha256:" + _path_digest(provider),
+            "override_path_sha256:" + _path_digest(override),
+            "manifest_path_sha256:" + _path_digest(manifest_target),
         ),
         expected_effects=(
             "Publish the selected provider configuration or restore the reviewed v2fly default",
             "Publish the selected DLC tags while preserving extra domains and CIDRs",
-            "Mark generated Client Whitelist artifacts stale; rebuild remains a separate action",
+            "Do not rebuild generated Client Whitelist artifacts; a separate rebuild is required after a provider change",
             "Do not modify Panel templates, Config Profiles, firewall rules or live traffic",
         ),
         confirmation_required=True,
@@ -423,10 +431,25 @@ def apply_provider_selection_plan(
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> ActionResult:
     """Apply both files under deterministic locks with journaled rollback/recovery."""
-    if not isinstance(plan, ActionPlan) or plan.action_id != _ACTION_ID or not plan.verify_digest():
+    if (
+        not isinstance(plan, ActionPlan)
+        or plan.action_id != _ACTION_ID
+        or not plan.verify_digest()
+        or plan.confirmation_required is not True
+    ):
         raise ProviderTransactionError("invalid or unauthorized provider-selection plan")
     provider = Path(provider_path).expanduser().absolute()
     override = Path(override_path).expanduser().absolute()
+    manifest_target = Path(manifest_path).expanduser().absolute()
+    path_preconditions = set(plan.preconditions)
+    if (
+        "provider_path_sha256:" + _path_digest(provider) not in path_preconditions
+        or "override_path_sha256:" + _path_digest(override) not in path_preconditions
+        or "manifest_path_sha256:" + _path_digest(manifest_target) not in path_preconditions
+    ):
+        raise ProviderTransactionError("provider-selection plan is bound to different file paths")
+    if any(target.ownership != "managed" for target in plan.targets):
+        raise ProviderTransactionError("provider-selection plan must target only managed files")
     if provider.parent != override.parent:
         raise ProviderTransactionError("provider config and override must share one state directory")
     provider_sha = _digest(provider_candidate)
@@ -444,7 +467,7 @@ def apply_provider_selection_plan(
     journal = _journal_path(parent)
     try:
         _recover_locked(provider, override)
-        manifest_raw = _read_manifest(Path(manifest_path).expanduser().absolute())
+        manifest_raw = _read_manifest(manifest_target)
         expected_manifest = next(
             (item.split(":", 1)[1] for item in plan.preconditions if item.startswith("manifest_sha256:")),
             None,
@@ -468,6 +491,13 @@ def apply_provider_selection_plan(
                 plan, ActionStatus.FAILED,
                 message_code="PROVIDER_PLAN_STALE",
                 message="Provider settings changed after preview; reopen the selector and review the current state.",
+            )
+        if old_provider == provider_candidate and old_override == override_candidate:
+            return ActionResult.build(
+                plan, ActionStatus.SUCCEEDED,
+                message_code="PROVIDER_SELECTION_NO_CHANGE",
+                message="The selected provider and source overrides already match the requested configuration.",
+                changed=False,
             )
 
         operation_id = plan.operation_id
@@ -521,7 +551,7 @@ def apply_provider_selection_plan(
             if not _current_matches(provider, provider_sha) or not _current_matches(override, override_sha):
                 raise ProviderTransactionError("provider selection final file read-back did not match staged candidates")
             effective = load_source_manifest(
-                manifest_path,
+                manifest_target,
                 overrides_path=override,
                 provider_config_path=provider,
                 manifest_raw=manifest_raw,

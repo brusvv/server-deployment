@@ -44,6 +44,7 @@ python3 -m py_compile \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
+  lib/routing/source_provider_transaction.py \
   lib/routing/generation_source.py \
   lib/management/action_contracts.py \
   lib/routing/common/models.py \

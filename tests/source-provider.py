@@ -587,6 +587,19 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == candidate_override_raw
     assert not (state_dir / ".domain-provider-selection.transaction.json").exists()
     assert not list(state_dir.glob("*.backup")) and not list(state_dir.glob("*.stage"))
+    no_op_plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=None,
+        expected_override_raw=candidate_override_raw,
+    )
+    no_op = apply_provider_selection_plan(
+        no_op_plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert no_op.status.value == "succeeded" and no_op.changed is False
 
 # First-time selection can prepare a missing private state directory without preview-side effects.
 with tempfile.TemporaryDirectory() as temp:
@@ -778,13 +791,24 @@ with tempfile.TemporaryDirectory() as temp:
         expected_provider_raw=old_provider_raw,
         expected_override_raw=old_override_raw,
     )
-    override_path.write_bytes(candidate_override_raw)
+    concurrent_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(candidate_override["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(candidate_override["client_whitelist"]["extra_domains"]) + ["concurrent.example"],
+            "extra_cidrs": list(candidate_override["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    concurrent_raw = yaml.safe_dump(
+        concurrent_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    override_path.write_bytes(concurrent_raw)
     result = apply_provider_selection_plan(
         plan, provider_path=provider_path, override_path=override_path,
         provider_candidate=None, override_candidate=candidate_override_raw,
     )
     assert result.status.value == "failed"
     assert provider_path.read_bytes() == old_provider_raw
-    assert override_path.read_bytes() == candidate_override_raw
+    assert override_path.read_bytes() == concurrent_raw
 
 print("Provider selection transaction, rollback and interruption recovery tests passed.")
