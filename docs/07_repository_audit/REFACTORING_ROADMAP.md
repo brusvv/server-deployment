@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest implementation/test baseline:** `540fef8259e8dd84d5cc38b8ad0f530bdba1815c` (2026-12-15; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
+**Latest implementation/test baseline:** `decc083954a9c2e89b384e7c51fddeb1bca0ccfa` (2026-12-15; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
@@ -909,7 +909,7 @@ This section supersedes older immediate-next-step descriptions and action counts
 - `ActionPlanV3` and the full `routing.dlc.prepare` planner/apply/orchestrator lifecycle are implemented, including secure manifest fingerprints, independent resource locks, exact-SHA/fast-forward checks and typed partial/recovery outcomes.
 - `routing.sources.provider.select` uses a two-file compare-and-swap plan bound to provider/override/manifest paths and SHA-256 observations, deterministic locks, staged private files, a durable phase journal, verified rollback and retry reconciliation.
 - Current action inventory: 30 registered actions (25 read-only, five mutating); 60 menu callsites (32 shared, 28 legacy); legacy-direct callsites comprise 27 mutating and one destructive.
-- Code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c` passed Fast/static and Integration/filesystem in PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590); Migration/API fixtures passed in [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49432758612).
+- Code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa` passed Fast/static and Integration/filesystem in PR run [49433598008](https://github.com/brusvv/server-deployment/actions/runs/49433598008); Migration/API fixtures passed in [49433597968](https://github.com/brusvv/server-deployment/actions/runs/49433597968).
 
 ### Next implementation order
 
@@ -931,7 +931,7 @@ The migration in §29 addresses those findings with path/content fingerprints, d
 
 ## 29. `routing.sources.provider.select` — journaled transaction and dispatcher migration (2026-12-15)
 
-Implementation and regression HEAD: `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`.
+Implementation and regression HEAD: `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`.
 
 ### Delivered
 
@@ -950,11 +950,11 @@ Implementation and regression HEAD: `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`.
 
 ### Exact-HEAD CI
 
-For code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`:
+For code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`:
 
-- Fast/static regressions: **PASS**, push run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590) and PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590).
+- Fast/static regressions: **PASS**, push run [49433598008](https://github.com/brusvv/server-deployment/actions/runs/49433598008) and PR run [49433598008](https://github.com/brusvv/server-deployment/actions/runs/49433598008).
 - Integration/filesystem regressions: **PASS**, same two runs.
-- Migration/API fixtures: **PASS**, run [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49432758612).
+- Migration/API fixtures: **PASS**, run [49433597968](https://github.com/brusvv/server-deployment/actions/runs/49433597968).
 
 These are repository CI checks. No VPS, Remnawave Panel, firewall, live traffic or production state was touched. PR #18 remains Draft and unmerged.
 
@@ -966,9 +966,9 @@ The Domain Sources menu still invokes the direct Python parser action `client-up
 
 `update_whitelist_and_templates()` currently calls `build_whitelist_artifact()` first, then `client_protection.sync_active_client_whitelist()`. The local artifact builder expands the current Generation/DLC sources and RU-zone data, then calls `write_expansion()`. That writer publishes the whitelist file and its `.manifest.json` sidecar in two separate atomic writes, with the sidecar last. If the second write fails, the output may already have changed while the old sidecar may no longer match; downstream loading fails closed, but the pair is not rolled back as one transaction.
 
-When Client Whitelist lifecycle is `ACTIVE`, the workflow then previews and synchronizes Remnawave templates through `client_whitelist_lifecycle.enable_or_update()`. That lifecycle manager has its own backup, read-back and compensating rollback for Panel templates. For an ordinary Panel synchronization failure, the local artifact remains published but the action returns `TEMPLATE_SYNC_FAILED` and exits 1; this is still an untyped partial outcome. If the lifecycle state is `RECOVERY_REQUIRED`, the wrapper now preserves that state as a top-level `RECOVERY_REQUIRED` result and exits 2 instead of flattening it into a generic failure. If lifecycle is `OFF`, artifact generation succeeds without implicitly enabling protection.
+When Client Whitelist lifecycle is `ACTIVE`, the workflow then previews and synchronizes Remnawave templates through `client_whitelist_lifecycle.enable_or_update()`. That lifecycle manager has its own backup, read-back and compensating rollback for Panel templates. For an ordinary Panel synchronization failure, the local artifact remains published and the action now returns top-level `PARTIAL` with exit 3. This is still not a typed `ActionResult` with explicit per-resource outcomes. If the lifecycle state is `RECOVERY_REQUIRED`, the wrapper preserves that state as a top-level `RECOVERY_REQUIRED` result and exits 2. If lifecycle is `OFF`, artifact generation succeeds without implicitly enabling protection.
 
-The current call passes no `confirm_fn` to `sync_active_client_whitelist()`; the menu selection itself is treated as authorization. As interim hardening, the direct `client-update` parser now independently requires root and an interactive TTY, and the menu wrapper renders its exit code 2 as recovery-required. The combined action still has no single plan binding the source inputs, artifact pair and Panel template preview, and it has no typed `PARTIAL` result. It does not modify nftables/firewall state.
+The current call passes no `confirm_fn` to `sync_active_client_whitelist()`; the menu selection itself is treated as authorization. As interim hardening, the direct `client-update` parser now independently requires root and an interactive TTY, and the menu wrapper renders its exit code 2 as recovery-required. The combined action still has no single plan binding the source inputs, artifact pair and Panel template preview, and it has no typed per-resource `ActionResult`. It does not modify nftables/firewall state.
 
 ### Required migration boundary
 

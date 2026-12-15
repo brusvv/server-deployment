@@ -1,7 +1,7 @@
 # Mutating Action Inventory and Lifecycle Priorities
 
 **Repository:** `brusvv/server-deployment`  
-**Code/test checkpoint:** `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`  
+**Code/test checkpoint:** `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`  
 **Date:** 2026-12-15
 
 ## Purpose
@@ -17,10 +17,10 @@ This document classifies the remaining legacy mutating menu actions by the resou
 - All read-only menu actions are on the shared dispatcher.
 - Mutating CLI exposure remains disabled.
 
-CI checkpoint for code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`:
+CI checkpoint for code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`:
 
-- Fast/static and Integration/filesystem regressions: **PASS** in push run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590) and PR run [49432758590](https://github.com/brusvv/server-deployment/actions/runs/49432758590).
-- Migration/API fixtures: **PASS** (run [49432758612](https://github.com/brusvv/server-deployment/actions/runs/49432758612)).
+- Fast/static and Integration/filesystem regressions: **PASS** in push run [49433598008](https://github.com/brusvv/server-deployment/actions/runs/49433598008) and PR run [49433598008](https://github.com/brusvv/server-deployment/actions/runs/49433598008).
+- Migration/API fixtures: **PASS** (run [49433597968](https://github.com/brusvv/server-deployment/actions/runs/49433597968)).
 - These checks validate source/CI behavior only; they do not establish live VPS/Panel or production acceptance.
 
 Repeated menu entries are retained in the count because the same action can appear in more than one context.
@@ -33,7 +33,7 @@ Repeated menu entries are retained in the count because the same action can appe
 | Routing source selection | `routing.generation.source.select`, `routing.sources.edit` | Generation source configuration and domain-source override file | Config-only or metadata changes. Plans bind the original config/override digest and preserve user overrides. |
 | Routing provider selection | `routing.sources.provider.select` | `routing/sources/domain-provider.yaml` and `routing/sources/client-whitelist-overrides.yaml` | Implemented as a TUI-only journaled two-file transaction. The plan binds both target paths, both original digests, the source-manifest digest and candidate digests; sorted locks, staged backups, read-back and retry recovery protect the pair. It does not rebuild artifacts or change Panel/firewall state. |
 | Routing source preparation | `routing.dlc.prepare` | Generation snapshot and pinned DLC checkout | Implemented as two independently locked resources with exact-SHA fetch/checkout, fast-forward-only updates, rollback/cleanup attempts, typed per-resource outcomes and TUI-only dispatcher entry. It does not publish whitelist artifacts or change Panel/firewall state. |
-| Routing artifact generation | `routing.client_whitelist.update` | Generated whitelist plus provenance sidecar, followed by optional Panel template synchronization | Next audit: the two local artifact writes are not one journaled transaction, and ordinary Panel sync failure still returns exit 1 after the artifact has already changed; lifecycle recovery-required now returns exit 2, but the workflow still lacks typed PARTIAL. Preserve separate resource outcomes and typed `PARTIAL`/`RECOVERY_REQUIRED` semantics. |
+| Routing artifact generation | `routing.client_whitelist.update` | Generated whitelist plus provenance sidecar, followed by optional Panel template synchronization | Next audit: the two local artifact writes are not one journaled transaction, and ordinary Panel sync failure now returns top-level PARTIAL/exit 3 after the artifact has changed; lifecycle recovery-required returns exit 2, but the workflow still lacks typed per-resource ActionResult outcomes. Preserve separate resource outcomes and typed `PARTIAL`/`RECOVERY_REQUIRED` semantics. |
 | Client protection lifecycle | `routing.client_protection.apply`, `routing.client_protection.disable`, `routing.client_whitelist.reconcile`, `remnawave.client_whitelist.configure_api`, `remnawave.subscription_rules.configure` | Remnawave templates/API configuration, subscription rules, local lifecycle state | External API and/or client-impacting changes. Requires API capability checks, target/template identity, before/after diff, ownership and post-write GET verification. Disable/reconcile need distinct recovery semantics. |
 | Server protection lifecycle | `protection.xray_server_guard.apply`, `protection.xray_server_guard.update`, `protection.xray_server_guard.rollback`, `protection.nftables_guard.apply`, `protection.nftables_guard.update` | Xray config profile, host files, nftables rules and possibly live traffic | High impact. Require explicit preview, managed-resource ownership, backup identity, conflict detection, staged writes, service/ruleset validation, apply, runtime verification and a tested rollback path. Never treat a successful file write as successful protection. |
 | Scheduled source updates | `routing.source_updates.schedule.weekly`, `routing.source_updates.schedule.daily`, `routing.source_updates.enable.weekly`, `routing.source_updates.enable.daily`, `routing.source_updates.disable`, `routing.source_updates.run`, `routing.source_updates.approve`, `routing.source_updates.rollback` | Persistent schedule state, systemd timer/service and routing artifacts | Split scheduler configuration from a source refresh run. Timer changes need unit/config preflight and systemd state verification. Source runs need candidate review, approval identity and artifact rollback. |
@@ -225,7 +225,7 @@ The next configuration mutation candidate is `routing.sources.provider.select`. 
 
 ---
 
-## Current mutating-action baseline — code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c` (2026-12-15)
+## Current mutating-action baseline — code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa` (2026-12-15)
 
 The earlier counts in this inventory are historical. Recounted from the current action registry and menu catalog:
 
@@ -259,4 +259,4 @@ The shared result contract has `ActionStatus.PARTIAL`, `ResourceOutcome`, and pe
 
 The duplicate `ResourceOutcome` definition reported by the earlier audit is resolved; the current `lib/management/action_contracts.py` contains one definition. Keep contract changes covered by the dedicated fast/static regression.
 
-Exact-HEAD CI is green for code/test HEAD `540fef8259e8dd84d5cc38b8ad0f530bdba1815c`: [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49432758590) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49432758612).
+Exact-HEAD CI is green for code/test HEAD `decc083954a9c2e89b384e7c51fddeb1bca0ccfa`: [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49433598008) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49433597968).

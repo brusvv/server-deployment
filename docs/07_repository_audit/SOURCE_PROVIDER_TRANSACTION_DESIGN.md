@@ -1,6 +1,6 @@
 # Routing source provider selection transaction
 
-**Status:** Implemented and covered by Fast/static + Integration/filesystem CI at code/test HEAD 540fef8259e8dd84d5cc38b8ad0f530bdba1815c.
+**Status:** Implemented and covered by Fast/static + Integration/filesystem CI at code/test HEAD decc083954a9c2e89b384e7c51fddeb1bca0ccfa.
 
 ## Scope
 
@@ -82,9 +82,9 @@ tests/management-actions-contract.py and tests/management-menu-catalog.py cover 
 
 ## Verified CI
 
-At code/test HEAD 540fef8259e8dd84d5cc38b8ad0f530bdba1815c:
+At code/test HEAD decc083954a9c2e89b384e7c51fddeb1bca0ccfa:
 
-- Fast/static and Integration/filesystem: PR run https://github.com/brusvv/server-deployment/actions/runs/49432758590.
-- Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49432758612.
+- Fast/static and Integration/filesystem: PR run https://github.com/brusvv/server-deployment/actions/runs/49433598008.
+- Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49433597968.
 
 CI validates repository behavior only. No VPS, Panel, firewall or live traffic was changed.

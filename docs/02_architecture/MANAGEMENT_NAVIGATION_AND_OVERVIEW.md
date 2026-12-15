@@ -139,7 +139,7 @@ The actual current menu remains a separate source inventory in [Management UI In
 
 ### 2.8 Current implementation snapshot — source re-audit 2026-12-14
 
-Latest focused source baseline: code/test HEAD 540fef8259e8dd84d5cc38b8ad0f530bdba1815c; Fast/static and Integration/filesystem passed in PR run 49432758590. The agreed target tree above remains a working direction; it has not been implemented in the TUI.
+Latest focused source baseline: code/test HEAD decc083954a9c2e89b384e7c51fddeb1bca0ccfa; Fast/static and Integration/filesystem passed in PR run 49433598008. The agreed target tree above remains a working direction; it has not been implemented in the TUI.
 
 - installer/manage.sh still renders the old nine-item menu: Backups, Diagnostics, Routing, Network services, Data transfer, Remnawave API setup, External panels, Uninstall and Overview. Overview remains option 9.
 - config/management-actions.json contains 30 actions: 25 read-only and five mutating TUI-only actions.

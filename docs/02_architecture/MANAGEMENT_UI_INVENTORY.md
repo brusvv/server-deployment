@@ -578,7 +578,7 @@ Next: re-audit the remaining mutating legacy-direct actions by resource lifecycl
 
 ---
 
-## Current management UI/action inventory — code/test checkpoint `540fef8259e8dd84d5cc38b8ad0f530bdba1815c` (2026-12-15)
+## Current management UI/action inventory — code/test checkpoint `decc083954a9c2e89b384e7c51fddeb1bca0ccfa` (2026-12-15)
 
 This source refresh supersedes the older inventory counts above.
 
