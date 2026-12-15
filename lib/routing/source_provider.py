@@ -204,7 +204,11 @@ def load_provider_config(
             not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
         ):
             raise SourceProviderError("Domain provider config must be a regular file with mode 0600")
-        if stat.S_IMODE(target.parent.stat().st_mode) & 0o077:
+        try:
+            parent_info = target.parent.stat()
+        except FileNotFoundError:
+            parent_info = None
+        if parent_info is not None and stat.S_IMODE(parent_info.st_mode) & 0o077:
             raise SourceProviderError("Domain provider directory must have mode 0700")
     try:
         parsed = yaml.safe_load(raw.decode("utf-8"))
