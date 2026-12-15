@@ -46,7 +46,7 @@ def main() -> None:
                 assert requires_tty is False, action_id
             assert action.get("ownership_gate") == "not_applicable_read_only", action_id
         else:
-            assert action_id in {"backup.create", "routing.generation.source.select", "routing.sources.edit", "routing.dlc.prepare"}, action_id
+            assert action_id in {"backup.create", "routing.generation.source.select", "routing.sources.edit", "routing.sources.provider.select", "routing.dlc.prepare"}, action_id
             assert action.get("mutates_host") is True
             assert requires_tty is True and action.get("requires_root") is True
             assert entrypoints == {"tui"}
@@ -189,6 +189,40 @@ def main() -> None:
                 [
                     "bash", "-c",
                     'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action backup.create',
+                    "management-action-tty-test", str(ROOT),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert no_tty.returncode == 1, (no_tty.returncode, no_tty.stdout, no_tty.stderr)
+            assert "requires an interactive TTY" in no_tty.stderr
+
+        if action_id == "routing.sources.provider.select":
+            assert action.get("safety_class") == "mutating"
+            assert action.get("entrypoints") == ["tui"]
+            assert action.get("requires_tty") is True and action.get("requires_root") is True
+            assert action.get("adapter", {}).get("argv") == ["source-provider-select"]
+            mutation = action.get("mutation", {})
+            assert mutation.get("locks") == [
+                "provider-config-exclusive-flock", "domain-source-override-exclusive-flock"
+            ]
+            assert mutation.get("journal") == "durable_phase_journal_with_interrupted_transaction_rollback"
+            assert mutation.get("cli_exposure") == "disabled"
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select' in dispatcher
+            assert "management_action routing.sources.provider.select" in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" source-provider-select' not in tui
+            assert "routing.sources.provider.select" not in cli
+            assert 'elif [[ "$status" -eq 2 && "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" ) ]]' in tui
+            transaction_module = (ROOT / "lib" / "routing" / "source_provider_transaction.py").read_text(encoding="utf-8")
+            assert "def _recover_locked" in transaction_module
+            assert "RECOVERY_REQUIRED" in transaction_module
+            no_tty = subprocess.run(
+                [
+                    "bash", "-c",
+                    'ROOT_DIR="$1"; source "$ROOT_DIR/installer/management-actions.sh"; management_action routing.sources.provider.select',
                     "management-action-tty-test", str(ROOT),
                 ],
                 stdin=subprocess.DEVNULL,
@@ -343,7 +377,7 @@ def main() -> None:
 
         result = action.get("result", {})
         assert result.get("success_exit_codes") == [0], action_id
-        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else ([1, 2, 3, 130] if action_id == "routing.dlc.prepare" else [1])
+        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else ([1, 2, 130] if action_id == "routing.sources.provider.select" else ([1, 2, 3, 130] if action_id == "routing.dlc.prepare" else [1]))
         assert result.get("failure_exit_codes") == expected_failure_codes, action_id
         assert result.get("usage_exit_code") == 2, action_id
 
