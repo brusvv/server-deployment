@@ -536,7 +536,31 @@ def apply_geoip_preview_plan(
             "config": entries["config"],
             "artifact": entries["artifact"],
         }
-        _write_journal(journal, doc)
+        try:
+            _write_journal(journal, doc)
+        except Exception as exc:
+            # The journal replacement may have failed before publication, or
+            # succeeded before a later chmod/fsync error. Only discard staged
+            # candidates/backups when we can prove no journal was published.
+            try:
+                published = _journal_read(journal, config, artifact)
+            except Exception as inspect_exc:
+                raise GeoIPRecoveryRequired(
+                    f"GeoIP PREPARED journal publication is uncertain; preserve staging and backups at {journal}"
+                ) from inspect_exc
+            if published is not None:
+                raise GeoIPRecoveryRequired(
+                    f"GeoIP PREPARED journal exists but its durability is uncertain; run recovery at {journal}"
+                ) from exc
+            try:
+                _discard_unjournaled(entries, config, artifact)
+            except Exception as cleanup_exc:
+                raise GeoIPRecoveryRequired(
+                    "GeoIP PREPARED journal was not published, but unjournaled staging cleanup is incomplete"
+                ) from cleanup_exc
+            raise GeoIPTransactionError(
+                f"GeoIP PREPARED journal could not be published; original config/cache were not changed: {exc}"
+            ) from exc
         if fault_hook:
             fault_hook("prepared")
         doc["phase"] = "APPLYING"
