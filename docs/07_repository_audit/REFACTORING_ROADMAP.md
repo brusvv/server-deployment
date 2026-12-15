@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest implementation/test baseline:** `59e6612400e216c6f2596d7814cdecf2678a9480` (2026-12-15; exact source HEAD validated by both PR Fast/static + Integration/filesystem runs and Remnawave Migration/API fixtures).  
+**Latest source implementation/test baseline:** `48174d70e7dcec51768318eecd87480ab6e82122` (2026-12-15; push + PR Fast/static and Integration/filesystem, plus Remnawave Migration/API fixtures all PASS). Subsequent documentation-only commits record this validated baseline; their own CI remains subject to exact-head verification.  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
@@ -1296,7 +1296,7 @@ Exact branch HEAD: `f6835ee21bd868cb2c7264a677b6224fb7a3090a`.
 
 The orphan stage/backup cleanup from §38 is implemented. Recovery runs under the dedicated GeoIP lock, reconciles the journal first, then removes only exact transaction-temp filename matches that are regular files owned by the effective user, have one hard link, have no group/other permission bits and are at least 24 hours old. It fsyncs the affected target directory after deletion. The test verifies an old private orphan is removed while a recent file and unrelated operator data are preserved.
 
-The scan currently stops after 128 matching candidate names per target directory. It does **not** cap the number of unrelated directory entries traversed before those matches; add an independent total-entry budget before describing the directory traversal itself as strictly bounded.
+The earlier scan-budget gap is resolved: orphan cleanup now caps both matching candidates (128) and total directory entries traversed (4096) per target directory. A regression places a matching candidate beyond the total-entry budget and verifies it is not inspected or removed.
 
 Crash-recovery regression now interrupts at each durable pre-commit boundary (`PREPARED`, `APPLYING`, provider-config publication and artifact publication), invokes recovery, and verifies that the exact original config/cache pair is restored and the journal removed. The test also retains the earlier post-first-replacement crash scenario, successful rollback after a later publication failure, committed-pair cleanup recovery, stale-state checks, path-alias checks and isolation from GeoSite/Client Whitelist state.
 
@@ -1323,3 +1323,25 @@ The completed and remaining mutation workflows, limitations and continuation ord
 Overall repository refactor: **approximately 50% complete (47–53% uncertainty range)**. This is a weighted estimate and does not mean half of the user-visible feature set is production-ready.
 
 Next, prioritize full Client Whitelist input-plan/lock coverage and honest local-artifact-versus-Panel partial outcomes. Keep GeoIP runtime activation as a separate change after the backend transaction and resource-path ownership have been independently audited.
+
+
+## 40. GeoIP journal hardening — source baseline 48174d7 (2026-12-15)
+
+### Implemented and validated
+
+- Strict GeoIP journal parsing now rejects unknown top-level and entry keys.
+- Backup basenames are exact and consistent with before-state presence; stage basenames must match the exact target, operation ID and tempfile-generated eight-character suffix.
+- Adversarial journal tests prove malformed documents are rejected without changing either target and without deleting the journal.
+- Orphan cleanup has both a 128 matching-candidate cap and a 4096 total-entry traversal cap per target directory, with conservative ownership/type/link/mode/age checks.
+- The first strict stage-name attempt exposed a mismatch with tempfile.mkstemp() suffix length; fixed and revalidated on source HEAD 48174d70e7dcec51768318eecd87480ab6e82122.
+- Push shell checks PASS (49453614208), PR shell checks PASS (49453620878), Remnawave Migration/API fixtures PASS (49453620841).
+
+### Remaining order
+
+1. Expand deterministic fault injection around journal replacement, target renames, file/directory fsync, cleanup unlink and lock contention.
+2. Test phase invariants and adversarial but syntactically valid combinations of journal phase, backup existence, stage existence and target digests.
+3. Review path-component race resistance; current lstat/no-follow checks reduce symlink exposure but should not be treated as a complete descriptor-relative race-proof traversal.
+4. Only after these backend gates, design typed ActionPlan/ActionResult integration with distinct inspect, preview, apply and recover operations.
+5. Keep CLI/TUI exposure and Xray runtime activation deferred. Runtime resource path, ownership, persistence, Config Profile and service lifecycle remain a separate audited/approved scope.
+
+The repository-wide refactor estimate and management-action inventory above are unchanged by this GeoIP-only increment. Preserve the existing estimate (approximately 50%, 47–53% uncertainty range) until the broader CLI/TUI callsite inventory is refreshed.
