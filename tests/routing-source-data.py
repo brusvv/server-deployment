@@ -261,7 +261,7 @@ with tempfile.TemporaryDirectory() as temp:
     "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
     "xray_direct": manifest["client_whitelist"]["direct_tag"],
 },
-        "source_overrides_sha256": manifest["_source_overrides_sha256"],
+        "source_overrides_sha256": manifest.get("_source_overrides_sha256"),
         "dlc_expansion": {
             "suffix_domains": expected["dlc_suffix_domains"],
             "exact_domains": expected["exact_domains"],
