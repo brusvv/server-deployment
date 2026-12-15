@@ -1109,3 +1109,31 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 - The current upstream data project is `XTLS/Xray-rules-dat`. Its releases publish separate `geoip-lite.dat`, `geoip-full.dat`, `geosite.dat` and `geosite-expand.dat` assets, plus compressed variants and checksums. GeoIP Lite and Full have different category semantics; Full includes global country geolocation while Lite is focused on regional/service routing. See [XTLS/Xray-rules-dat](https://github.com/XTLS/Xray-rules-dat) and [its releases](https://github.com/XTLS/Xray-rules-dat/releases).
 - Initial built-in GeoIP provider should therefore target XTLS/Xray-rules-dat release assets, with an explicit Lite/Full asset choice, immutable release tag and checksum verification. Keep a custom HTTPS release-asset provider possible, but validate the downloaded binary as Xray GeoIPList data and enumerate actual category codes before exposing them.
 - Important: do not make GeoIP and GeoSite share one release selector just because XTLS publishes both in the same release. The user-facing selectors and active state stay independent; a release can be common metadata while each asset has its own filename, digest, tags and activation status.
+
+
+## 34. Xray GeoIP provider foundation — typed protobuf contract (2026-12-15)
+
+### Implemented
+
+- Added `lib/routing/geoip_provider.py`, an independent GeoIP provider module. It does not import, reuse or modify the GeoSite `source_provider.py` contract.
+- Added strict provider document schema v1 with separate provider identity, GitHub repository, immutable release tag, edition (`lite` / `full` / `custom`), exact `.dat` asset name, SHA-256 and selected GeoIP tags.
+- The built-in `xray-rules-dat` provider is pinned to `XTLS/Xray-rules-dat`; Lite and Full resolve only to their corresponding `geoip-lite.dat` and `geoip-full.dat` release assets. Repository substitution and edition/asset mismatch are rejected.
+- Implemented a bounded protobuf wire decoder for Xray `GeoIPList` / `GeoIP` / `CIDR`: validates category codes, CIDR address widths and prefix lengths, reverse-match flags, duplicate categories, size and entry limits. It returns the actual category inventory from the selected database rather than trusting a user-entered tag list.
+- Added selected-tag validation against the inspected database and a SHA-256-bound artifact validator.
+- Added a separate private state file path, `routing/sources/geoip-provider.yaml`, with mode-0600 atomic writes and a provider summary. This is independent of `domain-provider.yaml`.
+- Added `tests/geoip-provider.py`, registered it in the fast suite and test manifest. Fixtures exercise valid IPv4/IPv6 CIDRs, Lite/Full asset identity, repository substitution, invalid/absent/duplicate tags, checksum mismatch, malformed protobuf, invalid CIDR prefixes, duplicate category codes and private config persistence.
+
+### Explicitly not implemented yet
+
+- No release discovery, network download, checksum-file parsing or binary activation. The provider contract currently requires a pinned release, asset and digest supplied by a future preview/selection workflow.
+- No CLI selector or management ActionPlan integration yet. Do not expose this provider in the menu until release discovery, plan freshness, transaction/recovery and read-back verification are implemented.
+- No Xray data-directory mutation, template changes, Panel sync, service reload, firewall or VPS changes.
+- GeoSite remains on its existing provider and transaction path; no GeoSite config or checkout is modified by this foundation.
+
+### Next steps
+
+1. Implement read-only release discovery for the selected XTLS release: resolve the exact Lite/Full asset and its upstream checksum entry; never accept a mutable branch or unverified download URL.
+2. Add a preview plan binding release metadata, asset URL/name, expected SHA-256, actual parsed tags, current GeoIP config digest, target artifact path and current target digest.
+3. Implement a separate durable GeoIP provider/artifact transaction with stale-plan detection and recovery; keep it independent from GeoSite selection and from Client Whitelist/Panel lifecycle.
+4. Determine the repository's Xray Resource Directory/data-file ownership and active runtime paths before enabling publication. Refuse to replace unmanaged files.
+5. Add CLI actions and independent GeoIP/GeoSite status/select/clear screens only after backend actions and tests are complete.
