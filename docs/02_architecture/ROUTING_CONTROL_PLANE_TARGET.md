@@ -271,8 +271,12 @@ clients:
         target:
           compiler: sing-box
           format: sing-box-json
-          remnawave_response_type: SINGBOX
+        delivery:
+          method: remnawave-subscription
+          response_type: SINGBOX
           template_id: "<resolved-template-id>"
+        routing_rules:
+          method: embedded-config
         verification:
           status: operator-tested
           sample_user_agents:
