@@ -1090,3 +1090,14 @@ Next implementation: introduce a typed Client Whitelist build plan that records 
 - Updated the assertion to match the precise fail-closed provenance error in commit `60937e2b2367a25819613930cb623aca9a516210`. New exact-head CI has not yet been observed; do not claim the fix passed until its Fast/static and Integration jobs complete.
 
 No production, VPS, Panel, firewall or live source data was changed in this investigation.
+
+
+### GeoIP format decision (confirmed by operator)
+
+- GeoIP means **Xray-compatible `geoip.dat` binary database**, not plain CIDR lists and not the RU-zone snapshot.
+- GeoIP and GeoSite are two independent Xray data resources. They need separate source selection, pinning and provenance. The existing `domain-provider.yaml` remains the GeoSite/domain-list provider only.
+- GeoIP source contract must describe a trusted repository/release or artifact URL, immutable version/ref, exact artifact path, SHA-256, and the set of available tags verified from the selected database. The selector may let the operator choose a provider and version; it must not claim arbitrary tags exist without inspecting the actual database metadata/content.
+- GeoSite keeps its domain-list repository contract and selected domain tags. GeoIP keeps its binary database contract and Xray GeoIP tags. They must never share config schemas, checkout paths, parsers or artifact validation routines merely because both are consumed by Xray.
+- The eventual runtime integration must identify where Xray core obtains `geoip.dat` (config/template `geoip` asset path or managed data directory) and publish the selected binary atomically with a checksum-backed sidecar. Do not overwrite an unmanaged database or silently change Xray's effective routing tags.
+- The CLI source settings screen should show independent entries/status for `GeoIP database` and `GeoSite domain lists`; each selector must preview provider, version/ref, commit or release, checksum, tags and target path before applying. Updating one leaves the other byte-for-byte unchanged.
+- Separate GeoIP provider tests must cover invalid/non-Xray binary, checksum mismatch, absent/unknown tags, source mutation between preview/apply, rollback/recovery and unchanged GeoSite state. GeoSite regression tests remain independent.
