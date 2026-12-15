@@ -152,7 +152,7 @@ The GeoIP cache publication transaction now includes the orphan-temp cleanup and
 
 `recover_geoip_cache_transaction()` invokes cleanup only after journal reconciliation and while holding the dedicated GeoIP transaction lock. It considers exact transaction-generated basenames for the provider config and cache target; candidates must be regular files, owned by the effective UID, have one hard link, have no group/other permission bits and be older than the 24-hour grace period. It removes no arbitrary `.tmp` files and fsyncs the affected parent directory.
 
-The implementation caps matching candidate files at 128 per target directory. Source review found that the current loop still traverses unrelated directory entries until it finds that many matches or reaches the end. Add a separate hard cap on total entries examined (or document/validate an independently bounded directory size) before calling the directory scan strictly bounded.
+The implementation caps matching candidate files at 128 per target directory and total directory entries examined at 4096 per target directory. The Fast/static regression uses a fake scanner with 4096 unrelated entries followed by a matching candidate and verifies that the candidate beyond the total-entry budget is not inspected or removed; scanner handles are closed on every path. This resolves the earlier unbounded-traversal finding.
 
 ### Additional crash-matrix coverage
 
@@ -165,3 +165,38 @@ The Fast/static suite now exercises interrupted execution after each durable pre
 - Remaining GeoIP work: total-entry scan cap; broader journal-write/rename/fsync and lock-contention fault injection; component path-race and adversarial journal-state review; action-layer inspect/preview/apply/recover integration; a separate ownership and persistence design for the effective Xray Resource Directory.
 
 Do not merge the backend/cache status with runtime activation. Do not mark the overall GeoIP feature complete.
+
+
+## 40. GeoIP journal hardening and exact-head CI acceptance (2026-12-15)
+
+### Strict journal contract
+
+- _journal_read() now requires an exact top-level key set and exact key sets for the config and artifact entries. Unknown extension fields fail closed until the journal schema is deliberately versioned.
+- Backup names are derived exactly from the target basename and operation ID. A target whose before-state is absent must have no backup name; a present before-state must use the exact .backup name.
+- Stage names must match the exact target basename, operation ID, .stage. marker and the eight-character suffix emitted by Python tempfile.mkstemp(). Arbitrary suffixes, path traversal and prefix-only lookalikes are rejected.
+- Adversarial recovery fixtures cover extra top-level and entry keys, unsafe backup suffixes, traversal stage names, a backup attached to an absent before-state and a mismatched backup suffix. Each fixture verifies recovery refuses the journal, preserves it and leaves both target files byte-for-byte unchanged.
+
+### CI correction and acceptance
+
+- An initial strict-stage-name implementation expected a six-character suffix. Fast/static exposed that the actual tempfile.mkstemp() generator uses eight characters. The validator was corrected to the actual generated alphabet and length without weakening path/basename validation.
+- Exact source HEAD: 48174d70e7dcec51768318eecd87480ab6e82122.
+- Push shell checks: PASS, run [49453614208](https://github.com/brusvv/server-deployment/actions/runs/49453614208).
+- PR shell checks: PASS, run [49453620878](https://github.com/brusvv/server-deployment/actions/runs/49453620878).
+- Remnawave user migration/API fixtures: PASS, run [49453620841](https://github.com/brusvv/server-deployment/actions/runs/49453620841).
+
+### Current bounded cleanup policy
+
+- Orphan cleanup remains under the dedicated GeoIP lock and only runs after journal reconciliation.
+- It accepts only strict transaction-generated temp names, regular files owned by the effective UID, one hard link, private permissions and age of at least 24 hours.
+- It limits matching candidates to 128 and total scanned directory entries to 4096 per target directory, then fsyncs changed directories.
+- This remains a private-cache maintenance operation; no Xray runtime activation, CLI/dispatcher exposure, Panel mutation or service reload is implied.
+
+### Remaining backend gates
+
+1. Add fault injection around journal replacement/write, each target rename, file and directory fsync, cleanup unlink and lock contention.
+2. Review path-component race resistance and journal phase invariants, including adversarial but syntactically valid combinations of stage/backup presence and transaction phase.
+3. After backend acceptance, design typed ActionPlan/ActionResult integration with separate inspect, preview, apply and recover operations.
+4. Keep CLI/TUI exposure deferred until action-layer contracts and recovery semantics are independently tested.
+5. Keep Xray Resource Directory ownership/persistence, RemnaNode/Config Profile mutation, runtime activation and service restart out of scope until separately audited and explicitly approved.
+
+The cache publication result remains runtime_active: false. Do not mark the overall GeoIP feature or repository refactor complete.
