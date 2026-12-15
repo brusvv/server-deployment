@@ -1,7 +1,7 @@
 # Mutating Action Inventory and Lifecycle Priorities
 
 **Repository:** `brusvv/server-deployment`  
-**Branch checkpoint:** `204b36345347b478024d300f7961d05257ef2b09`  
+**Branch checkpoint:** `d8344afd5ade24f6a86c523555304b6528466c6b`  
 **Date:** 2026-12-15
 
 ## Purpose
@@ -17,7 +17,7 @@ This document classifies the remaining legacy mutating menu actions by the resou
 - All read-only menu actions are on the shared dispatcher.
 - Mutating CLI exposure remains disabled.
 
-CI checkpoint for implementation HEAD `204b36345347b478024d300f7961d05257ef2b09`:
+CI checkpoint for implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94` (validated in PR commit `204b36345347b478024d300f7961d05257ef2b09`):
 
 - PR Fast/static regressions: **PASS** (run [49426329904](https://github.com/brusvv/server-deployment/actions/runs/49426329904)).
 - PR Integration/filesystem regressions: **PASS** in the same run.
@@ -225,7 +225,7 @@ The next configuration mutation candidate is `routing.sources.provider.select`. 
 
 ---
 
-## Current mutating-action baseline — implementation HEAD `204b36345347b478024d300f7961d05257ef2b09` (2026-12-15)
+## Current mutating-action baseline — implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94`; branch inventory refreshed at `d8344afd5ade24f6a86c523555304b6528466c6b` (2026-12-15)
 
 The earlier counts in this inventory are historical. Recounted from the current action registry and menu catalog:
 
@@ -259,4 +259,4 @@ The shared result contract has `ActionStatus.PARTIAL`, `ResourceOutcome`, and pe
 
 The duplicate `ResourceOutcome` definition reported by the earlier audit is resolved; the current `lib/management/action_contracts.py` contains one definition. Keep contract changes covered by the dedicated fast/static regression.
 
-Exact-HEAD PR CI is green for implementation HEAD `204b36345347b478024d300f7961d05257ef2b09`: [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49426329904) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49426329876).
+Exact-HEAD PR CI is green for implementation code HEAD `e42916f0cd483bc0b2c38808625079018aeffb94` (tested in PR commit `204b36345347b478024d300f7961d05257ef2b09`): [Fast/static + Integration/filesystem](https://github.com/brusvv/server-deployment/actions/runs/49426329904) and [Migration/API fixtures](https://github.com/brusvv/server-deployment/actions/runs/49426329876).
