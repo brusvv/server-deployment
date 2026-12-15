@@ -917,5 +917,5 @@ with tempfile.TemporaryDirectory() as temp:
     assert result.status.value == "verified", result.to_dict()
     assert provider_path.read_bytes() == provider_candidate_raw
     assert override_path.read_bytes() == custom_override_raw
-    assert stat.S_IMODE(provider_path.stat().st_mode) == 0o600
+    assert provider_path.stat().st_mode & 0o777 == 0o600
 
