@@ -937,3 +937,54 @@ with tempfile.TemporaryDirectory() as temp:
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not journal.exists()
+
+
+# The dedicated transaction lock serializes recovery against a concurrent caller.
+import threading  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    held_lock_fd = geoip_cache_module._lock(transaction_dir)
+    lock_attempted = threading.Event()
+    recovery_finished = threading.Event()
+    worker_errors = []
+    real_flock = geoip_cache_module.fcntl.flock
+    worker_thread_id = {"value": None}
+
+    def observe_lock_attempt(fd, operation):
+        if (
+            threading.get_ident() == worker_thread_id["value"]
+            and operation == geoip_cache_module.fcntl.LOCK_EX
+        ):
+            lock_attempted.set()
+        return real_flock(fd, operation)
+
+    def concurrent_recovery():
+        worker_thread_id["value"] = threading.get_ident()
+        try:
+            recover_geoip_cache_transaction(
+                config_path=config_path,
+                artifact_path=artifact_path,
+                transaction_dir=transaction_dir,
+            )
+        except Exception as exc:
+            worker_errors.append(exc)
+        finally:
+            recovery_finished.set()
+
+    worker = threading.Thread(target=concurrent_recovery, daemon=True)
+    with patch.object(geoip_cache_module.fcntl, "flock", side_effect=observe_lock_attempt):
+        worker.start()
+        assert lock_attempted.wait(5), "concurrent recovery did not attempt the transaction lock"
+        assert not recovery_finished.is_set(), "recovery bypassed an already-held transaction lock"
+        real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
+        os.close(held_lock_fd)
+        worker.join(5)
+        assert not worker.is_alive(), "recovery did not resume after lock release"
+    assert recovery_finished.is_set()
+    assert not worker_errors, f"concurrent recovery failed after lock release: {worker_errors!r}"
