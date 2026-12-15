@@ -120,6 +120,32 @@ class ResolverTests(unittest.TestCase):
         )
         self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
 
+    def test_generation_apply_deepens_existing_shallow_snapshot_before_fast_forward_check(self):
+        subprocess.run(
+            ["git", "clone", "--quiet", "--depth=1", "--branch", "main",
+             self.bare.as_uri(), str(self.snapshot)],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(git(self.snapshot, "rev-parse", "--is-shallow-repository"), "true")
+        (self.local / "tracked.txt").write_text("forward generation commit\\n", encoding="utf-8")
+        git(self.local, "add", "tracked.txt")
+        git(self.local, "commit", "-m", "advance generation snapshot")
+        git(self.local, "push", self.bare.as_uri(), "main")
+        new_commit = git(self.local, "rev-parse", "HEAD")
+
+        with mock.patch.object(
+            dlc_prepare, "_github_source",
+            return_value=(new_commit, self.manifest),
+        ), mock.patch.object(
+            dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
+        ):
+            plan = self.build("github", self.bare.as_uri())
+            outcome = dlc_prepare.apply_generation_snapshot(plan)
+
+        self.assertEqual(outcome.status, "succeeded")
+        self.assertEqual(git(self.snapshot, "rev-parse", "HEAD"), new_commit)
+        self.assertEqual(git(self.snapshot, "rev-parse", "--is-shallow-repository"), "false")
+
     def test_generation_apply_rejects_non_fast_forward_snapshot_update(self):
         # Create an existing managed snapshot at the current commit.
         subprocess.run(
