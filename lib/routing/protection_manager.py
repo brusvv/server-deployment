@@ -1098,7 +1098,7 @@ def update_whitelist_and_templates(
     return {
         "mode": (
             "RECOVERY_REQUIRED" if recovery_required else
-            "TEMPLATE_SYNC_FAILED" if failed else
+            "PARTIAL" if failed else
             "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
             if template_sync.get("mode") == "SYNCHRONIZED"
             else "CLIENT_WHITELIST_BUILT"
@@ -1110,7 +1110,7 @@ def update_whitelist_and_templates(
         "follow_up": (
             "Inspect and reconcile the Client Whitelist lifecycle recovery state before any retry."
             if recovery_required else
-            "Resolve the Client Whitelist/lifecycle issue and rerun client-update."
+            "The local artifact is already updated; resolve the Panel sync issue before retrying."
             if failed else None
         ),
     }
@@ -1463,6 +1463,8 @@ def main(argv: list[str] | None = None) -> int:
             print_json(result)
             if result.get("mode") == "RECOVERY_REQUIRED":
                 return 2
+            if result.get("mode") == "PARTIAL":
+                return 3
             if result.get("template_sync", {}).get("mode") == "FAILED":
                 return 1
             return 0

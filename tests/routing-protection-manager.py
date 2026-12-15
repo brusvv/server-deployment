@@ -572,6 +572,27 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert "Panel changed: None" in report
 
 
+# A successful local artifact build plus an ordinary Panel sync failure is partial.
+with patch.object(pm, "build_whitelist_artifact", return_value={
+    "mode": "LOCAL_ARTIFACT_BUILT",
+    "output": "/tmp/generated/client-whitelist.txt",
+    "sha256": "b" * 64,
+    "panel_changed": False,
+}), \
+     patch.object(pm.client_protection, "sync_active_client_whitelist",
+                  side_effect=RuntimeError("Panel API unavailable")), \
+     patch.object(pm.client_whitelist_lifecycle, "status",
+                  return_value={"status": "ACTIVE"}):
+    result = pm.update_whitelist_and_templates(
+        output="/tmp/generated/client-whitelist.txt",
+    )
+    assert result["mode"] == "PARTIAL"
+    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
+    assert result["template_sync"]["mode"] == "FAILED"
+    assert result["template_sync"]["status"] == "ACTIVE"
+    assert result["panel_changed"] is False
+    assert "artifact is already updated" in result["follow_up"]
+
 # A locally generated artifact is reported separately from an unsuccessful Panel sync.
 with patch.object(pm, "build_whitelist_artifact", return_value={
     "mode": "LOCAL_ARTIFACT_BUILT",
@@ -628,6 +649,14 @@ try:
              "template_sync": {"mode": "FAILED", "status": "RECOVERY_REQUIRED"},
          }):
         assert pm.main(["client-update"]) == 2
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", return_value={
+             "mode": "PARTIAL",
+             "template_sync": {"mode": "FAILED", "status": "ACTIVE"},
+         }):
+        assert pm.main(["client-update"]) == 3
 
     for language, expected_heading in (("en", "Client Whitelist domain source provider:"), ("ru", "Источник доменов Client Whitelist:")):
         pm.os.environ["SD_LANGUAGE"] = language
