@@ -77,3 +77,16 @@ Added deterministic tests proving that after opening a directory FD, renaming th
 **Follow-up validation:** the helper was subsequently hardened to fail closed when the platform lacks the required dirfd/no-follow primitives (commit `5cf765eee60b5e1b2b82334f819fecf5895384e4`). Exact-HEAD CI for that commit passed: Push Fast/static and Integration/filesystem (run `49645426668`); PR Fast/static and Integration/filesystem (run `49645441460`); PR Migration/API fixtures (run `49645441482`). The PR remains Draft and mergeable.
 
 **Remaining limitation:** these checks validate the preparatory helper only. `geoip_cache.py` still performs transaction lock, journal, staging, publication, rollback, recovery and orphan cleanup through pathnames. No transaction-level TOCTOU closure is claimed.
+
+
+## Implementation slice 2 — transaction-scoped directory context
+
+Commits: `44eb5707d84af6eee018a47e1fd549e04048fd33` (context and initial regressions), `b1b945987f4f37412f7829e8c1292bad7b1af547` (capability checks), `aebd8586ebd09013d9359ad54ede9cf12127fc35` (fail-closed regression), and `81353ddeb6783e6aeeaf960afc3c8abfd39f928e` (use the checked `os.rename` primitive).
+
+Added `GeoIPTransactionFS`, which pins descriptors for the private state root, routing directory, sources, cache and transaction directory. It exposes basename-only descriptor-relative open/create/stat/rename/unlink/list/fsync operations and owns descriptor cleanup. Tests replace routing/cache/transaction directory entries with symlinks after context creation and verify operations remain anchored to the originally opened directories; they also verify context closure and fail-closed behavior when the platform capability guard is disabled.
+
+The capability guard now checks the dirfd support actually required by the context, including FD-based directory listing. The rename wrapper calls `os.rename(..., src_dir_fd=..., dst_dir_fd=...)`, matching the checked primitive.
+
+**Integration status:** this is still a filesystem abstraction and regression slice. `geoip_cache.py` has not yet been migrated and continues to use pathname-based transaction operations. No transaction-level TOCTOU closure is claimed. The next implementation must migrate the full apply/recovery lifecycle to one context, including lock, journal, target reads, stages/backups, publication, rollback and orphan cleanup; do not activate the context around the existing pathname transaction.
+
+**Validation:** slice 1 exact-HEAD CI passed on `5cf765eee60b5e1b2b82334f819fecf5895384e4`. Slice 2 initial context exact-HEAD CI passed on `aebd8586ebd09013d9359ad54ede9cf12127fc35`. The corrective `os.rename` commit `81353ddeb6783e6aeeaf960afc3c8abfd39f928e` requires its own exact-HEAD CI before acceptance.
