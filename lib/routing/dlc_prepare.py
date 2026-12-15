@@ -324,7 +324,12 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
             fetched_commit = _git(target, "rev-parse", "--verify", expected.desired_commit + "^{commit}")
             if fetched_commit != expected.desired_commit:
                 raise RoutingDLCPreparePlanError("fetched generation object does not match the planned commit")
-            current_head = _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+            # A newly cloned --no-checkout repository has no usable HEAD yet.
+            # Only inspect the current HEAD for a checkout that existed at plan time.
+            current_head = (
+                _git(target, "rev-parse", "--verify", "HEAD^{commit}")
+                if previous_head else None
+            )
             if previous_head and previous_head != expected.desired_commit:
                 ancestor = subprocess.run(
                     ["git", "-C", str(target), "merge-base", "--is-ancestor",
