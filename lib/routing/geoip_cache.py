@@ -199,7 +199,7 @@ def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | 
         stage_name = entry.get("stage_name")
         if stage_name is not None and (
             not isinstance(stage_name, str)
-            or not re.fullmatch(rf"\\.{re.escape(target.name)}\\.{op}\\.stage\\.[A-Za-z0-9]{{6}}", stage_name)
+            or not re.fullmatch(rf"\.{re.escape(target.name)}\.{op}\.stage\.[A-Za-z0-9]{{6}}", stage_name)
         ):
             raise GeoIPRecoveryRequired(f"GeoIP transaction journal has an unsafe stage name: {path}")
     return doc
