@@ -55,3 +55,23 @@ Do not add isolated `lstat` checks as a substitute.
 Implement the dirfd layer and substitution tests before ActionPlan/ActionResult integration. Then run Fast/static, Integration/filesystem and Migration/API fixtures on the exact new HEAD.
 
 No production mutation, CLI/TUI exposure, Xray activation, RemnaNode/Config Profile change or service lifecycle action is authorized by this audit. GeoIP remains isolated and `runtime_active: false`.
+
+
+## Implementation slice 1 — pinned directory descriptors
+
+Commit: `05852a3e48a72a9c6aa70520e5d24ec422156d65` (filesystem primitive) and `05e0555f8dd5244951f3192e430b7f2fcb4a3072` (regressions).
+
+Added `lib/routing/geoip_fs.py` with:
+
+- component-by-component absolute path traversal from an opened root FD;
+- `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` on each component;
+- descriptor-based directory type, owner and permission checks;
+- descriptor-relative creation of missing child directories;
+- a child-directory helper that accepts only a single basename;
+- explicit caller ownership of returned FDs; no implicit chmod of existing directories.
+
+Added deterministic tests proving that after opening a directory FD, renaming that directory and placing a symlink at its former pathname does not redirect a subsequent `openat`-style file creation. Added symlink-parent rejection and private child-directory checks.
+
+**Integration status:** this is a foundational primitive only. `geoip_cache.py` still uses path-based operations for lock, journal, target publication, recovery and cleanup. The transaction is not yet descriptor-relative and must not be described as race-resistant. The next slice must pin all required directory FDs before acquiring the lock and then convert lock/journal operations without mixing pathname and dirfd operations in a transaction.
+
+**Validation:** CI for exact HEAD `05e0555f8dd5244951f3192e430b7f2fcb4a3072` is pending; no acceptance claim is made until Fast/static, Integration/filesystem and Migration/API fixtures finish.
