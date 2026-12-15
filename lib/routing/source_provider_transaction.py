@@ -165,7 +165,12 @@ def _write_journal(path: Path, document: dict[str, Any]) -> None:
 
 
 def _read_journal(path: Path, provider_path: Path, override_path: Path) -> dict[str, Any] | None:
-    raw = _read_private(path, "provider transaction journal")
+    try:
+        raw = _read_private(path, "provider transaction journal")
+    except Exception as exc:
+        raise ProviderTransactionRecoveryRequired(
+            f"provider transaction journal cannot be safely inspected: {path}"
+        ) from exc
     if raw is None:
         return None
     try:
