@@ -1427,3 +1427,15 @@ The repository-wide refactoring estimate remains approximately 50% (47–53% unc
 - **Not integrated:** `geoip_cache.py` remains pathname-based. This context does not yet protect the actual transaction. Do not claim TOCTOU closure.
 - Next: migrate the complete apply/recovery transaction to the context in one cohesive change, preserving phase ordering, rollback/recovery semantics, orphan limits and all existing fault-injection tests. No mixed pathname/dirfd transaction.
 - GeoIP remains isolated; `runtime_active: false`. ActionPlan/ActionResult and CLI/TUI remain gated.
+
+
+## GeoIP descriptor-relative file I/O — implementation slice 3 (2026-12-16)
+
+- Hardened basename validation against both slash types, including a single Windows backslash.
+- Added bounded regular-file reads through pinned directory FDs, with optional owner/single-link/private checks and byte-count verification.
+- Added exclusive descriptor-relative file creation with `O_EXCL`, `fchmod`, partial-write handling, file fsync and cleanup on write failure.
+- Added regressions for missing/oversize reads, exclusive-create collision and preservation of the original file.
+- Prior exact HEAD `064188b` passed Push shell checks, PR shell checks and PR Migration/API fixtures. Slice-3 implementation HEAD `6f4df30` is pending exact-HEAD validation.
+- **Not integrated:** `geoip_cache.py` still uses pathnames for its transaction lifecycle. This is not a TOCTOU closure milestone.
+- Next: migrate the complete apply/recovery lifecycle as one cohesive change, preserving PREPARED/APPLYING/COMMITTED semantics, rollback, recovery, fsync boundaries, hard-link checks and bounded orphan cleanup. Do not mix path-based and descriptor-relative operations in one transaction.
+- GeoIP remains isolated and `runtime_active: false`; CLI/TUI, ActionPlan/ActionResult, Xray activation and production mutation remain gated.
