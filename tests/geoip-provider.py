@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -14,6 +16,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
     XRAY_RULES_REPOSITORY,
+    discover_xray_release,
+    download_xray_geoip,
     inspect_geoip_database,
     load_provider_config,
     validate_provider_artifact,
@@ -60,6 +64,43 @@ assert inventory["format"] == "xray-geoiplist-protobuf"
 assert inventory["entry_count"] == 2
 assert inventory["tags"] == ["private", "ru"]
 assert inventory["sha256"] == hashlib.sha256(database).hexdigest()
+
+
+# Release discovery is read-only and binds metadata, checksum and asset URLs.
+asset_url = "https://github.com/XTLS/Xray-rules-dat/releases/download/2026.12.15/geoip-lite.dat"
+checksum_url = asset_url + ".sha256sum"
+checksum_body = (hashlib.sha256(database).hexdigest() + "  geoip-lite.dat\\n").encode()
+release_body = json.dumps({
+    "tag_name": "2026.12.15",
+    "draft": False,
+    "prerelease": False,
+    "published_at": "2026-12-15T00:00:00Z",
+    "assets": [
+        {"name": "geoip-lite.dat", "size": len(database), "browser_download_url": asset_url},
+        {"name": "geoip-lite.dat.sha256sum", "size": len(checksum_body), "browser_download_url": checksum_url},
+    ],
+}).encode()
+remote_payloads = {
+    "https://api.github.com/repos/XTLS/Xray-rules-dat/releases/latest": release_body,
+    checksum_url: checksum_body,
+    asset_url: database,
+}
+
+
+def fake_opener(request, timeout=30):
+    assert timeout == 30
+    url = request.full_url
+    if url not in remote_payloads:
+        raise AssertionError(f"unexpected release URL: {url}")
+    return io.BytesIO(remote_payloads[url])
+
+
+discovered = discover_xray_release(edition="lite", opener=fake_opener)
+assert discovered["release"] == "2026.12.15"
+assert discovered["sha256"] == hashlib.sha256(database).hexdigest()
+downloaded, downloaded_meta = download_xray_geoip(discovered, opener=fake_opener)
+assert downloaded == database
+assert downloaded_meta["tags"] == ["private", "ru"]
 
 base = {
     "schema_version": 1,
