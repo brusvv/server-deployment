@@ -116,6 +116,13 @@ assert validate_provider_document(base)["edition"] == "lite"
 assert validate_provider_artifact(base, database)["selected_tags"] == ["ru", "private"]
 assert validate_selected_tags(["ru"], inventory["tags"]) == ["ru"]
 
+try:
+    validate_provider_artifact(dict(base, tags=["missing"]), database)
+except GeoIPProviderError as exc:
+    assert "absent from the pinned database" in str(exc)
+else:
+    raise AssertionError("provider artifact accepted a category absent from the pinned database")
+
 for invalid in (
     dict(base, repository="https://github.com/attacker/geoip"),
     dict(base, provider_id=[]),
@@ -123,7 +130,6 @@ for invalid in (
     dict(base, edition="full"),
     dict(base, asset="geosite.dat"),
     dict(base, sha256="A" * 64),
-    dict(base, tags=["missing"]),
     dict(base, tags=["ru", "ru"]),
     dict(base, extra="not-allowed"),
 ):
