@@ -28,7 +28,7 @@ _BUILTIN_ASSETS = {
 _TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _RELEASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_ASSET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.dat$")
+_ASSET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.dat$")
 _MAX_DATABASE_BYTES = 64 * 1024 * 1024
 _MAX_ENTRIES = 200_000
 _MAX_CIDRS_PER_ENTRY = 1_000_000
@@ -214,7 +214,7 @@ def discover_xray_release(*, release: str | None = None, edition: str = "lite", 
     asset_url = _validate_release_asset_url(binary.get("browser_download_url"), tag, asset_name)
     checksum_url = _validate_release_asset_url(checksum.get("browser_download_url"), tag, checksum_name)
     checksum_raw = _read_remote(checksum_url, limit=1024, opener=opener)
-    pattern = rb"\\s*([0-9a-f]{64})\\s+\\*?" + re.escape(asset_name.encode("ascii")) + rb"\\s*"
+    pattern = rb"\s*([0-9a-f]{64})\s+\*?" + re.escape(asset_name.encode("ascii")) + rb"\s*"
     match = re.fullmatch(pattern, checksum_raw)
     if match is None:
         raise GeoIPProviderError("Xray GeoIP SHA-256 asset has an invalid or mismatched filename")
