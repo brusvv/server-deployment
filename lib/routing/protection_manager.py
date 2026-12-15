@@ -1323,6 +1323,9 @@ def main(argv: list[str] | None = None) -> int:
             result = show_domain_source_provider()
         elif args.action == "source-provider-select":
             result = select_domain_source_provider()
+            if isinstance(result, ActionResult):
+                print_json(result.to_dict())
+                return result.exit_code
         elif args.action == "generation-source-show":
             result = generation_source_summary()
         elif args.action == "generation-source-set":
