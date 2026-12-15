@@ -841,3 +841,99 @@ with tempfile.TemporaryDirectory() as temp:
     assert recovered["recovered"] is True
     assert not journal.exists()
     assert artifact_path.read_bytes() == downloaded
+
+
+# PREPARED journal failure before atomic replacement cleans unjournaled stages/backups.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"prepared-journal-before-rename-cache")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_replace = geoip_cache_module.os.replace
+    injected = {"done": False}
+    journal = transaction_dir / "geoip-cache.transaction.json"
+
+    def fail_prepared_journal_replace(source, destination):
+        if Path(destination) == journal and not injected["done"]:
+            injected["done"] = True
+            raise OSError("injected PREPARED journal replace failure")
+        return real_replace(source, destination)
+
+    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_prepared_journal_replace):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPTransactionError as exc:
+            assert "PREPARED journal could not be published" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction ignored PREPARED journal replace failure")
+
+    assert injected["done"]
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not journal.exists()
+    assert not list(config_path.parent.glob(f".{config_path.name}.*.backup"))
+    assert not list(config_path.parent.glob(f".{config_path.name}.*.stage.*"))
+    assert not list(artifact_path.parent.glob(f".{artifact_path.name}.*.backup"))
+    assert not list(artifact_path.parent.glob(f".{artifact_path.name}.*.stage.*"))
+
+
+# PREPARED journal replacement followed by directory-fsync failure must preserve
+# the published journal and recovery material, then recover the original pair.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"prepared-journal-after-rename-cache")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_dir = geoip_cache_module._fsync_dir
+    injected = {"done": False}
+    journal = transaction_dir / "geoip-cache.transaction.json"
+
+    def fail_prepared_journal_directory_fsync(path):
+        if Path(path) == transaction_dir and not injected["done"]:
+            injected["done"] = True
+            raise OSError("injected PREPARED journal directory fsync failure")
+        return real_fsync_dir(path)
+
+    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_prepared_journal_directory_fsync):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPRecoveryRequired as exc:
+            assert "durability is uncertain" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction hid PREPARED journal durability failure")
+
+    assert injected["done"]
+    assert journal.is_file()
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    recovered = recover_geoip_cache_transaction(
+        config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+    )
+    assert recovered["recovered"] is True
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not journal.exists()
