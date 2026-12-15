@@ -794,3 +794,50 @@ with tempfile.TemporaryDirectory() as temp:
     assert not list(config_path.parent.glob(f".{config_path.name}.*.backup")), (
         "backup renamed before a failed directory fsync must be tracked and cleaned"
     )
+
+
+# A real backup-unlink failure after COMMITTED preserves the committed pair and journal.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"cleanup-unlink-original-cache")
+    os.chmod(artifact_path, 0o600)
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_unlink = geoip_cache_module.os.unlink
+    injected = {"done": False}
+
+    def fail_one_backup_unlink(path, *args, **kwargs):
+        if Path(path).name.endswith(".backup") and not injected["done"]:
+            injected["done"] = True
+            raise PermissionError("injected backup unlink failure")
+        return real_unlink(path, *args, **kwargs)
+
+    with patch.object(geoip_cache_module.os, "unlink", side_effect=fail_one_backup_unlink):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except GeoIPRecoveryRequired as exc:
+            assert "cleanup remains pending" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction hid a backup unlink failure")
+
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    assert injected["done"]
+    assert journal.is_file()
+    assert artifact_path.read_bytes() == downloaded
+    committed_config, _ = load_provider_config(config_path)
+    assert committed_config["tags"] == ["ru"]
+    recovered = recover_geoip_cache_transaction(
+        config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+    )
+    assert recovered["recovered"] is True
+    assert not journal.exists()
+    assert artifact_path.read_bytes() == downloaded
