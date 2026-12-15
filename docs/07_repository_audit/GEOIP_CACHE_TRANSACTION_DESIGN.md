@@ -200,3 +200,56 @@ Do not merge the backend/cache status with runtime activation. Do not mark the o
 5. Keep Xray Resource Directory ownership/persistence, RemnaNode/Config Profile mutation, runtime activation and service restart out of scope until separately audited and explicitly approved.
 
 The cache publication result remains runtime_active: false. Do not mark the overall GeoIP feature or repository refactor complete.
+
+
+## 41. Journal-publication fault handling and phase invariants (2026-12-15)
+
+### Exact-head validation
+
+Source implementation HEAD: `35602e38965806182489222ea577a7c98a25cc49`.
+
+- Push shell checks: **PASS**, run [49519528399](https://github.com/brusvv/server-deployment/actions/runs/49519528399).
+- PR shell checks: **PASS**, run [49519543404](https://github.com/brusvv/server-deployment/actions/runs/49519543404).
+- Remnawave user migration/API fixtures: **PASS**, run [49519543391](https://github.com/brusvv/server-deployment/actions/runs/49519543391).
+- PR #18 remains open and Draft; GitHub reports mergeable. CI acceptance is for the exact source HEAD above, not for later documentation commits until their checks complete.
+
+### Journal publication failure semantics
+
+The transaction now distinguishes failures at the two durable journal boundaries:
+
+- If initial `PREPARED` publication fails and no journal can be read back, the transaction removes its known unjournaled stage and backup files, verifies that target files remain unchanged, and returns a typed transaction failure.
+- If the journal is visible after a `PREPARED` publication error, or journal state cannot be safely inspected, the transaction preserves all recovery material and reports `GeoIPRecoveryRequired`. It never guesses whether the journal rename reached durable storage.
+- If the `APPLYING` update fails, target publication has not started. The transaction reconciles the already-visible `PREPARED` or `APPLYING` journal under the same lock. Successful reconciliation restores/retains the original pair and removes the journal; failed reconciliation preserves recovery material and fails closed.
+
+Regression coverage injects failures before journal replacement and after replacement but before directory fsync for both `PREPARED` and `APPLYING`. Tests assert exact original target bytes, journal disposition and cleanup/recovery behavior.
+
+### Journal phase invariants
+
+The strict parser now enforces the two phase-specific invariants that are unambiguous across all crash windows:
+
+- `PREPARED` must retain both stage names: no target replacement is allowed before a durable `APPLYING` record.
+- `COMMITTED` must have no remaining stage names: both staged candidates must have been consumed and their per-target journal updates completed before the commit record is written.
+
+The parser deliberately does not require every `APPLYING` stage file to exist. A process can stop after `os.replace(stage, target)` but before the journal update clears that stage name; recovery must accept that legitimate window and decide from target digests and verified backups. `ROLLED_BACK` and `RECOVERY_REQUIRED` likewise retain broader combinations because cleanup or restoration can be interrupted.
+
+Adversarial fixtures mutate otherwise well-formed journals to create a `PREPARED` record missing a stage name and a `COMMITTED` record retaining a stage name. Recovery rejects both before changing either target and preserves the journal.
+
+### Lock and filesystem fault coverage
+
+Additional deterministic regressions now cover:
+- both target-stage rename failures;
+- target-file fsync failure after publication;
+- backup-directory fsync failure after backup rename, including removal of the tracked unjournaled backup;
+- actual backup unlink failure after commit, preserving the committed pair and journal for later cleanup;
+- exclusive-lock contention between concurrent recovery callers;
+- journal replacement and journal-directory fsync failures at both initial and APPLYING boundaries.
+
+### Remaining backend gates
+
+1. Continue the path-component race review. Current `lstat` and `O_NOFOLLOW` checks reduce symlink exposure but are not a complete descriptor-relative, race-proof traversal.
+2. Expand phase-invariant tests only where a state can be shown impossible under the real write/rename ordering; do not reject legitimate crash windows such as a missing stage after its rename but before the journal update.
+3. After the backend contract is accepted, design typed ActionPlan/ActionResult integration with separate inspect, preview, apply and recover operations.
+4. Keep CLI/TUI exposure deferred until action-layer contracts and recovery semantics are independently tested.
+5. Keep Xray Resource Directory ownership/persistence, RemnaNode/Config Profile mutation, runtime activation and service restart out of scope until separately audited and explicitly approved.
+
+The result remains `runtime_active: false`. This is a private cache transaction only; it does not mark GeoIP runtime activation or the repository refactor complete.

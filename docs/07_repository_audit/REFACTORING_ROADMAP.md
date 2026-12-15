@@ -1,6 +1,6 @@
 # Refactoring roadmap
 
-**Latest source implementation/test baseline:** `48174d70e7dcec51768318eecd87480ab6e82122` (2026-12-15; push + PR Fast/static and Integration/filesystem, plus Remnawave Migration/API fixtures all PASS). Subsequent documentation-only commits record this validated baseline; their own CI remains subject to exact-head verification.  
+**Latest source implementation/test baseline:** `35602e38965806182489222ea577a7c98a25cc49` (2026-12-15; push + PR Fast/static and Integration/filesystem, plus Remnawave Migration/API fixtures all PASS). Documentation updates are tracked separately and require their own exact-head CI verification.  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
 **Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and five mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`, `routing.sources.provider.select`) use the shared dispatcher. The DLC and provider workflows now exercise typed plan/result lifecycles with separate resource and recovery semantics. See §29, [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) and [Source Provider Transaction Design](SOURCE_PROVIDER_TRANSACTION_DESIGN.md).
 
@@ -1345,3 +1345,31 @@ Next, prioritize full Client Whitelist input-plan/lock coverage and honest local
 5. Keep CLI/TUI exposure and Xray runtime activation deferred. Runtime resource path, ownership, persistence, Config Profile and service lifecycle remain a separate audited/approved scope.
 
 The repository-wide refactor estimate and management-action inventory above are unchanged by this GeoIP-only increment. Preserve the existing estimate (approximately 50%, 47–53% uncertainty range) until the broader CLI/TUI callsite inventory is refreshed.
+
+
+## 41. GeoIP journal-publication recovery and phase invariants (2026-12-15)
+
+Source implementation/test baseline: `35602e38965806182489222ea577a7c98a25cc49`.
+
+### Exact-head CI
+
+- Push shell checks: **PASS**, run [49519528399](https://github.com/brusvv/server-deployment/actions/runs/49519528399).
+- PR shell checks: **PASS**, run [49519543404](https://github.com/brusvv/server-deployment/actions/runs/49519543404).
+- Remnawave Migration/API fixtures: **PASS**, run [49519543391](https://github.com/brusvv/server-deployment/actions/runs/49519543391).
+- PR #18 is still open and Draft; mergeability is currently true. No production VPS, Panel, firewall or service mutation was performed.
+
+### New transaction guarantees
+
+- Failed initial `PREPARED` journal publication now reads back the journal before deciding cleanup. If no journal exists, only known unjournaled stages/backups are removed; if a journal is visible or cannot be inspected safely, recovery material is preserved and the operation fails closed.
+- Failed `APPLYING` journal update is reconciled under the same exclusive lock before any target replacement. If reconciliation succeeds, the original pair is retained and the journal is cleaned; otherwise the operation reports recovery required.
+- Journal parser enforces phase-specific stage-name invariants: both stage names are mandatory in `PREPARED`, and both must be cleared in `COMMITTED`. It intentionally permits crash-valid `APPLYING` states where a stage has already been renamed but its journal field has not yet been cleared.
+- New tests cover journal replacement/fsync faults at both phases, target rename/fsync faults, backup directory-fsync and cleanup-unlink failures, lock contention, and impossible phase/stage combinations.
+
+### Remaining order
+
+1. Finish descriptor-relative path-component race analysis; current checks are not claimed to be fully race-proof.
+2. Preserve only invariants proven impossible under the actual durable write ordering; do not overconstrain legitimate interrupted states.
+3. Complete backend acceptance before introducing typed ActionPlan/ActionResult operations for inspect, preview, apply and recover.
+4. Keep CLI/TUI exposure, Xray runtime activation, RemnaNode/Config Profile updates and service lifecycle changes deferred pending separate design and explicit approval.
+
+Repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range); this GeoIP-only increment does not justify recalculating it. The GeoIP result continues to report `runtime_active: false`.
