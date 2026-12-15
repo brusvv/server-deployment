@@ -1,6 +1,6 @@
 # Routing source provider selection transaction
 
-**Status:** Implemented and covered by Fast/static + Integration/filesystem CI at code/test HEAD 9c236554be79b08b5c6ea4188b4efab8f0e2c596.
+**Status:** Implemented and covered by Fast/static + Integration/filesystem CI at code/test HEAD 9a73b19912b31ff2aaa3c904d0fd004e58424889.
 
 ## Scope
 
@@ -37,7 +37,7 @@ While both locks remain held, apply:
 1. reconciles any pending transaction journal;
 2. re-reads and validates the source manifest and both target files against the reviewed digests;
 3. returns SUCCEEDED without writes for an exact no-op;
-4. stages candidate files and verified backups in the same private directory, mode 0600;
+4. stages candidate files when present and verified backups for pre-existing targets in the same private directory, mode 0600;
 5. fsyncs staged files and the parent directory;
 6. writes the durable journal in PREPARED, then APPLYING;
 7. publishes provider config/removal and overrides separately, fsyncing the directory and updating the journal after each publication;
@@ -50,7 +50,7 @@ The two target renames are not claimed to be filesystem-atomic. The journal make
 
 Journal phases are PREPARED, APPLYING, COMMITTED, ROLLED_BACK and RECOVERY_REQUIRED.
 
-- A pending non-committed transaction is rolled back to both original file states on the next invocation.
+- A pending non-committed transaction is rolled back to both original file states at the start of the next apply attempt. If that recovery changes the observations used by the already displayed plan, the subsequent compare-and-swap check rejects the stale plan and the operator must reopen the selector.
 - A committed transaction is checked against both candidate digests and its cleanup is completed.
 - A normal apply failure attempts to restore both original states. If both read-backs succeed, the action returns FAILED with no net change.
 - If rollback or journal reconciliation cannot be verified, the action returns RECOVERY_REQUIRED with the journal path. It does not hide a mixed state behind a generic failure.
@@ -84,7 +84,7 @@ tests/management-actions-contract.py and tests/management-menu-catalog.py cover 
 
 At code/test HEAD 9c236554be79b08b5c6ea4188b4efab8f0e2c596:
 
-- Fast/static and Integration/filesystem: push run https://github.com/brusvv/server-deployment/actions/runs/49430319646, PR run https://github.com/brusvv/server-deployment/actions/runs/49430330159.
-- Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49430330383.
+- Fast/static and Integration/filesystem: push run https://github.com/brusvv/server-deployment/actions/runs/49431578195, PR run https://github.com/brusvv/server-deployment/actions/runs/49431586291.
+- Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49431586390.
 
 CI validates repository behavior only. No VPS, Panel, firewall or live traffic was changed.

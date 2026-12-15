@@ -715,7 +715,7 @@ The TUI gives exit code 3 a partial-completion message and exit code 2 for this 
 
 ### 19.6 Next mutation candidate: `routing.client_whitelist.update`
 
-The Domain Sources menu still invokes the direct `client-update` Python action. `update_whitelist_and_templates()` first calls `build_whitelist_artifact()`, which expands Generation/DLC and RU-zone inputs and publishes the whitelist plus `.manifest.json` sidecar through two separate atomic writes. The sidecar is written last; if that second write fails, the output may already have changed while the old sidecar no longer matches, causing downstream loading to fail closed without restoring the previous pair.
+The Domain Sources menu still invokes the direct `client-update` Python action. `update_whitelist_and_templates()` first calls `build_whitelist_artifact()`, which expands Generation/DLC and RU-zone inputs and publishes the whitelist plus `.manifest.json` sidecar through two separate atomic writes. The sidecar is written last; if that second write fails, the output may already have changed while the old sidecar may no longer match, causing downstream loading to fail closed without restoring the previous pair.
 
 If Client Whitelist lifecycle is ACTIVE, the workflow then calls `sync_active_client_whitelist()` and the lifecycle manager performs its own Panel template backup, read-back and compensating rollback. If Panel synchronization fails, the local artifact remains published but the action returns `TEMPLATE_SYNC_FAILED` with exit 1 rather than a typed `PARTIAL`. If lifecycle is OFF, the artifact is built without implicitly enabling protection. The call currently passes no `confirm_fn`, so menu selection is treated as authorization. This action does not change firewall state.
 
@@ -723,5 +723,5 @@ Before migration, bind source-manifest/DLC commit/RU-zone digests, existing arti
 
 ### 19.7 CI evidence
 
-Code/test HEAD `9c236554be79b08b5c6ea4188b4efab8f0e2c596` passed Fast/static and Integration/filesystem regressions in push run [49430319646](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49430330159](https://github.com/brusvv/server-deployment/actions/runs/49430330159), plus Migration/API fixtures in [49430330383](https://github.com/brusvv/server-deployment/actions/runs/49430330383). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
+Code/test HEAD `9a73b19912b31ff2aaa3c904d0fd004e58424889` passed Fast/static and Integration/filesystem regressions in push run [49431578195](https://github.com/brusvv/server-deployment/actions/runs/49430319646) and PR run [49431586291](https://github.com/brusvv/server-deployment/actions/runs/49430330159), plus Migration/API fixtures in [49431586390](https://github.com/brusvv/server-deployment/actions/runs/49430330383). CI does not establish live VPS/Panel, external HAProxy adoption, public traffic cutover or restore acceptance.
 
