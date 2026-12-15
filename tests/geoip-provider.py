@@ -750,3 +750,47 @@ with tempfile.TemporaryDirectory() as temp:
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+# A directory-fsync failure after backup rename must not orphan an unjournaled backup.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    config_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"directory-fsync-original-cache")
+    os.chmod(artifact_path, 0o600)
+    before_config = config_path.read_bytes()
+    before_artifact = artifact_path.read_bytes()
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_dir = geoip_cache_module._fsync_dir
+    injected = {"done": False}
+
+    def fail_backup_directory_fsync(path):
+        if Path(path) == config_path.parent and not injected["done"]:
+            injected["done"] = True
+            raise OSError("injected backup directory fsync failure")
+        return real_fsync_dir(path)
+
+    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_backup_directory_fsync):
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded, transaction_dir=transaction_dir,
+            )
+        except OSError as exc:
+            assert "backup directory fsync" in str(exc)
+        else:
+            raise AssertionError("GeoIP transaction ignored backup directory fsync failure")
+
+    assert injected["done"]
+    assert config_path.read_bytes() == before_config
+    assert artifact_path.read_bytes() == before_artifact
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+    assert not list(config_path.parent.glob(f".{config_path.name}.*.backup")), (
+        "backup renamed before a failed directory fsync must be tracked and cleaned"
+    )
