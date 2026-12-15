@@ -101,6 +101,16 @@ class ResolverTests(unittest.TestCase):
         )
 
 
+    def test_local_generation_source_rejects_dirty_worktree(self):
+        (self.local / "untracked-local-manifest-input.txt").write_text(
+            "uncommitted input\\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(
+            dlc_prepare.RoutingDLCPreparePlanError,
+            "local generation source must have a clean worktree",
+        ):
+            self.build("local")
+
     def test_generation_snapshot_apply_checks_out_exact_planned_commit(self):
         with mock.patch.object(
             dlc_prepare, "_github_source",
