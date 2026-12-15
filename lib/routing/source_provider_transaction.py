@@ -192,18 +192,11 @@ def _read_journal(path: Path, provider_path: Path, override_path: Path) -> dict[
             raise ProviderTransactionRecoveryRequired(f"provider transaction journal is missing {key} state")
         for field in ("before_sha256", "after_sha256"):
             value = entry.get(field)
-            if not isinstance(value, str) or len(value) != 64:
+            if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
                 raise ProviderTransactionRecoveryRequired(f"provider transaction journal has an invalid {field}")
-        for field in ("backup_name", "stage_name"):
+        for field, suffix in (("backup_name", "backup"), ("stage_name", "stage")):
             value = entry.get(field)
-            if value is not None and (
-                not isinstance(value, str)
-                or Path(value).name != value
-                or value not in {
-                    f".{target.name}.{operation_id}.backup",
-                    f".{target.name}.{operation_id}.stage",
-                }
-            ):
+            if value is not None and value != f".{target.name}.{operation_id}.{suffix}":
                 raise ProviderTransactionRecoveryRequired(f"provider transaction journal has an unsafe {field}")
     return doc
 
