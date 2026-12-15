@@ -163,7 +163,7 @@ def validate_provider_document(value: Any) -> dict[str, Any]:
     if type(value["schema_version"]) is not int or value["schema_version"] != 1:
         raise GeoIPProviderError("Unsupported GeoIP provider schema_version")
     provider_id = value["provider_id"]
-    if provider_id not in {"xray-rules-dat", "custom"}:
+    if not isinstance(provider_id, str) or provider_id not in {"xray-rules-dat", "custom"}:
         raise GeoIPProviderError("Unsupported GeoIP provider_id")
     repository = value["repository"]
     parsed = urlsplit(repository) if isinstance(repository, str) else None
@@ -182,7 +182,7 @@ def validate_provider_document(value: Any) -> dict[str, Any]:
     asset = value["asset"]
     if not isinstance(release, str) or not _RELEASE_RE.fullmatch(release):
         raise GeoIPProviderError("GeoIP release must be an immutable release tag")
-    if edition not in {"lite", "full", "custom"}:
+    if not isinstance(edition, str) or edition not in {"lite", "full", "custom"}:
         raise GeoIPProviderError("GeoIP edition must be lite, full, or custom")
     if not isinstance(asset, str) or not _ASSET_RE.fullmatch(asset):
         raise GeoIPProviderError("GeoIP asset must be a .dat filename")
