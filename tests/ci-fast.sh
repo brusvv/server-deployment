@@ -44,7 +44,7 @@ python3 -m py_compile \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
-  lib/routing/geoip_provider.py \\
+  lib/routing/geoip_provider.py \
   lib/routing/source_provider_transaction.py \
   lib/routing/generation_source.py \
   lib/management/action_contracts.py \
@@ -99,7 +99,7 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
-  tests/geoip-provider.py \\
+  tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
