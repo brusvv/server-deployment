@@ -809,3 +809,69 @@ Exact reviewed HEAD: `9067f210c85aff5b595f99dd5f00137b3bff94cf`.
 - PR #18 remains open, Draft and unmerged. No production changes.
 
 Next: add unique top-level contract AST regression; add typed config observations as a new plan schema version without changing v1/v2 digests; implement no-follow config reads and absent-file markers; define lock-time config revalidation; then implement lease-aware exact-commit writers and the partial/recovery fault matrix. TUI/Dispatcher migration remains blocked until those tests pass.
+
+ 
+## Current source checkpoint — exact branch HEAD `f6835ee21bd868cb2c7264a677b6224fb7a3090a` (2026-12-15)
+
+This is the current handoff and supersedes the earlier current-state measurements at `57ca31e` and `decc083`. Older sections remain historical evidence.
+
+### Branch, PR and CI
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR [#18](https://github.com/brusvv/server-deployment/pull/18): open, Draft, mergeable; its current base is `feature/sni-cutover-manager-design`.
+- Current HEAD: `f6835ee21bd868cb2c7264a677b6224fb7a3090a`, commit `test(geoip): cover crash recovery across durable phases`.
+- Recursive tree: 390 entries, 337 tracked blobs and 98 Markdown files.
+- Exact-HEAD CI: push shell checks [49447902834](https://github.com/brusvv/server-deployment/actions/runs/49447902834), PR shell checks [49447911453](https://github.com/brusvv/server-deployment/actions/runs/49447911453), and Remnawave user migration fixtures [49447911545](https://github.com/brusvv/server-deployment/actions/runs/49447911545) all completed successfully. These are repository test results, not live VPS or client acceptance.
+
+### Management UI / action inventory
+
+- `config/management-actions.json`: 30 registered actions — 25 read-only and five mutating.
+- `config/management-menu-actions.json`: 60 menu callsites and 56 distinct action IDs.
+- 32 callsites use the shared dispatcher; 28 remain legacy-direct.
+- All 24 catalogued read-only callsites use the shared dispatcher.
+- The menu catalog has 35 mutating callsites: eight use the dispatcher and 27 remain direct. One destructive callsite remains direct and fail-closed.
+- The eight migrated mutating callsites are: `backup.create`; four Generation source-selection callsites; `routing.sources.edit`; `routing.dlc.prepare`; and `routing.sources.provider.select`.
+- All five registered mutating actions remain TUI-only. Mutating CLI exposure is still disabled.
+
+The JSON registry and menu catalog remain metadata around handwritten Bash allow-lists; the CLI router is separately handwritten. The task-oriented target menu is not implemented. The catalog is still not a complete navigation, visibility/state-probe, subprocess or external-tool-handoff graph.
+
+### Completed mutation workflows
+
+**Pinned DLC preparation — `routing.dlc.prepare`.** The current menu callsite is on the shared dispatcher. The backend builds a versioned plan for the Generation snapshot and pinned DLC checkout, binds secure config/manifest observations and immutable desired commits, applies each resource under its own retained sibling lock, and verifies the exact resulting commit. Generation and DLC outcomes are preserved independently; a Generation success followed by a DLC failure is reported as `PARTIAL`, while ambiguous resource rollback/cleanup is `RECOVERY_REQUIRED`. Existing checkouts are guarded by fast-forward policy. This is not a cross-resource atomic transaction and has no durable operation journal; interruption is reconciled by building a fresh plan from observed state.
+
+**GeoSite provider selection — `routing.sources.provider.select`.** The current menu callsite is on the shared dispatcher. Provider configuration and Client Whitelist overrides are treated as one reviewed two-file transaction: deterministic lock ordering, exact path/content fingerprints, staged candidates and verified backups, durable journal phases, read-back, rollback and recovery on the next apply. It does not rebuild the Client Whitelist artifact, synchronize Panel templates or change firewall state.
+
+**Client Whitelist artifact pair.** The artifact and provenance sidecar now have a dedicated local transaction with a journal, staged publication, read-back, rollback/recovery and no-follow override reads. This is only the local artifact pair. The full Generation/DLC/provider/manifest/manual-source/RU-zone input set is not yet captured under one typed preview plan and continuous lock lease; Panel template synchronization is a separate resource. The update action remains legacy-direct, and its partial-result semantics still need to distinguish local publication from Panel synchronization.
+
+### GeoIP / GeoSite separation
+
+- GeoIP is explicitly the Xray-compatible `geoip.dat` binary, not a CIDR list or RU-zone snapshot. GeoIP and GeoSite have independent formats, schemas, provider state and provenance.
+- `lib/routing/geoip_provider.py` provides Xray GeoIPList protobuf validation, release/asset/checksum verification, available-tag enumeration and a read-only digest-bound preview plan. The built-in source is XTLS/Xray-rules-dat with explicit Lite/Full assets.
+- `lib/routing/geoip_cache.py` provides an isolated journaled transaction for the private GeoIP provider document plus a managed cache artifact. It revalidates the preview, stages and verifies both resources, fsyncs durable state, rolls back or reports recovery-required, and can reconcile interrupted transactions.
+- The result explicitly reports `runtime_active: false`. There is no GeoIP action in the action registry/menu and no CLI/dispatcher exposure. The cache is not installed into the effective Xray/Remnawave Resource Directory; there is no Config Profile mutation or service reload.
+
+The GeoIP orphan cleanup currently removes only matching private, regular, single-link, owner-owned stage/backup/restore files older than 24 hours, under the GeoIP lock, and considers at most 128 matching candidates per target directory. The current loop does not impose a separate hard limit on all unrelated directory entries traversed; this remains a small bounded-scan hardening item, not a reason to describe the cleanup as a general temp-file cleaner.
+
+### Architecture and remaining gaps
+
+- The routing control-plane target and workstream docs are design artifacts. They define typed source/client/capability models, per-target deployment outcomes and control-plane boundaries; they are not yet a unified runtime compiler/deployer.
+- The legacy top-level management menu remains. TUI/CLI workflow convergence, registry-derived dispatch and screen-only presentation are incomplete.
+- Configuration source-of-truth migration is incomplete; legacy `*.env` readers/writers remain.
+- The 27 remaining mutating legacy callsites include Client Whitelist update/reconcile/apply/disable, Response Rules, Server Guard/nftables apply, source-update operations, HAProxy/Xray inbound setup, WARP, Bridge, Remnawave API setup and user migration.
+- Component uninstall and backup restore remain fail-closed. Ownership proof, staged restore, recovery and disposable-VM acceptance are still required.
+- MTProxyL/HAProxy runtime inspector and isolated PROXY v1/v2 acceptance do not prove a full VLESS/REALITY handshake, production Nginx client-IP preservation, public :443 cutover or live traffic.
+
+### Updated completion estimate
+
+Estimated overall repository refactor completion: **about 50% (reasonable uncertainty range: 47–53%)**. This is a weighted engineering estimate, not a LOC, file-count or action-count ratio. It is up from the previous 45% estimate because two additional high-risk mutation workflows are now plan/recovery-gated and migrated to the shared dispatcher, and the isolated GeoIP provider/cache backend has gained crash-recovery coverage. The remaining half is substantial: most mutating callsites, CLI/TUI convergence, target navigation, full Client Whitelist orchestration, runtime activation, configuration/ownership work, restore/uninstall and disposable-environment acceptance remain incomplete.
+
+### Recommended next implementation order
+
+1. Complete the Client Whitelist build plan: bind all source inputs and exact parsed bytes; acquire a documented ordered lock lease through expansion and local publication; then model Panel synchronization as a separate outcome and migrate the action.
+2. Finish GeoIP journal fault injection/path-race review, then add inspect/preview/apply/recover action contracts without enabling runtime activation. Runtime Resource Directory integration must be a separate audited change.
+3. Continue the mutation inventory by resource lifecycle; do not bulk-migrate legacy actions or expose mutating CLI routes prematurely.
+4. Unify TUI/CLI dispatch and normalized result rendering, then implement the agreed task-oriented navigation.
+5. Finish configuration source-of-truth and ownership contracts; keep restore/uninstall disabled until their recovery gates pass.
+6. Run disposable-VM, live Panel/API, two-node cascade and real client-traffic acceptance separately from repository CI.
+
+No VPS, Panel, node, service, firewall or production configuration was changed as part of this repository checkpoint.
