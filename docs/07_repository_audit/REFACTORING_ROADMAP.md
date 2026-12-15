@@ -1041,3 +1041,25 @@ Next bounded steps:
 8. Update the action inventory, management menu inventory and this roadmap with exact-head evidence after CI passes.
 
 No menu migration, no Panel API mutation, no VPS/service/firewall changes and no production deployment have been performed in this slice.
+
+## 32. Client Whitelist input-read hardening (2026-12-15)
+
+### Changes
+
+- `lib/routing/domain_sources.py::load_source_override()` now opens the override with `O_NOFOLLOW` (where supported), validates the opened descriptor with `fstat`, enforces regular-file type, mode 0600, private parent directory and the 256 KiB limit, then parses the exact bytes read from that descriptor.
+- The read loop is bounded independently of the initial `st_size`, so growth during reading cannot bypass the size limit.
+- `tests/domain-sources.py` now includes a symlink rejection regression for the override reader.
+- `tests/whitelist-api.py` transaction fixtures now update the provenance expansion counts when constructing modified candidate lists. This ensures injected publication/rollback failures reach the transaction code instead of being rejected by the earlier provenance validator.
+
+### Exact GitHub state
+
+- `8f62f2da04aa1bbeed0dfdf52cb17552b38d4993` — correct transaction fixture expansion counts and remove redundant local import.
+- `317d27923c44552bff8aedbc23080e4b690c4b77` — no-follow descriptor read for domain overrides.
+- `3cf0dfd156a8af774ed31f2ed12767b3010346d5` — symlink regression and current observed branch/PR head.
+- Current PR #18 checks for `3cf0dfd` are in progress/pending; no PASS is claimed for this head yet.
+
+### Remaining security boundary
+
+The override reader now binds the parsed bytes to a no-follow file descriptor, but this does not yet provide a single lock lease across Generation config, provider config, source manifest, manual source files, overrides, DLC checkout and RU-zone snapshot. The whitelist build must still capture all those exact inputs into a typed preview plan and revalidate them while holding the relevant source locks through expansion and local publication. Do not migrate the menu or claim a complete stale-plan guarantee until that lease and its fault-injection coverage exist.
+
+Next implementation: introduce a typed Client Whitelist build plan that records target paths, present/absent fingerprints, pinned Generation/DLC commits, manifest/provider/override/manual-file digests and RU-zone digest; then define a single ordered lock acquisition/release contract and tests for lock contention and input mutation between preview and apply.
