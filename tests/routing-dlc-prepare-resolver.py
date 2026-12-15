@@ -187,6 +187,8 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(git(self.snapshot, "status", "--porcelain"), "")
 
     def test_generation_snapshot_lock_is_held_during_clone_mutation(self):
+        real_run = subprocess.run
+        observed_lock = {"held": False}
         with mock.patch.object(
             dlc_prepare, "_github_source",
             return_value=(self.commit, self.manifest),
@@ -194,26 +196,24 @@ class ResolverTests(unittest.TestCase):
             dlc_prepare.generation_source, "MANIFEST_RELATIVE", Path("tracked.txt"),
         ):
             plan = self.build("github", self.bare.as_uri())
-        generation_resource = next(
-            item for item in plan.resources if item.resource_id == "checkout:generation"
-        )
-        lock_path = dlc_prepare._resource_lock_path(generation_resource)
-        real_run = subprocess.run
-        observed_lock = {"held": False}
+            generation_resource = next(
+                item for item in plan.resources if item.resource_id == "checkout:generation"
+            )
+            lock_path = dlc_prepare._resource_lock_path(generation_resource)
 
-        def inspect_lock_then_run(args, *positional, **kwargs):
-            if args[:2] == ["git", "clone"]:
-                fd = os.open(lock_path, os.O_RDWR)
-                try:
-                    with self.assertRaises(BlockingIOError):
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    observed_lock["held"] = True
-                finally:
-                    os.close(fd)
-            return real_run(args, *positional, **kwargs)
+            def inspect_lock_then_run(args, *positional, **kwargs):
+                if args[:2] == ["git", "clone"]:
+                    fd = os.open(lock_path, os.O_RDWR)
+                    try:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        observed_lock["held"] = True
+                    finally:
+                        os.close(fd)
+                return real_run(args, *positional, **kwargs)
 
-        with mock.patch.object(dlc_prepare.subprocess, "run", side_effect=inspect_lock_then_run):
-            outcome = dlc_prepare.apply_generation_snapshot(plan)
+            with mock.patch.object(dlc_prepare.subprocess, "run", side_effect=inspect_lock_then_run):
+                outcome = dlc_prepare.apply_generation_snapshot(plan)
 
         self.assertTrue(observed_lock["held"])
         self.assertEqual(outcome.status, "succeeded")
