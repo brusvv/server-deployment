@@ -1024,7 +1024,7 @@
         "python3",
         "git"
       ],
-      "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, clean local Generation source enforcement, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
+      "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, same-bytes local manifest parsing/fingerprinting while preserving dirty-source observation, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
     }
   ],
   "required_coverage": [
