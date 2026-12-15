@@ -11,9 +11,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 import tempfile
+import time
 from typing import Any, Callable
 
 from routing.geoip_provider import (
@@ -37,6 +39,8 @@ DEFAULT_CACHE_FILE = DEFAULT_STATE_DIR / "routing" / "cache" / "geoip.dat"
 DEFAULT_TRANSACTION_DIR = DEFAULT_STATE_DIR / "routing" / "geoip-transactions"
 _ABSENT = "absent"
 _MAX_JOURNAL_BYTES = 64 * 1024
+_ORPHAN_MIN_AGE_SECONDS = 24 * 60 * 60
+_MAX_ORPHANS_PER_DIRECTORY = 128
 _PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
 
 
@@ -244,6 +248,52 @@ def _discard_unjournaled(entries: dict[str, dict[str, Any]], config: Path, artif
         _fsync_dir(target.parent)
 
 
+def _cleanup_orphaned_stages(config: Path, artifact: Path, *, now: float | None = None) -> int:
+    """Prune only old, private, single-link transaction temps when no journal exists.
+
+    A 24-hour grace period avoids racing external maintenance and makes this a
+    bounded leak-prevention mechanism, not a general-purpose temp-file cleaner.
+    """
+    cutoff = (time.time() if now is None else now) - _ORPHAN_MIN_AGE_SECONDS
+    removed = 0
+    for target in (config, artifact):
+        pattern = re.compile(
+            rf"\\.{re.escape(target.name)}\\.[0-9a-f]{{32}}\\.(?:backup|stage|restore)(?:\\.[A-Za-z0-9_-]+)?"
+        )
+        try:
+            entries = list(os.scandir(target.parent))
+        except FileNotFoundError:
+            continue
+        inspected = 0
+        changed = False
+        for entry in entries:
+            if inspected >= _MAX_ORPHANS_PER_DIRECTORY:
+                break
+            if not pattern.fullmatch(entry.name):
+                continue
+            inspected += 1
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or info.st_mtime > cutoff
+                    or info.st_mode & 0o077
+                ):
+                    continue
+                os.unlink(entry.path)
+                removed += 1
+                changed = True
+            except FileNotFoundError:
+                continue
+            except OSError:
+                continue
+        if changed:
+            _fsync_dir(target.parent)
+    return removed
+
+
 def _cleanup(journal: Path, doc: dict[str, Any], config: Path, artifact: Path) -> None:
     for key, target in (("config", config), ("artifact", artifact)):
         for field in ("backup_name", "stage_name"):
@@ -370,6 +420,7 @@ def apply_geoip_preview_plan(
     fd = _lock(tx_dir)
     try:
         _recover_locked(config, artifact, journal)
+        _cleanup_orphaned_stages(config, artifact)
         revalidate_geoip_preview_plan(plan)
         if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
             raise GeoIPTransactionError("GeoIP apply requires verified Xray release metadata")
@@ -547,7 +598,8 @@ def recover_geoip_cache_transaction(
     journal = tx_dir / "geoip-cache.transaction.json"
     try:
         _recover_locked(config, artifact, journal)
-        return {"recovered": True, "journal": str(journal), "runtime_active": False}
+        removed_orphans = _cleanup_orphaned_stages(config, artifact)
+        return {"recovered": True, "orphaned_temps_removed": removed_orphans, "journal": str(journal), "runtime_active": False}
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
