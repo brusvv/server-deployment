@@ -112,3 +112,28 @@ Do not expose a CLI action until:
 - status/preview can distinguish cached from runtime-active data.
 
 Do not claim runtime activation until the actual RemnaNode/Xray Resource Directory, mount persistence, ownership and restart/reload contract have been verified independently and explicitly approved.
+
+## Implementation checkpoint (2026-12-15)
+
+The first isolated transaction implementation now exists in `lib/routing/geoip_cache.py`.
+
+Implemented:
+- Dedicated GeoIP lock and journal, independent from Client Whitelist transaction files.
+- Strict target layout under one private state root:
+  - `routing/sources/geoip-provider.yaml`
+  - `routing/cache/geoip.dat`
+  - `routing/geoip-transactions/geoip-cache.transaction.json`
+- Private directory/file modes, no-follow regular-file reads, symlink rejection and hard-link alias rejection for the two targets.
+- Revalidation of the preview plan while holding the exclusive lock.
+- Independent validation of release identity, approved upstream asset/checksum URL identities, binary size, protobuf inventory, SHA-256, selected tags and candidate config digest.
+- Adjacent staged files/backups, durable journal phases, atomic per-file replacement, directory fsync, read-back verification, rollback and crash recovery.
+- Recovery refuses unsafe journal targets and preserves recovery material when rollback cannot be proven.
+- Result explicitly returns `runtime_active: false`; this is cache publication only.
+
+Offline regression coverage now exercises successful publication, stale-plan rejection, simulated process interruption after the first replacement, recovery to the original absent state, and rollback after failure following the second replacement. `tests/ci-fast.sh` now includes the new module in `py_compile`.
+
+Still required before acceptance:
+- Exact-head Fast/static and Integration/filesystem CI must pass.
+- Expand fault injection across every journal/rename/cleanup boundary, plus symlink, hard-link, lock-contention and unrelated-state preservation tests.
+- Audit cleanup semantics for pre-journal interruption (orphaned temporary files are harmless to target consistency but may require bounded garbage collection).
+- Do not expose a CLI/dispatcher action until transaction and recovery semantics are fully tested.
