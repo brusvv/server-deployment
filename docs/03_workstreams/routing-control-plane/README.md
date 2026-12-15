@@ -29,6 +29,29 @@ Do not duplicate these systems. First map their responsibilities and contracts.
 - [Sidegate](https://github.com/MeafQ/sidegate) — reusable rulesets, route explanation, monitoring and failover UX.
 - [Remnawave Profile Editor UI](https://github.com/Xcode24/remnawave-profile-editor-ui) — visual editing ideas; validate implementation independently.
 
+## Client ecosystem scope
+
+Treat runtime/core, application, subscription format and routing-rule transport as separate dimensions.
+
+Primary compiler targets (P0):
+
+- **Mihomo YAML** — modern Clash-family clients: Clash Verge Rev, FlClash/FlClashX, Clash Meta for Android, Clash Mi, Koala Clash, Flowvy, Prizrak-Box, Rabbit Hole.
+- **sing-box JSON** — sing-box, NekoBox, Karing, Throne, Husi, DeskBox and other clients based on sing-box.
+- **Xray JSON** — Happ, INCY, V2rayTun, V2rayN and other Xray clients that accept a full JSON configuration.
+- **Base64 share links** — broad URI-subscription compatibility, including clients such as Shadowrocket, V2Box and Streisand. This carries nodes, not a complete routing policy.
+
+Additional explicit compatibility targets:
+
+- **Stash YAML** — dedicated target, not silently mapped to Mihomo.
+- **Legacy Clash YAML** — compatibility-only for an explicitly selected legacy core.
+- **v2rayN custom routing JSON** — separate remote rules channel; not the Base64 subscription body.
+- **V2Ray-style JSON** — optional legacy adapter only with a verified consumer.
+- **Surge / Loon / Quantumult X / native Shadowrocket rules** — future app-specific adapters after verifying each syntax and remote-update mechanism.
+
+The examples are not an exhaustive supported-client promise. Add a versioned client capability registry: app, core, version, output format, rule import channel, protocol support, remote ruleset support, DNS behavior and known limitations. App names and User-Agent strings are hints, not the canonical compiler target.
+
+Official reference: [Remnawave client list](https://docs.rw/clients/), [Templates and core format families](https://docs.rw/learn-en/templates/).
+
 ## Work phases
 
 1. Baseline inventory and current/target mapping.
