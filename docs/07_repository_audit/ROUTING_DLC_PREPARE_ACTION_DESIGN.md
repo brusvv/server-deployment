@@ -1,7 +1,7 @@
 # Routing DLC prepare — action and resource lifecycle design
 
 **Date:** 2026-12-15  
-**Reviewed code HEAD:** `6989b46113ae17024a37a9393d75b56004e6f1b9`  
+**Reviewed code HEAD:** `e42916f0cd483bc0b2c38808625079018aeffb94`  
 **Branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Status:** resolver, both resource apply primitives, orchestration, TUI-only CLI boundary, action registry, allow-listed dispatcher and menu migration implemented; CI validation is pending.
 
