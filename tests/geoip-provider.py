@@ -477,4 +477,51 @@ with tempfile.TemporaryDirectory() as temp:
     assert fresh.exists()
     assert unrelated.exists()
 
+
+
+# Crash matrix: every durable pre-commit phase must recover the original pair.
+for crash_point in ("prepared", "applying", "config_published", "artifact_published"):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+        artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+        transaction_dir = root / "state" / "routing" / "geoip-transactions"
+        config_path.parent.mkdir(parents=True)
+        artifact_path.parent.mkdir(parents=True)
+        write_provider_config(base, path=config_path)
+        artifact_path.write_bytes(b"pre-transaction cache bytes")
+        os.chmod(artifact_path, 0o600)
+        before_config = config_path.read_bytes()
+        before_artifact = artifact_path.read_bytes()
+        plan = build_geoip_preview_plan(
+            discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+        )
+
+        class CrashAtDurableBoundary(BaseException):
+            pass
+
+        def crash_at_boundary(checkpoint: str) -> None:
+            if checkpoint == crash_point:
+                raise CrashAtDurableBoundary(checkpoint)
+
+        try:
+            apply_geoip_preview_plan(
+                plan, discovered, downloaded,
+                transaction_dir=transaction_dir,
+                fault_hook=crash_at_boundary,
+            )
+        except CrashAtDurableBoundary:
+            pass
+        else:
+            raise AssertionError(f"fault injection did not interrupt at {crash_point}")
+
+        journal = transaction_dir / "geoip-cache.transaction.json"
+        assert journal.is_file(), f"{crash_point}: durable journal must remain"
+        recover_geoip_cache_transaction(
+            config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+        )
+        assert config_path.read_bytes() == before_config, f"{crash_point}: config not restored"
+        assert artifact_path.read_bytes() == before_artifact, f"{crash_point}: cache not restored"
+        assert not journal.exists(), f"{crash_point}: recovered journal was not cleaned"
+
 print("Xray GeoIP provider contract and protobuf validation passed.")
