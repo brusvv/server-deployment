@@ -183,6 +183,9 @@ def _read_journal(path: Path, provider_path: Path, override_path: Path) -> dict[
         raise ProviderTransactionRecoveryRequired(f"provider transaction journal targets unexpected paths: {path}")
     if doc.get("phase") not in {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}:
         raise ProviderTransactionRecoveryRequired(f"provider transaction journal has an invalid phase: {path}")
+    operation_id = doc.get("operation_id")
+    if not isinstance(operation_id, str) or len(operation_id) != 32 or any(ch not in "0123456789abcdef" for ch in operation_id):
+        raise ProviderTransactionRecoveryRequired(f"provider transaction journal has an invalid operation ID: {path}")
     for key, target in (("provider", provider_path), ("override", override_path)):
         entry = doc.get(key)
         if not isinstance(entry, dict):
@@ -196,7 +199,10 @@ def _read_journal(path: Path, provider_path: Path, override_path: Path) -> dict[
             if value is not None and (
                 not isinstance(value, str)
                 or Path(value).name != value
-                or not value.startswith("." + target.name + ".")
+                or value not in {
+                    f".{target.name}.{operation_id}.backup",
+                    f".{target.name}.{operation_id}.stage",
+                }
             ):
                 raise ProviderTransactionRecoveryRequired(f"provider transaction journal has an unsafe {field}")
     return doc
@@ -250,33 +256,36 @@ def _cleanup_journal(parent: Path, journal_path: Path, doc: dict[str, Any]) -> N
 def _recover_locked(provider_path: Path, override_path: Path) -> None:
     parent = provider_path.parent
     journal = _journal_path(parent)
-    doc = _read_journal(journal, provider_path, override_path)
-    if doc is None:
-        return
-    if doc["phase"] == "COMMITTED":
-        if (
-            _current_matches(provider_path, doc["provider"]["after_sha256"])
-            and _current_matches(override_path, doc["override"]["after_sha256"])
-        ):
-            _cleanup_journal(parent, journal, doc)
-            return
-    if doc["phase"] == "ROLLED_BACK":
-        if (
-            _current_matches(provider_path, doc["provider"]["before_sha256"])
-            and _current_matches(override_path, doc["override"]["before_sha256"])
-        ):
-            _cleanup_journal(parent, journal, doc)
-            return
     try:
+        doc = _read_journal(journal, provider_path, override_path)
+        if doc is None:
+            return
+        if doc["phase"] == "COMMITTED":
+            if (
+                _current_matches(provider_path, doc["provider"]["after_sha256"])
+                and _current_matches(override_path, doc["override"]["after_sha256"])
+            ):
+                _cleanup_journal(parent, journal, doc)
+                return
+        if doc["phase"] == "ROLLED_BACK":
+            if (
+                _current_matches(provider_path, doc["provider"]["before_sha256"])
+                and _current_matches(override_path, doc["override"]["before_sha256"])
+            ):
+                _cleanup_journal(parent, journal, doc)
+                return
         _restore_entry(parent, provider_path, doc["provider"])
         _restore_entry(parent, override_path, doc["override"])
         doc["phase"] = "ROLLED_BACK"
         _write_journal(journal, doc)
         _cleanup_journal(parent, journal, doc)
+    except ProviderTransactionRecoveryRequired:
+        raise
     except Exception as exc:
-        doc["phase"] = "RECOVERY_REQUIRED"
         try:
-            _write_journal(journal, doc)
+            if "doc" in locals() and isinstance(doc, dict):
+                doc["phase"] = "RECOVERY_REQUIRED"
+                _write_journal(journal, doc)
         except Exception:
             pass
         raise ProviderTransactionRecoveryRequired(
