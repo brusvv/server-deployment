@@ -43,12 +43,12 @@ Primary compiler targets (P0):
 Additional explicit compatibility targets:
 
 - **Stash YAML** — dedicated target, not silently mapped to Mihomo.
-- **Legacy Clash YAML** — compatibility-only for an explicitly selected legacy core.
+- **Legacy Clash YAML** — separate Remnawave response/template type `CLASH`; retain as a compatibility target for clients proven to require the old Clash format/core. Do not select based on the word “Clash” in an app name.
 - **v2rayN custom routing JSON** — separate remote rules channel; not the Base64 subscription body.
 - **V2Ray-style JSON** — optional legacy adapter only with a verified consumer.
 - **Surge / Loon / Quantumult X / native Shadowrocket rules** — future app-specific adapters after verifying each syntax and remote-update mechanism.
 
-The examples are not an exhaustive supported-client promise. Add a versioned client capability registry: app, core, version, output format, rule import channel, protocol support, remote ruleset support, DNS behavior and known limitations. App names and User-Agent strings are hints, not the canonical compiler target.
+The examples are not an exhaustive supported-client promise. Keep Remnawave `MIHOMO` and `CLASH` as separate response/template types: official Response Rules list both, and the official template catalog contains `Default Mihomo` and `Default Clash`. The default SRR config uses distinct Mihomo-client and Clash-core matchers. Add a versioned client capability registry: app, core, version, output format, Remnawave response type, template type, rule import channel, protocol support, remote ruleset support, DNS behavior and known limitations. App names and User-Agent strings are hints, not the canonical compiler target.
 
 Official reference: [Remnawave client list](https://docs.rw/clients/), [Templates and core format families](https://docs.rw/learn-en/templates/).
 
