@@ -386,4 +386,40 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("GeoIP apply accepted a symlink cache target")
 
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+
+    def fail_during_committed_cleanup(checkpoint: str) -> None:
+        if checkpoint == "committed":
+            raise RuntimeError("injected cleanup interruption")
+
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+            fault_hook=fail_during_committed_cleanup,
+        )
+    except GeoIPRecoveryRequired as exc:
+        assert "committed" in str(exc)
+    else:
+        raise AssertionError("GeoIP transaction hid a committed cleanup failure")
+
+    journal = transaction_dir / "geoip-cache.transaction.json"
+    assert journal.exists()
+    assert artifact_path.read_bytes() == downloaded
+    committed_config, _ = load_provider_config(config_path)
+    assert committed_config["tags"] == ["ru"]
+    recover_geoip_cache_transaction(
+        config_path=config_path, artifact_path=artifact_path, transaction_dir=transaction_dir,
+    )
+    assert artifact_path.read_bytes() == downloaded
+    assert not journal.exists()
+
 print("Xray GeoIP provider contract and protobuf validation passed.")
