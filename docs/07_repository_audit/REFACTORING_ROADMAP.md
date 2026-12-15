@@ -1246,3 +1246,9 @@ No production, VPS, Panel, firewall or live source data was changed in this inve
 2. Expand fault-injection coverage for all durable journal/rename/cleanup boundaries, plus lock contention, symlink/hard-link attacks and unchanged GeoSite/Client Whitelist state.
 3. Add a bounded orphan-stage cleanup strategy for interruption before the journal is durable.
 4. Only after backend acceptance, design ActionPlan/dispatcher integration; defer CLI/TUI exposure until then.
+
+### Follow-up CI finding — absent-state digest normalization
+
+- The first Fast/static run after adding the transaction module reached the new GeoIP transaction test and exposed a mismatch between the Preview Plan's absent-file representation (`null`) and the transaction journal's explicit absent marker (`absent`).
+- Added a boundary normalizer so plan fingerprints and journal fingerprints compare consistently without changing the public preview schema.
+- The failing run is evidence of a test-discovered implementation defect, not an accepted green result. The fix is on the newer head and requires a fresh exact-head CI run.
