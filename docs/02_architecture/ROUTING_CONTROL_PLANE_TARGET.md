@@ -314,21 +314,32 @@ Support a configurable default policy for requests that match no custom client v
 
 There must be exactly one clearly identified catch-all/fallback behavior per response-routing scope. Never silently send an unknown client a template whose format is unverified. Show fallback selection and its impact in the preview.
 
+#### Where the interface lives
+
+This feature belongs to the existing **server-deployment Management TUI/CLI**, not to a new web dashboard.
+
+- **Current transitional location:** `manage.sh` → `Routing & Protection` → `Client subscriptions`. The current TUI already has this submenu for client routing configuration and Remnawave template inspection. Add the Client Registry as a child screen there only if implementing before the broader navigation refactor.
+- **Target location after the agreed navigation refactor:** `manage.sh` → `Remnawave` → `Subscriptions & Templates` → `Client applications & formats`. Client identification and Response Rule/template mapping belong with subscription delivery.
+- Keep generated client routing policies, routing sources and Explain Route under `Routing & Protection` → `Client routing`. The two screens link to each other but remain separate domains.
+- **CLI:** expose non-interactive counterparts through `manage.sh` command routes and the same stable action IDs. Example future grammar: `manage.sh remnawave clients list --json`, `... clients add --from-file <path>`, `... clients test-match --headers <path> --json`, `... clients preview`, `... clients apply --plan`. These are target examples, not currently implemented commands.
+- There is no separate browser UI in this design. Do not introduce a web server, frontend framework, database or new management plane for this feature.
+
+The TUI is a text wizard over the existing SSH terminal. It should ask for one field at a time, show valid choices for known compilers and formats, and accept arbitrary client display names and matcher strings. Advanced users may import/export a versioned YAML or JSON record; hand-editing the file should not be required for ordinary use.
+
 #### Registry UI / operator flow
 
-The Routing UI should expose:
+1. **List clients** — show name, variant count, detected signature, compiler/format, template, status and last verification.
+2. **Add client** — enter any display name and optional vendor.
+3. **Add variant** — e.g. Android / iOS / desktop / legacy; allow multiple variants.
+4. **Detect client** — choose header, operator, value and case sensitivity; paste sample headers or import a captured request.
+5. **Select runtime and format** — choose an existing compiler target; mark the mapping unverified until tested.
+6. **Select delivery** — choose Remnawave response type/template, or a separately supported URL/ruleset delivery channel.
+7. **Test match** — paste sample request headers and show every matching entry, the winning variant, rule order, collisions and fallback.
+8. **Preview** — show the generated Response Rule, selected template, delivery format and representative output validation.
+9. **Save as disabled draft** — creating or editing a client never mutates live Panel rules automatically.
+10. **Apply / verify** — use the shared operation lifecycle, private backup, plan/confirmation, API write, read-back and delivery checks.
 
-1. **Add client** — enter any display name and optional vendor.
-2. **Add variant** — e.g. Android / iOS / desktop / legacy; allow multiple variants.
-3. **Detect client** — choose header, operator, value and case sensitivity; paste sample headers.
-4. **Select runtime and format** — choose an existing compiler target; mark the mapping unverified until tested.
-5. **Select template** — load available templates from Remnawave and choose the matching one when required.
-6. **Test matching** — show collisions, rule order and the actual winning variant for supplied headers.
-7. **Preview delivery** — show the generated Response Rule, response type, template and representative output-validation result.
-8. **Save disabled / enable after verification** — adding an entry must not immediately rewrite live Response Rules.
-9. **Apply / verify** — use the common deployment lifecycle and read the resulting rules back from Remnawave.
-
-CRUD actions should be exposed through stable action IDs and the same workflows in TUI and CLI. The menu must not make user-defined client names into executable identifiers.
+CRUD actions must have stable action IDs and identical domain workflows behind TUI and CLI. The menu must not make user-defined client names into executable identifiers.
 
 #### Capability and compatibility states
 
