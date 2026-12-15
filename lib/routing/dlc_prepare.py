@@ -310,7 +310,7 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
                 # a partial directory when transport or checkout setup fails.
                 created = True
                 subprocess.run(
-                    ["git", "clone", "--quiet", "--no-checkout", "--depth=1",
+                    ["git", "clone", "--quiet", "--no-checkout",
                      "--single-branch", "--branch", expected.requested_ref,
                      expected.repository, str(target)],
                     check=True, capture_output=True, text=True, timeout=180,
@@ -319,7 +319,7 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
             current_origin = _git(target, "remote", "get-url", "origin")
             if _canonical_remote(current_origin) != _canonical_remote(expected.repository):
                 raise RoutingDLCPreparePlanError("generation snapshot origin changed during apply")
-            _git(target, "fetch", "--quiet", "--depth=1", "origin", expected.desired_commit,
+            _git(target, "fetch", "--quiet", "origin", expected.desired_commit,
                  timeout=180)
             fetched_commit = _git(target, "rev-parse", "--verify", expected.desired_commit + "^{commit}")
             if fetched_commit != expected.desired_commit:
@@ -330,6 +330,10 @@ def apply_generation_snapshot(plan: ActionPlanV3) -> ResourceOutcome:
                 _git(target, "rev-parse", "--verify", "HEAD^{commit}")
                 if previous_head else None
             )
+            if previous_head and _git(target, "rev-parse", "--is-shallow-repository") == "true":
+                # A shallow snapshot cannot prove ancestry. Deepen it before
+                # evaluating the fast-forward guard; do not guess from refs.
+                _git(target, "fetch", "--unshallow", "--quiet", "origin", timeout=180)
             if previous_head and previous_head != expected.desired_commit:
                 ancestor = subprocess.run(
                     ["git", "-C", str(target), "merge-base", "--is-ancestor",
