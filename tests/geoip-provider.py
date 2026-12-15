@@ -422,4 +422,32 @@ with tempfile.TemporaryDirectory() as temp:
     assert artifact_path.read_bytes() == downloaded
     assert not journal.exists()
 
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    geoip_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+
+    def concurrent_writer_during_staging(checkpoint: str) -> None:
+        if checkpoint == "artifact_staged":
+            artifact_path.write_bytes(b"concurrent operator update")
+
+    try:
+        apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+            fault_hook=concurrent_writer_during_staging,
+        )
+    except GeoIPTransactionError as exc:
+        assert "changed while staging" in str(exc)
+    else:
+        raise AssertionError("GeoIP apply overwrote a target changed during staging")
+    assert artifact_path.read_bytes() == b"concurrent operator update"
+    assert not config_path.exists()
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
 print("Xray GeoIP provider contract and protobuf validation passed.")
