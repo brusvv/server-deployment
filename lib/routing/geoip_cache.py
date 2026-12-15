@@ -56,6 +56,14 @@ def _plan_digest(value: Any) -> str:
     return _ABSENT if value is None else value
 
 
+def _fsync_file(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
     try:
@@ -135,6 +143,7 @@ def _write_journal(path: Path, document: dict[str, Any]) -> None:
     try:
         os.replace(stage, path)
         os.chmod(path, 0o600)
+        _fsync_file(path)
         _fsync_dir(path.parent)
     finally:
         try:
@@ -207,6 +216,7 @@ def _restore(target: Path, entry: dict[str, Any], *, limit: int) -> None:
         try:
             os.replace(stage, target)
             os.chmod(target, 0o600)
+            _fsync_file(target)
             _fsync_dir(target.parent)
         finally:
             try:
@@ -433,6 +443,7 @@ def apply_geoip_preview_plan(
                 _check_path(stage, label="GeoIP staged candidate")
                 os.replace(stage, target)
                 os.chmod(target, 0o600)
+                _fsync_file(target)
                 _fsync_dir(target.parent)
                 doc[key]["stage_name"] = None
                 _write_journal(journal, doc)
