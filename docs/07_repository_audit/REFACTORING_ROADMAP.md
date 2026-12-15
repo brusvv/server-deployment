@@ -2,7 +2,7 @@
 
 **Latest implementation baseline:** `c90c9f63e7766c4b7214feaa90158ac3f8538937` (2026-12-14; push and PR Fast/static + Integration/filesystem passed; PR Migration/API fixtures passed).  
 **Scope:** selected management UI/CLI, ingress discovery/evidence, configuration and lifecycle source paths; this is not a completed file-by-file audit.  
-**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and four mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See [current branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md) and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md).
+**Current disposition:** component uninstall and restore remain fail-closed/disabled rather than fully implemented; configuration foundation is not yet wired into all runtime consumers; all read-only menu actions and four mutating TUI-only actions (`backup.create`, `routing.generation.source.select`, `routing.sources.edit`, `routing.dlc.prepare`) use the shared dispatcher. The DLC workflow now exercises a two-resource `ActionPlanV3`/`ActionResult` lifecycle. See §27 and [Routing DLC prepare design](ROUTING_DLC_PREPARE_ACTION_DESIGN.md) for the current implementation and CI checkpoint.
 
 ## 1. Execution policy
 
@@ -953,8 +953,10 @@ Provider selection (`routing.sources.provider.select`) remains legacy-direct and
 Overall refactor is estimated at **45% complete (40–50% uncertainty)**. This is a weighted estimate, not a claim that 45% of the code or features are complete. Read-only management routing is substantially complete; mutating workflow migration, end-to-end UI/CLI contracts, target navigation and system lifecycle/runtime acceptance remain the major unfinished work.
 
 
-## routing.dlc.prepare — partial outcomes accepted; typed config observations next (2026-12-15)
+## Historical checkpoint — routing.dlc.prepare partial outcomes (2026-12-15)
 
+> Superseded by §27. The earlier contract-only checkpoint below is retained as historical evidence; current resolver, apply primitives, dispatcher migration and exact-HEAD CI are documented in §27.
+ 
 Exact reviewed HEAD: `9067f210c85aff5b595f99dd5f00137b3bff94cf`.
 
 - Removed the duplicate `ResourceOutcome` class definition; only one top-level definition remains.
