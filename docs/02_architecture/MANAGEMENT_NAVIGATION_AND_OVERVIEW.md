@@ -44,6 +44,7 @@ The menu is organized around operator tasks and operational areas, not source fi
 - **Подписки и шаблоны**
   - Subscription Settings and Response Rules;
   - Subscription Templates and the mapping between response formats and templates;
+  - **Client applications & formats** — user-managed client names/variants, request-header matchers, compiler/format mappings, template selection, match testing and fallback;
   - subscription delivery settings and supported client formats.
 - **API и токены доступа**
   - Panel API connection;
@@ -80,7 +81,7 @@ Remnawave Nginx is normally a web/backend integration in the documented topology
 
 ### 2.3 Маршрутизация и защита
 
-- **Клиентская маршрутизация** — Client Whitelist, generated client rules and subscription/template routing data.
+- **Клиентская маршрутизация** — Client Whitelist, generated domain/IP policies, routing sources and Explain Route. Client identity detection and Response Rule/template mapping remain under Remnawave → Подписки и шаблоны; link between the screens without merging their responsibilities.
 - **Источники доменов и списков** — provider selection, local/custom sources, source preview and provenance.
 - **Обновление списков** — schedules, update runs, reports, approval of pending changes and rollback.
 - **Защита Xray** — Xray Server Guard inspection, preview, apply and rollback.
