@@ -976,6 +976,8 @@ with tempfile.TemporaryDirectory() as temp:
         networks=expanded.networks,
         source_metadata=copy.deepcopy(expanded.source_metadata),
     )
+    replacement.source_metadata["expected_expansion"]["combined_suffix_domains"] = len(replacement.suffix_domains)
+    replacement.source_metadata["expected_expansion"]["total_domains"] = len(replacement.suffix_domains) + len(replacement.exact_domains)
     original_replace = dlc_module.os.replace
     failed = {"done": False}
     def fail_second_publication(src, dst):
@@ -1007,7 +1009,8 @@ with tempfile.TemporaryDirectory() as temp:
         networks=expanded.networks,
         source_metadata=copy.deepcopy(expanded.source_metadata),
     )
-    import routing.whitelist.dlc as dlc_module
+    replacement.source_metadata["expected_expansion"]["combined_suffix_domains"] = len(replacement.suffix_domains)
+    replacement.source_metadata["expected_expansion"]["total_domains"] = len(replacement.suffix_domains) + len(replacement.exact_domains)
     original_replace = dlc_module.os.replace
     original_restore = dlc_module._tx_restore
     seen = {"publication": False}
