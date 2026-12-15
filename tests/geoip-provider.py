@@ -595,6 +595,10 @@ def _mutate_bad_journal(document, case):
         document["config"]["backup_name"] = ".geoip-provider.yaml." + document["operation_id"] + ".backup"
     elif case == "backup_name_mismatch":
         document["config"]["backup_name"] = ".geoip-provider.yaml." + document["operation_id"] + ".stage"
+    elif case == "boolean_schema_version":
+        document["schema_version"] = True
+    elif case == "non_string_phase":
+        document["phase"] = []
     else:
         raise AssertionError(f"unknown malformed journal case: {case}")
 
@@ -606,6 +610,8 @@ for malformed_case in (
     "unsafe_stage_name",
     "backup_for_absent_before",
     "backup_name_mismatch",
+    "boolean_schema_version",
+    "non_string_phase",
 ):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
