@@ -144,6 +144,8 @@ else:
 for invalid_raw in (
     b"",
     b"not-a-protobuf",
+    field(1, 0, 1),  # GeoIPList entry must be length-delimited
+    field(1, 2, geoip("ru", (bytes((1, 2, 3, 4)), 32)) + field(1, 0, 1)),
     field(1, 2, field(1, 2, b"ru")),  # entry lacks CIDR
     field(1, 2, field(1, 2, b"ru") + field(2, 2, cidr(b"123", 24))),
     field(1, 2, geoip("bad tag", (bytes((1, 2, 3, 4)), 32))),
