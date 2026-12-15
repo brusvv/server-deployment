@@ -258,7 +258,7 @@ def _cleanup_orphaned_stages(config: Path, artifact: Path, *, now: float | None 
     removed = 0
     for target in (config, artifact):
         pattern = re.compile(
-            rf"\\.{re.escape(target.name)}\\.[0-9a-f]{{32}}\\.(?:backup|stage|restore)(?:\\.[A-Za-z0-9_-]+)?"
+            rf"\.{re.escape(target.name)}\.[0-9a-f]{{32}}\.(?:backup|stage|restore)(?:\.[A-Za-z0-9_-]+)?"
         )
         try:
             entries = list(os.scandir(target.parent))
