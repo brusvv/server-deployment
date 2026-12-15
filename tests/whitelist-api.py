@@ -959,4 +959,90 @@ assert selection.returncode != 0
 assert "select-templates требует интерактивного терминала" in selection.stderr
 assert "requires an interactive TTY" not in selection.stderr
 
+
+# Local artifact/sidecar publication is one journaled resource. Inject a
+# failure after the first replace and verify the exact original pair returns.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    original_artifact = artifact_path.read_bytes()
+    original_sidecar = sidecar_path.read_bytes()
+    expanded = load_generated_expansion(artifact_path)
+    replacement = ExpandedClientList(
+        suffix_domains=expanded.suffix_domains + ("transaction-test.invalid",),
+        exact_domains=expanded.exact_domains,
+        networks=expanded.networks,
+        source_metadata=copy.deepcopy(expanded.source_metadata),
+    )
+    import routing.whitelist.dlc as dlc_module
+    original_replace = dlc_module.os.replace
+    failed = {"done": False}
+    def fail_second_publication(src, dst):
+        if Path(dst) == sidecar_path and not failed["done"]:
+            failed["done"] = True
+            raise OSError("injected sidecar publication failure")
+        return original_replace(src, dst)
+    dlc_module.os.replace = fail_second_publication
+    try:
+        raises(dlc_module.DLCExpansionError, write_expansion, artifact_path, replacement)
+    finally:
+        dlc_module.os.replace = original_replace
+    assert failed["done"]
+    assert artifact_path.read_bytes() == original_artifact
+    assert sidecar_path.read_bytes() == original_sidecar
+    assert load_generated_expansion(artifact_path)
+    assert not dlc_module._tx_journal_path(artifact_path).exists()
+
+# A missing rollback backup is never treated as success: the recovery journal
+# remains visible and the operation fails closed for a later explicit retry.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    expanded = load_generated_expansion(artifact_path)
+    replacement = ExpandedClientList(
+        suffix_domains=expanded.suffix_domains + ("recovery-test.invalid",),
+        exact_domains=expanded.exact_domains,
+        networks=expanded.networks,
+        source_metadata=copy.deepcopy(expanded.source_metadata),
+    )
+    import routing.whitelist.dlc as dlc_module
+    original_replace = dlc_module.os.replace
+    original_restore = dlc_module._tx_restore
+    seen = {"publication": False}
+    def fail_publication_and_restore(src, dst):
+        if Path(dst) == sidecar_path and not seen["publication"]:
+            seen["publication"] = True
+            raise OSError("injected sidecar publication failure")
+        return original_replace(src, dst)
+    def fail_restore(target, entry):
+        raise OSError("injected rollback failure")
+    dlc_module.os.replace = fail_publication_and_restore
+    dlc_module._tx_restore = fail_restore
+    try:
+        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_expansion, artifact_path, replacement)
+    finally:
+        dlc_module.os.replace = original_replace
+        dlc_module._tx_restore = original_restore
+    journal = dlc_module._tx_journal_path(artifact_path)
+    assert journal.is_file()
+    journal_doc = json.loads(journal.read_text(encoding="utf-8"))
+    assert journal_doc["phase"] == "RECOVERY_REQUIRED"
+    # Retry reconciliation with the original restore implementation.
+    dlc_module.recover_expansion_transaction(artifact_path)
+    assert load_generated_expansion(artifact_path)
+    assert not journal.exists()
+
+# Repeated publication of identical expanded data is a semantic no-op for the
+# artifact hash and remains readable; every run gets a fresh provenance time.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    expanded = load_generated_expansion(artifact_path)
+    digest1 = write_expansion(artifact_path, expanded)
+    digest2 = write_expansion(artifact_path, expanded)
+    assert digest1 == digest2
+    assert load_generated_expansion(artifact_path)
+
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
