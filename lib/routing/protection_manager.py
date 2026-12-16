@@ -1159,6 +1159,9 @@ def _client_whitelist_lock_paths(context: dict[str, str]) -> tuple[Path, ...]:
     output = Path(context["artifact.path"])
     paths.append(output.parent / ("." + output.name + ".lock"))
 
+    ru_zone_lock = Path(context["ru_zone.lock_path"])
+    paths.append(ru_zone_lock)
+
     lifecycle_path = Path(context["lifecycle.state_path"])
     paths.append(lifecycle_path.parent / ".client-whitelist-lifecycle.lock")
 
@@ -1245,6 +1248,9 @@ def _client_whitelist_candidate_context(
         "artifact.path": str(output.expanduser().absolute()),
         "lifecycle.state_path": str(lifecycle_state_file.expanduser().absolute()),
         "ru_zone.path": str(ru_zone.expanduser().absolute()),
+        "ru_zone.lock_path": str(
+            remnawave_api.DEFAULT_STATE_DIR / "routing" / "locks" / ".ru-zone.lock"
+        ),
         "ru_zone.policy": "IPv4-only in current Client Whitelist validator",
     }
     for key, value in context.items():
@@ -1371,6 +1377,8 @@ def _client_whitelist_candidate_observations(
 
     implementation_modules = (
         ("implementation.dlc", whitelist_dlc_module),
+        ("implementation.candidate_model", whitelist_candidate_module),
+        ("implementation.protection_manager", sys.modules[__name__]),
         ("implementation.template_renderers", whitelist_renderers_module),
         ("implementation.whitelist_api", whitelist_api_module),
         ("implementation.client_protection", client_protection),
@@ -1380,6 +1388,9 @@ def _client_whitelist_candidate_observations(
         ("implementation.domain_sources", domain_sources_module),
         ("implementation.source_provider", source_provider_module),
         ("implementation.provider_transaction", source_provider_transaction_module),
+        ("implementation.source_auto_update", type("_ModulePath", (), {
+            "__file__": str(Path(__file__).with_name("source_auto_update.py"))
+        })()),
     )
     for resource_id, module in implementation_modules:
         _add_client_whitelist_observation(
