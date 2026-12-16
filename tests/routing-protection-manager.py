@@ -466,39 +466,76 @@ with contextlib.redirect_stderr(io.StringIO()):
         raise AssertionError("Protection manager unexpectedly exposed an apply action")
 
 
-# The unified manager workflow builds first, then syncs the already-active templates.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "a" * 64,
-    "panel_changed": False,
-}) as build, \
-     patch.object(pm.client_protection, "sync_active_client_whitelist", return_value={
-         "mode": "SYNCHRONIZED",
-         "status": "ACTIVE",
-         "changed_templates": 2,
-         "panel_changed": True,
-     }) as sync:
+# The legacy client-update backend entrypoint is now preview-first and fail-closed.
+candidate_preview = {
+    "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
+    "status": "READY",
+    "operation_id": "a" * 32,
+    "plan_sha256": "b" * 64,
+    "artifact_sha256": "c" * 64,
+    "sidecar_sha256": "d" * 64,
+    "candidate_file": "/tmp/candidates/" + "a" * 32 + ".json",
+    "input_count": 12,
+    "panel_preview": {"active": False, "lifecycle_status": "OFF"},
+}
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
+     patch.object(pm, "apply_whitelist_candidate", side_effect=AssertionError("must not mutate before confirmation")):
     result = pm.update_whitelist_and_templates(
         ru_zone="/tmp/ru.zone",
         output="/tmp/generated/client-whitelist.txt",
         whitelist_api_state="/tmp/whitelist-api.json",
     )
-    build.assert_called_once_with(
+    preview.assert_called_once_with(
         repo_dir=None,
         ru_zone="/tmp/ru.zone",
         output="/tmp/generated/client-whitelist.txt",
-    )
-    sync.assert_called_once_with(
-        "/tmp/generated/client-whitelist.txt",
-        client_whitelist_state_file="/tmp/whitelist-api.json",
+        whitelist_api_state="/tmp/whitelist-api.json",
         lifecycle_state_file=pm.client_whitelist_lifecycle.DEFAULT_STATE_FILE,
-        confirm_fn=None,
+        subscription_api_call_fn=None,
+        template_api_call_fn=None,
     )
-    assert result["mode"] == "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
-    assert result["panel_changed"] is True
+    assert result["mode"] == "CONFIRMATION_REQUIRED"
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    assert result["candidate_file"] == candidate_preview["candidate_file"]
+    assert result["panel_changed"] is False
     assert result["firewall_changed"] is False
 
+# Explicit rejection does not publish the artifact or synchronize Panel.
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "apply_whitelist_candidate", side_effect=AssertionError("cancelled candidate was applied")):
+    result = pm.update_whitelist_and_templates(confirm_fn=lambda _preview: False)
+    assert result["mode"] == "CANCELLED"
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    assert result["panel_changed"] is False
+
+# Only a positive callback tied to the displayed preview digest reaches apply.
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "apply_whitelist_candidate", return_value={
+         "mode": "CLIENT_WHITELIST_ARTIFACT_PUBLISHED",
+         "status": "VERIFIED",
+         "operation_id": "a" * 32,
+         "plan_sha256": "b" * 64,
+         "panel_changed": False,
+         "firewall_changed": False,
+     }) as apply:
+    seen = []
+    result = pm.update_whitelist_and_templates(
+        whitelist_api_state="/tmp/whitelist-api.json",
+        lifecycle_state_file="/tmp/lifecycle.json",
+        confirm_fn=lambda preview: seen.append(preview["plan_sha256"]) or True,
+    )
+    apply.assert_called_once_with(
+        candidate_preview["candidate_file"],
+        confirmed=True,
+        expected_plan_sha256=candidate_preview["plan_sha256"],
+        whitelist_api_state="/tmp/whitelist-api.json",
+        lifecycle_state_file="/tmp/lifecycle.json",
+        subscription_api_call_fn=None,
+        template_api_call_fn=None,
+    )
+    assert seen == [candidate_preview["plan_sha256"]]
+    assert result["status"] == "VERIFIED"
+    assert result["preview"]["plan_sha256"] == candidate_preview["plan_sha256"]
 
 # Source auto-update promotion records the result of active template synchronization.
 source_spec = importlib.util.spec_from_file_location(
