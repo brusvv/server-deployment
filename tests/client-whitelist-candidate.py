@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.client_whitelist_candidate import (  # noqa: E402
     CandidateError,
     ClientWhitelistCandidate,
+    FileFingerprint,
     load_candidate,
     observe_file,
     persist_candidate,
@@ -144,6 +145,26 @@ with tempfile.TemporaryDirectory() as temporary:
     assert stat.S_IMODE(candidate_path.stat().st_mode) == 0o600
     assert load_candidate(candidate_path) == candidate
     raises(CandidateError, persist_candidate, candidate_path, candidate)
+
+    # Candidate deserialization rejects malformed types with the public error.
+    malformed = candidate.to_dict()
+    malformed["artifact_sha256"] = 123
+    raises(CandidateError, ClientWhitelistCandidate.from_dict, malformed)
+    malformed = candidate.to_dict()
+    malformed["observations"][0]["state"] = []
+    raises(CandidateError, ClientWhitelistCandidate.from_dict, malformed)
+    raises(
+        CandidateError,
+        ClientWhitelistCandidate.build,
+        (object(),),
+        artifact,
+        sidecar,
+    )
+
+    # The containing directory must remain private when loading a candidate.
+    os.chmod(candidate_dir, 0o755)
+    raises(CandidateError, load_candidate, candidate_path)
+    os.chmod(candidate_dir, 0o700)
 
     # A same-path content update invalidates the confirmed candidate.
     generation.write_bytes(b"schema_version: 2\n")
