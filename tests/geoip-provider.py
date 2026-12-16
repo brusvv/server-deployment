@@ -1733,3 +1733,104 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-absent-") as temp:
             "sources", "geoip-provider.yaml", limit=1024, label="absent rollback target",
         ) is None
 
+
+
+# Fault injection: a failed backup rename removes only its private temporary stage.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-rename-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        with patch.object(fs, "replace", side_effect=OSError("injected backup rename failure")):
+            try:
+                _tx_write_backup(
+                    fs, "cache", "geoip.dat", b"old",
+                    "d" * 32, expected_digest=hashlib.sha256(b"old").hexdigest(),
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP backup writer ignored an injected rename failure")
+        names = fs.list_names("cache")
+        assert not any(name.endswith(".backup") for name in names)
+        assert not any(".stage." in name for name in names)
+
+# Fault injection: failure after backup rename preserves the now-published backup.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-fsync-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        real_fsync_directory = fs.fsync_directory
+        calls = 0
+
+        def fail_second_directory_fsync(directory: str) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("injected post-rename directory fsync failure")
+            real_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_second_directory_fsync):
+            try:
+                _tx_write_backup(
+                    fs, "cache", "geoip.dat", b"old",
+                    "e" * 32, expected_digest=hashlib.sha256(b"old").hexdigest(),
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP backup writer ignored an injected fsync failure")
+        backup_name = f".geoip.dat.{'e' * 32}.backup"
+        assert fs.read_regular(
+            "cache", backup_name, limit=16, label="uncertain backup",
+            require_private=True,
+        ) == b"old"
+
+# Fault injection: restore publication that succeeds before directory fsync failure
+# leaves the restored target readable and does not delete the only backup.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-fsync-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        old = b"original"
+        operation_id = "f" * 32
+        backup_name = _tx_write_backup(
+            fs, "cache", "geoip.dat", old, operation_id,
+            expected_digest=hashlib.sha256(old).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(target_fd, b"candidate")
+        finally:
+            os.close(target_fd)
+        real_fsync_directory = fs.fsync_directory
+        calls = 0
+
+        def fail_second_restore_fsync(directory: str) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("injected restore directory fsync failure")
+            real_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_second_restore_fsync):
+            try:
+                _tx_restore(
+                    fs, "cache", "geoip.dat",
+                    {"before_sha256": hashlib.sha256(old).hexdigest(), "backup_name": backup_name},
+                    limit=1024,
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP restore ignored an injected post-publication fsync failure")
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="uncertain restored target",
+        ) == old
+        assert fs.read_regular(
+            "cache", backup_name, limit=1024, label="retained restore backup",
+            require_private=True,
+        ) == old
+
