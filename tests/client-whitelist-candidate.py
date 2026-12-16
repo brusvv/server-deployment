@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -112,6 +113,29 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     assert context_round_trip == context_candidate
     assert context_round_trip.verify_digest()
+
+    # ABA mutation: the bytes are restored, but the file changed during the
+    # confirmation interval. ctime identity must still invalidate the plan.
+    aba_path = root / "aba-input.yaml"
+    aba_original = b"reviewed-content"
+    aba_path.write_bytes(aba_original)
+    os.chmod(aba_path, 0o600)
+    aba_fingerprint, _ = observe_file("source.aba", aba_path)
+    aba_candidate = ClientWhitelistCandidate.build(
+        (aba_fingerprint,),
+        b"artifact",
+        b"sidecar",
+        operation_id="d" * 32,
+        created_at="2026-12-17T00:00:00+00:00",
+    )
+    aba_path.write_bytes(b"temporary-different-content")
+    time.sleep(0.01)
+    aba_path.write_bytes(aba_original)
+    restored_fingerprint, _ = observe_file("source.aba", aba_path)
+    assert restored_fingerprint.sha256 == aba_fingerprint.sha256
+    assert restored_fingerprint.inode == aba_fingerprint.inode
+    assert restored_fingerprint.ctime_ns != aba_fingerprint.ctime_ns
+    raises(CandidateError, revalidate_observations, aba_candidate)
 
     # Persist is exclusive, private, durable and reloadable.
     candidate_dir = root / "candidates"
