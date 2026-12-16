@@ -254,6 +254,18 @@ def main() -> None:
 
         test_resource_limits(folder)
 
+        # Keep Restore staging regressions in the already-registered fast archive suite.
+        staging_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-staging.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert staging_result.returncode == 0, (
+            "Restore staging suite failed\\n"
+            f"stdout: {staging_result.stdout}\\nstderr: {staging_result.stderr}"
+        )
+
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
         make_archive(collision, [
