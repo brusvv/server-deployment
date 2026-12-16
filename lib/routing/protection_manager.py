@@ -1018,6 +1018,246 @@ def edit_domain_source_overrides(
             pass
 
 
+def _client_whitelist_input_id(raw_id: str, path: str) -> str:
+    """Make stable, unique typed IDs without exposing input contents."""
+    suffix = hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
+    return f"{raw_id}.{suffix}"[:128]
+
+
+def _client_whitelist_file_identity(
+    observation: dict[str, Any],
+    *,
+    repository_root: Path,
+) -> InputFileIdentity:
+    raw_path = observation.get("path")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ProtectionManagerError("Client Whitelist input observation has no path")
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = repository_root / path
+    normalized = Path(os.path.abspath(path))
+    file_type = observation.get("file_type")
+    config_id = observation.get("config_id", "routing.sources.input")
+    if not isinstance(config_id, str):
+        raise ProtectionManagerError("Client Whitelist input observation has an invalid config ID")
+    if file_type == "absent":
+        return InputFileIdentity(
+            config_id=_client_whitelist_input_id(config_id, str(normalized)),
+            path=str(normalized),
+            observed_state=ConfigFileState.ABSENT,
+            file_type="absent",
+        )
+    if file_type != "regular":
+        raise ProtectionManagerError(
+            f"Unsupported Client Whitelist input type for {normalized}: {file_type!r}"
+        )
+    return InputFileIdentity(
+        config_id=_client_whitelist_input_id(config_id, str(normalized)),
+        path=str(normalized),
+        observed_state=ConfigFileState.PRESENT,
+        file_type="regular",
+        device=observation.get("device"),
+        inode=observation.get("inode"),
+        mode=observation.get("mode"),
+        size_bytes=observation.get("size_bytes"),
+        content_sha256=observation.get("sha256"),
+    )
+
+
+def _client_whitelist_optional_file_observation(
+    path: str | Path,
+    *,
+    config_id: str,
+    label: str,
+    max_size: int = 4 * 1024 * 1024,
+) -> InputFileIdentity:
+    normalized = Path(os.path.abspath(Path(path).expanduser()))
+    try:
+        _raw, identity = _read_regular_file_snapshot(
+            normalized, max_size=max_size, label=label
+        )
+    except DLCExpansionError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return InputFileIdentity(
+                config_id=config_id,
+                path=str(normalized),
+                observed_state=ConfigFileState.ABSENT,
+                file_type="absent",
+            )
+        raise
+    return InputFileIdentity(
+        config_id=config_id,
+        path=str(normalized),
+        observed_state=ConfigFileState.PRESENT,
+        file_type="regular",
+        device=identity["device"],
+        inode=identity["inode"],
+        mode=identity["mode"],
+        size_bytes=identity["size_bytes"],
+        content_sha256=identity["sha256"],
+    )
+
+
+def preview_whitelist_plan(
+    *,
+    repo_dir: str | Path | None = None,
+    ru_zone: str | Path = DEFAULT_RU_ZONE,
+    output: str | Path = DEFAULT_WHITELIST_OUTPUT,
+    manifest_path: str | Path = DEFAULT_MANIFEST,
+    whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    generated_at: str | None = None,
+) -> ClientWhitelistPreviewPlan:
+    """Build one immutable candidate/Panel preview without publishing local or remote state."""
+    input_observations: list[dict[str, Any]] = []
+    manifest, generation_context = _load_generation_manifest(
+        manifest_path=manifest_path,
+        input_observations=input_observations,
+    )
+    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
+    data_dir = verify_dlc_checkout(selected_repo, manifest)
+    expanded = expand_client_whitelist(
+        manifest,
+        data_dir,
+        ru_zone_path=ru_zone,
+        pinned_checkout_verified=True,
+    )
+    input_observations.extend(expanded.source_metadata.get("manual_sources", {}).values())
+    input_observations.extend(expanded.source_metadata.get("dlc_tag_files", []))
+    if expanded.source_metadata.get("ru_zone") is not None:
+        input_observations.append({
+            "config_id": "routing.sources.ru_zone",
+            **expanded.source_metadata["ru_zone"],
+        })
+
+    repository_root = Path(generation_context.get("repository_root") or selected_repo).resolve()
+    input_files = [
+        _client_whitelist_file_identity(item, repository_root=repository_root)
+        for item in input_observations
+    ]
+    output_path = Path(output).expanduser().absolute()
+    sidecar_path = Path(str(output_path) + ".manifest.json")
+    input_files.extend((
+        _client_whitelist_optional_file_observation(
+            output_path, config_id="routing.client_whitelist.artifact",
+            label="existing Client Whitelist artifact",
+        ),
+        _client_whitelist_optional_file_observation(
+            sidecar_path, config_id="routing.client_whitelist.sidecar",
+            label="existing Client Whitelist provenance sidecar",
+        ),
+        _client_whitelist_optional_file_observation(
+            lifecycle_state_file, config_id="routing.client_whitelist.lifecycle",
+            label="Client Whitelist lifecycle state",
+        ),
+        _client_whitelist_optional_file_observation(
+            whitelist_api_state, config_id="routing.client_whitelist.api_state",
+            label="Client Whitelist API state",
+        ),
+        _client_whitelist_optional_file_observation(
+            client_protection.DEFAULT_SELECTORS_FILE,
+            config_id="routing.client_whitelist.selectors",
+            label="Client Whitelist template selectors",
+        ),
+        _client_whitelist_optional_file_observation(
+            client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+            config_id="routing.client_whitelist.host_inspector",
+            label="Client Whitelist host-inspector state",
+        ),
+    ))
+    if len({item.config_id for item in input_files}) != len(input_files):
+        raise ProtectionManagerError("Client Whitelist preview contains duplicate input identities")
+
+    repository = _git(selected_repo, "remote", "get-url", "origin")
+    observed_head = _git(selected_repo, "rev-parse", "--verify", "HEAD")
+    worktree_clean = not bool(_git(selected_repo, "status", "--porcelain", "--untracked-files=all"))
+    resource = ResourceObservation(
+        resource_id="routing.dlc.checkout",
+        resource_kind="git_checkout",
+        target_path=str(selected_repo.resolve(strict=True)),
+        repository=repository,
+        requested_ref=str(manifest["dlc"]["release"]),
+        desired_commit=str(manifest["dlc"]["commit"]),
+        observed_state=ObservedResourceState.PRESENT,
+        observed_head=observed_head,
+        observed_origin=repository,
+        worktree_clean=worktree_clean,
+    )
+
+    stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    artifact_raw, sidecar_raw = render_expansion(
+        expanded,
+        generated_at=stamp,
+        expected_manifest=manifest,
+    )
+    artifact_digest = hashlib.sha256(artifact_raw).hexdigest()
+    sidecar_digest = hashlib.sha256(sidecar_raw).hexdigest()
+
+    lifecycle = client_whitelist_lifecycle.status(lifecycle_state_file)
+    raw_status = lifecycle.get("status", "UNKNOWN")
+    lifecycle_status = raw_status if raw_status in {
+        "OFF", "ACTIVE", "RECOVERY_REQUIRED", "UNKNOWN"
+    } else "UNKNOWN"
+    delivery_fingerprint = None
+    template_plan_sha256 = None
+    template_targets: list[TemplateTargetObservation] = []
+    if lifecycle_status == "ACTIVE":
+        active_preview = client_protection.preview_active_client_protection(
+            expanded_data=expanded,
+            client_whitelist_state_file=whitelist_api_state,
+        )
+        panel_plan = active_preview.get("client_whitelist_preview")
+        if not isinstance(panel_plan, dict):
+            raise ProtectionManagerError(
+                "Active Client Whitelist lifecycle did not produce an in-memory Panel template preview"
+            )
+        delivery_fingerprint = active_preview.get("delivery_fingerprint")
+        template_plan_sha256 = panel_plan.get("plan_sha256")
+        if not isinstance(template_plan_sha256, str):
+            raise ProtectionManagerError("Panel template preview did not provide a plan digest")
+        for item in panel_plan.get("templates", []):
+            if not isinstance(item, dict):
+                continue
+            template_targets.append(TemplateTargetObservation(
+                format=item["format"],
+                template_type=item["template_type"],
+                name=item["name"],
+                uuid=item["uuid"],
+                before_sha256=item["before_sha256"],
+                after_sha256=item["after_sha256"],
+            ))
+
+    source_preconditions = (
+        "generation-source:" + str(generation_context.get("source", "local")),
+        "generation-source-label:" + str(generation_context.get("label", "Локальная копия")),
+        "dlc-repository:" + repository,
+        "dlc-requested-ref:" + str(manifest["dlc"]["release"]),
+        "dlc-desired-commit:" + str(manifest["dlc"]["commit"]),
+        "dlc-observed-head:" + observed_head,
+        "dlc-worktree-clean:" + str(worktree_clean).lower(),
+    )
+    return ClientWhitelistPreviewPlan.build(
+        resources=(resource,),
+        input_files=tuple(input_files),
+        candidate_artifact_sha256=artifact_digest,
+        candidate_sidecar_sha256=sidecar_digest,
+        counts={
+            "suffix_domains": len(expanded.suffix_domains),
+            "exact_domains": len(expanded.exact_domains),
+            "cidrs": len(expanded.networks),
+            "total_domains": expanded.domain_count,
+        },
+        renderer_version="client-whitelist-renderer:v1",
+        output_formats=tuple(sorted(client_protection.whitelist_api.FORMATS)),
+        lifecycle_status=lifecycle_status,
+        delivery_fingerprint=delivery_fingerprint,
+        template_plan_sha256=template_plan_sha256,
+        template_targets=tuple(template_targets),
+        source_preconditions=source_preconditions,
+        created_at=stamp,
+    )
+
+
 def source_preview(
     *,
     repo_dir: str | Path | None = None,
