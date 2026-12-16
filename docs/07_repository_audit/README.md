@@ -25,6 +25,9 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 13. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
 
 
+
+15. [Refactoring execution guide — 2026-12-17](REFACTORING_EXECUTION_GUIDE_2026-12-17.md) — detailed coding-agent handoff with task order, exact source entrypoints, test mapping, acceptance criteria and copy-ready first-task prompt.
+
 14. [GeoIP transaction path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation inventory, parent-component TOCTOU findings, dirfd implementation decision and required substitution tests.
 
 ## Current checkpoint
