@@ -253,15 +253,46 @@ def load_source_manifest(
         raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
     try:
         if manifest_raw is _READ_FROM_PATH:
-            if manifest_path.stat().st_size > 256 * 1024:
-                raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-            manifest_text = manifest_path.read_text(encoding="utf-8")
+            if manifest_path.is_symlink():
+                raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
+            descriptor = os.open(
+                manifest_path,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            )
+            try:
+                info_before = os.fstat(descriptor)
+                if not stat.S_ISREG(info_before.st_mode) or info_before.st_size > 256 * 1024:
+                    raise DLCExpansionError("Client Whitelist source manifest must be a regular file up to 256 KiB")
+                chunks = []
+                total = 0
+                while True:
+                    block = os.read(descriptor, min(65536, 256 * 1024 + 1 - total))
+                    if not block:
+                        break
+                    chunks.append(block)
+                    total += len(block)
+                    if total > 256 * 1024:
+                        raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
+                manifest_bytes = b"".join(chunks)
+                info_after = os.fstat(descriptor)
+                if (
+                    info_before.st_dev != info_after.st_dev
+                    or info_before.st_ino != info_after.st_ino
+                    or info_before.st_size != info_after.st_size
+                    or info_before.st_mtime_ns != info_after.st_mtime_ns
+                    or info_before.st_ctime_ns != info_after.st_ctime_ns
+                    or len(manifest_bytes) != info_after.st_size
+                ):
+                    raise DLCExpansionError("Client Whitelist source manifest changed while being read")
+            finally:
+                os.close(descriptor)
         else:
             if not isinstance(manifest_raw, bytes):
                 raise DLCExpansionError("source manifest raw content must be bytes")
             if len(manifest_raw) > 256 * 1024:
                 raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-            manifest_text = manifest_raw.decode("utf-8")
+            manifest_bytes = manifest_raw
+        manifest_text = manifest_bytes.decode("utf-8")
         document = yaml.load(manifest_text, Loader=_UniqueSafeLoader)
     except DLCExpansionError:
         raise
@@ -425,12 +456,21 @@ def load_source_manifest(
             if isinstance(exc, DLCExpansionError):
                 raise
             raise DLCExpansionError(f"invalid operator source overrides: {exc}") from exc
+    override_raw_digest = effective.get("_source_overrides_sha256")
+    effective["_source_manifest_path"] = str(manifest_path.expanduser().absolute())
+    effective["_source_manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+    effective["_source_repository_root"] = str(source_root.expanduser().absolute())
+    effective["_source_provider_config_path"] = str(Path(provider_config_path).expanduser().absolute())
+    effective["_source_provider_raw_sha256"] = provider_digest
+    effective["_source_override_path"] = (
+        str(Path(overrides_path).expanduser().absolute()) if overrides_path is not None else None
+    )
+    effective["_source_override_raw_sha256"] = override_raw_digest
     if provider_config is not None:
         effective["_source_provider_id"] = provider_config["provider_id"]
         effective["_source_provider_sha256"] = provider_digest
-        existing_digest = effective.get("_source_overrides_sha256")
         effective["_source_overrides_sha256"] = hashlib.sha256(
-            (provider_digest + ":" + str(existing_digest or "")).encode("ascii")
+            (provider_digest + ":" + str(override_raw_digest or "")).encode("ascii")
         ).hexdigest()
     return effective
 
