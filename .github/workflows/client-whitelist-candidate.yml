@@ -38,6 +38,9 @@ jobs:
       - name: Run preview/apply transaction tests
         run: python3 tests/client-whitelist-transaction.py
 
+      - name: Run Routing Protection manager integration regressions
+        run: python3 tests/routing-protection-manager.py
+
       - name: Check branch diff formatting
         run: |
           git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
