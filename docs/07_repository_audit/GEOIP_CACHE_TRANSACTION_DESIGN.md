@@ -284,3 +284,40 @@ These checks validate the object actually opened and reduce hard-link abuse, but
 4. Keep RemnaNode/Config Profile, service lifecycle and VPS mutation outside this work.
 
 The transaction result remains `runtime_active: false`.
+
+
+## Descriptor-relative journal staging increment — exact HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+The current PR branch advances the reusable GeoIP filesystem layer and adds the first descriptor-relative stage/journal writer helpers. This is an implementation increment, **not acceptance of the complete transaction migration**.
+
+### Implemented at this HEAD
+
+- `GeoIPTransactionFS` pins the private state, routing, sources, cache and transaction directories through no-follow directory descriptors. The helper is fail-closed when required dirfd primitives are unavailable.
+- Resource names are restricted to one basename and reject both POSIX and Windows separators.
+- Descriptor-relative operations include bounded regular-file reads, exclusive file creation, regular-file stat without following symlinks, rename, unlink, locking, directory listing and file/directory fsync.
+- Lock acquisition checks regular-file type, effective-UID ownership, single-link identity and private mode before taking an exclusive flock.
+- `geoip_cache.py` now defines `_tx_write_stage(fs, ...)` and `_tx_write_journal(fs, ...)`. The helper creates private files through the pinned directory FD, fsyncs the staged file and directory entry, publishes by descriptor-relative rename, then fsyncs the published journal and its directory.
+- Tests exercise pinned-directory substitution, FIFO/nonblocking behavior, lock safety and contention, bounded reads, exclusive creation, descriptor-relative rename/fsync, stage naming, journal read-back and injected journal-rename failure.
+
+### Critical integration boundary — still open
+
+The active apply/recovery path is **not yet using this filesystem context end-to-end**. At this HEAD, `apply_geoip_preview_plan()`, `recover_geoip_cache_transaction()`, `_recover_locked()`, `_lock()`, `_restore()`, `_cleanup_orphaned_stages()` and the target/journal helpers continue to resolve `Path` objects and use pathname operations such as `os.replace`, path-based `os.open`, `chmod`, `unlink` and path-based fsync. The new `_tx_write_stage` / `_tx_write_journal` functions are tested as helpers but are not the publication path used by the active lifecycle.
+
+Therefore:
+
+- Do **not** claim that the GeoIP transaction is now descriptor-relative or that the parent-component TOCTOU boundary is closed.
+- Do **not** mix the new helper into only part of the current lifecycle. The next migration must move lock, journal read/write, target observation, backup/stage creation, publication, rollback, recovery and orphan cleanup together under one retained `GeoIPTransactionFS` context.
+- Preserve the existing journal phase semantics, digest/CAS checks, owner/single-link/private checks, file and directory durability ordering, fault-injection behavior, crash recovery and bounded orphan cleanup.
+- If any required dirfd capability is unavailable, the transaction must fail closed rather than fall back to pathname operations after it has started.
+
+### Exact-HEAD CI
+
+The code/test HEAD above has completed all currently relevant repository workflows:
+
+- Push shell checks, including Fast/static and Integration/filesystem: **PASS**, [run 49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721).
+- PR shell checks, including Fast/static and Integration/filesystem: **PASS**, [run 49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857).
+- Remnawave user migration fixtures: **PASS**, [run 49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881).
+
+These runs validate the tested helper slice and the configured local/mock integration suite. They do not prove disposable-VM behavior, a live Panel, a live Xray Resource Directory, runtime GeoIP activation or production VPS safety. GeoIP continues to report `runtime_active: false`; there is no GeoIP management action, menu or CLI exposure.
+
+Related evidence: [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md) and [routing-control-plane GeoIP hardening notes](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md).
