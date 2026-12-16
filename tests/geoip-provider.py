@@ -16,11 +16,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_cache as geoip_cache_module  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
-    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
+    GeoIPRecoveryRequired, _tx_cleanup_orphaned_stages, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
     _tx_write_journal, _tx_write_stage,
 )
 from routing.geoip_fs import (  # noqa: E402
@@ -633,9 +632,9 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
     _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
-    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     stale = config_path.parent / (".geoip-provider.yaml." + "a" * 32 + ".stage.orphan")
     fresh = config_path.parent / (".geoip-provider.yaml." + "b" * 32 + ".backup")
     unrelated = config_path.parent / ".geoip-provider.yaml.operator-note"
@@ -646,7 +645,8 @@ with tempfile.TemporaryDirectory() as temp:
     unrelated.write_bytes(b"operator data")
     old = __import__("time").time() - 48 * 60 * 60
     os.utime(stale, (old, old))
-    removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    with GeoIPTransactionFS(root / "state") as fs:
+        removed = _tx_cleanup_orphaned_stages(fs)
     assert removed == 1
     assert not stale.exists()
     assert fresh.exists()
@@ -708,46 +708,30 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
     _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
-    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     late_candidate = config_path.parent / ("." + config_path.name + "." + "c" * 32 + ".stage")
     late_candidate.write_bytes(b"must remain outside scan budget")
     os.chmod(late_candidate, 0o600)
     old = __import__("time").time() - 48 * 60 * 60
     os.utime(late_candidate, (old, old))
 
-    class FakeEntry:
-        def __init__(self, name: str):
-            self.name = name
+    real_list_names = GeoIPTransactionFS.list_names
 
-    class FakeScan:
-        def __init__(self, entries):
-            self._entries = iter(entries)
-            self.closed = False
-        def __iter__(self):
-            return self
-        def __next__(self):
-            return next(self._entries)
-        def close(self):
-            self.closed = True
+    def bounded_list_names(fs, directory):
+        if directory == "sources":
+            return [
+                *(f"unrelated-{i}" for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)),
+                late_candidate.name,
+            ]
+        return real_list_names(fs, directory)
 
-    scans = []
-    def bounded_scandir(path):
-        if Path(path) == config_path.parent:
-            entries = [FakeEntry(f"unrelated-{i}") for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)]
-            entries.append(FakeEntry(late_candidate.name))
-        else:
-            entries = []
-        scan = FakeScan(entries)
-        scans.append(scan)
-        return scan
-
-    with patch.object(geoip_cache_module.os, "scandir", side_effect=bounded_scandir):
-        removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    with patch.object(GeoIPTransactionFS, "list_names", new=bounded_list_names):
+        with GeoIPTransactionFS(root / "state") as fs:
+            removed = _tx_cleanup_orphaned_stages(fs)
     assert removed == 0
     assert late_candidate.exists(), "candidate beyond total scan budget must not be inspected"
-    assert all(scan.closed for scan in scans), "scandir handles must always be closed"
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
 
