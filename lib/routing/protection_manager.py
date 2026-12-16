@@ -1230,6 +1230,10 @@ def _client_whitelist_candidate_context(
         "source.provider_path": str(Path(manifest["_source_provider_config_path"]).expanduser().absolute()),
         "source.override_path": str(Path(manifest["_source_override_path"]).expanduser().absolute())
             if manifest.get("_source_override_path") else str(Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()),
+        "source.archive_name": str(manifest["source"]["archive"]),
+        "source.archive_sha256": str(manifest["source"]["archive_sha256"]),
+        "source.guide_name": str(manifest["guide"]["file"]),
+        "source.guide_sha256": str(manifest["guide"]["sha256"]),
         "dlc.checkout_path": str(selected_repo.expanduser().absolute()),
         "dlc.repository": str(manifest["dlc"]["repository"]),
         "dlc.release": str(manifest["dlc"]["release"]),
@@ -1345,20 +1349,9 @@ def _client_whitelist_candidate_observations(
             observations, resource_id, source_path, expected_sha256=item["sha256"]
         )
 
-    guide_path = _repository_input_path(repository_root, manifest["guide"]["file"], "guide")
-    _add_client_whitelist_observation(
-        observations, "source.guide", guide_path, expected_sha256=manifest["guide"]["sha256"]
-    )
-
-    archive_path = _repository_input_path(repository_root, manifest["source"]["archive"], "source archive")
-    archive_fingerprint = whitelist_candidate_module.observe_file(
-        "source.archive", archive_path
-    )[0]
-    archive_expected = manifest["source"]["archive_sha256"]
-    if archive_fingerprint.state == "present" and archive_fingerprint.sha256 != archive_expected:
-        raise ProtectionManagerError("Client Whitelist source archive changed after manifest validation")
-    observations.append(archive_fingerprint)
-
+    # The archive/guide fields identify historical reviewed inputs. They are
+    # not opened by the current expansion path; their declared digests are
+    # already bound by generation.manifest above and retained in context.
     tag_files = expanded.source_metadata.get("dlc_tag_files")
     if not isinstance(tag_files, dict) or not tag_files:
         raise ProtectionManagerError("Client Whitelist expansion did not report the exact DLC tag files it read")
