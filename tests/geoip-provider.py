@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
-    GeoIPRecoveryRequired, _tx_restore, _tx_write_backup,
+    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_restore, _tx_write_backup,
     _tx_write_journal, _tx_write_stage,
 )
 from routing.geoip_fs import (  # noqa: E402
@@ -1831,4 +1831,56 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-fsync-fault-") as te
             "cache", backup_name, limit=1024, label="retained restore backup",
             require_private=True,
         ) == old
+
+
+
+# Descriptor-relative transaction cleanup is idempotent and refuses aliases.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-cleanup-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        stage_name = _tx_write_stage(
+            fs, "cache", "geoip.dat", b"staged",
+            "9" * 32, "stage",
+        )
+        cache_dir = state / "routing" / "cache"
+        cache_dir.rename(state / "routing" / "cache-pinned")
+        (state / "routing" / "cache").symlink_to(root, target_is_directory=True)
+        assert _tx_cleanup_resource(
+            fs, "cache", "geoip.dat", stage_name,
+        ) is True
+        assert _tx_cleanup_resource(
+            fs, "cache", "geoip.dat", stage_name,
+        ) is False
+        assert not (state / "routing" / "cache-pinned" / stage_name).exists()
+        assert not (root / stage_name).exists()
+
+for alias_kind in ("symlink", "hardlink"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-cleanup-{alias_kind}-") as temp:
+        state = Path(temp) / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        with GeoIPTransactionFS(state) as fs:
+            resource_name = ".geoip.dat." + "8" * 32 + ".backup"
+            resource = state / "routing" / "cache" / resource_name
+            outside = Path(temp) / "outside-cleanup"
+            outside.write_bytes(b"do-not-delete")
+            os.chmod(outside, 0o600)
+            if alias_kind == "symlink":
+                resource.symlink_to(outside)
+            else:
+                resource.write_bytes(outside.read_bytes())
+                os.chmod(resource, 0o600)
+                os.link(resource, Path(temp) / "cleanup-hardlink-alias")
+            try:
+                _tx_cleanup_resource(
+                    fs, "cache", "geoip.dat", resource_name,
+                )
+            except (GeoIPRecoveryRequired, OSError):
+                pass
+            else:
+                raise AssertionError(f"GeoIP cleanup accepted a {alias_kind} resource")
+            assert outside.read_bytes() == b"do-not-delete"
 
