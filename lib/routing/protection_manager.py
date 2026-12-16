@@ -138,6 +138,7 @@ def _load_generation_manifest(
     *,
     overrides_path: str | Path | None = DEFAULT_DOMAIN_SOURCE_FILE,
     manifest_path: str | Path = DEFAULT_MANIFEST,
+    input_observations: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Load manifest and manual lists from the configured generation source."""
     if Path(manifest_path) == Path(DEFAULT_MANIFEST):
@@ -156,6 +157,7 @@ def _load_generation_manifest(
         }
     manifest = load_source_manifest(
         selected_manifest, overrides_path=overrides_path, repository_root=repository_root,
+        input_observations=input_observations,
     )
     manifest["_generation_source"] = _generation_source_details(context)
     return manifest, context
@@ -1006,10 +1008,14 @@ def source_preview(
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
-    manifest, generation_context = _load_generation_manifest(manifest_path=manifest_path)
+    input_observations: list[dict[str, Any]] = []
+    manifest, generation_context = _load_generation_manifest(
+        manifest_path=manifest_path, input_observations=input_observations
+    )
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
     data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
+    input_observations.extend(manifest.get("_client_whitelist_input_observations", []))
     return {
         "mode": "READ_ONLY_SOURCE_PREVIEW",
         "generation_source": _generation_source_details(generation_context),
@@ -1020,6 +1026,7 @@ def source_preview(
         "total_domains": expanded.domain_count,
         "ipv4_cidrs": expanded.cidr_count,
         "ru_zone": expanded.source_metadata["ru_zone"],
+        "input_observations": input_observations,
         "output_would_be": str(Path(DEFAULT_WHITELIST_OUTPUT)),
         "panel_changed": False,
     }
