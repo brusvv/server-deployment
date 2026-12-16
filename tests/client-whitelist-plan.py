@@ -313,7 +313,7 @@ with tempfile.TemporaryDirectory() as temporary:
         },
     }
 
-    def _build_manager_plan(lifecycle_status):
+    def _build_manager_plan(lifecycle_status, output_path=None):
         with (
             patch.object(protection_manager, "_load_generation_manifest", side_effect=_load_manager_manifest),
             patch.object(protection_manager, "verify_dlc_checkout", return_value=root / "data"),
@@ -327,7 +327,7 @@ with tempfile.TemporaryDirectory() as temporary:
             plan = protection_manager.preview_whitelist_plan(
                 repo_dir=root,
                 ru_zone=root / "ru.zone",
-                output=root / "generated.txt",
+                output=output_path or root / "generated.txt",
                 lifecycle_state_file=root / "lifecycle.json",
                 generated_at="2026-12-17T12:00:00+00:00",
             )
@@ -350,6 +350,13 @@ with tempfile.TemporaryDirectory() as temporary:
     assert active_plan.template_targets[0].format == "xray"
     assert active_plan.verify_digest()
     assert active_panel_preview_call.call_args.kwargs["expanded_data"] is expanded_fixture
+
+    try:
+        _build_manager_plan("OFF", output_path=root / "manifest.yaml")
+    except protection_manager.ProtectionManagerError as exc:
+        assert "must not overwrite" in str(exc)
+    else:
+        raise AssertionError("preview accepted an output path that collides with an observed input")
 
 
 print("Client Whitelist preview-plan contract tests passed.")
