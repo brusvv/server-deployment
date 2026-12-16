@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 from pathlib import Path
 import sys
 import tempfile
@@ -1371,5 +1372,35 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-io-") as temp:
         assert fs.read_regular(
             "cache", "bounded.bin", limit=32, label="test resource",
         ) == b"descriptor-data"
+
+
+# Descriptor-relative stat is no-follow, and rename publication replaces the
+# directory entry itself (including a symlink) rather than its referent.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-rename-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    outside = root / "outside.bin"
+    outside.write_bytes(b"outside-must-remain-unchanged")
+    with GeoIPTransactionFS(state) as fs:
+        fs.write_exclusive("cache", "candidate", b"published-candidate")
+        (state / "routing" / "cache" / "destination").symlink_to(outside)
+        info = fs.stat("cache", "destination")
+        assert stat.S_ISLNK(info.st_mode), "descriptor stat unexpectedly followed a symlink"
+        fs.replace("cache", "candidate", "cache", "destination")
+        published = fs.read_regular(
+            "cache", "destination", limit=64, label="published destination",
+        )
+        assert published == b"published-candidate"
+        assert outside.read_bytes() == b"outside-must-remain-unchanged"
+        try:
+            fs.read_regular("cache", "candidate", limit=64, label="consumed stage")
+        except GeoIPFilesystemError:
+            pass
+        else:
+            assert fs.read_regular(
+                "cache", "candidate", limit=64, label="consumed stage",
+            ) is None
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
