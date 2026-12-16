@@ -1,0 +1,105 @@
+# GeoIP Transaction Filesystem Hardening
+
+> Status: descriptor-relative filesystem primitives are implemented and regression-tested; the GeoIP cache transaction lifecycle is **not yet migrated**. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
+
+## Scope
+
+Harden only the managed GeoIP provider/cache transaction in:
+
+- `lib/routing/geoip_fs.py`
+- `lib/routing/geoip_cache.py`
+- `tests/geoip-provider.py`
+
+Do not activate GeoIP in Xray, change GeoSite or Client Whitelist, mutate Remnawave profiles, or change CLI/TUI behavior as part of this work.
+
+## Verified baseline
+
+At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
+
+- `GeoIPTransactionFS` pins the state, routing, sources, cache and geoip-transactions directory FDs.
+- Its resource operations use descriptor-relative opens, stats, renames, unlinks, directory listing and fsync.
+- File opens use no-follow and nonblocking flags; regular-file checks reject FIFOs and other special files.
+- Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
+- Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
+- The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
+- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout apply/recovery. The new filesystem abstraction is not yet used by the transaction lifecycle.
+
+## Non-negotiable transaction invariants
+
+1. One `GeoIPTransactionFS` instance owns all directory FDs for one apply or recovery attempt.
+2. Acquire `fs.acquire_lock("geoip-transactions", "geoip-cache.lock")` before journal, stage, backup, target or cleanup operations.
+3. Once the pinned filesystem context is active, do not mix pathname-based and descriptor-relative I/O.
+4. Resolve all managed resources by fixed directory key plus validated basename. Journal-provided names must pass strict basename and expected-name validation before use.
+5. Reject symlinks, non-regular files, foreign ownership, hard-link aliases and group/other-accessible private resources.
+6. Durability order for publication is write complete bytes, fsync the file, rename relative to pinned directory FDs, then fsync the containing directory.
+7. Preserve the existing journal schema and phases: `PREPARED`, `APPLYING`, `COMMITTED`, `ROLLED_BACK`, `RECOVERY_REQUIRED`.
+8. A committed pair is never rolled back merely because post-commit cleanup failed.
+9. Recovery must be idempotent and preserve journal/backups whenever publication or rollback state is uncertain.
+
+## Required operation mapping
+
+| Current pathname operation | Required transaction-FS operation |
+| --- | --- |
+| `_read_regular(path)` | `fs.read_regular(directory, name, ...)` |
+| `_write_stage(path, bytes)` | exclusive descriptor-relative create/write/fsync |
+| `_write_journal(path, doc)` | stage in `geoip-transactions`, fsync, relative replace, fsync tx directory |
+| `_journal_read(path)` | `fs.read_regular("geoip-transactions", journal_name, ...)` |
+| `_matches(path, digest)` | descriptor-relative bounded read and digest |
+| `_restore(target, entry)` | read verified backup, create restore stage in target directory, relative replace, fsync |
+| `_discard_unjournaled()` / `_cleanup()` | validated names, relative unlink, fsync each changed directory |
+| `_cleanup_orphaned_stages()` | `fs.list_names`, `fs.stat`, relative unlink; retain age/count bounds |
+| `_recover_locked()` | operate exclusively on the same `fs` instance |
+| `_lock(path)` | remove after both public entry points use `fs.acquire_lock` |
+
+Target layout validation must be split into a pure lexical/plan validation stage and descriptor-relative filesystem validation. Do not retain `Path.mkdir`, `Path.chmod`, `Path.exists`, `Path.lstat`, `os.scandir(path)`, `os.replace(path, path)`, or `Path.unlink` inside the transaction lifecycle.
+
+## Migration sequence
+
+### 0. Keep the baseline green
+
+- Confirm branch HEAD and all required CI workflows before editing.
+- Preserve the existing fault-injection tests; do not replace them with only happy-path tests.
+
+### 1. Add missing descriptor primitives and focused tests
+
+Only add primitives that the transaction implementation needs (for example safe mode validation or a bounded regular-file metadata helper). Each primitive must have tests for symlink, FIFO, hard-link and pathname replacement behavior where applicable.
+
+### 2. Introduce descriptor-relative journal/stage helpers
+
+Implement helpers that accept the single `fs` context and logical directory keys. Keep serialization/schema validation separate from I/O. Preserve journal publication uncertainty handling: after a failed PREPARED publication, inspect through the same pinned tx directory; if uncertain, preserve all candidate stages and backups.
+
+### 3. Migrate recovery and cleanup
+
+Migrate journal reading, target matching, rollback restore, orphan cleanup and cleanup to descriptor-relative operations. Recovery must not instantiate a second filesystem context or reacquire a different lock.
+
+### 4. Migrate apply
+
+Reorder both public entry points so the pinned filesystem context and lock are established before transaction side effects. Migrate backup creation, stage creation, PREPARED/APPLYING journal publication, target publication, read-back verification, commit, rollback and cleanup as one coherent descriptor-relative flow.
+
+### 5. Retire pathname transaction code
+
+Remove obsolete pathname helpers and imports only after no transaction path uses them. Keep compatibility wrappers only if a real external caller exists and is covered by tests.
+
+### 6. Fault and crash regression matrix
+
+Retain and adapt tests for:
+
+- failure after the first target is published;
+- backup-directory fsync failure;
+- PREPARED journal directory fsync failure and uncertain publication;
+- APPLYING journal update failure before target publication;
+- cleanup unlink failure after COMMITTED;
+- concurrent apply/recovery lock exclusion;
+- hard-linked journal and rollback backup rejection;
+- recovery retry after partial rollback;
+- symlink/FIFO/directory substitution of each managed resource directory;
+- process interruption at every durable boundary.
+
+## Acceptance criteria
+
+- No pathname-based filesystem operation remains in the apply/recovery transaction path.
+- Exactly one pinned `GeoIPTransactionFS` and one lock are used per public operation.
+- All existing transaction state semantics and public result shapes remain compatible.
+- Every transaction write follows the durability order above.
+- The complete fast/static and integration/filesystem suites pass on the same exact HEAD; migration fixtures also remain green.
+- No production host or runtime resource is modified.
