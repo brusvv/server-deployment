@@ -11,7 +11,9 @@
 - This branch must remain isolated; do not merge or cherry-pick the parallel GeoIP work into it.
 - No changes were made to PR #18, PR #30, PR #31, the integration branch, management UI/CLI, or shared CI/manifest files.
 
-The execution guide at this HEAD is `docs/07_repository_audit/REFACTORING_EXECUTION_GUIDE_2026-12-17.md`. Its section 3 (WL-01..WL-03) is the authoritative task-specific design baseline.
+The execution guide at the source baseline is `docs/07_repository_audit/REFACTORING_EXECUTION_GUIDE_2026-12-17.md`. Its section 3 (WL-01..WL-03) is the authoritative task-specific design baseline.
+
+Current implementation branch HEAD: `1c7d42436391b58945234a39c1fe00c6d3f01789`. The branch contains a first, intentionally isolated candidate primitive and focused regression suite; it is not yet wired into the production Client Whitelist call chain.
 
 ### Related PR state observed at checkpoint creation
 
@@ -145,26 +147,54 @@ Before Client Whitelist changes, exact integration HEAD `7e55e49f06ba66af46ebbed
 - PR shell checks #49908572343: Fast/static SUCCESS; Integration/filesystem SUCCESS.
 - PR Migration/API fixtures #49908572361: migration-api-fixtures SUCCESS.
 
-These runs do not validate this task's implementation; no Client Whitelist implementation changes or new tests have been executed at this checkpoint.
+These runs validate the pre-task integration baseline only. They are not acceptance evidence for the implementation branch.
 
-## 10. Current status and remaining acceptance
+## 10. First implementation slice: immutable candidate primitive
+
+Added `lib/routing/client_whitelist_candidate.py`:
+
+- Frozen `FileFingerprint` and `ClientWhitelistCandidate` dataclasses.
+- Bounded no-follow regular-file observation with path/device/inode/mode/content identity and read-time mutation checks.
+- Explicit present/absent observations, so a file appearing after preview invalidates the plan.
+- Canonical JSON digest over operation ID, input observations, exact artifact bytes and exact sidecar bytes.
+- Base64 serialization so the exact publication bytes survive a preview/confirmation boundary.
+- Exclusive, no-overwrite candidate persistence under an operator-owned mode-0700 directory; candidate files must be mode 0600 and are read back after fsync.
+- Revalidation helper that compares every input observation and fails closed on drift. It deliberately does not acquire locks; the caller must hold the agreed locks.
+
+Added `tests/client-whitelist-candidate.py` covering stable round-trip, exact output bytes, changed input, absent-to-present drift, tampered candidate digests, symlink rejection, exclusive persistence and private-file checks.
+
+Added a narrowly scoped workflow `.github/workflows/client-whitelist-candidate.yml` to execute this specialized test without modifying the shared CI runners or `tests/test-manifest.json`.
+
+### Evidence
+
+- Candidate regression workflow #49913729392 on `b70a97b3fa4dddad6f30aa5a74167ea0360c4e33`: SUCCESS.
+- Candidate regression workflow #49913972767 on `1c7d42436391b58945234a39c1fe00c6d3f01789`: SUCCESS.
+- The regular shell checks workflow for `1c7d42436391b58945234a39c1fe00c6d3f01789` is separate and must finish before the existing suite status can be stated.
+
+This slice is a reusable primitive only. It does **not** yet capture the actual Generation/DLC/provider/RU-zone inputs, prepare the candidate from `ExpandedClientList`, persist it through the real preview UI, or apply its bytes through the current local artifact transaction. It therefore does not close WL-01 or WL-02.
+
+## 11. Current status and remaining acceptance
 
 - [x] Exact source HEAD recorded.
 - [x] Dedicated branch created from the exact integration HEAD.
 - [x] Profiled the actual call chain and existing transaction helpers.
 - [x] Reviewed existing Client Whitelist tests and current baseline CI.
-- [ ] Implement all-input immutable candidate/plan.
+- [x] Added immutable candidate data model, exact-byte binding and bounded observation helpers.
+- [x] Added isolated candidate regression tests.
+- [x] Executed specialized regression workflow successfully on the current implementation HEAD.
+- [ ] Implement all-input capture from the actual Generation/DLC/provider/override/RU-zone/renderer sources.
+- [ ] Integrate candidate creation into the real preview path and bind operator confirmation to its digest.
 - [ ] Define and implement a lock order honored by every participating writer.
 - [ ] Apply exact candidate bytes and perform local read-back.
 - [ ] Separate Panel sync into independently journaled/observable resource outcome.
 - [ ] Add lifecycle lock and recovery/ambiguous API semantics.
 - [ ] Add specialized regression tests and run them.
-- [ ] Run all related existing tests, `bash tests/ci-fast.sh`, `bash tests/ci-integration.sh`, and `git diff --check` on the exact final commit.
+- [ ] Run all related existing tests, `bash tests/ci-fast.sh`, `bash tests/ci-integration.sh`, and `git diff --check` on the exact final implementation commit.
 - [ ] Register tests with the integrator (not in this branch's ownership scope).
 - [ ] Create a Draft PR to `feature/mtproxyl-haproxy-nginx-inspector` only after implementation has meaningful code and honest test evidence.
 
-### Execution environment limitation at checkpoint creation
+### Execution environment limitation
 
-The available container has no checkout of this repository and DNS resolution for `github.com` is unavailable. GitHub API access is available for source inspection and isolated branch/file operations, but not a local shell checkout. Consequently no Python test, filesystem fault-injection test, `git diff --check` or local CI runner has been executed in this session. This is an execution blocker, not a passing test result.
+The available container still has no checkout of this repository and DNS resolution for `github.com` is unavailable. GitHub API access and hosted GitHub Actions are available. The specialized candidate test has executed on a hosted runner, but local Python execution, filesystem fault-injection of the full workflow, `git diff --check` and the complete Fast/static + Integration suites on the latest implementation HEAD remain pending. This is an execution limitation, not a passing result.
 
 No production API mutation, live Panel template change, production VPS action or Client Whitelist enable/disable was performed.
