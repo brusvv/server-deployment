@@ -360,10 +360,6 @@ def prepare_restore_operation(
             snapshot_root_identity = _private_directory_identity(
                 snapshot.get("snapshot_root"), "snapshot operation root"
             )
-            _assert_private_artifact_directory(
-                snapshot_parent_fd, snapshot_name, snapshot_root_identity,
-                "snapshot",
-            )
             _journal(
                 state_dir, plan, "restore_snapshot",
                 snapshot_name, staging_name, root_identities_sha256,
@@ -374,6 +370,10 @@ def prepare_restore_operation(
                 snapshot_root_identity=snapshot_root_identity,
                 resource_count=snapshot["resource_count"],
                 total_file_bytes=snapshot["total_file_bytes"],
+            )
+            _assert_private_artifact_directory(
+                snapshot_parent_fd, snapshot_name, snapshot_root_identity,
+                "snapshot",
             )
         except Exception as exc:
             reason = f"Restore snapshot preparation failed: {exc}"
@@ -402,10 +402,6 @@ def prepare_restore_operation(
             staging_root_identity = _private_directory_identity(
                 staged.get("root"), "staging operation root"
             )
-            _assert_private_artifact_directory(
-                staging_parent_fd, staging_name, staging_root_identity,
-                "staging",
-            )
             if (
                 staged.get("verified") is not True
                 or staged.get("operation_id") != operation_id
@@ -424,6 +420,10 @@ def prepare_restore_operation(
                 staging_root_identity=staging_root_identity,
                 file_count=staged["files"],
                 total_file_bytes=staged["total_bytes"],
+            )
+            _assert_private_artifact_directory(
+                staging_parent_fd, staging_name, staging_root_identity,
+                "staging",
             )
         except Exception as exc:
             reason = f"Restore archive staging failed: {exc}"
