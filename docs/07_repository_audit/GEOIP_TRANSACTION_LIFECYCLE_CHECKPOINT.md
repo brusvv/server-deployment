@@ -9,19 +9,20 @@
 - Related PR: [#30](https://github.com/brusvv/server-deployment/pull/30), still OPEN and Draft; not modified or merged.
 - PR #18 and its branch are not modified.
 
-## Verified baseline
+## Verified implementation state
 
-The public entry points are **not migrated** at this checkpoint.
+Both public entry points have now been migrated to descriptor-relative filesystem operations.
 
 In `lib/routing/geoip_cache.py`:
 
-- `apply_geoip_preview_plan()` still calls pathname-based `_targets()`, `_lock()`, `_recover_locked()`, `_cleanup_orphaned_stages()`, `_read_regular()`, `_write_stage()`, `_write_journal()`, `_matches()`, `_restore()` and `_cleanup()`.
-- `recover_geoip_cache_transaction()` still calls pathname-based `_validate_layout()`, `_check_path()`, `_lock()`, `_recover_locked()` and orphan cleanup.
-- `_tx_recover_locked(fs, ...)` and the other `_tx_*` helpers are isolated. They are not yet the active transaction path.
-- `_cleanup_orphaned_stages()` uses `os.scandir(path)`, `entry.stat()` and `os.unlink(entry.path)`.
-- Legacy journal schema validation compares the absolute target strings. Preserve this identity check while moving all resource I/O to pinned directory descriptors.
+- `recover_geoip_cache_transaction()` creates one `GeoIPTransactionFS`, acquires one descriptor-relative lock, validates targets through pinned FDs, performs journal recovery and bounded orphan cleanup through the same context.
+- `apply_geoip_preview_plan()` now uses one pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, journal publication, target replacement, read-back verification, rollback and terminal cleanup.
+- Apply no longer calls pathname-based `revalidate_geoip_preview_plan()`; its plan schema/digest and current target digests are validated using the pinned target reads. Existing provider config bytes are parsed and validated before replacement.
+- Both public entry points use `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)`; no second context or lock is opened during automatic reconciliation.
+- Legacy pathname helpers remain in the module because existing regression tests and orphan-cleaner tests still reference them. They must be removed only after the remaining tests and call graph prove they are unused by public transaction paths.
+- Apply fault-injection tests are being retargeted from pathname operations (`os.replace`, `_fsync_file`, `_fsync_dir`, `os.unlink`) to the descriptor-relative `GeoIPTransactionFS` methods.
 
-The helper layer currently pins state/routing/sources/cache/geoip-transactions directories, provides descriptor-relative lock/read/write/stat/rename/unlink/fsync/list operations, and has substantial recovery fault-injection tests. Do not equate helper tests with public workflow acceptance.
+The implementation is a substantial migration, but it is **not yet accepted**: the exact latest HEAD still needs complete Fast/static, Integration/filesystem and migration/API CI validation. No live VPS/runtime acceptance is claimed.
 
 ## CI evidence observed
 
@@ -36,21 +37,21 @@ CI above proves configured repository tests only. No live VPS/runtime acceptance
 
 ## Implemented in this branch
 
-- Added pure lexical path/layout validation for the public recovery entry point.
-- Migrated `recover_geoip_cache_transaction()` to one `GeoIPTransactionFS`, one descriptor-relative lock, descriptor-relative target type/hard-link validation, `_tx_recover_locked()` and descriptor-relative bounded orphan cleanup.
-- Added a public recovery regression that disables legacy pathname lock/recovery/orphan-scan helpers and `Path.lstat`/`os.scandir`, verifies the exact pinned lock is acquired and an old orphan is removed.
-- Added public recovery rejection coverage for a symlink target.
-
-This is a partial lifecycle migration only. `apply_geoip_preview_plan()` still uses the legacy pathname transaction flow and remains the next implementation target. The latest CI state must be checked before treating this slice as accepted.
+- Added pure lexical path/layout validation shared by both public entry points.
+- Migrated public recovery to one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
+- Migrated public apply to one pinned context and lock for plan validation, target CAS reads, backup/stage publication, PREPARED/APPLYING/COMMITTED journaling, target replacement, read-back verification, rollback and cleanup.
+- Removed the apply path's pathname-based plan revalidation; existing provider config parsing and digest checks now operate on bytes read through pinned FDs.
+- Retargeted the existing apply fault-injection tests from pathname operations to `GeoIPTransactionFS.replace`, `fsync_file`, `fsync_directory` and `unlink`.
+- Added a public apply regression that makes legacy pathname transaction helpers, `Path.lstat` and `os.scandir` fail if the public apply path attempts to use them.
+- Updated fixture directory modes to explicitly satisfy the private state-directory policy.
 
 ## Next implementation order
 
-1. **Apply context setup:** reuse the same lexical layout validation and establish one pinned `GeoIPTransactionFS` plus one lock before any transaction side effects.
-2. **Apply input/CAS reads:** read current config/cache targets through pinned FDs and preserve preview-plan digest comparison, release validation and result shape.
-3. **Apply publication:** port stage/backup creation, PREPARED/APPLYING/COMMITTED journaling, target replacement/read-back, rollback and cleanup to the same context. Preserve publication uncertainty behavior and fault-hook boundaries.
-4. **Apply failure reconciliation:** all automatic recovery must call `_tx_recover_locked(fs, ...)` using the already-held context and lock; never open a second context or use pathname helpers.
-5. **Regression acceptance:** preserve every existing fault test; add apply public-path tests that fail if pathname I/O is used, test lock contention and descriptor substitution across sources/cache/transaction dirs, and assert FD closure on all failures.
-6. Remove legacy pathname transaction helpers only after call-graph/tests prove no active transaction path uses them.
+1. Finish CI-driven correction of the migrated apply path and verify all fault boundaries against the descriptor-relative primitives.
+2. Add/confirm descriptor-substitution and FD-closure coverage across public apply failures, including pinned root and child directory replacement.
+3. Review the call graph and remove pathname-only transaction helpers/imports once no active public path or standalone compatibility test needs them.
+4. Run Fast/static, Integration/filesystem and migration/API fixtures on the same exact final implementation HEAD.
+5. Update the workstream report with the accepted state and remaining non-transaction work, without merging PRs.
 
 ## Safety constraints
 
