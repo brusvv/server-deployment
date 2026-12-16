@@ -390,21 +390,24 @@ def main() -> None:
     # Exercise the actual TUI wrapper with a stub backend that returns exit 2.
     # Recovery-capable mutating actions must show the recovery banner; unrelated
     # exit-2 results must remain ordinary failures.
-    manage_run_match = re.search(r"(?ms)^manage_run\\(\\) \\{\\n.*?^\\}", manage_entry)
-    assert manage_run_match, "manage_run() must remain directly testable"
+    manage_run_start = manage_entry.find("manage_run() {")
+    assert manage_run_start >= 0, "manage_run() must remain directly testable"
+    manage_run_end = manage_entry.find("\n}\n", manage_run_start)
+    assert manage_run_end >= 0, "manage_run() closing brace not found"
+    manage_run_function = manage_entry[manage_run_start:manage_run_end + 2]
     recovery_probe = """
 _menu_t() { printf '%s' "$1"; }
 manage_pause() { :; }
 management_action() { return 2; }
-""" + manage_run_match.group(0) + "\\n"
+""" + manage_run_function + "\n"
     for recovery_action in (
         "routing.dlc.prepare",
         "routing.sources.provider.select",
         "routing.generation.source.select",
         "routing.sources.edit",
     ):
-        recovery_probe += f'manage_run fixture management_action "{recovery_action}"\\n'
-    recovery_probe += 'manage_run fixture management_action "system.validate"\\n'
+        recovery_probe += f'manage_run fixture management_action "{recovery_action}"\n'
+    recovery_probe += 'manage_run fixture management_action "system.validate"\n'
     recovery_result = subprocess.run(
         ["bash", "-c", recovery_probe], capture_output=True, text=True, check=False
     )
