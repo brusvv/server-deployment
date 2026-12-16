@@ -184,6 +184,42 @@ def _tx_restore(
             )
 
 
+def _tx_cleanup_resource(
+    fs: GeoIPTransactionFS, directory: str, target_name: str,
+    resource_name: str, *, kinds: tuple[str, ...] = ("backup", "stage", "restore"),
+) -> bool:
+    """Remove one owned transaction artifact through a pinned directory FD."""
+    allowed = {"backup", "stage", "restore"}
+    if not kinds or any(kind not in allowed for kind in kinds):
+        raise GeoIPTransactionError("Unsupported GeoIP transaction cleanup type")
+    patterns = []
+    for kind in kinds:
+        if kind == "backup":
+            patterns.append(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.backup")
+        else:
+            patterns.append(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.{kind}\.[0-9a-f]{{8}}")
+    if not any(re.fullmatch(pattern, resource_name) for pattern in patterns):
+        raise GeoIPRecoveryRequired(
+            f"GeoIP transaction cleanup rejected an unsafe resource name: {resource_name}"
+        )
+    try:
+        info = fs.stat(directory, resource_name)
+    except FileNotFoundError:
+        return False
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+        or info.st_mode & 0o077
+    ):
+        raise GeoIPRecoveryRequired(
+            f"GeoIP transaction cleanup resource must be owned, single-link and private: {resource_name}"
+        )
+    fs.unlink(directory, resource_name)
+    fs.fsync_directory(directory)
+    return True
+
+
 def _tx_write_journal(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     """Atomically publish a journal using only the pinned transaction directory."""
     raw = json.dumps(
