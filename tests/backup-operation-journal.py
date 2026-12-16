@@ -177,7 +177,6 @@ def main() -> None:
         restore_states = inspect_restore_operations(state)
         assert restore_states[restore_op]["phase"] == "PREPARED"
         assert restore_states[restore_op]["terminal"] is False
-        before_restore_reconcile = read_events(state)
         # Artifact parent paths and their stable directory identities are
         # part of the immutable Restore operation identity across every event.
         parent_identity_op = "9" * 32
@@ -234,6 +233,7 @@ def main() -> None:
         else:
             raise AssertionError("Restore journal accepted a non-canonical artifact parent path")
 
+        before_restore_reconcile = read_events(state)
         pending_result = reconcile(state, backup, source, ok=False)
         assert pending_result.returncode == 2, pending_result.stdout
         assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
