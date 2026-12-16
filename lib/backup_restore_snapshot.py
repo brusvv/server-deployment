@@ -379,8 +379,10 @@ def create_current_state_snapshot(
     """Create and verify a private before-state snapshot for every planned resource.
 
     The caller must persist the operation ID and expected snapshot directory in
-    a durable Restore journal before calling this function. That journal
-    integration does not exist yet, so this function must not precede apply.
+    a durable Restore journal before calling this function. The supported
+    preparation entry point is prepare_restore_operation(), which writes the
+    restore_started record before invoking this primitive. Direct callers must
+    provide the same journal guarantee themselves.
     Partial/ambiguous snapshot directories are retained; this function never
     removes them automatically.
     """
