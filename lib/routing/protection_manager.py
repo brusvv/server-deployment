@@ -2119,6 +2119,16 @@ def apply_whitelist_candidate(
                 "panel": panel_outcome,
                 "panel_changed": panel_sync.get("panel_changed"),
                 "firewall_changed": False,
+                "action_result": action_result(
+                    ActionStatus.PARTIAL,
+                    "CLIENT_WHITELIST_PARTIAL",
+                    "The local artifact was verified, but Panel synchronization did not complete.",
+                    local_changed or bool(panel_sync.get("panel_changed")),
+                    (
+                        ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                        ResourceOutcome("remnawave.subscription_templates", "failed", bool(panel_sync.get("panel_changed")), "PANEL_SYNC_NOT_COMPLETED"),
+                    ),
+                ),
             }
         panel_outcome = {
             "resource": "remnawave_subscription_templates",
@@ -2137,6 +2147,23 @@ def apply_whitelist_candidate(
             "panel": panel_outcome,
             "panel_changed": panel_sync.get("panel_changed"),
             "firewall_changed": False,
+            "action_result": action_result(
+                ActionStatus.VERIFIED,
+                "CLIENT_WHITELIST_VERIFIED",
+                "The local artifact, provenance and confirmed Panel template plan were read back and verified.",
+                local_changed or bool(panel_sync.get("panel_changed")),
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                    ResourceOutcome("remnawave.subscription_templates", "succeeded", bool(panel_sync.get("panel_changed")), "PANEL_SYNC_VERIFIED"),
+                ),
+                checks=(
+                    "artifact_sha256_read_back",
+                    "provenance_sha256_read_back",
+                    "panel_template_plan_sha256_revalidated",
+                    "panel_delivery_fingerprint_revalidated",
+                    "lifecycle_checkpoint_read_back",
+                ),
+            ),
         }
     except Exception as exc:
         try:
@@ -2163,6 +2190,17 @@ def apply_whitelist_candidate(
                 "recovery_reference": str(lifecycle_state_file),
                 "panel_changed": None,
                 "firewall_changed": False,
+                "action_result": action_result(
+                    ActionStatus.RECOVERY_REQUIRED,
+                    "CLIENT_WHITELIST_RECOVERY_REQUIRED",
+                    "The local artifact is verified, but Panel lifecycle state is uncertain and requires recovery.",
+                    True,
+                    (
+                        ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                        ResourceOutcome("remnawave.subscription_templates", "recovery_required", True, "PANEL_LIFECYCLE_RECOVERY_REQUIRED", str(lifecycle_state_file)),
+                    ),
+                    recovery_reference=str(lifecycle_state_file),
+                ),
             }
         return {
             "mode": "PARTIAL",
@@ -2179,6 +2217,16 @@ def apply_whitelist_candidate(
             "panel_changed": False,
             "firewall_changed": False,
             "follow_up": "The local artifact is verified and retained. Re-preview the Panel plan before retrying synchronization.",
+            "action_result": action_result(
+                ActionStatus.PARTIAL,
+                "CLIENT_WHITELIST_PARTIAL",
+                "The local artifact was verified, but Panel synchronization failed; a fresh Panel preview is required before retry.",
+                local_changed,
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                    ResourceOutcome("remnawave.subscription_templates", "failed", False, "PANEL_SYNC_FAILED"),
+                ),
+            ),
         }
 
 def update_whitelist_and_templates(
