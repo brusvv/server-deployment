@@ -633,14 +633,11 @@ def validate_ru_zone_overlap(
         if component.is_symlink():
             raise DLCExpansionError(f"symlink in RU-zone source path is not allowed: {component}")
     try:
-        info = path.stat()
-        if not path.is_file():
-            raise DLCExpansionError("RU-zone source must be a regular file")
-        if info.st_size > 32 * 1024 * 1024:
-            raise DLCExpansionError("RU-zone source exceeds the 32 MiB safety limit")
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise DLCExpansionError(f"cannot read RU-zone source {path}: {exc}") from exc
+        raw, file_identity = _read_regular_file_snapshot(
+            path, max_size=32 * 1024 * 1024, label="RU-zone source"
+        )
+    except DLCExpansionError as exc:
+        raise DLCExpansionError(f"cannot safely read RU-zone source {path}: {exc}") from exc
     if not raw:
         raise DLCExpansionError("RU-zone source is empty")
     try:
@@ -686,8 +683,7 @@ def validate_ru_zone_overlap(
             )
 
     return {
-        "path": str(path),
-        "sha256": hashlib.sha256(raw).hexdigest(),
+        **file_identity,
         "raw_record_count": records,
         "unique_network_count": len(unique_networks),
         "collapsed_network_count": len(collapsed),
