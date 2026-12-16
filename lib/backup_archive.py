@@ -177,14 +177,18 @@ def inspect_archive_fd(
     signature_before = _stat_signature(before)
     archive_sha_before = _sha256_fd(archive_fd, before.st_size)
     try:
+        original_offset = os.lseek(archive_fd, 0, os.SEEK_CUR)
         duplicate_fd = os.dup(archive_fd)
         archive_file = os.fdopen(duplicate_fd, "rb")
     except OSError as exc:
-        raise ArchiveValidationError(f"Cannot duplicate opened backup archive: {exc}") from exc
+        raise ArchiveValidationError(f"Cannot duplicate or seek opened backup archive: {exc}") from exc
 
     manifest_members: list[dict[str, Any]] = []
     try:
         with archive_file:
+            # dup() shares the open-file-description offset. Start parsing at
+            # byte zero, then restore the caller's offset in the outer finally.
+            archive_file.seek(0)
             try:
                 tf = tarfile.open(fileobj=archive_file, mode="r:gz")
             except (OSError, tarfile.TarError, EOFError, zlib.error) as exc:
@@ -354,6 +358,11 @@ def inspect_archive_fd(
             "Не удалось полностью проверить архив резервной копии: {error}",
             error=exc,
         )) from exc
+    finally:
+        try:
+            os.lseek(archive_fd, original_offset, os.SEEK_SET)
+        except OSError as exc:
+            raise ArchiveValidationError(f"Cannot restore caller archive offset: {exc}") from exc
 
     try:
         after = os.fstat(archive_fd)
@@ -371,6 +380,10 @@ def inspect_archive_fd(
             "device": before.st_dev,
             "inode": before.st_ino,
             "size": before.st_size,
+            "mode": stat.S_IMODE(before.st_mode),
+            "uid": before.st_uid,
+            "gid": before.st_gid,
+            "nlink": before.st_nlink,
             "mtime_ns": before.st_mtime_ns,
             "ctime_ns": before.st_ctime_ns,
         },
