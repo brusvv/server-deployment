@@ -301,7 +301,7 @@ The action counts remain unchanged from the 2026-12-15 snapshot: 30 registered a
 
 The typed result contract maps `RECOVERY_REQUIRED` to exit code 2. Both `routing.generation.source.select` and `routing.sources.edit` can legitimately return that status after a possible file publication. The TUI wrapper previously showed a generic failure banner for those two actions even though the backend JSON carried a recovery reference. The wrapper now reports `RECOVERY_REQUIRED` for both. The generation-source registry metadata now includes exit code 2, matching the backend contract. The regression invokes the real `manage_run()` function with a stub backend and checks that unrelated exit-2 results are not mislabeled as recovery.
 
-The implementation and regression test are in the same refactoring increment; post-change CI evidence is recorded in the repository audit after the workflow completes.
+The implementation and regression are accepted on source/test HEAD `8511c2ad966bd4523313a33074e53446bd9d3cee`. Push Fast/static + Integration/filesystem passed in run [49689710866](https://github.com/brusvv/server-deployment/actions/runs/49689710866); PR equivalents passed in run [49689722510](https://github.com/brusvv/server-deployment/actions/runs/49689722510); Migration/API fixtures passed in run [49689722616](https://github.com/brusvv/server-deployment/actions/runs/49689722616). The audit records the initial intermediate test-harness failures and their correction.
 
 ### Confirmed operational boundaries
 
@@ -310,3 +310,10 @@ The implementation and regression test are in the same refactoring increment; po
 - Component uninstall still fails closed before side effects because resource ownership cannot be proven.
 - Self-uninstall remains an explicitly confirmed destructive operation; it removes the project directory, log directory and configured state, preserves the backup directory, and does not remove installed services or Docker data.
 - The registered mutation list remains TUI-only. The legacy direct mutation families remain the next major risk area; no generic dispatcher migration should be performed without a workflow-specific lifecycle.
+
+
+## Registry delta and acceptance checkpoint — 2026-12-16
+
+Compared with the earlier 27-action snapshot (25 read-only, two mutating), the current registry has 30 actions (25 read-only, five mutating). The three additional mutating registrations are `routing.sources.edit`, `routing.dlc.prepare` and `routing.sources.provider.select`. The menu catalog remains 60 callsites / 56 unique IDs: 32 shared-dispatcher and 28 legacy-direct, of which 27 are mutating and one destructive.
+
+The recovery-result reporting patch and its actual-`manage_run()` regression passed Fast/static and Integration/filesystem on both Push and PR at code/test HEAD `8511c2ad966bd4523313a33074e53446bd9d3cee`; Migration/API fixtures also passed. See the run links in [Repository audit](REPOSITORY_AUDIT.md). The direct local `sudo ./install.sh --check` command was not run; remote CI ran the two regression scripts from `.github/workflows/ci.yml`.

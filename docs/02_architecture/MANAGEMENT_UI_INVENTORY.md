@@ -665,3 +665,12 @@ The actual home menu remains the legacy nine-choice layout. The task-oriented se
 The common `manage_run()` wrapper now recognizes exit code 2 as `RECOVERY_REQUIRED` for all four plan-driven actions that expose that result: `routing.dlc.prepare`, `routing.sources.provider.select`, `routing.generation.source.select` and `routing.sources.edit`. It continues to show generic failure for unrelated actions returning 2. The generation-source registry's failure-code metadata now includes the recovery code. A focused regression executes the actual wrapper function with a stub backend and checks both sides of this distinction.
 
 The UI still computes several visibility states locally inside screen handlers. This remains a separate inspector/policy extraction task; it was not mixed into the result-reporting fix.
+
+
+## Final result verification — source/test HEAD `8511c2ad966bd4523313a33074e53446bd9d3cee` (2026-12-16)
+
+The registry comparison is now explicit: earlier checkpoint **27 actions (25 read-only, two mutating)** → current **30 actions (25 read-only, five mutating)**. The added registered mutating workflows are `routing.sources.edit`, `routing.dlc.prepare` and `routing.sources.provider.select`. The menu catalog remains 60 rows / 56 IDs; the actual split is 32 shared-dispatcher / 28 legacy-direct, with the latter comprising 27 mutating and one destructive row.
+
+The `manage_run()` recovery-status fix and regression passed Fast/static and Integration/filesystem in both Push ([49689710866](https://github.com/brusvv/server-deployment/actions/runs/49689710866)) and PR ([49689722510](https://github.com/brusvv/server-deployment/actions/runs/49689722510)); Migration/API fixtures passed ([49689722616](https://github.com/brusvv/server-deployment/actions/runs/49689722616)). The final test executes the real wrapper function with a stub backend and checks that unrelated exit-2 results remain ordinary failures.
+
+This validates the source/test checkpoint only. It does not complete the entire UI redesign, migrate the remaining 27 mutating legacy-direct callsites or establish live VPS acceptance.

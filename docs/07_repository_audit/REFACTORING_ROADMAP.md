@@ -1445,3 +1445,15 @@ The repository-wide refactoring estimate remains approximately 50% (47–53% unc
 
 Slice 3 is accepted at exact HEAD `288d9ef52c571339fab907411604d86e9146b246`:
 Push shell checks run [49660321364](https://github.com/brusvv/server-deployment/actions/runs/49660321364), PR shell checks run [49660331335](https://github.com/brusvv/server-deployment/actions/runs/49660331335), and PR Migration/API fixtures run [49660331321](https://github.com/brusvv/server-deployment/actions/runs/49660331321) all completed **SUCCESS**. This validates only the descriptor-relative helper and bounded file-I/O regressions. `geoip_cache.py` remains pathname-based; the complete apply/recovery transaction is not yet migrated and no TOCTOU closure is claimed. Next: cohesive full-lifecycle migration under one pinned `GeoIPTransactionFS`, then exact-HEAD Fast/static, Integration/filesystem and Migration/API acceptance. Keep GeoIP `runtime_active: false`, with no CLI/TUI, ActionPlan/ActionResult, Xray or production changes. The repository-wide refactoring estimate remains approximately 50% (47–53% uncertainty range).
+
+
+## 44. Accepted recovery-result reporting increment — 2026-12-16
+
+Source/test HEAD: `8511c2ad966bd4523313a33074e53446bd9d3cee`.
+
+- `manage_run()` presents `RECOVERY_REQUIRED` for generation-source selection and source-override editing, matching the backend's exit-code-2 outcome after possible publication.
+- Generation-source registry metadata now includes exit code 2.
+- The behavioral regression extracts and invokes the real Bash `manage_run()` function. It asserts the recovery banner for all four registered plan workflows and a generic failure for an unrelated action returning exit 2. Both duplicated source-text assertions in the existing contract test were updated to the same four-ID mapping.
+- Push Fast/static + Integration/filesystem passed (run [49689710866](https://github.com/brusvv/server-deployment/actions/runs/49689710866)); PR Fast/static + Integration/filesystem passed (run [49689722510](https://github.com/brusvv/server-deployment/actions/runs/49689722510)); Migration/API fixtures passed (run [49689722616](https://github.com/brusvv/server-deployment/actions/runs/49689722616)).
+
+The next implementation priority remains the multi-resource Client Whitelist update workflow: separately model local artifact and provenance-sidecar publication from the optional Remnawave template synchronization, and return explicit per-resource outcomes. Do not migrate its TUI entrypoint until partial-commit and recovery behavior are tested.
