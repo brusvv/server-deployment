@@ -2251,54 +2251,62 @@ def update_whitelist_and_templates(
     whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
     lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
     confirm_fn: Any = None,
+    subscription_api_call_fn: Any = None,
+    template_api_call_fn: Any = None,
 ) -> dict[str, Any]:
-    """Build the current source artifact and synchronize templates when Whitelist is ACTIVE."""
-    artifact = build_whitelist_artifact(
+    """Preview then apply one exact candidate; never publish without explicit plan confirmation."""
+    preview = preview_whitelist_candidate(
         repo_dir=repo_dir,
         ru_zone=ru_zone,
         output=output,
+        whitelist_api_state=whitelist_api_state,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
     )
-    try:
-        template_sync = client_protection.sync_active_client_whitelist(
-            output,
-            client_whitelist_state_file=whitelist_api_state,
-            lifecycle_state_file=lifecycle_state_file,
-            confirm_fn=confirm_fn,
-        )
-    except Exception as exc:
-        try:
-            lifecycle_status = client_whitelist_lifecycle.status(
-                lifecycle_state_file
-            ).get("status", "UNKNOWN")
-        except Exception:
-            lifecycle_status = "UNKNOWN"
-        template_sync = {
-            "mode": "FAILED",
-            "status": lifecycle_status,
-            "error": str(exc),
-            "panel_changed": False if lifecycle_status == "ACTIVE" else None,
+    if preview.get("status") != "READY":
+        return preview
+    if confirm_fn is None:
+        return {
+            "mode": "CONFIRMATION_REQUIRED",
+            "status": "READY",
+            "preview": preview,
+            "operation_id": preview["operation_id"],
+            "plan_sha256": preview["plan_sha256"],
+            "candidate_file": preview["candidate_file"],
+            "artifact_sha256": preview["artifact_sha256"],
+            "panel_preview": preview["panel_preview"],
+            "panel_changed": False,
+            "firewall_changed": False,
         }
-    recovery_required = template_sync.get("status") == "RECOVERY_REQUIRED"
-    failed = template_sync.get("mode") == "FAILED"
-    return {
-        "mode": (
-            "RECOVERY_REQUIRED" if recovery_required else
-            "PARTIAL" if failed else
-            "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
-            if template_sync.get("mode") == "SYNCHRONIZED"
-            else "CLIENT_WHITELIST_BUILT"
-        ),
-        "artifact": artifact,
-        "template_sync": template_sync,
-        "panel_changed": template_sync.get("panel_changed"),
-        "firewall_changed": False,
-        "follow_up": (
-            "Inspect and reconcile the Client Whitelist lifecycle recovery state before any retry."
-            if recovery_required else
-            "The local artifact is already updated; resolve the Panel sync issue before retrying."
-            if failed else None
-        ),
+    if confirm_fn(preview) is not True:
+        return {
+            "mode": "CANCELLED",
+            "status": "CANCELLED",
+            "operation_id": preview["operation_id"],
+            "plan_sha256": preview["plan_sha256"],
+            "candidate_file": preview["candidate_file"],
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    result = apply_whitelist_candidate(
+        preview["candidate_file"],
+        confirmed=True,
+        expected_plan_sha256=preview["plan_sha256"],
+        whitelist_api_state=whitelist_api_state,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+    )
+    result["preview"] = {
+        "operation_id": preview["operation_id"],
+        "plan_sha256": preview["plan_sha256"],
+        "candidate_file": preview["candidate_file"],
+        "input_count": preview["input_count"],
+        "panel_preview": preview["panel_preview"],
     }
+    return result
+
 
 def status_report(
     *,
@@ -2635,22 +2643,47 @@ def main(argv: list[str] | None = None) -> int:
                 raise ProtectionManagerError("client-update requires root privileges")
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 raise ProtectionManagerError("client-update requires an interactive TTY")
-            # Selecting this explicit update action is the operator's authorization.
-            # The lifecycle manager still performs all preflight, backup, read-back
-            # and rollback checks; no second APPLY command is required.
+            def confirm_exact_candidate(candidate_preview: dict[str, Any]) -> bool:
+                print_json({
+                    "mode": "CLIENT_WHITELIST_CONFIRMATION_PREVIEW",
+                    "operation_id": candidate_preview["operation_id"],
+                    "plan_sha256": candidate_preview["plan_sha256"],
+                    "artifact_sha256": candidate_preview["artifact_sha256"],
+                    "sidecar_sha256": candidate_preview["sidecar_sha256"],
+                    "suffix_domains": candidate_preview["suffix_domains"],
+                    "exact_domains": candidate_preview["exact_domains"],
+                    "total_domains": candidate_preview["total_domains"],
+                    "ipv4_cidrs": candidate_preview["ipv4_cidrs"],
+                    "generation_source": candidate_preview["generation_source"],
+                    "dlc_repository": candidate_preview["dlc_repository"],
+                    "dlc_release": candidate_preview["dlc_release"],
+                    "dlc_commit": candidate_preview["dlc_commit"],
+                    "input_count": candidate_preview["input_count"],
+                    "panel_preview": candidate_preview["panel_preview"],
+                    "candidate_file": candidate_preview["candidate_file"],
+                })
+                answer = input(_operator_text(
+                    "Apply this exact Client Whitelist candidate? [y/N]: ",
+                    "Применить именно этот candidate Client Whitelist? [y/N]: ",
+                )).strip().lower()
+                return answer in {"y", "yes"}
+
             result = update_whitelist_and_templates(
                 repo_dir=args.repo_dir,
                 ru_zone=args.ru_zone,
                 output=args.output,
                 whitelist_api_state=args.whitelist_api_state,
                 lifecycle_state_file=args.lifecycle_state,
+                confirm_fn=confirm_exact_candidate,
             )
             print_json(result)
             if result.get("mode") == "RECOVERY_REQUIRED":
                 return 2
             if result.get("mode") == "PARTIAL":
                 return 3
-            if result.get("template_sync", {}).get("mode") == "FAILED":
+            if result.get("mode") == "CANCELLED":
+                return 130
+            if result.get("mode") == "FAILED":
                 return 1
             return 0
         elif args.action == "client-reconcile-state":
