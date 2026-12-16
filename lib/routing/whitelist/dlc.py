@@ -1085,6 +1085,7 @@ def publish_expansion_candidate(
     *,
     expected_before: dict[str, str] | None = None,
     operation_id: str | None = None,
+    lock_held: bool = False,
 ) -> str:
     """Publish exact preview bytes through the existing journaled artifact transaction.
 
@@ -1144,7 +1145,7 @@ def publish_expansion_candidate(
                 raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
     output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(output.parent, 0o700)
-    fd = _tx_lock(output)
+    fd = None if lock_held else _tx_lock(output)
     journal = _tx_journal_path(output)
     try:
         _tx_recover_locked(output, sidecar, journal)
@@ -1236,8 +1237,9 @@ def publish_expansion_candidate(
             ) from exc
         return artifact_digest
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
 
 
 def write_expansion(
