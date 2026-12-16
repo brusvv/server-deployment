@@ -120,6 +120,8 @@ Current ceilings are constants in the validator:
 | Total regular-file payload | 4 GiB |
 | One regular file | 1 GiB |
 | Member path bytes | 4096 |
+| Components in one member path | 128 |
+| Total path components across archive | 40,000 |
 
 ### 5.2 Tests already present
 
@@ -132,7 +134,7 @@ Current ceilings are constants in the validator:
 - regular-file ancestor/directory collision;
 - malformed non-gzip input and empty archives;
 - missing allowlist;
-- compressed-size, member-count, per-file, total-size and path-length ceilings;
+- compressed-size, member-count, per-file, total-size, path-length, path-depth and aggregate path-component ceilings;
 - destination root symlink rejection.
 
 The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
