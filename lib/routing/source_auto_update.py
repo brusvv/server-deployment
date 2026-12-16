@@ -34,6 +34,8 @@ from routing.source_provider import (  # noqa: E402
     DEFAULT_PROVIDER_FILE, checkout_path, load_provider_config,
     resolve_remote_commit, validate_provider_document, write_provider_config,
 )
+from routing.domain_sources import DEFAULT_OVERRIDE_FILE  # noqa: E402
+from routing.client_whitelist_candidate import ordered_lock_lease  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
     expand_client_whitelist, load_generated_expansion, load_source_manifest,
     verify_dlc_checkout, write_expansion,
@@ -54,6 +56,40 @@ SERVICE = "server-deployment-routing-sources.service"
 TIMER = "server-deployment-routing-sources.timer"
 IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
 IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+
+
+def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
+    """Use the exact per-resource lock names shared with Client Whitelist apply."""
+    lifecycle_state = STATE / "routing" / "client-whitelist-lifecycle.json"
+    provider_locks = (
+        DEFAULT_PROVIDER_FILE.parent / ("." + DEFAULT_PROVIDER_FILE.name + ".lock"),
+        DEFAULT_OVERRIDE_FILE.parent / ".client-whitelist-overrides.lock",
+    )
+    paths = [
+        *provider_locks,
+        STATE / "routing" / "locks" / ".ru-zone.lock",
+        STATE / "routing" / "locks" / ".ru6-zone.lock",
+        GENERATED.parent / ("." + GENERATED.name + ".lock"),
+        lifecycle_state.parent / ".client-whitelist-lifecycle.lock",
+    ]
+    for checkout in checkouts:
+        paths.append(checkout.parent / ("." + checkout.name + ".lock"))
+    unique = tuple(sorted(set(path.expanduser().absolute() for path in paths), key=lambda item: str(item)))
+    for lock_path in unique:
+        parent = lock_path.parent
+        for component in (parent, *parent.parents):
+            if component.is_symlink():
+                raise UpdateError(f"symlink in managed-resource lock directory: {component}")
+        try:
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise UpdateError(f"cannot prepare managed-resource lock directory {parent}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise UpdateError(f"managed-resource lock directory is not owned by the current operator: {parent}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(parent, 0o700)
+    return unique
 
 
 def _operator_text(english: str, russian: str) -> str:
@@ -434,7 +470,13 @@ def persist(result: dict) -> None:
     atomic(REPORT, make_report(result).encode())
 
 
-def promote(candidate: Path) -> dict:
+def _promote_under_resource_locks(
+    candidate: Path,
+    *,
+    expected_old_checkout: Path,
+    expected_new_checkout: Path,
+    expected_candidate_provider_sha256: str,
+) -> dict:
     if candidate.is_symlink() or not candidate.is_dir():
         raise UpdateError("pending candidate directory is missing or unsafe")
     provider_file = candidate / "provider.yaml"
@@ -456,6 +498,10 @@ def promote(candidate: Path) -> dict:
     new_manifest = load_source_manifest(provider_config_path=provider_file)
     old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
     new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    if old_checkout != expected_old_checkout or new_checkout != expected_new_checkout:
+        raise UpdateError("active provider/checkout identity changed while acquiring the promotion locks")
+    if hashlib.sha256(provider_file.read_bytes()).hexdigest() != expected_candidate_provider_sha256:
+        raise UpdateError("pending provider candidate changed while acquiring promotion locks")
     verify_dlc_checkout(checkout, new_manifest)
 
     BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -556,6 +602,34 @@ def promote(candidate: Path) -> dict:
 
     return {"backup": str(backup), "checkout": str(new_checkout)}
 
+
+def promote(candidate: Path) -> dict:
+    """Promote local source resources under the same ordered lease as Client Whitelist apply."""
+    candidate = Path(candidate).expanduser().absolute()
+    if candidate.is_symlink() or not candidate.is_dir():
+        raise UpdateError("pending candidate directory is missing or unsafe")
+    provider_file = candidate / "provider.yaml"
+    checkout = candidate / "checkout"
+    if provider_file.is_symlink() or not provider_file.is_file():
+        raise UpdateError("candidate provider.yaml is missing or unsafe")
+    if checkout.is_symlink() or not (checkout / ".git").is_dir():
+        raise UpdateError("candidate Git checkout is missing or unsafe")
+    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    old_id = active_provider["provider_id"] if active_provider else "v2fly"
+    new_manifest = load_source_manifest(provider_config_path=provider_file)
+    old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
+    new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    provider_digest = hashlib.sha256(provider_file.read_bytes()).hexdigest()
+    lock_paths = _managed_resource_lock_paths(old_checkout, new_checkout)
+    with ordered_lock_lease(lock_paths):
+        return _promote_under_resource_locks(
+            candidate,
+            expected_old_checkout=old_checkout,
+            expected_new_checkout=new_checkout,
+            expected_candidate_provider_sha256=provider_digest,
+        )
 
 
 def synchronize_active_client_templates() -> dict:
