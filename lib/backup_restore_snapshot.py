@@ -168,7 +168,7 @@ def _open_resource_parent(
         raise RestoreSnapshotError("configured directory root itself is not a file resource")
     parent_parts = relative_parts[:-1]
     root_metadata = root_record["identity"]
-    nested_expected = expected_parent_chain[1:] if expected_parent_chain else []
+    nested_expected = _chain_metadata(expected_parent_chain[1:]) if expected_parent_chain else []
     parent_fd, _ = _open_dir_chain(
         root_record["fd"], parent_parts, nested_expected, expected_device=expected_device
     )
