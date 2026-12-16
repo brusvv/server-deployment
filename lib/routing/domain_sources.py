@@ -7,6 +7,7 @@ under /var/lib/server-deployment and are bound to generated-artifact provenance.
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import ipaddress
 import os
@@ -293,6 +294,7 @@ def write_source_override(
     document: dict[str, Any],
     *,
     path: str | Path = DEFAULT_OVERRIDE_FILE,
+    lock_held: bool = False,
 ) -> str:
     """Atomically persist validated operator source overrides as a private file."""
     validated = validate_domain_source_document(document)
@@ -310,7 +312,8 @@ def write_source_override(
         default_flow_style=False,
     ).encode("utf-8")
     lock_path = parent / ".client-whitelist-overrides.lock"
-    with ordered_lock_lease((lock_path,)):
+    lock_context = nullcontext() if lock_held else ordered_lock_lease((lock_path,))
+    with lock_context:
         descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
         try:
             os.fchmod(descriptor, 0o600)
