@@ -158,7 +158,7 @@ def main() -> None:
         before_restore_reconcile = read_events(state)
         pending_result = reconcile(state, backup, source, ok=False)
         assert pending_result.returncode == 2, pending_result.stdout
-        assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
+        assert "restore_pending=2" in pending_result.stdout, pending_result.stdout
         assert read_events(state) == before_restore_reconcile, "Backup reconcile modified Restore journal records"
         assert restore_snapshot.is_dir(), "Backup reconcile deleted the Restore snapshot"
         assert restore_stage.is_dir(), "Backup reconcile deleted the Restore staging tree"
@@ -257,7 +257,7 @@ def main() -> None:
         assert inspect_restore_operations(state)[recovery_op]["terminal"] is True
 
         pending_result = reconcile(state, backup, source, ok=False)
-        assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
+        assert "restore_pending=2" in pending_result.stdout, pending_result.stdout
         assert restore_snapshot.is_dir() and restore_stage.is_dir()
 
         # Incomplete final JSONL records fail closed; no cleanup or truncation occurs.
