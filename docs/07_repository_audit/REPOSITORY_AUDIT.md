@@ -490,3 +490,43 @@ The menu catalog remains **60 callsites / 56 unique IDs**. Its current implement
 The accepted source/test checkpoint is `8511c2ad966bd4523313a33074e53446bd9d3cee`. The GitHub CI workflows executed `bash tests/ci-fast.sh` and `bash tests/ci-integration.sh` on hosted runners, in both Push and PR contexts, plus the Remnawave Migration/API fixture workflow. All three groups passed on that SHA.
 
 The requested local commands prefixed with `sudo` were not executed in a local checkout in this session. In particular, `sudo ./install.sh --check` was not run as a separate host check. GitHub API also cannot establish whether a separate local clone has uncommitted changes; this audit verifies the remote branch only. The documentation-only follow-up commit does not change any source or test files. No VPS, Panel, Docker host, systemd service, firewall or production configuration was accessed or changed.
+
+
+## Current audit refresh — exact implementation HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+This section supersedes prior "current" snapshots in this document. The original 2026-12-13 findings remain historical evidence; current status must be read from this section and the [branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md).
+
+### GitHub state and exact-HEAD CI
+
+- Repository: `brusvv/server-deployment`.
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Source/test HEAD: `2ca41cc3addb35bbd9dc5502fbb79154839df163`.
+- PR [#18](https://github.com/brusvv/server-deployment/pull/18): open, Draft, mergeable; base branch `feature/sni-cutover-manager-design`.
+- Push shell checks, including Fast/static and Integration/filesystem: **PASS**, [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721).
+- PR shell checks, including Fast/static and Integration/filesystem: **PASS**, [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857).
+- Remnawave user migration fixtures: **PASS**, [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881).
+
+These exact-HEAD runs validate repository CI only. They are not live VPS, live Panel/API, disposable-VM, public ingress, firewall, restore or two-node cascade evidence.
+
+### Current source findings
+
+- Registry/dispatcher: 30 registered IDs (25 read-only, five mutating), and 30 unique allow-listed Bash dispatcher cases. The CLI exposes 25 unique read-only IDs and no mutating route.
+- Menu catalog: 60 logical rows / 56 action IDs, 32 shared-dispatcher and 28 legacy-direct; 24 read-only, 35 mutating and one destructive. All 24 read-only rows use the dispatcher; eight mutating rows (five action IDs) are migrated; 27 mutating and one destructive row remain legacy-direct.
+- Architecture: the JSON registry/catalog is not an executable source of truth. Bash dispatcher, CLI parser and screen handlers remain separately maintained. The legacy nine-choice home menu remains; the task-oriented navigation target is not implemented.
+- Mutations: accepted workflow-specific pilots cover backup creation, Generation source selection, source override editing, pinned Generation/DLC preparation and GeoSite provider selection. They do not form a universal lifecycle engine. The Client Whitelist build/update remains legacy-direct because all inputs, lock lease and separate Panel sync result are not yet bound to one complete plan.
+- GeoIP: typed Xray GeoIP provider and private cache transaction exist with journal, rollback/recovery and substantial fault tests. New `GeoIPTransactionFS` primitives and stage/journal writer helpers are tested, but active `apply_geoip_preview_plan()` / `recover_geoip_cache_transaction()` still use pathname operations. The parent-directory TOCTOU boundary is not closed; GeoIP remains isolated with `runtime_active: false`, no action/menu/CLI, no live Resource Directory update.
+- Ingress: inspectors, provider contracts, WEB preflight/offline render and isolated real HAProxy/Xray PROXY wire tests exist. No live public :443 SNI/WEB/ACME lifecycle, production Nginx source-IP proof or end-to-end VLESS/REALITY user traffic is accepted.
+- Ownership: ledger schema/store supports no-follow/identity checks, flock, CAS and atomic fsync publication; creation/adoption workflows do not yet provide a complete ownership trail. Component removal currently fails closed before confirmation or side effects.
+- Backup: archive creation is journaled and validated, but its scope is configured files, not a whole-host backup. Restore explicitly stops before extraction and remains disabled.
+
+### Test boundary
+
+`tests/test-manifest.json` contains 80 entries (50 fast, 30 integration), and a path check confirms every listed test is referenced by `tests/ci-fast.sh` or `tests/ci-integration.sh`. Evidence ranges from unit/static and local config/filesystem/Git fixtures through PTY, mocked command/Docker and fault-injection tests. The integration runner also exercises isolated real HAProxy and Xray PROXY Protocol wire behavior. Manifest-listed disposable VM, live Panel/API, full restore, WARP egress, live firewall/routing, two-node cascade and real client traffic are not run by the current CI workflows.
+
+The initial AUD-001/AUD-002 uninstall findings describe the historical implementation at the original 2026-12-13 baseline. They are not the current uninstall execution path: the present component-removal script only inventories resources and fails closed before confirmation or destructive side effects because ownership is not proven. Keep the historical findings for traceability; track completion as "safe fail-closed, not feature-complete", not as a completed uninstall implementation.
+
+### Current readiness
+
+The weighted repository refactor estimate is **51% (uncertainty 47–55%)**, approximately 49% remaining. The prior current estimate was about 50%; this checkpoint adds only a one-point increase for the TUI recovery-result correction and tested descriptor-relative GeoIP primitives. No broad runtime workflow was newly accepted. The full direction-by-direction scoring and prioritized dependencies are in [Refactoring Roadmap](REFACTORING_ROADMAP.md).
+
+No production VPS, Remnawave Panel, node, service, firewall or runtime configuration was accessed or changed for this audit. PR #18 was not merged.
