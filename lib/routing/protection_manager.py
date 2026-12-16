@@ -1966,7 +1966,9 @@ def apply_whitelist_candidate(
             lifecycle_status = lifecycle_report.get("status", "UNKNOWN")
         except Exception:
             lifecycle_status = "UNKNOWN"
-        if lifecycle_status == "RECOVERY_REQUIRED":
+        if lifecycle_status in {
+            "APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"
+        }:
             return {
                 "mode": "RECOVERY_REQUIRED",
                 "status": "RECOVERY_REQUIRED",
