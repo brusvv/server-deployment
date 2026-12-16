@@ -1006,30 +1006,145 @@ def apply_geoip_preview_plan(
         os.close(fd)
 
 
+def _tx_layout_paths(
+    config_path: str | Path,
+    artifact_path: str | Path,
+    transaction_dir: str | Path,
+) -> tuple[Path, Path, Path, Path]:
+    """Validate managed path identity without performing filesystem I/O."""
+    config = Path(config_path).expanduser().absolute()
+    artifact = Path(artifact_path).expanduser().absolute()
+    tx_dir = Path(transaction_dir).expanduser().absolute()
+    for candidate in (config, artifact, tx_dir):
+        if not candidate.is_absolute() or ".." in candidate.parts:
+            raise GeoIPTransactionError("GeoIP transaction paths must be absolute and traversal-free")
+    if config == artifact or config in artifact.parents or artifact in config.parents:
+        raise GeoIPTransactionError("GeoIP recovery targets overlap")
+    if (
+        config.name != "geoip-provider.yaml"
+        or config.parent.name != "sources"
+        or config.parent.parent.name != "routing"
+        or artifact.name != "geoip.dat"
+        or artifact.parent.name != "cache"
+        or artifact.parent.parent.name != "routing"
+    ):
+        raise GeoIPTransactionError(
+            "GeoIP targets must use routing/sources/geoip-provider.yaml and routing/cache/geoip.dat"
+        )
+    config_root = config.parents[2]
+    artifact_root = artifact.parents[2]
+    if config_root != artifact_root:
+        raise GeoIPTransactionError(
+            "GeoIP config and cache must belong to the same private state directory"
+        )
+    expected_tx_dir = config_root / "routing" / "geoip-transactions"
+    if tx_dir != expected_tx_dir:
+        raise GeoIPTransactionError(
+            "GeoIP transaction journal/lock must use routing/geoip-transactions under the same state directory"
+        )
+    return config_root, config, artifact, tx_dir
+
+
+def _tx_validate_targets(fs: GeoIPTransactionFS) -> None:
+    """Reject substituted target objects and hard-link aliases via pinned FDs."""
+    observed: dict[str, os.stat_result | None] = {}
+    for key, directory, name in (
+        ("config", "sources", "geoip-provider.yaml"),
+        ("artifact", "cache", "geoip.dat"),
+    ):
+        try:
+            info = fs.stat(directory, name)
+        except FileNotFoundError:
+            info = None
+        if info is not None and not stat.S_ISREG(info.st_mode):
+            raise GeoIPTransactionError(f"GeoIP {key} target is not a regular file: {name}")
+        observed[key] = info
+    config_info = observed["config"]
+    artifact_info = observed["artifact"]
+    if (
+        config_info is not None
+        and artifact_info is not None
+        and (config_info.st_dev, config_info.st_ino)
+        == (artifact_info.st_dev, artifact_info.st_ino)
+    ):
+        raise GeoIPTransactionError("GeoIP config and cache artifact are hard-link aliases")
+
+
+def _tx_cleanup_orphaned_stages(
+    fs: GeoIPTransactionFS, *, now: float | None = None,
+) -> int:
+    """Prune only old private single-link transaction artifacts under pinned FDs."""
+    cutoff = (time.time() if now is None else now) - _ORPHAN_MIN_AGE_SECONDS
+    removed = 0
+    for directory, target_name in (
+        ("sources", "geoip-provider.yaml"),
+        ("cache", "geoip.dat"),
+    ):
+        pattern = re.compile(
+            rf"\\.{re.escape(target_name)}\\.[0-9a-f]{{32}}\\.(?:backup|stage|restore)(?:\\.[A-Za-z0-9_-]+)?"
+        )
+        scanned = 0
+        inspected = 0
+        changed = False
+        for name in fs.list_names(directory):
+            if scanned >= _MAX_DIRECTORY_ENTRIES_SCANNED or inspected >= _MAX_ORPHANS_PER_DIRECTORY:
+                break
+            scanned += 1
+            if not pattern.fullmatch(name):
+                continue
+            inspected += 1
+            try:
+                info = fs.stat(directory, name)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or info.st_mtime > cutoff
+                    or info.st_mode & 0o077
+                ):
+                    continue
+                fs.unlink(directory, name)
+                removed += 1
+                changed = True
+            except FileNotFoundError:
+                continue
+            except OSError:
+                # Match the legacy cleaner's conservative behavior: one
+                # inaccessible orphan must not prevent inspection of others.
+                continue
+        if changed:
+            fs.fsync_directory(directory)
+    return removed
+
+
 def recover_geoip_cache_transaction(
     *,
     config_path: str | Path = DEFAULT_PROVIDER_FILE,
     artifact_path: str | Path = DEFAULT_CACHE_FILE,
     transaction_dir: str | Path = DEFAULT_TRANSACTION_DIR,
 ) -> dict[str, Any]:
-    config = Path(config_path).expanduser().absolute()
-    artifact = Path(artifact_path).expanduser().absolute()
-    tx_dir = Path(transaction_dir).expanduser().absolute()
-    if config == artifact or config in artifact.parents or artifact in config.parents:
-        raise GeoIPTransactionError("GeoIP recovery targets overlap")
-    _validate_layout(config, artifact, tx_dir)
-    _check_path(config, label="GeoIP config")
-    _check_path(artifact, label="GeoIP cache")
-    _check_path(tx_dir, label="GeoIP transaction directory")
-    fd = _lock(tx_dir)
+    """Recover GeoIP state using one pinned filesystem context and lock."""
+    state_root, config, artifact, tx_dir = _tx_layout_paths(
+        config_path, artifact_path, transaction_dir,
+    )
     journal = tx_dir / "geoip-cache.transaction.json"
-    try:
-        _recover_locked(config, artifact, journal)
-        removed_orphans = _cleanup_orphaned_stages(config, artifact)
-        return {"recovered": True, "orphaned_temps_removed": removed_orphans, "journal": str(journal), "runtime_active": False}
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+    with GeoIPTransactionFS(state_root, create=True) as fs:
+        lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        try:
+            _tx_validate_targets(fs)
+            _tx_recover_locked(fs, config, artifact)
+            removed_orphans = _tx_cleanup_orphaned_stages(fs)
+            return {
+                "recovered": True,
+                "orphaned_temps_removed": removed_orphans,
+                "journal": str(journal),
+                "runtime_active": False,
+            }
+        finally:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
 
 
 __all__ = [
