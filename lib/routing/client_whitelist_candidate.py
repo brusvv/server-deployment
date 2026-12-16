@@ -20,7 +20,7 @@ import stat
 from typing import Any, Iterable, Mapping
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KIND = "server-deployment-client-whitelist-candidate"
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_CANDIDATE_BYTES = 192 * 1024 * 1024
