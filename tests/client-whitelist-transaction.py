@@ -295,7 +295,7 @@ with tempfile.TemporaryDirectory() as temporary:
             expected_plan_sha256=report["plan_sha256"],
             lifecycle_state_file=fx["lifecycle_state"],
         )
-    assert applied["status"] == "SUCCEEDED"
+    assert applied["status"] == "VERIFIED"
     assert applied["panel"]["status"] == "skipped"
     assert applied["artifact"]["changed"] is True
     assert fx["output"].read_bytes() == fx["artifact_bytes"]
@@ -313,7 +313,7 @@ with tempfile.TemporaryDirectory() as temporary:
             expected_plan_sha256=report["plan_sha256"],
             lifecycle_state_file=fx["lifecycle_state"],
         )
-    assert retried["status"] == "SUCCEEDED"
+    assert retried["status"] == "VERIFIED"
     assert retried["artifact"]["changed"] is False
 
 with tempfile.TemporaryDirectory() as temporary:
