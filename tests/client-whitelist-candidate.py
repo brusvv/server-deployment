@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +21,7 @@ from routing.client_whitelist_candidate import (  # noqa: E402
     FileFingerprint,
     load_candidate,
     observe_file,
+    ordered_lock_lease,
     persist_candidate,
     revalidate_observations,
 )
@@ -35,6 +38,50 @@ def raises(error_type, function, *args, **kwargs):
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     os.chmod(root, 0o700)
+
+    # Every multi-resource lease uses the same lexicographic lock order.
+    lock_dir = root / "locks"
+    lock_dir.mkdir(mode=0o700)
+    lock_a = lock_dir / ".a.lock"
+    lock_b = lock_dir / ".b.lock"
+    try:
+        with ordered_lock_lease((lock_b, lock_a)):
+            raise AssertionError("reverse lock order was accepted")
+    except CandidateError as exc:
+        assert "sorted lexicographically" in str(exc)
+
+    # A second process cannot pass a lock held by the preview/apply lease.
+    ready_file = root / "child.ready"
+    acquired_file = root / "child.acquired"
+    child_code = (
+        "import pathlib,sys; "
+        f"sys.path.insert(0,{str(ROOT / 'lib')!r}); "
+        f"pathlib.Path({str(ready_file)!r}).write_text('ready'); "
+        "from routing.client_whitelist_candidate import ordered_lock_lease; "
+        f"with_lock=({str(lock_a)!r},{str(lock_b)!r}); "
+        "lease=ordered_lock_lease(with_lock); "
+        "lease.__enter__(); "
+        f"pathlib.Path({str(acquired_file)!r}).write_text('acquired'); "
+        "lease.__exit__(None,None,None)"
+    )
+    child = None
+    with ordered_lock_lease((lock_a, lock_b)):
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 3
+        while not ready_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready_file.is_file(), "lock-contention child did not reach the lock acquisition point"
+        time.sleep(0.1)
+        assert not acquired_file.exists(), "second process passed a lock still held by the first"
+    stdout, stderr = child.communicate(timeout=5)
+    assert child.returncode == 0, (stdout, stderr)
+    assert acquired_file.read_text() == "acquired"
+
     generation = root / "generation.yaml"
     provider = root / "provider.yaml"
     overrides = root / "overrides.yaml"
