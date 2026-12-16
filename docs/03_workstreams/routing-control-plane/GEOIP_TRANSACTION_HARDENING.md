@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: both public entry points now use a pinned `GeoIPTransactionFS` and descriptor-relative lock. Public apply and recovery share the descriptor-relative journal, backup, stage, publish, rollback, cleanup and orphan-cleanup helpers. Fault-injection tests are being retargeted to the FD primitives; full CI acceptance on the latest HEAD is still pending.
+> Status: both public entry points use one pinned `GeoIPTransactionFS` and descriptor-relative lock. The pathname-based transaction implementations have been removed. Exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926` passed both push and PR Fast/static + Integration/filesystem workflows (`49916994236`, `49917012188`). Fast/static includes the GeoIP fault matrix and Remnawave migration/API fixtures. No live VPS/runtime acceptance is claimed.
 
 ## Scope
 
@@ -12,20 +12,21 @@ Harden only the managed GeoIP provider/cache transaction in:
 
 Do not activate GeoIP in Xray, change GeoSite or Client Whitelist, mutate Remnawave profiles, or change CLI/TUI behavior as part of this work.
 
-## Verified baseline
+## Current implementation state
 
-At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
+At code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`:
 
 - `GeoIPTransactionFS` pins the state, routing, sources, cache and geoip-transactions directory FDs.
 - Its resource operations use descriptor-relative opens, stats, renames, unlinks, directory listing and fsync.
 - File opens use no-follow and nonblocking flags; regular-file checks reject FIFOs and other special files.
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
-- The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
+- The exact code/test HEAD passed push and PR shell-check workflows: push run `49916994236` and PR run `49917012188`, both with Fast/static SUCCESS and Integration/filesystem SUCCESS. The Fast/static suite includes `tests/remnawave-user-migration-api.py`.
 - The branch contains descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation.
 - `recover_geoip_cache_transaction()` uses one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
 - `apply_geoip_preview_plan()` now uses the same pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, PREPARED/APPLYING/COMMITTED journal publication, target replacement/read-back, rollback and terminal cleanup.
-- The legacy pathname transaction helpers have been removed from `geoip_cache.py`. Both public entry points and the recovery test helpers now use the descriptor-relative API; legacy-path tripwires remain in the public-entrypoint regressions to detect accidental reintroduction.
+- The legacy pathname transaction helpers have been removed from `geoip_cache.py`. Both public entry points, orphan cleanup and lock-contention tests use the descriptor-relative API; `create=True` legacy-path tripwires remain in the public-entrypoint regressions to detect accidental reintroduction.
+- Public apply tests cover root-path substitution after the root FD is pinned and verify all directory/lock FDs close after a failure.
 
 ## Non-negotiable transaction invariants
 
@@ -88,17 +89,20 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Integrate the descriptor-relative recovery path into `recover_geoip_cache_transaction()` with one pinned context and lock; migrate orphan cleanup to the same context.
 - [x] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle to the same pinned context and lock.
 - [x] Complete fault-injection retargeting and add public apply root-path substitution plus FD-closure regressions.
-- [ ] Run Fast/static, Integration/filesystem and migration/API fixtures on the exact final HEAD after legacy helper removal.
+- [x] Run Fast/static, Integration/filesystem and migration/API fixtures on the exact code/test HEAD after legacy helper removal.
 
-`recover_geoip_cache_transaction()` and `apply_geoip_preview_plan()` now call `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under their single descriptor-relative lock. Apply also uses the same context for all transaction resources. CI acceptance is still required before considering the migration complete.
+`recover_geoip_cache_transaction()` and `apply_geoip_preview_plan()` call `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under their single descriptor-relative lock. Apply also uses the same context for all transaction resources. The automated repository acceptance criteria pass on the exact code/test HEAD; live VPS/runtime acceptance remains intentionally out of scope.
 
 ### 4. Migrate apply
 
-Reorder both public entry points so the pinned filesystem context and lock are established before transaction side effects. Migrate backup creation, stage creation, PREPARED/APPLYING journal publication, target publication, read-back verification, commit, rollback and cleanup as one coherent descriptor-relative flow.
+- [x] Reorder both public entry points so the pinned filesystem context and lock are established before transaction side effects.
+- [x] Migrate backup creation, stage creation, PREPARED/APPLYING/COMMITTED journal publication, target publication, read-back verification, commit, rollback and cleanup as one descriptor-relative flow.
+- [x] Preserve COMMITTED publication uncertainty: when the COMMITTED journal rename is visible but a later fsync fails, verify the pair and complete cleanup without incorrectly reporting rollback.
 
 ### 5. Retire pathname transaction code
 
-Remove obsolete pathname helpers and imports only after no transaction path uses them. Keep compatibility wrappers only if a real external caller exists and is covered by tests.
+- [x] Remove obsolete pathname transaction helpers and imports after migrating orphan cleanup and lock-contention tests.
+- [x] Retain only test tripwires for removed helper names; no production compatibility wrapper remains because no external caller was found.
 
 ### 6. Fault and crash regression matrix
 
