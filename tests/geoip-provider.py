@@ -3105,3 +3105,83 @@ for crash_point in ("before_first_replace", "after_first_replace_before_journal"
                 "geoip-transactions", "geoip-cache.transaction.json",
                 limit=65536, label=f"{crash_point} journal after recovery",
             ) is None
+
+
+# Public recovery must use one pinned descriptor context for lock, targets and orphan cleanup.
+with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-dirfd-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    sources = state / "routing" / "sources"
+    cache = state / "routing" / "cache"
+    tx_dir = state / "routing" / "geoip-transactions"
+    for directory in (sources, cache, tx_dir):
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    os.chmod(state, 0o700)
+
+    config_path = sources / "geoip-provider.yaml"
+    artifact_path = cache / "geoip.dat"
+    orphan = sources / (
+        f".{config_path.name}.{'f' * 32}.stage.deadbeef"
+    )
+    orphan.write_bytes(b"old unreferenced stage")
+    os.chmod(orphan, 0o600)
+    old_time = __import__("time").time() - 48 * 60 * 60
+    os.utime(orphan, (old_time, old_time))
+
+    lock_calls = []
+    real_acquire_lock = GeoIPTransactionFS.acquire_lock
+
+    def track_pinned_lock(fs, directory, name):
+        lock_calls.append((directory, name))
+        return real_acquire_lock(fs, directory, name)
+
+    # These patches make any fallback to the legacy pathname transaction path fail.
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", track_pinned_lock),
+        patch.object(geoip_cache_module, "_lock", side_effect=AssertionError("legacy pathname lock used")),
+        patch.object(geoip_cache_module, "_recover_locked", side_effect=AssertionError("legacy pathname recovery used")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", side_effect=AssertionError("legacy pathname orphan cleanup used")),
+        patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used")),
+        patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used")),
+    ):
+        result = recover_geoip_cache_transaction(
+            config_path=config_path,
+            artifact_path=artifact_path,
+            transaction_dir=tx_dir,
+        )
+
+    assert result["recovered"] is True
+    assert result["orphaned_temps_removed"] == 1
+    assert not orphan.exists()
+    assert lock_calls == [("geoip-transactions", "geoip-cache.lock")]
+    assert result["journal"] == str(tx_dir / "geoip-cache.transaction.json")
+
+
+# Descriptor-relative public recovery rejects a symlink target before reading or cleanup.
+with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-symlink-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    sources = state / "routing" / "sources"
+    cache = state / "routing" / "cache"
+    tx_dir = state / "routing" / "geoip-transactions"
+    for directory in (sources, cache, tx_dir):
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    os.chmod(state, 0o700)
+    outside = root / "operator-file"
+    outside.write_bytes(b"operator data")
+    os.chmod(outside, 0o600)
+    config_path = sources / "geoip-provider.yaml"
+    config_path.symlink_to(outside)
+    try:
+        recover_geoip_cache_transaction(
+            config_path=config_path,
+            artifact_path=cache / "geoip.dat",
+            transaction_dir=tx_dir,
+        )
+    except GeoIPTransactionError:
+        pass
+    else:
+        raise AssertionError("public descriptor-relative recovery accepted a symlink target")
+    assert outside.read_bytes() == b"operator data"
