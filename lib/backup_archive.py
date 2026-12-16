@@ -251,6 +251,14 @@ def inspect_archive_fd(
                         ))
                     if not isinstance(member.name, str):
                         raise ArchiveValidationError("Archive member name is not text")
+                    pax_headers = getattr(member, "pax_headers", {}) or {}
+                    if getattr(member, "sparse", None) is not None or any(
+                        str(key).startswith("GNU.sparse.") for key in pax_headers
+                    ):
+                        raise ArchiveValidationError(
+                            f"Sparse archive members are not supported: {member.name!r}"
+                        )
+
                     path_bytes = len(member.name.encode("utf-8", errors="surrogatepass"))
                     if path_bytes > MAX_MEMBER_PATH_BYTES:
                         raise ArchiveValidationError(_operator_text(
