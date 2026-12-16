@@ -298,6 +298,17 @@ class GeoIPTransactionFS:
             if not missing_ok:
                 raise
 
+    def fsync_file(self, directory: str, name: str) -> None:
+        """Fsync an existing regular file through a pinned directory descriptor."""
+        fd = self.open_file(directory, name, os.O_RDONLY)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise GeoIPFilesystemError(f"GeoIP resource is not a regular file: {name}")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def fsync_directory(self, directory: str) -> None:
         os.fsync(self.directory_fd(directory))
 

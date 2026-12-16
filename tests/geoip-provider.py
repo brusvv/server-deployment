@@ -1403,4 +1403,23 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-rename-") as temp:
                 "cache", "candidate", limit=64, label="consumed stage",
             ) is None
 
+# File fsync is performed on a no-follow descriptor opened relative to the pinned directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-fsync-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    outside = root / "outside-fsync"
+    outside.write_bytes(b"must-not-be-opened-through-symlink")
+    with GeoIPTransactionFS(state) as fs:
+        fs.write_exclusive("cache", "durable.bin", b"durable")
+        fs.fsync_file("cache", "durable.bin")
+        (state / "routing" / "cache" / "linked.bin").symlink_to(outside)
+        try:
+            fs.fsync_file("cache", "linked.bin")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("GeoIP file fsync followed a symlink")
+
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
