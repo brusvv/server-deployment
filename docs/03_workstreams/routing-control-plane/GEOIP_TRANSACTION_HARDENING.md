@@ -80,7 +80,7 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Complete cleanup-boundary coverage for stage and restore unlink/fsync uncertainty, backup cleanup in both target directories, and final journal unlink/fsync uncertainty. Confirm retries are idempotent and journal removal occurs only after all transaction resources have been processed.
 - [x] Exercise full recovery decisions after uncertain PREPARED and APPLYING journal publication where rename succeeded but the writer reported failure: PREPARED discards uncommitted resources; APPLYING restores both original targets from backups.
 - [x] Extend uncertain PREPARED/APPLYING publication coverage to journal file-fsync and transaction-directory fsync failures; reopen `GeoIPTransactionFS` before recovery to model process restart and verify both targets plus journal cleanup.
-- [ ] Add interruption coverage between durable phase publication and each individual target mutation, including a restart after only the first target has been replaced.
+- [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
 - [ ] Integrate the recovery path only after the remaining crash matrix is green.
 
 The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
@@ -106,7 +106,7 @@ Retain and adapt tests for:
 - hard-linked journal and rollback backup rejection;
 - recovery retry after partial rollback, including a failure after the first target has already been restored;
 - journal publication uncertainty when replace reports failure after publishing, when file fsync fails after rename, and when transaction-directory fsync fails after rename;
-- full PREPARED/APPLYING recovery after post-rename journal file-fsync and directory-fsync uncertainty, using a fresh pinned filesystem context;\n- full descriptor-relative PREPARED/APPLYING recovery after replace-after-publication uncertainty;
+- full PREPARED/APPLYING recovery after post-rename journal file-fsync and directory-fsync uncertainty, using a fresh pinned filesystem context;\n- process-restart recovery after APPLYING publication at each first-target mutation boundary (before replace, after replace/before journal update, after journal update);\n- full descriptor-relative PREPARED/APPLYING recovery after replace-after-publication uncertainty;
 - cleanup unlink followed by directory-fsync failure for stage, restore and backup resources (retry must be idempotent);\n- backup cleanup fsync uncertainty independently in both `sources` and `cache`;\n- final journal unlink followed by transaction-directory fsync failure, proving journal removal is the final cleanup boundary;
 - full `ROLLED_BACK` recovery retry after a backup was unlinked but its directory fsync reported failure;
 - terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
