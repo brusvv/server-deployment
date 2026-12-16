@@ -457,8 +457,7 @@ def observe_restore_plan(
         resources: list[dict[str, Any]] = []
         current_total_bytes = 0
         blockers = [
-            "restore-current-state-backup-not-implemented",
-            "destination-publication-and-recovery-not-implemented",
+            "destination-publication-apply-and-recovery-not-implemented",
         ]
         for member in manifest["members"]:
             root_spec, relative_parts = _select_root(member["path"], roots, member["type"])
