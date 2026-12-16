@@ -279,7 +279,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
                     kinds=("stage", "backup"),
                 )
         restore_pattern = re.compile(
-            rf"\\.{re.escape(target_name)}\\.{operation_id}\\.restore\\.[0-9a-f]{{8}}"
+            rf"\.{re.escape(target_name)}\.{operation_id}\.restore\.[0-9a-f]{{8}}"
         )
         for name in fs.list_names(directory):
             if restore_pattern.fullmatch(name):
@@ -288,7 +288,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
                 )
     # Journal replacement stages are unreferenced once the terminal phase is durable.
     journal_pattern = re.compile(
-        rf"\\.geoip-cache\\.transaction\\.json\\.{operation_id}\\.journal\\.[0-9a-f]{{8}}"
+        rf"\.geoip-cache\.transaction\.json\.{operation_id}\.journal\.[0-9a-f]{{8}}"
     )
     for name in fs.list_names("geoip-transactions"):
         if journal_pattern.fullmatch(name):
