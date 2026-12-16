@@ -807,7 +807,13 @@ def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
     return expected
 
 
-def rollback_backup(backup: Path, failure_hook=None) -> dict:
+def _rollback_backup_under_resource_locks(
+    backup: Path,
+    failure_hook=None,
+    *,
+    expected_previous_checkout: Path,
+    expected_new_checkout: Path,
+) -> dict:
     """Restore one verified promotion backup as a local, transactional rollback."""
     if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
         raise UpdateError("rollback backup directory is missing or unsafe")
@@ -878,6 +884,8 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
     new_checkout = _checked_backup_path(
         index["new_checkout"], active_id, active_manifest["dlc"]["commit"]
     )
+    if previous_checkout != expected_previous_checkout or new_checkout != expected_new_checkout:
+        raise UpdateError("provider/checkout identity changed while acquiring rollback locks")
 
     # Do not revert over hand edits or a later source refresh.
     for name, target in targets.items():
@@ -996,6 +1004,55 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         "panel_changed": False,
         "firewall_changed": False,
     }
+
+
+def rollback_backup(backup: Path, failure_hook=None) -> dict:
+    """Restore a promotion backup while excluding Client Whitelist apply/source writers."""
+    backup = Path(backup).expanduser().absolute()
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("rollback backup directory is missing or unsafe")
+    index_path = backup / "backup-index.json"
+    if index_path.is_symlink() or not index_path.is_file():
+        raise UpdateError("backup has no safe backup-index.json")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"cannot read backup index: {exc}") from exc
+    if not isinstance(index, dict):
+        raise UpdateError("backup index is invalid")
+    previous_provider_file = backup / "provider.yaml"
+    previous_provider, _ = load_provider_config(previous_provider_file)
+    previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+    previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+    if (
+        previous_id != index.get("previous_provider_id")
+        or previous_manifest["dlc"]["commit"] != index.get("previous_commit")
+    ):
+        raise UpdateError("backup previous provider/commit identity is invalid")
+    previous_checkout = _checked_backup_path(
+        index.get("previous_checkout"), previous_id, previous_manifest["dlc"]["commit"]
+    )
+
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    active_id = active_provider["provider_id"] if active_provider else "v2fly"
+    if (
+        active_id != index.get("new_provider_id")
+        or active_manifest["dlc"]["commit"] != index.get("new_commit")
+    ):
+        raise UpdateError("active provider/commit changed since this backup; refusing rollback")
+    new_checkout = _checked_backup_path(
+        index.get("new_checkout"), active_id, active_manifest["dlc"]["commit"]
+    )
+
+    lock_paths = _managed_resource_lock_paths(previous_checkout, new_checkout)
+    with ordered_lock_lease(lock_paths):
+        return _rollback_backup_under_resource_locks(
+            backup,
+            failure_hook,
+            expected_previous_checkout=previous_checkout,
+            expected_new_checkout=new_checkout,
+        )
 
 
 def rollback_latest() -> dict:
