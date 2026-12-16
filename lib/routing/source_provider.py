@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from routing.client_whitelist_candidate import ordered_lock_lease
+
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_PROVIDER_FILE = DEFAULT_STATE_DIR / "routing" / "sources" / "domain-provider.yaml"
 V2FLY_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
@@ -230,21 +232,23 @@ def write_provider_config(
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
     raw = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False).encode("utf-8")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target.parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    except Exception:
+    lock_path = target.parent / ("." + target.name + ".lock")
+    with ordered_lock_lease((lock_path,)):
+        descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target.parent))
         try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.chmod(target, 0o600)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
     return hashlib.sha256(raw).hexdigest()
 
 
