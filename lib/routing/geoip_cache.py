@@ -265,6 +265,7 @@ def _tx_cleanup_journal(fs: GeoIPTransactionFS) -> bool:
 
 def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     """Delete transaction resources first and the journal last."""
+    operation_id = document["operation_id"]
     for key, directory, target_name in (
         ("config", "sources", "geoip-provider.yaml"),
         ("artifact", "cache", "geoip.dat"),
@@ -277,22 +278,20 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
                     fs, directory, target_name, name,
                     kinds=("stage", "backup"),
                 )
-    _tx_cleanup_resource(
-        fs, "sources", "geoip-provider.yaml",
-        # A restore stage is also possible after an interrupted rollback.
-        next(
-            (document[key].get("restore_name") for key in ("config", "artifact")
-             if document[key].get("restore_name")),
-            "",
-        ),
-        kinds=("restore",),
-    ) if any(document[key].get("restore_name") for key in ("config", "artifact")) else None
+        restore_pattern = re.compile(
+            rf"\\.{re.escape(target_name)}\\.{operation_id}\\.restore\\.[0-9a-f]{{8}}"
+        )
+        for name in fs.list_names(directory):
+            if restore_pattern.fullmatch(name):
+                _tx_cleanup_resource(
+                    fs, directory, target_name, name, kinds=("restore",),
+                )
     # Journal replacement stages are unreferenced once the terminal phase is durable.
+    journal_pattern = re.compile(
+        rf"\\.geoip-cache\\.transaction\\.json\\.{operation_id}\\.journal\\.[0-9a-f]{{8}}"
+    )
     for name in fs.list_names("geoip-transactions"):
-        if re.fullmatch(
-            rf"\\.geoip-cache\\.transaction\\.json\\.[0-9a-f]{{32}}\\.journal\\.[0-9a-f]{{8}}",
-            name,
-        ):
+        if journal_pattern.fullmatch(name):
             _tx_cleanup_resource(
                 fs, "geoip-transactions", "geoip-cache.transaction.json",
                 name, kinds=("stage",),
