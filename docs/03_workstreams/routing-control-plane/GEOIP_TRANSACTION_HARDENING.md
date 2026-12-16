@@ -25,7 +25,7 @@ At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
 - The branch contains descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation.
 - `recover_geoip_cache_transaction()` uses one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
 - `apply_geoip_preview_plan()` now uses the same pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, PREPARED/APPLYING/COMMITTED journal publication, target replacement/read-back, rollback and terminal cleanup.
-- The legacy pathname helpers remain in the module for compatibility with the still-running test migration and must be removed only after call-graph review proves no active transaction path uses them.
+- The legacy pathname transaction helpers have been removed from `geoip_cache.py`. Both public entry points and the recovery test helpers now use the descriptor-relative API; legacy-path tripwires remain in the public-entrypoint regressions to detect accidental reintroduction.
 
 ## Non-negotiable transaction invariants
 
@@ -87,7 +87,8 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
 - [x] Integrate the descriptor-relative recovery path into `recover_geoip_cache_transaction()` with one pinned context and lock; migrate orphan cleanup to the same context.
 - [x] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle to the same pinned context and lock.
-- [ ] Complete fault-injection retargeting and run Fast/static, Integration/filesystem and migration/API fixtures on the exact final HEAD.
+- [x] Complete fault-injection retargeting and add public apply root-path substitution plus FD-closure regressions.
+- [ ] Run Fast/static, Integration/filesystem and migration/API fixtures on the exact final HEAD after legacy helper removal.
 
 `recover_geoip_cache_transaction()` and `apply_geoip_preview_plan()` now call `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under their single descriptor-relative lock. Apply also uses the same context for all transaction resources. CI acceptance is still required before considering the migration complete.
 
