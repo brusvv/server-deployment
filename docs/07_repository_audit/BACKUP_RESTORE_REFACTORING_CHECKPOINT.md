@@ -1,7 +1,9 @@
 # Backup / Restore refactoring checkpoint
 
-**Дата аудита:** 2026-12-17  
-**Статус:** RESTORE DISABLED — implementation gate NOT PASSED  
+**Дата аудита:** 2026-12-17
+
+**Статус:** RESTORE DISABLED — implementation gate NOT PASSED
+
 **Тип изменения в этом checkpoint:** audit + implementation design only; no restore runtime code changed.
 
 ## 1. Git baseline and ownership
