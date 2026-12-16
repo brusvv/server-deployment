@@ -133,6 +133,15 @@ with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hi
     assert report["protection_scope"]["manual_review_reasons"] == []
     assert preview.call_args.kwargs["formats"] == ["xray", "singbox", "mihomo"]
 
+# Active protection preview forwards an in-memory candidate without a published path.
+candidate = object()
+with patch.object(module, "_load_settings_snapshot", return_value=({"token": "hidden"}, strict_settings)), \
+     patch.object(module.whitelist_api, "preview_client_whitelist", return_value=template_plan) as preview:
+    report = module.preview_active_client_protection(expanded_data=candidate)
+    assert report["status"] == "READY"
+    assert preview.call_args.args[0] is None
+    assert preview.call_args.kwargs["expanded_data"] is candidate
+
 # An unresolved override remains visible in preview and is explicitly non-applicable.
 all_format_template_plan = {
     "templates": [
