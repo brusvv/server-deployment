@@ -59,6 +59,20 @@ def _root_specs(allowed_roots: list[dict[str, str]]) -> list[dict[str, str]]:
     return sorted(result, key=lambda item: (item["path"], item["kind"]))
 
 
+def _assert_private_parent(fd: int, label: str) -> os.stat_result:
+    try:
+        st = os.fstat(fd)
+    except OSError as exc:
+        raise RestorePrepareError(f"cannot inspect {label} descriptor: {exc}") from exc
+    if (
+        not stat.S_ISDIR(st.st_mode)
+        or st.st_uid != os.geteuid()
+        or stat.S_IMODE(st.st_mode) != 0o700
+    ):
+        raise RestorePrepareError(f"{label} must be an owned directory with mode 0700")
+    return st
+
+
 def _journal(
     state_dir: str | os.PathLike[str],
     plan: dict[str, Any],
@@ -134,7 +148,13 @@ def prepare_restore_operation(
 
     snapshot_name = f"{SNAPSHOT_PREFIX}{operation_id}"
     staging_name = f"{STAGE_PREFIX}{operation_id}"
-    root_identities_sha256 = _sha256(plan.get("root_identities"))
+    root_identities = plan.get("root_identities")
+    if not isinstance(root_identities, list):
+        raise RestorePrepareError("Restore plan has no canonical destination root identity list")
+    root_identities_sha256 = _sha256(root_identities)
+    # Reject unusable artifact parents before creating a journaled operation.
+    _assert_private_parent(snapshot_parent_fd, "snapshot parent")
+    _assert_private_parent(staging_parent_fd, "staging parent")
     lock_fd: int | None = None
     started = False
 
@@ -163,6 +183,11 @@ def prepare_restore_operation(
                 snapshot.get("verified") is not True
                 or snapshot.get("operation_id") != operation_id
                 or snapshot.get("snapshot_name") != snapshot_name
+                or snapshot.get("resource_count") != len(plan["resources"])
+                or not isinstance(snapshot.get("total_file_bytes"), int)
+                or isinstance(snapshot.get("total_file_bytes"), bool)
+                or snapshot.get("total_file_bytes") < 0
+                or snapshot.get("retained") is not True
                 or not re.fullmatch(r"[0-9a-f]{64}", str(snapshot.get("snapshot_sha256", "")))
                 or not re.fullmatch(r"[0-9a-f]{64}", str(snapshot.get("manifest_file_sha256", "")))
             ):
@@ -191,11 +216,18 @@ def prepare_restore_operation(
                 [root["path"] for root in roots],
                 plan["manifest_sha256"],
             )
+            expected_file_count = sum(1 for resource in plan["resources"] if resource["type"] == "file")
+            expected_total_bytes = sum(
+                resource["expected_size"] for resource in plan["resources"]
+                if resource["type"] == "file"
+            )
             if (
                 staged.get("verified") is not True
                 or staged.get("operation_id") != operation_id
                 or staged.get("staging_name") != staging_name
                 or staged.get("manifest_sha256") != plan["manifest_sha256"]
+                or staged.get("files") != expected_file_count
+                or staged.get("total_bytes") != expected_total_bytes
             ):
                 raise RestorePrepareError("Restore staging did not return a verified, plan-bound result")
             _journal(
