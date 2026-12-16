@@ -311,6 +311,84 @@ with tempfile.TemporaryDirectory() as temp:
     assert geosite_config.read_bytes() == geosite_before
     assert whitelist_state.read_bytes() == whitelist_before
 
+    # A state-root pathname swap after the root FD is pinned cannot redirect apply.
+    swap_root = root / "swap-state"
+    swap_config = swap_root / "routing" / "sources" / "geoip-provider.yaml"
+    swap_artifact = swap_root / "routing" / "cache" / "geoip.dat"
+    swap_tx = swap_root / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(swap_config, swap_artifact, swap_tx)
+    write_provider_config(base, path=swap_config)
+    swap_artifact.write_bytes(b"root-swap-original-cache")
+    os.chmod(swap_artifact, 0o600)
+    swap_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=swap_config, artifact_path=swap_artifact,
+    )
+    pinned_root = root / "swap-state-pinned"
+    outside_root = root / "outside-state"
+    outside_root.mkdir(mode=0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    swapped = {"done": False}
+
+    def swap_state_root_after_pin(parent_fd, name, **kwargs):
+        if name == "routing" and not swapped["done"]:
+            swap_root.rename(pinned_root)
+            swap_root.symlink_to(outside_root, target_is_directory=True)
+            swapped["done"] = True
+        return original_open_child(parent_fd, name, **kwargs)
+
+    with patch.object(geoip_fs_module, "open_child_directory", new=swap_state_root_after_pin):
+        swap_result = apply_geoip_preview_plan(
+            swap_plan, discovered, downloaded, transaction_dir=swap_tx,
+        )
+    assert swapped["done"]
+    assert swap_result["committed"] is True
+    assert (pinned_root / "routing" / "cache" / "geoip.dat").read_bytes() == downloaded
+    assert (pinned_root / "routing" / "sources" / "geoip-provider.yaml").is_file()
+    assert swap_root.is_symlink()
+    assert not (outside_root / "routing").exists()
+
+    # Every descriptor, including the lock, is closed after an apply failure.
+    close_config = root / "close-state" / "routing" / "sources" / "geoip-provider.yaml"
+    close_artifact = root / "close-state" / "routing" / "cache" / "geoip.dat"
+    close_tx = root / "close-state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(close_config, close_artifact, close_tx)
+    write_provider_config(base, path=close_config)
+    close_artifact.write_bytes(b"fd-close-original-cache")
+    os.chmod(close_artifact, 0o600)
+    close_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=close_config, artifact_path=close_artifact,
+    )
+    captured_fds = []
+    real_acquire_lock = GeoIPTransactionFS.acquire_lock
+
+    def capture_apply_fds(fs, directory, name):
+        lock_fd = real_acquire_lock(fs, directory, name)
+        captured_fds.extend(fs._fds.values())
+        captured_fds.append(lock_fd)
+        return lock_fd
+
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", new=capture_apply_fds),
+        patch.object(
+            geoip_cache_module, "_tx_validate_targets",
+            side_effect=RuntimeError("injected failure after pinned lock acquisition"),
+        ),
+    ):
+        try:
+            apply_geoip_preview_plan(close_plan, discovered, downloaded, transaction_dir=close_tx)
+        except RuntimeError as exc:
+            assert "injected failure" in str(exc)
+        else:
+            raise AssertionError("injected apply failure was not propagated")
+    assert captured_fds
+    for descriptor in captured_fds:
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            pass
+        else:
+            raise AssertionError(f"GeoIP descriptor leaked after apply failure: {descriptor}")
+
     # A plan cannot overwrite either target after a concurrent change.
     try:
         apply_geoip_preview_plan(geoip_plan, discovered, downloaded, transaction_dir=transaction_dir)
