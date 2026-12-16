@@ -2,6 +2,7 @@
 """Offline regressions for the typed Xray GeoIP provider and protobuf validator."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -1440,5 +1441,57 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-fifo-") as temp:
                 pass
             else:
                 raise AssertionError("GeoIP descriptor operation accepted a FIFO")
+
+# Transaction locks are opened, validated and flocked relative to the pinned tx directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-lock-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        try:
+            lock_info = os.fstat(lock_fd)
+            assert stat.S_ISREG(lock_info.st_mode)
+            assert lock_info.st_uid == os.geteuid()
+            assert lock_info.st_nlink == 1
+            assert lock_info.st_mode & 0o077 == 0
+            contender_fd = fs.open_file(
+                "geoip-transactions", "geoip-cache.lock", os.O_RDWR,
+            )
+            try:
+                try:
+                    fcntl.flock(contender_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise AssertionError("GeoIP transaction lock did not exclude a second opener")
+            finally:
+                os.close(contender_fd)
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+
+    with GeoIPTransactionFS(state) as fs:
+        lock_path = state / "routing" / "geoip-transactions" / "geoip-cache.lock"
+        lock_path.unlink()
+        outside_lock = Path(temp) / "outside-lock"
+        outside_lock.write_text("outside", encoding="utf-8")
+        lock_path.symlink_to(outside_lock)
+        try:
+            fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("GeoIP transaction lock followed a symlink")
+        lock_path.unlink()
+        lock_path.write_text("linked", encoding="utf-8")
+        os.chmod(lock_path, 0o600)
+        os.link(lock_path, Path(temp) / "lock-hardlink")
+        try:
+            fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        except GeoIPFilesystemError:
+            pass
+        else:
+            raise AssertionError("GeoIP transaction lock accepted a hard-link alias")
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
