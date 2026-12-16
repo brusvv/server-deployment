@@ -1786,6 +1786,17 @@ def apply_whitelist_candidate(
                     "recovery_reference": str(journal_path),
                     "message": "A prior Client Whitelist artifact transaction journal exists; inspect/recover it before retry.",
                     "panel_changed": False,
+                    "action_result": action_result(
+                        ActionStatus.RECOVERY_REQUIRED,
+                        "CLIENT_WHITELIST_RECOVERY_REQUIRED",
+                        "A prior local artifact transaction needs recovery before another update.",
+                        True,
+                        (
+                            ResourceOutcome("client_whitelist.artifact_pair", "recovery_required", True, "ARTIFACT_JOURNAL_PENDING", str(journal_path)),
+                            ResourceOutcome("remnawave.subscription_templates", "skipped", False, "PANEL_NOT_ATTEMPTED"),
+                        ),
+                        recovery_reference=str(journal_path),
+                    ),
                 }
 
             current_artifact = whitelist_candidate_module.observe_file(
@@ -1845,6 +1856,17 @@ def apply_whitelist_candidate(
             "recovery_reference": str(journal_path),
             "message": str(exc),
             "panel_changed": False,
+            "action_result": action_result(
+                ActionStatus.RECOVERY_REQUIRED,
+                "CLIENT_WHITELIST_RECOVERY_REQUIRED",
+                "The local artifact pair needs recovery; its journal and backups were retained.",
+                True,
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "recovery_required", True, "ARTIFACT_PAIR_RECOVERY_REQUIRED", str(journal_path)),
+                    ResourceOutcome("remnawave.subscription_templates", "skipped", False, "PANEL_NOT_ATTEMPTED"),
+                ),
+                recovery_reference=str(journal_path),
+            ),
         }
     except (whitelist_candidate_module.CandidateError, DLCExpansionError, OSError) as exc:
         return {
@@ -1855,6 +1877,16 @@ def apply_whitelist_candidate(
             "error": str(exc),
             "changed": False,
             "panel_changed": False,
+            "action_result": action_result(
+                ActionStatus.FAILED,
+                "CLIENT_WHITELIST_APPLY_FAILED",
+                "The confirmed candidate was stale or local publication failed before commit.",
+                False,
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "failed", False, "ARTIFACT_PRECONDITION_FAILED"),
+                    ResourceOutcome("remnawave.subscription_templates", "skipped", False, "PANEL_NOT_ATTEMPTED"),
+                ),
+            ),
         }
 
     local_outcome = {
