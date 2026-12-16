@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: descriptor-relative filesystem primitives are implemented and regression-tested; the GeoIP cache transaction lifecycle is **not yet migrated**. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
+> Status: isolated descriptor-relative journal, matching, backup, restore, cleanup and recovery helpers are implemented with focused regression coverage. The public GeoIP cache transaction lifecycle is **not yet migrated**; locking, layout validation, apply, orphan cleanup and public recovery remain pathname-based. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
 
 ## Scope
 
@@ -22,7 +22,8 @@ At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
 - The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
-- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout apply/recovery. The new filesystem abstraction is not yet used by the transaction lifecycle.
+- The branch now contains isolated descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation. They are intentionally not called by the public transaction entry points.
+- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout public apply/recovery. The new helpers have not yet been integrated into the transaction lifecycle, and locking migration remains pending.
 
 ## Non-negotiable transaction invariants
 
@@ -68,9 +69,15 @@ Only add primitives that the transaction implementation needs (for example safe 
 
 Implement helpers that accept the single `fs` context and logical directory keys. Keep serialization/schema validation separate from I/O. Preserve journal publication uncertainty handling: after a failed PREPARED publication, inspect through the same pinned tx directory; if uncertain, preserve all candidate stages and backups.
 
-### 3. Migrate recovery and cleanup
+### 3. Build and validate an isolated recovery path
 
-Migrate journal reading, target matching, rollback restore, orphan cleanup and cleanup to descriptor-relative operations. Recovery must not instantiate a second filesystem context or reacquire a different lock.
+- [x] Add descriptor-relative journal read/write, target matching, backup publication, restore and safe resource cleanup primitives.
+- [x] Add an isolated `_tx_recover_locked(fs, config, artifact)` phase reconciler; it accepts one already-pinned filesystem context and does not acquire another lock.
+- [x] Cover `PREPARED` cleanup, `APPLYING` rollback, `COMMITTED` mismatch preservation and retry after terminal cleanup failure.
+- [ ] Complete fault-injection coverage for partial rollback, journal publication uncertainty and every cleanup boundary.
+- [ ] Integrate the recovery path only after the remaining crash matrix is green.
+
+The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
 
 ### 4. Migrate apply
 
@@ -92,6 +99,7 @@ Retain and adapt tests for:
 - concurrent apply/recovery lock exclusion;
 - hard-linked journal and rollback backup rejection;
 - recovery retry after partial rollback;
+- terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
 - process interruption at every durable boundary.
 
