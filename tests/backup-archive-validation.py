@@ -129,7 +129,9 @@ def main() -> None:
         # Manifest is computed from the exact already-open archive object.
         archive_fd = os.open(valid, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
+            os.lseek(archive_fd, 7, os.SEEK_SET)
             manifest = inspect_archive_fd(archive_fd, list(ALLOWED))
+            assert os.lseek(archive_fd, 0, os.SEEK_CUR) == 7, "descriptor inspection changed the caller's file offset"
             assert manifest["schema"] == 1
             assert manifest["archive"]["sha256"] == hashlib.sha256(valid.read_bytes()).hexdigest()
             files = {item["path"]: item for item in manifest["members"] if item["type"] == "file"}
