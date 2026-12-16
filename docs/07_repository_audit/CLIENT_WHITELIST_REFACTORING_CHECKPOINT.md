@@ -13,7 +13,7 @@
 
 The execution guide at the source baseline is `docs/07_repository_audit/REFACTORING_EXECUTION_GUIDE_2026-12-17.md`. Its section 3 (WL-01..WL-03) is the authoritative task-specific design baseline.
 
-Current implementation branch HEAD: `1c7d42436391b58945234a39c1fe00c6d3f01789`. The branch contains a first, intentionally isolated candidate primitive and focused regression suite; it is not yet wired into the production Client Whitelist call chain.
+Current implementation branch HEAD: `4e7344d1f1ac36372d0a27b2387ba21353e1d029`. The branch contains a first, intentionally isolated candidate primitive and focused regression suite; it is not yet wired into the production Client Whitelist call chain.
 
 ### Related PR state observed at checkpoint creation
 
@@ -154,14 +154,14 @@ These runs validate the pre-task integration baseline only. They are not accepta
 Added `lib/routing/client_whitelist_candidate.py`:
 
 - Frozen `FileFingerprint` and `ClientWhitelistCandidate` dataclasses.
-- Bounded no-follow regular-file observation with path/device/inode/mode/content identity and read-time mutation checks.
+- Bounded no-follow regular-file observation with path/device/inode/mode/content identity, mtime/ctime change metadata and read-time mutation checks. ctime catches an ABA write/restore even when content and inode return to the same values.
 - Explicit present/absent observations, so a file appearing after preview invalidates the plan.
 - Canonical JSON digest over operation ID, input observations, exact artifact bytes and exact sidecar bytes.
 - Base64 serialization so the exact publication bytes survive a preview/confirmation boundary.
 - Exclusive, no-overwrite candidate persistence under an operator-owned mode-0700 directory; candidate files must be mode 0600 and are read back after fsync.
 - Revalidation helper that compares every input observation and fails closed on drift. It deliberately does not acquire locks; the caller must hold the agreed locks.
 
-Added `tests/client-whitelist-candidate.py` covering stable round-trip, exact output bytes, changed input, absent-to-present drift, tampered candidate digests, symlink rejection, exclusive persistence and private-file checks.
+Added `tests/client-whitelist-candidate.py` covering stable round-trip, exact output bytes, changed input, absent-to-present drift, tampered candidate digests, symlink rejection, exclusive persistence, private-file checks and ABA write/restore detection.
 
 Added a narrowly scoped workflow `.github/workflows/client-whitelist-candidate.yml` to execute this specialized test without modifying the shared CI runners or `tests/test-manifest.json`.
 
@@ -169,7 +169,9 @@ Added a narrowly scoped workflow `.github/workflows/client-whitelist-candidate.y
 
 - Candidate regression workflow #49913729392 on `b70a97b3fa4dddad6f30aa5a74167ea0360c4e33`: SUCCESS.
 - Candidate regression workflow #49913972767 on `1c7d42436391b58945234a39c1fe00c6d3f01789`: SUCCESS.
-- The regular shell checks workflow for `1c7d42436391b58945234a39c1fe00c6d3f01789` is separate and must finish before the existing suite status can be stated.
+- Candidate regression workflow #49914722034 on `4e7344d1f1ac36372d0a27b2387ba21353e1d029`: SUCCESS, including the ABA regression.
+- Full shell workflow #49914270904 on `4a84e08dae482ec7203e882d5cc26a40888648ab`: Fast/static SUCCESS and Integration/filesystem SUCCESS.
+- Full shell workflow #49914722052 for the latest implementation HEAD `4e7344d1f1ac36372d0a27b2387ba21353e1d029` is pending at the time this checkpoint was updated; no latest-HEAD full-CI success is claimed.
 
 This slice is a reusable primitive only. It does **not** yet capture the actual Generation/DLC/provider/RU-zone inputs, prepare the candidate from `ExpandedClientList`, persist it through the real preview UI, or apply its bytes through the current local artifact transaction. It therefore does not close WL-01 or WL-02.
 
@@ -182,6 +184,7 @@ This slice is a reusable primitive only. It does **not** yet capture the actual 
 - [x] Added immutable candidate data model, exact-byte binding and bounded observation helpers.
 - [x] Added isolated candidate regression tests.
 - [x] Executed specialized regression workflow successfully on the current implementation HEAD.
+- [x] Completed a source-file whitespace scan on all four changed files; no trailing whitespace was found. This is not a substitute for `git diff --check`, which remains unexecuted locally.
 - [ ] Implement all-input capture from the actual Generation/DLC/provider/override/RU-zone/renderer sources.
 - [ ] Integrate candidate creation into the real preview path and bind operator confirmation to its digest.
 - [ ] Define and implement a lock order honored by every participating writer.
