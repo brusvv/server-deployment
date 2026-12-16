@@ -2,6 +2,7 @@
 """Unified regression suite for privileged backup archive validation."""
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import pathlib
@@ -15,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
 ALLOWED = ("/opt/remnawave", "/opt/mtproxyl", "/opt/server-deployment/config")
 sys.path.insert(0, str(ROOT / "lib"))
-from backup_archive import ArchiveValidationError, validate_archive
+from backup_archive import ArchiveValidationError, inspect_archive_fd, validate_archive
 
 
 def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> None:
@@ -117,10 +118,40 @@ def main() -> None:
         check_cli(valid, True, language="en")
         check_cli(valid, True, language="ru")
 
+        # Manifest is computed from the exact already-open archive object.
+        archive_fd = os.open(valid, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            manifest = inspect_archive_fd(archive_fd, list(ALLOWED))
+            assert manifest["schema"] == 1
+            assert manifest["archive"]["sha256"] == hashlib.sha256(valid.read_bytes()).hexdigest()
+            files = {item["path"]: item for item in manifest["members"] if item["type"] == "file"}
+            assert files["opt/remnawave/docker-compose.yml"]["content_sha256"] == hashlib.sha256(b"services: {}").hexdigest()
+            assert files["opt/server-deployment/config/ports.env"]["size"] == len(b"PORT=443")
+
+            # Replacing the pathname must not change which object the retained FD describes.
+            replacement_archive = folder / "replacement.tar.gz"
+            make_archive(replacement_archive, [("opt/remnawave/docker-compose.yml", b"replacement", "file")])
+            os.replace(replacement_archive, valid)
+            pinned_manifest = inspect_archive_fd(archive_fd, list(ALLOWED))
+            assert pinned_manifest["archive"]["sha256"] == manifest["archive"]["sha256"]
+            path_manifest = validate_archive(str(valid), list(ALLOWED))
+            assert path_manifest["archive"]["sha256"] != manifest["archive"]["sha256"]
+        finally:
+            os.close(archive_fd)
+
+        # Truncation inside the gzip stream must be detected while hashing member payloads.
+        truncated = folder / "truncated.tar.gz"
+        truncated.write_bytes(valid.read_bytes()[:-8])
+        check_cli(truncated, False)
+
         malicious = [
             ("../etc/cron.d/pwned", b"x", "file"),
             ("/etc/cron.d/pwned", b"x", "file"),
             ("etc/cron.d/pwned", b"x", "file"),
+            ("opt/remnawave//double-separator", b"x", "file"),
+            ("opt/remnawave/./dot-component", b"x", "file"),
+            ("opt/remnawave/a/../parent-component", b"x", "file"),
+            ("opt/remnawave/back\\slash", b"x", "file"),
             ("opt/remnawave/link", b"../../etc", "symlink"),
             ("opt/remnawave/hardlink", b"opt/remnawave/docker-compose.yml", "hardlink"),
             ("opt/remnawave/fifo", b"", "fifo"),
