@@ -18,6 +18,8 @@ import tempfile
 import time
 from typing import Any, Callable
 
+from routing.geoip_fs import GeoIPTransactionFS
+
 from routing.geoip_provider import (
     DEFAULT_PROVIDER_FILE,
     DEFAULT_STATE_DIR,
@@ -59,6 +61,44 @@ def _digest(raw: bytes | None) -> str:
 
 def _plan_digest(value: Any) -> str:
     return _ABSENT if value is None else value
+
+
+def _tx_write_stage(
+    fs: GeoIPTransactionFS, directory: str, target_name: str,
+    raw: bytes, operation_id: str, suffix: str,
+) -> str:
+    """Create and durably stage a private transaction file relative to pinned FDs."""
+    if suffix not in {"stage", "journal", "restore"}:
+        raise GeoIPTransactionError("Unsupported GeoIP transaction stage type")
+    if not re.fullmatch(r"[0-9a-f]{32}", operation_id):
+        raise GeoIPTransactionError("Invalid GeoIP transaction operation ID")
+    stage_name = f".{target_name}.{operation_id}.{suffix}.{secrets.token_hex(4)}"
+    fs.write_exclusive(directory, stage_name, raw, 0o600)
+    # The stage entry must be durable before a journal can refer to it.
+    fs.fsync_directory(directory)
+    return stage_name
+
+
+def _tx_write_journal(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
+    """Atomically publish a journal using only the pinned transaction directory."""
+    raw = json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    if len(raw) > _MAX_JOURNAL_BYTES:
+        raise GeoIPRecoveryRequired("GeoIP transaction journal exceeds its size limit")
+    operation_id = document.get("operation_id")
+    if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", operation_id):
+        raise GeoIPRecoveryRequired("GeoIP transaction journal has an invalid operation ID")
+    journal_name = "geoip-cache.transaction.json"
+    stage_name = _tx_write_stage(
+        fs, "geoip-transactions", journal_name, raw, operation_id, "journal",
+    )
+    # If replace or a later fsync fails, leave evidence in place. The caller
+    # must inspect the journal through this same pinned context and preserve
+    # stages/backups whenever publication is uncertain.
+    fs.replace("geoip-transactions", stage_name, "geoip-transactions", journal_name)
+    fs.fsync_file("geoip-transactions", journal_name)
+    fs.fsync_directory("geoip-transactions")
 
 
 def _fsync_file(path: Path) -> None:

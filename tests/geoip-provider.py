@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
+from routing.geoip_cache import _tx_write_journal, _tx_write_stage  # noqa: E402
 from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
@@ -1553,5 +1554,59 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-lock-fifo-") as temp:
             pass
         else:
             raise AssertionError("GeoIP transaction lock accepted a FIFO")
+
+
+
+# Descriptor-relative stage and journal publication use only pinned directory FDs.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "a" * 32
+    document = {
+        "schema_version": 1,
+        "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id,
+        "phase": "PREPARED",
+    }
+    with GeoIPTransactionFS(state) as fs:
+        stage_name = _tx_write_stage(
+            fs, "cache", "geoip.dat", b"candidate",
+            operation_id, "stage",
+        )
+        assert stage_name.startswith(f".geoip.dat.{operation_id}.stage.")
+        assert fs.read_regular(
+            "cache", stage_name, limit=64, label="descriptor stage",
+            require_private=True,
+        ) == b"candidate"
+        _tx_write_journal(fs, document)
+        expected = json.dumps(
+            document, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=64 * 1024, label="descriptor journal", require_private=True,
+        ) == expected
+        journal_path = state / "routing" / "geoip-transactions" / "geoip-cache.transaction.json"
+        assert journal_path.stat().st_mode & 0o777 == 0o600
+
+        previous = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=64 * 1024, label="existing descriptor journal",
+        )
+        with patch.object(fs, "replace", side_effect=OSError("injected rename failure")):
+            try:
+                _tx_write_journal(fs, dict(document, phase="APPLYING"))
+            except OSError:
+                pass
+            else:
+                raise AssertionError("descriptor journal writer ignored an injected rename failure")
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=64 * 1024, label="preserved descriptor journal",
+        ) == previous
+        # Preserve the unreferenced stage for bounded orphan cleanup.
+        names = fs.list_names("geoip-transactions")
+        assert any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
