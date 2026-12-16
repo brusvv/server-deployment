@@ -1825,9 +1825,9 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
             "geoip-transactions", "geoip-cache.transaction.json",
             limit=64 * 1024, label="preserved descriptor journal",
         ) == previous
-        # Preserve the unreferenced stage for bounded orphan cleanup.
+        # A stage proven not to have been renamed is removed immediately.
         names = fs.list_names("geoip-transactions")
-        assert any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
+        assert not any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
 
