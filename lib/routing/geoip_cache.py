@@ -197,7 +197,7 @@ def _tx_cleanup_resource(
         if kind == "backup":
             patterns.append(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.backup")
         else:
-            patterns.append(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.{kind}\.[0-9a-f]{{8}}")
+            patterns.append(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.{kind}\.[a-z0-9_]{{8}}")
     if not any(re.fullmatch(pattern, resource_name) for pattern in patterns):
         raise GeoIPRecoveryRequired(
             f"GeoIP transaction cleanup rejected an unsafe resource name: {resource_name}"
@@ -279,7 +279,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
                     kinds=("stage", "backup"),
                 )
         restore_pattern = re.compile(
-            rf"\.{re.escape(target_name)}\.{operation_id}\.restore\.[0-9a-f]{{8}}"
+            rf"\.{re.escape(target_name)}\.{operation_id}\.restore\.[a-z0-9_]{{8}}"
         )
         for name in fs.list_names(directory):
             if restore_pattern.fullmatch(name):
@@ -288,7 +288,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
                 )
     # Journal replacement stages are unreferenced once the terminal phase is durable.
     journal_pattern = re.compile(
-        rf"\.geoip-cache\.transaction\.json\.{operation_id}\.journal\.[0-9a-f]{{8}}"
+        rf"\.geoip-cache\.transaction\.json\.{operation_id}\.journal\.[a-z0-9_]{{8}}"
     )
     for name in fs.list_names("geoip-transactions"):
         if journal_pattern.fullmatch(name):
