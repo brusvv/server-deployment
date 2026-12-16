@@ -140,8 +140,9 @@ class FileFingerprint:
 def ordered_lock_lease(paths: Iterable[str | Path]):
     """Acquire a caller-ordered set of private lock files and release in reverse.
 
-    The caller defines the global resource order. Every writer of a managed
-    resource must use the matching lock path; an unrelated new lock does not
+    The global resource order is lexicographic order of normalized absolute
+    lock paths. Every writer of a managed resource must use the matching lock
+    path; an unrelated new lock does not
     serialize a writer that ignores it.
     """
     lock_paths = tuple(Path(item).expanduser().absolute() for item in paths)
@@ -149,6 +150,8 @@ def ordered_lock_lease(paths: Iterable[str | Path]):
         raise CandidateError("ordered lock lease contains duplicate paths")
     if any(not path.name or path.name in {".", ".."} for path in lock_paths):
         raise CandidateError("ordered lock lease contains an invalid lock path")
+    if tuple(str(path) for path in lock_paths) != tuple(sorted(str(path) for path in lock_paths)):
+        raise CandidateError("ordered lock lease paths must be sorted lexicographically")
 
     descriptors: list[int] = []
     try:
