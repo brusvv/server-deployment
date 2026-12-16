@@ -19,10 +19,11 @@ In `lib/routing/geoip_cache.py`:
 - `apply_geoip_preview_plan()` now uses one pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, journal publication, target replacement, read-back verification, rollback and terminal cleanup.
 - Apply no longer calls pathname-based `revalidate_geoip_preview_plan()`; its plan schema/digest and current target digests are validated using the pinned target reads. Existing provider config bytes are parsed and validated before replacement.
 - Both public entry points use `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)`; no second context or lock is opened during automatic reconciliation.
-- Legacy pathname helpers remain in the module because existing regression tests and orphan-cleaner tests still reference them. They must be removed only after the remaining tests and call graph prove they are unused by public transaction paths.
-- Apply fault-injection tests are being retargeted from pathname operations (`os.replace`, `_fsync_file`, `_fsync_dir`, `os.unlink`) to the descriptor-relative `GeoIPTransactionFS` methods.
+- Legacy pathname transaction helpers have now been removed from `geoip_cache.py`; public apply/recovery and orphan-cleaner tests use only the descriptor-relative API. Public-entrypoint tests retain `create=True` tripwires for removed helper names, so accidental reintroduction and use will fail the suite.
+- Apply fault-injection tests are retargeted from pathname operations (`os.replace`, `_fsync_file`, `_fsync_dir`, `os.unlink`) to the descriptor-relative `GeoIPTransactionFS` methods.
+- Orphan-cleanup and lock-contention tests now exercise pinned `GeoIPTransactionFS` contexts; public apply also has root-path substitution and FD-closure regressions.
 
-The implementation is a substantial migration, but it is **not yet accepted**: the exact latest HEAD still needs complete Fast/static, Integration/filesystem and migration/API CI validation. No live VPS/runtime acceptance is claimed.
+The implementation is a substantial migration, but it is **not yet accepted on the current HEAD**: the latest code removal of pathname helpers still needs complete Fast/static, Integration/filesystem and migration/API CI validation. The immediately preceding HEAD `3b582632099e48a0603b1f0e36f0fe19e57fa863` passed both push and PR Fast/static + Integration/filesystem workflows. No live VPS/runtime acceptance is claimed.
 
 ## CI evidence observed
 
@@ -47,11 +48,9 @@ CI above proves configured repository tests only. No live VPS/runtime acceptance
 
 ## Next implementation order
 
-1. Finish CI-driven correction of the migrated apply path and verify all fault boundaries against the descriptor-relative primitives.
-2. Add/confirm descriptor-substitution and FD-closure coverage across public apply failures, including pinned root and child directory replacement.
-3. Review the call graph and remove pathname-only transaction helpers/imports once no active public path or standalone compatibility test needs them.
-4. Run Fast/static, Integration/filesystem and migration/API fixtures on the same exact final implementation HEAD.
-5. Update the workstream report with the accepted state and remaining non-transaction work, without merging PRs.
+1. Run Fast/static, Integration/filesystem and migration/API fixtures on the exact HEAD after pathname-helper removal.
+2. Review the final call graph for any remaining pathname I/O in public apply/recovery and verify all lock/FD lifetimes.
+3. Update the workstream report with the accepted state and remaining non-transaction work, without merging PRs.
 
 ## Safety constraints
 
