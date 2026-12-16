@@ -111,74 +111,6 @@ def _open_dir_chain(
         raise
 
 
-def _open_roots(
-    filesystem_root: str,
-    root_specs: list[dict[str, str]],
-    expected_records: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[int], int]:
-    fs_fd = _open_root_path(filesystem_root)
-    opened: list[int] = []
-    records: list[dict[str, Any]] = []
-    try:
-        expected_root_meta = expected_records[0].get("filesystem_root_identity") if expected_records else None
-        # The filesystem-root identity is checked by the caller before invoking this helper.
-        for spec, expected in zip(root_specs, expected_records):
-            parts = spec["parts"]
-            if spec["kind"] == "directory":
-                expected_chain = expected.get("chain", [])
-                root_fd, chain = _open_dir_chain(
-                    fs_fd, parts, expected_chain, expected_device=None
-                )
-                opened.append(root_fd)
-                root_st = os.fstat(root_fd)
-                if _metadata(root_st) != expected.get("identity"):
-                    raise RestoreSnapshotError(f"configured directory root changed: {spec['path']}")
-                records.append({
-                    "spec": spec, "fd": root_fd, "parent_fd": None,
-                    "basename": None, "identity": _metadata(root_st),
-                    "parent_identity": None, "chain": chain, "exists": True,
-                })
-                continue
-
-            parent_parts = parts[:-1]
-            parent_chain_expected = expected.get("chain", [])
-            parent_fd, chain = _open_dir_chain(
-                fs_fd, parent_parts, parent_chain_expected, expected_device=None
-            )
-            opened.append(parent_fd)
-            parent_st = os.fstat(parent_fd)
-            if _metadata(parent_st) != expected.get("parent_identity"):
-                raise RestoreSnapshotError(f"configured file-root parent changed: {spec['path']}")
-            basename = parts[-1]
-            try:
-                entry_st = os.stat(basename, dir_fd=parent_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                entry_st = None
-            if (entry_st is not None) != bool(expected.get("exists")):
-                raise RestoreSnapshotError(f"configured file-root existence changed: {spec['path']}")
-            if entry_st is not None:
-                if not stat.S_ISREG(entry_st.st_mode) or entry_st.st_nlink != 1:
-                    raise RestoreSnapshotError(f"configured file root is not a regular single-link file: {spec['path']}")
-                if _metadata(entry_st) != expected.get("identity"):
-                    raise RestoreSnapshotError(f"configured file root changed: {spec['path']}")
-            records.append({
-                "spec": spec, "fd": None, "parent_fd": parent_fd,
-                "basename": basename,
-                "identity": _metadata(entry_st) if entry_st is not None else None,
-                "parent_identity": _metadata(parent_st),
-                "chain": chain, "exists": entry_st is not None,
-            })
-        return records, opened, fs_fd
-    except Exception:
-        for fd in opened:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        os.close(fs_fd)
-        raise
-
-
 def _select_root(member_path: str, roots: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
     for root in roots:
         relative = root["relative"]
@@ -573,6 +505,17 @@ def create_current_state_snapshot(
                 resource, root_record, snapshot_root_fd, index, current_total
             )
             resource_entries.append(entry)
+
+        try:
+            final_revalidation = revalidate_restore_plan(
+                archive_fd, allowed_roots, plan, plan["filesystem_root"]
+            )
+        except (RestorePlanError, OSError, KeyError) as exc:
+            raise RestoreSnapshotError(
+                f"Restore plan became stale while snapshotting; snapshot evidence retained: {exc}"
+            ) from exc
+        if not final_revalidation.get("revalidated") or final_revalidation.get("plan_sha256") != plan["plan_sha256"]:
+            raise RestoreSnapshotError("Restore plan changed while snapshotting; snapshot evidence retained")
 
         snapshot_manifest = {
             "schema": 1,
