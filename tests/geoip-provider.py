@@ -1494,4 +1494,64 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-lock-") as temp:
         else:
             raise AssertionError("GeoIP transaction lock accepted a hard-link alias")
 
+
+# The transaction lock remains anchored to the pinned directory even if its
+# pathname is replaced after the filesystem context has been opened.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-lock-pinned-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    outside = root / "outside"
+    outside.mkdir(mode=0o700)
+    os.chmod(outside, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        tx_path = state / "routing" / "geoip-transactions"
+        pinned_tx = state / "routing" / "geoip-transactions-pinned"
+        tx_path.rename(pinned_tx)
+        tx_path.symlink_to(outside, target_is_directory=True)
+
+        lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        try:
+            lock_info = os.fstat(lock_fd)
+            assert stat.S_ISREG(lock_info.st_mode)
+            assert lock_info.st_nlink == 1
+            assert lock_info.st_uid == os.geteuid()
+            assert lock_info.st_mode & 0o077 == 0
+            assert (pinned_tx / "geoip-cache.lock").exists()
+            assert not (outside / "geoip-cache.lock").exists()
+
+            contender_fd = fs.open_file(
+                "geoip-transactions", "geoip-cache.lock", os.O_RDWR,
+            )
+            try:
+                try:
+                    fcntl.flock(contender_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise AssertionError(
+                        "Pinned GeoIP lock did not exclude a second opener after pathname replacement"
+                    )
+            finally:
+                os.close(contender_fd)
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+
+# A FIFO at the lock name must be rejected without blocking the caller.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-lock-fifo-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        fifo_path = state / "routing" / "geoip-transactions" / "geoip-cache.lock"
+        os.mkfifo(fifo_path, 0o600)
+        try:
+            fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+        except GeoIPFilesystemError:
+            pass
+        else:
+            raise AssertionError("GeoIP transaction lock accepted a FIFO")
+
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
