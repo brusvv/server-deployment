@@ -538,7 +538,7 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"pre-transaction cache bytes")
@@ -677,7 +677,7 @@ for malformed_case in (
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         if malformed_case != "backup_for_absent_before":
             write_provider_config(base, path=config_path)
@@ -731,7 +731,7 @@ for failed_target in ("config", "artifact"):
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"rename-fault-original-cache")
