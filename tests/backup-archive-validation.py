@@ -21,7 +21,7 @@ from backup_archive import ArchiveValidationError, inspect_archive_fd, validate_
 
 
 def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> None:
-    with tarfile.open(path, "w:gz") as archive:
+    with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT) as archive:
         for name, payload, kind in entries:
             info = tarfile.TarInfo(name)
             if kind == "dir":
@@ -46,6 +46,14 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
             elif kind == "unknown":
                 info.type = b"X"
                 archive.addfile(info)
+            elif kind == "pax_sparse":
+                info.pax_headers = {
+                    "GNU.sparse.map": "0,1",
+                    "GNU.sparse.size": str(len(payload)),
+                    "GNU.sparse.realsize": str(len(payload)),
+                }
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
             else:
                 if kind == "suid_file":
                     info.mode = 0o4755
@@ -180,6 +188,7 @@ def main() -> None:
             ("opt/remnawave/fifo", b"", "fifo"),
             ("opt/remnawave/device", b"", "char"),
             ("opt/remnawave/unknown", b"", "unknown"),
+            ("opt/remnawave/sparse", b"x", "pax_sparse"),
         ]
         for index, entry in enumerate(malicious):
             archive = folder / f"bad-{index}.tar.gz"
