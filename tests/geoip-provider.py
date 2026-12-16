@@ -2606,6 +2606,10 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-unlink-fsync-") as t
             os.fsync(target_fd)
         finally:
             os.close(target_fd)
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", raw, operation_id,
+            expected_digest=hashlib.sha256(raw).hexdigest(),
+        )
         absent = {
             "before_sha256": "absent", "after_sha256": "absent",
             "backup_name": None, "stage_name": None,
@@ -2613,7 +2617,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-unlink-fsync-") as t
         config_entry = {
             "before_sha256": hashlib.sha256(raw).hexdigest(),
             "after_sha256": hashlib.sha256(b"candidate").hexdigest(),
-            "backup_name": None, "stage_name": None,
+            "backup_name": backup_name, "stage_name": None,
         }
         document = _tx_test_document(
             state, operation_id, "ROLLED_BACK", config_entry, absent,
