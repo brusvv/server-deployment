@@ -31,7 +31,6 @@ from routing.geoip_provider import (
     _canonical_plan_digest,
     _validate_release_asset_url,
     inspect_geoip_database,
-    revalidate_geoip_preview_plan,
     validate_provider_document,
     validate_selected_tags,
     XRAY_RULES_REPOSITORY,
@@ -819,8 +818,13 @@ def apply_geoip_preview_plan(
     fault_hook: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Publish a verified GeoIP config/cache pair through one pinned FD context."""
-    if not isinstance(plan, dict) or plan.get("plan_sha256") != _canonical_plan_digest(plan):
-        raise GeoIPTransactionError("GeoIP preview plan digest is invalid")
+    if (
+        not isinstance(plan, dict)
+        or plan.get("schema_version") != 1
+        or plan.get("operation") != "geoip.provider.preview"
+        or plan.get("plan_sha256") != _canonical_plan_digest(plan)
+    ):
+        raise GeoIPTransactionError("GeoIP preview plan is invalid")
 
     config = Path(config_path or plan.get("config_path") or DEFAULT_PROVIDER_FILE).expanduser().absolute()
     artifact = Path(artifact_path or plan.get("artifact_path") or DEFAULT_CACHE_FILE).expanduser().absolute()
@@ -847,7 +851,6 @@ def apply_geoip_preview_plan(
                 # result remains backward-compatible.
                 _ = removed_orphans
 
-                revalidate_geoip_preview_plan(plan)
                 if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
                     raise GeoIPTransactionError("GeoIP apply requires verified Xray release metadata")
                 release = discovery.get("release")
@@ -908,6 +911,24 @@ def apply_geoip_preview_plan(
                     "cache", "geoip.dat", limit=_MAX_DATABASE_BYTES,
                     label="GeoIP cache artifact",
                 )
+                if old_config is not None:
+                    config_info = fs.stat("sources", "geoip-provider.yaml")
+                    if (
+                        not stat.S_ISREG(config_info.st_mode)
+                        or stat.S_IMODE(config_info.st_mode) != 0o600
+                        or not old_config
+                    ):
+                        raise GeoIPTransactionError(
+                            "GeoIP provider config must be a non-empty regular file with mode 0600"
+                        )
+                    try:
+                        import yaml
+                        existing_document = yaml.safe_load(old_config.decode("utf-8"))
+                    except Exception as exc:
+                        raise GeoIPTransactionError(
+                            f"Cannot parse GeoIP provider config: {exc}"
+                        ) from exc
+                    validate_provider_document(existing_document)
                 if (
                     _digest(old_config) != _plan_digest(plan.get("current_config_sha256"))
                     or _digest(old_artifact) != _plan_digest(plan.get("current_artifact_sha256"))
