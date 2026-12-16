@@ -925,7 +925,7 @@ def _tx_cleanup_orphaned_stages(
         scanned = 0
         inspected = 0
         changed = False
-        for name in _tx_bounded_names(fs, directory):
+        for name in fs.list_names(directory, limit=_MAX_DIRECTORY_ENTRIES_SCANNED):
             if scanned >= _MAX_DIRECTORY_ENTRIES_SCANNED or inspected >= _MAX_ORPHANS_PER_DIRECTORY:
                 break
             scanned += 1
