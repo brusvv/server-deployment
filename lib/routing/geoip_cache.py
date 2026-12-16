@@ -1081,7 +1081,7 @@ def _tx_cleanup_orphaned_stages(
         ("cache", "geoip.dat"),
     ):
         pattern = re.compile(
-            rf"\\.{re.escape(target_name)}\\.[0-9a-f]{{32}}\\.(?:backup|stage|restore)(?:\\.[A-Za-z0-9_-]+)?"
+            rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.(?:backup|stage|restore)(?:\.[A-Za-z0-9_-]+)?"
         )
         scanned = 0
         inspected = 0
