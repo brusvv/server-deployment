@@ -18,7 +18,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
-from routing.geoip_cache import _tx_write_journal, _tx_write_stage  # noqa: E402
+from routing.geoip_cache import (  # noqa: E402
+    GeoIPRecoveryRequired, _tx_restore, _tx_write_backup,
+    _tx_write_journal, _tx_write_stage,
+)
 from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
@@ -1625,3 +1628,108 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
         assert any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
+
+
+# Descriptor-relative backup publication and restore stay on the pinned target directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-restore-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    old_bytes = b"previous-geoip-content"
+    operation_id = "b" * 32
+    with GeoIPTransactionFS(state) as fs:
+        target_dir = state / "routing" / "cache"
+        target_dir.rename(state / "routing" / "cache-pinned")
+        (state / "routing" / "cache").symlink_to(root, target_is_directory=True)
+
+        backup_name = _tx_write_backup(
+            fs, "cache", "geoip.dat", old_bytes, operation_id,
+            expected_digest=hashlib.sha256(old_bytes).hexdigest(),
+        )
+        assert backup_name == f".geoip.dat.{operation_id}.backup"
+        assert (state / "routing" / "cache-pinned" / backup_name).read_bytes() == old_bytes
+        assert not (root / backup_name).exists()
+
+        # Simulate a published candidate, then restore the verified backup.
+        candidate_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(candidate_fd, b"candidate")
+            os.fsync(candidate_fd)
+        finally:
+            os.close(candidate_fd)
+        _tx_restore(
+            fs, "cache", "geoip.dat",
+            {"before_sha256": hashlib.sha256(old_bytes).hexdigest(), "backup_name": backup_name},
+            limit=1024,
+        )
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="restored cache",
+        ) == old_bytes
+        assert fs.read_regular(
+            "cache", backup_name, limit=1024, label="retained backup",
+            require_private=True,
+        ) == old_bytes
+
+        try:
+            _tx_write_backup(
+                fs, "cache", "geoip.dat", old_bytes, operation_id,
+                expected_digest=hashlib.sha256(old_bytes).hexdigest(),
+            )
+        except GeoIPRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("GeoIP backup writer replaced an existing deterministic backup")
+
+# Backup restore rejects symlink and hard-link aliases instead of consuming them.
+for alias_kind in ("symlink", "hardlink"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-backup-{alias_kind}-") as temp:
+        state = Path(temp) / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        with GeoIPTransactionFS(state) as fs:
+            backup_name = ".geoip.dat." + "c" * 32 + ".backup"
+            backup_path = state / "routing" / "cache" / backup_name
+            outside = Path(temp) / "outside-backup"
+            outside.write_bytes(b"trusted-looking-backup")
+            os.chmod(outside, 0o600)
+            if alias_kind == "symlink":
+                backup_path.symlink_to(outside)
+            else:
+                backup_path.write_bytes(outside.read_bytes())
+                os.chmod(backup_path, 0o600)
+                os.link(backup_path, Path(temp) / "backup-hardlink-alias")
+            try:
+                _tx_restore(
+                    fs, "cache", "geoip.dat",
+                    {
+                        "before_sha256": hashlib.sha256(b"trusted-looking-backup").hexdigest(),
+                        "backup_name": backup_name,
+                    },
+                    limit=1024,
+                )
+            except (GeoIPFilesystemError, GeoIPRecoveryRequired, OSError):
+                pass
+            else:
+                raise AssertionError(f"GeoIP restore accepted a {alias_kind} backup alias")
+
+# Restoring a target that was absent before the transaction removes it via the pinned FD.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-absent-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, b"new config")
+        finally:
+            os.close(target_fd)
+        _tx_restore(
+            fs, "sources", "geoip-provider.yaml",
+            {"before_sha256": "absent", "backup_name": None},
+            limit=1024,
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="absent rollback target",
+        ) is None
+
