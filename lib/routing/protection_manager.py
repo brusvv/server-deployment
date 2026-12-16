@@ -1156,6 +1156,11 @@ def preview_whitelist_plan(
     sidecar_path = Path(str(output_path) + ".manifest.json")
     _reject_symlink_components(output_path, "Client Whitelist artifact output")
     _reject_symlink_components(sidecar_path, "Client Whitelist sidecar output")
+    protected_input_paths = {item.path for item in input_files}
+    if str(output_path) in protected_input_paths or str(sidecar_path) in protected_input_paths:
+        raise ProtectionManagerError(
+            "Client Whitelist output and sidecar must not overwrite any observed input file"
+        )
     input_files.extend((
         _client_whitelist_optional_file_observation(
             output_path, config_id="routing.client_whitelist.artifact",
