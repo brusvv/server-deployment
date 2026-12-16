@@ -195,7 +195,7 @@ def main() -> None:
         # A file configured as a root cannot be treated as a parent directory.
         bad_archive = base / "file-root-child.tar.gz"
         with tarfile.open(bad_archive, "w:gz") as archive_writer:
-            info = tarfile.TarInfo("etc/haproxy/haproxy.cfg/child")
+            info = tarfile.TarInfo("etc/haproxy/missing.cfg/child")
             payload = b"x"
             info.size = len(payload)
             archive_writer.addfile(info, io.BytesIO(payload))
