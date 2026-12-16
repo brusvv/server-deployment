@@ -1700,6 +1700,7 @@ def preview_whitelist_candidate(
         sidecar_bytes,
         context=context,
     )
+    action_plan = _client_whitelist_action_plan(candidate)
 
     with whitelist_candidate_module.ordered_lock_lease(lock_paths):
         current_context = _current_client_whitelist_candidate_context(context)
@@ -1715,6 +1716,7 @@ def preview_whitelist_candidate(
         "status": "READY",
         "operation_id": candidate.operation_id,
         "plan_sha256": candidate.plan_sha256,
+        "action_plan": action_plan.to_dict(),
         "artifact_sha256": candidate.artifact_sha256,
         "sidecar_sha256": candidate.sidecar_sha256,
         "candidate_file": str(candidate_path),
