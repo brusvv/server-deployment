@@ -790,6 +790,24 @@ def _targets(plan: dict[str, Any], config_path: str | Path | None, artifact_path
     return config, artifact
 
 
+def _tx_discard_unjournaled(
+    fs: GeoIPTransactionFS,
+    entries: dict[str, dict[str, Any]],
+) -> None:
+    """Remove only known transaction resources before a journal is published."""
+    for key, directory, target_name in (
+        ("config", "sources", "geoip-provider.yaml"),
+        ("artifact", "cache", "geoip.dat"),
+    ):
+        entry = entries.get(key, {})
+        for field, kind in (("stage_name", "stage"), ("backup_name", "backup")):
+            name = entry.get(field)
+            if name:
+                _tx_cleanup_resource(
+                    fs, directory, target_name, name, kinds=(kind,),
+                )
+
+
 def apply_geoip_preview_plan(
     plan: dict[str, Any],
     discovery: dict[str, Any],
@@ -800,215 +818,288 @@ def apply_geoip_preview_plan(
     transaction_dir: str | Path = DEFAULT_TRANSACTION_DIR,
     fault_hook: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Atomically publish a verified GeoIP cache/config pair with rollback and recovery."""
+    """Publish a verified GeoIP config/cache pair through one pinned FD context."""
     if not isinstance(plan, dict) or plan.get("plan_sha256") != _canonical_plan_digest(plan):
         raise GeoIPTransactionError("GeoIP preview plan digest is invalid")
-    tx_dir = Path(transaction_dir).expanduser().absolute()
-    config, artifact = _targets(plan, config_path, artifact_path, tx_dir)
+
+    config = Path(config_path or plan.get("config_path") or DEFAULT_PROVIDER_FILE).expanduser().absolute()
+    artifact = Path(artifact_path or plan.get("artifact_path") or DEFAULT_CACHE_FILE).expanduser().absolute()
+    if str(config) != plan.get("config_path") or str(artifact) != plan.get("artifact_path"):
+        raise GeoIPTransactionError("GeoIP apply paths differ from the preview plan; rebuild the plan")
+    state_root, config, artifact, tx_dir = _tx_layout_paths(
+        config, artifact, transaction_dir,
+    )
     journal = tx_dir / "geoip-cache.transaction.json"
-    fd = _lock(tx_dir)
+
     try:
-        _recover_locked(config, artifact, journal)
-        _cleanup_orphaned_stages(config, artifact)
-        revalidate_geoip_preview_plan(plan)
-        if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
-            raise GeoIPTransactionError("GeoIP apply requires verified Xray release metadata")
-        release = discovery.get("release")
-        edition = discovery.get("edition")
-        asset = _BUILTIN_ASSETS.get(edition)
-        if not isinstance(release, str) or not _RELEASE_RE.fullmatch(release) or asset != plan.get("asset") or discovery.get("asset") != asset:
-            raise GeoIPTransactionError("GeoIP apply release identity differs from the preview plan")
-        asset_url = _validate_release_asset_url(discovery.get("asset_url"), release, asset)
-        checksum_url = _validate_release_asset_url(discovery.get("checksum_url"), release, asset + ".sha256sum")
-        inspection = inspect_geoip_database(raw)
-        if (
-            discovery.get("repository") != XRAY_RULES_REPOSITORY
-            or asset_url != plan.get("asset_url")
-            or checksum_url != plan.get("checksum_url")
-            or release != plan.get("release")
-            or edition != plan.get("edition")
-            or len(raw) != plan.get("size_bytes")
-            or inspection["sha256"] != plan.get("sha256")
-            or inspection["sha256"] != discovery.get("sha256")
-            or inspection["tags"] != plan.get("available_tags")
-            or inspection["entry_count"] != plan.get("entry_count")
-        ):
-            raise GeoIPTransactionError("GeoIP release metadata or binary bytes differ from the preview plan")
-        selected = validate_selected_tags(plan.get("selected_tags"), inspection["tags"])
-        import yaml
-        document = validate_provider_document({
-            "schema_version": 1, "provider_id": "xray-rules-dat",
-            "repository": XRAY_RULES_REPOSITORY, "release": release,
-            "edition": edition, "asset": asset, "sha256": inspection["sha256"],
-            "tags": selected,
-        })
-        config_raw = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
-        if hashlib.sha256(config_raw).hexdigest() != plan.get("candidate_config_sha256"):
-            raise GeoIPTransactionError("Candidate GeoIP provider config differs from the preview plan")
-
-        old_config = _read_regular(config, limit=64 * 1024, label="GeoIP provider config")
-        old_artifact = _read_regular(artifact, limit=_MAX_DATABASE_BYTES, label="GeoIP cache artifact")
-        if _digest(old_config) != _plan_digest(plan.get("current_config_sha256")) or _digest(old_artifact) != _plan_digest(plan.get("current_artifact_sha256")):
-            raise GeoIPTransactionError("GeoIP config or cache changed after preview; rebuild the plan")
-
-        operation_id = secrets.token_hex(16)
-        entries: dict[str, dict[str, Any]] = {}
-        try:
-            for key, target, old, candidate in (
-                ("config", config, old_config, config_raw),
-                ("artifact", artifact, old_artifact, raw),
-            ):
-                backup_name = None
-                if old is not None:
-                    backup = _write_stage(target, old, operation_id, "backup")
-                    backup_name = f".{target.name}.{operation_id}.backup"
-                    os.replace(backup, target.parent / backup_name)
-                # Record ownership of the backup immediately after its rename. If
-                # the following directory fsync or candidate-stage write fails,
-                # _discard_unjournaled() must know which private file to remove.
-                entries[key] = {
-                    "before_sha256": _digest(old), "after_sha256": _digest(candidate),
-                    "backup_name": backup_name, "stage_name": None,
-                }
-                if backup_name is not None:
-                    _fsync_dir(target.parent)
-                stage = _write_stage(target, candidate, operation_id, "stage")
-                entries[key]["stage_name"] = stage.name
-                if fault_hook:
-                    fault_hook(f"{key}_staged")
-        except Exception:
-            _discard_unjournaled(entries, config, artifact)
-            raise
-
-        # Catch non-cooperating writers that changed either target during staging.
-        try:
-            if (
-                _digest(_read_regular(config, limit=64 * 1024, label="GeoIP provider config")) != entries["config"]["before_sha256"]
-                or _digest(_read_regular(artifact, limit=_MAX_DATABASE_BYTES, label="GeoIP cache artifact")) != entries["artifact"]["before_sha256"]
-            ):
-                _discard_unjournaled(entries, config, artifact)
-                raise GeoIPTransactionError("GeoIP config or cache changed while staging; rebuild the preview plan")
-        except Exception as exc:
+        with GeoIPTransactionFS(state_root, create=True) as fs:
             try:
-                _discard_unjournaled(entries, config, artifact)
-            except Exception as cleanup_exc:
-                raise GeoIPRecoveryRequired("GeoIP targets were not changed, but unjournaled staging cleanup is incomplete") from cleanup_exc
-            if isinstance(exc, GeoIPTransactionError):
-                raise
-            raise GeoIPTransactionError(f"Cannot revalidate GeoIP targets after staging: {exc}") from exc
-
-        doc = {
-            "schema_version": 1,
-            "kind": "server-deployment-geoip-cache-transaction",
-            "operation_id": operation_id,
-            "phase": "PREPARED",
-            "config_path": str(config),
-            "artifact_path": str(artifact),
-            "config": entries["config"],
-            "artifact": entries["artifact"],
-        }
-        try:
-            _write_journal(journal, doc)
-        except Exception as exc:
-            # The journal replacement may have failed before publication, or
-            # succeeded before a later chmod/fsync error. Only discard staged
-            # candidates/backups when we can prove no journal was published.
-            try:
-                published = _journal_read(journal, config, artifact)
-            except Exception as inspect_exc:
-                raise GeoIPRecoveryRequired(
-                    f"GeoIP PREPARED journal publication is uncertain; preserve staging and backups at {journal}"
-                ) from inspect_exc
-            if published is not None:
-                raise GeoIPRecoveryRequired(
-                    f"GeoIP PREPARED journal exists but its durability is uncertain; run recovery at {journal}"
+                lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+            except GeoIPFilesystemError as exc:
+                raise GeoIPTransactionError(
+                    f"Cannot safely acquire GeoIP transaction lock: {exc}"
                 ) from exc
             try:
-                _discard_unjournaled(entries, config, artifact)
-            except Exception as cleanup_exc:
-                raise GeoIPRecoveryRequired(
-                    "GeoIP PREPARED journal was not published, but unjournaled staging cleanup is incomplete"
-                ) from cleanup_exc
-            raise GeoIPTransactionError(
-                f"GeoIP PREPARED journal could not be published; original config/cache were not changed: {exc}"
-            ) from exc
-        if fault_hook:
-            fault_hook("prepared")
-        doc["phase"] = "APPLYING"
-        try:
-            _write_journal(journal, doc)
-        except Exception as exc:
-            # Publication must not begin until APPLYING is durably recorded.
-            # The prior PREPARED journal (or the newly replaced APPLYING
-            # journal) is sufficient to reconcile because neither target has
-            # been replaced yet.
-            try:
-                _recover_locked(config, artifact, journal)
-            except Exception as recovery_exc:
-                raise GeoIPRecoveryRequired(
-                    f"GeoIP APPLYING journal update failed and automatic reconciliation is incomplete: {journal}"
-                ) from recovery_exc
-            raise GeoIPTransactionError(
-                f"GeoIP APPLYING journal update failed before target publication; original config/cache preserved: {exc}"
-            ) from exc
-        if fault_hook:
-            fault_hook("applying")
-        try:
-            for key, target, limit in (
-                ("config", config, 64 * 1024),
-                ("artifact", artifact, _MAX_DATABASE_BYTES),
-            ):
-                stage_name = doc[key]["stage_name"]
-                stage = target.parent / stage_name
-                _check_path(stage, label="GeoIP staged candidate")
-                os.replace(stage, target)
-                os.chmod(target, 0o600)
-                _fsync_file(target)
-                _fsync_dir(target.parent)
-                doc[key]["stage_name"] = None
-                _write_journal(journal, doc)
-                if fault_hook:
-                    fault_hook(f"{key}_published")
-            if not _matches(config, _digest(config_raw), limit=64 * 1024) or not _matches(artifact, _digest(raw), limit=_MAX_DATABASE_BYTES):
-                raise GeoIPTransactionError("GeoIP config/cache publication read-back mismatch")
-            doc["phase"] = "COMMITTED"
-            _write_journal(journal, doc)
-        except GeoIPRecoveryRequired:
-            raise
-        except Exception as exc:
-            try:
-                _restore(config, doc["config"], limit=64 * 1024)
-                _restore(artifact, doc["artifact"], limit=_MAX_DATABASE_BYTES)
-                doc["phase"] = "ROLLED_BACK"
-                _write_journal(journal, doc)
-                _cleanup(journal, doc, config, artifact)
-            except Exception as recovery_exc:
-                doc["phase"] = "RECOVERY_REQUIRED"
+                _tx_validate_targets(fs)
+                _tx_recover_locked(fs, config, artifact)
+                removed_orphans = _tx_cleanup_orphaned_stages(fs)
+                # Retain the recovery count only for diagnostics; apply's public
+                # result remains backward-compatible.
+                _ = removed_orphans
+
+                revalidate_geoip_preview_plan(plan)
+                if not isinstance(discovery, dict) or discovery.get("provider_id") != "xray-rules-dat":
+                    raise GeoIPTransactionError("GeoIP apply requires verified Xray release metadata")
+                release = discovery.get("release")
+                edition = discovery.get("edition")
+                asset = _BUILTIN_ASSETS.get(edition)
+                if (
+                    not isinstance(release, str)
+                    or not _RELEASE_RE.fullmatch(release)
+                    or asset != plan.get("asset")
+                    or discovery.get("asset") != asset
+                ):
+                    raise GeoIPTransactionError("GeoIP apply release identity differs from the preview plan")
+                asset_url = _validate_release_asset_url(discovery.get("asset_url"), release, asset)
+                checksum_url = _validate_release_asset_url(
+                    discovery.get("checksum_url"), release, asset + ".sha256sum",
+                )
+                inspection = inspect_geoip_database(raw)
+                if (
+                    discovery.get("repository") != XRAY_RULES_REPOSITORY
+                    or asset_url != plan.get("asset_url")
+                    or checksum_url != plan.get("checksum_url")
+                    or release != plan.get("release")
+                    or edition != plan.get("edition")
+                    or len(raw) != plan.get("size_bytes")
+                    or inspection["sha256"] != plan.get("sha256")
+                    or inspection["sha256"] != discovery.get("sha256")
+                    or inspection["tags"] != plan.get("available_tags")
+                    or inspection["entry_count"] != plan.get("entry_count")
+                ):
+                    raise GeoIPTransactionError(
+                        "GeoIP release metadata or binary bytes differ from the preview plan"
+                    )
+                selected = validate_selected_tags(plan.get("selected_tags"), inspection["tags"])
+                import yaml
+                provider_document = validate_provider_document({
+                    "schema_version": 1,
+                    "provider_id": "xray-rules-dat",
+                    "repository": XRAY_RULES_REPOSITORY,
+                    "release": release,
+                    "edition": edition,
+                    "asset": asset,
+                    "sha256": inspection["sha256"],
+                    "tags": selected,
+                })
+                config_raw = yaml.safe_dump(
+                    provider_document, allow_unicode=True, sort_keys=False,
+                ).encode("utf-8")
+                if hashlib.sha256(config_raw).hexdigest() != plan.get("candidate_config_sha256"):
+                    raise GeoIPTransactionError(
+                        "Candidate GeoIP provider config differs from the preview plan"
+                    )
+
+                old_config = fs.read_regular(
+                    "sources", "geoip-provider.yaml", limit=64 * 1024,
+                    label="GeoIP provider config",
+                )
+                old_artifact = fs.read_regular(
+                    "cache", "geoip.dat", limit=_MAX_DATABASE_BYTES,
+                    label="GeoIP cache artifact",
+                )
+                if (
+                    _digest(old_config) != _plan_digest(plan.get("current_config_sha256"))
+                    or _digest(old_artifact) != _plan_digest(plan.get("current_artifact_sha256"))
+                ):
+                    raise GeoIPTransactionError(
+                        "GeoIP config or cache changed after preview; rebuild the plan"
+                    )
+
+                operation_id = secrets.token_hex(16)
+                entries: dict[str, dict[str, Any]] = {}
                 try:
-                    _write_journal(journal, doc)
+                    for key, directory, target_name, old, candidate in (
+                        ("config", "sources", "geoip-provider.yaml", old_config, config_raw),
+                        ("artifact", "cache", "geoip.dat", old_artifact, raw),
+                    ):
+                        backup_name = (
+                            f".{target_name}.{operation_id}.backup" if old is not None else None
+                        )
+                        entries[key] = {
+                            "before_sha256": _digest(old),
+                            "after_sha256": _digest(candidate),
+                            "backup_name": backup_name,
+                            "stage_name": None,
+                        }
+                        if old is not None:
+                            _tx_write_backup(
+                                fs, directory, target_name, old, operation_id,
+                                expected_digest=_digest(old),
+                            )
+                        stage_name = _tx_write_stage(
+                            fs, directory, target_name, candidate, operation_id, "stage",
+                        )
+                        entries[key]["stage_name"] = stage_name
+                        if fault_hook:
+                            fault_hook(f"{key}_staged")
                 except Exception:
-                    pass
-                raise GeoIPRecoveryRequired(f"GeoIP pair could not be restored; preserve journal and backups at {journal}") from recovery_exc
-            raise GeoIPTransactionError(f"GeoIP cache publication failed; original config/cache restored: {exc}") from exc
+                    try:
+                        _tx_discard_unjournaled(fs, entries)
+                    except Exception as cleanup_exc:
+                        raise GeoIPRecoveryRequired(
+                            "GeoIP targets were not changed, but descriptor-relative staging cleanup is incomplete"
+                        ) from cleanup_exc
+                    raise
 
-        try:
-            if fault_hook:
-                fault_hook("committed")
-            _cleanup(journal, doc, config, artifact)
-        except Exception as exc:
-            raise GeoIPRecoveryRequired(f"GeoIP pair is committed; cleanup remains pending at {journal}") from exc
+                # Re-read both targets after staging to detect non-cooperating writers.
+                try:
+                    current_config = fs.read_regular(
+                        "sources", "geoip-provider.yaml", limit=64 * 1024,
+                        label="GeoIP provider config",
+                    )
+                    current_artifact = fs.read_regular(
+                        "cache", "geoip.dat", limit=_MAX_DATABASE_BYTES,
+                        label="GeoIP cache artifact",
+                    )
+                    if (
+                        _digest(current_config) != entries["config"]["before_sha256"]
+                        or _digest(current_artifact) != entries["artifact"]["before_sha256"]
+                    ):
+                        raise GeoIPTransactionError(
+                            "GeoIP config or cache changed while staging; rebuild the preview plan"
+                        )
+                except Exception as exc:
+                    try:
+                        _tx_discard_unjournaled(fs, entries)
+                    except Exception as cleanup_exc:
+                        raise GeoIPRecoveryRequired(
+                            "GeoIP targets were not changed, but descriptor-relative staging cleanup is incomplete"
+                        ) from cleanup_exc
+                    if isinstance(exc, GeoIPTransactionError):
+                        raise
+                    raise GeoIPTransactionError(
+                        f"Cannot revalidate GeoIP targets after staging: {exc}"
+                    ) from exc
 
-        return {
-            "committed": True,
-            "provider_config": str(config),
-            "cache_artifact": str(artifact),
-            "sha256": inspection["sha256"],
-            "selected_tags": selected,
-            "runtime_active": False,
-        }
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+                document = {
+                    "schema_version": 1,
+                    "kind": "server-deployment-geoip-cache-transaction",
+                    "operation_id": operation_id,
+                    "phase": "PREPARED",
+                    "config_path": str(config),
+                    "artifact_path": str(artifact),
+                    "config": entries["config"],
+                    "artifact": entries["artifact"],
+                }
+                try:
+                    _tx_write_journal(fs, document)
+                except Exception as exc:
+                    try:
+                        published = _journal_read(journal, config, artifact, fs=fs)
+                    except Exception as inspect_exc:
+                        raise GeoIPRecoveryRequired(
+                            f"GeoIP PREPARED journal publication is uncertain; preserve staging and backups at {journal}"
+                        ) from inspect_exc
+                    if published is not None:
+                        raise GeoIPRecoveryRequired(
+                            f"GeoIP PREPARED journal exists but its durability is uncertain; run recovery at {journal}"
+                        ) from exc
+                    try:
+                        _tx_discard_unjournaled(fs, entries)
+                    except Exception as cleanup_exc:
+                        raise GeoIPRecoveryRequired(
+                            "GeoIP PREPARED journal was not published, but descriptor-relative staging cleanup is incomplete"
+                        ) from cleanup_exc
+                    raise GeoIPTransactionError(
+                        f"GeoIP PREPARED journal could not be published; original config/cache were not changed: {exc}"
+                    ) from exc
+
+                if fault_hook:
+                    fault_hook("prepared")
+                document["phase"] = "APPLYING"
+                try:
+                    _tx_write_journal(fs, document)
+                except Exception as exc:
+                    try:
+                        _tx_recover_locked(fs, config, artifact)
+                    except Exception as recovery_exc:
+                        raise GeoIPRecoveryRequired(
+                            f"GeoIP APPLYING journal update failed and automatic reconciliation is incomplete: {journal}"
+                        ) from recovery_exc
+                    raise GeoIPTransactionError(
+                        f"GeoIP APPLYING journal update failed before target publication; original config/cache preserved: {exc}"
+                    ) from exc
+
+                if fault_hook:
+                    fault_hook("applying")
+
+                try:
+                    for key, directory, target_name, limit in (
+                        ("config", "sources", "geoip-provider.yaml", 64 * 1024),
+                        ("artifact", "cache", "geoip.dat", _MAX_DATABASE_BYTES),
+                    ):
+                        stage_name = document[key]["stage_name"]
+                        if not isinstance(stage_name, str):
+                            raise GeoIPRecoveryRequired(
+                                f"GeoIP staged candidate name is missing for {target_name}"
+                            )
+                        fs.replace(directory, stage_name, directory, target_name)
+                        fs.fsync_file(directory, target_name)
+                        fs.fsync_directory(directory)
+                        document[key]["stage_name"] = None
+                        _tx_write_journal(fs, document)
+                        if fault_hook:
+                            fault_hook(f"{key}_published")
+
+                    if (
+                        not _tx_matches(fs, "sources", "geoip-provider.yaml", _digest(config_raw), limit=64 * 1024)
+                        or not _tx_matches(fs, "cache", "geoip.dat", _digest(raw), limit=_MAX_DATABASE_BYTES)
+                    ):
+                        raise GeoIPTransactionError(
+                            "GeoIP config/cache publication read-back mismatch"
+                        )
+                    document["phase"] = "COMMITTED"
+                    _tx_write_journal(fs, document)
+                except GeoIPRecoveryRequired:
+                    raise
+                except Exception as exc:
+                    try:
+                        _tx_recover_locked(fs, config, artifact)
+                    except Exception as recovery_exc:
+                        raise GeoIPRecoveryRequired(
+                            f"GeoIP pair could not be restored; preserve journal and backups at {journal}"
+                        ) from recovery_exc
+                    raise GeoIPTransactionError(
+                        f"GeoIP cache publication failed; original config/cache restored: {exc}"
+                    ) from exc
+
+                try:
+                    if fault_hook:
+                        fault_hook("committed")
+                    _tx_cleanup(fs, document)
+                except Exception as exc:
+                    raise GeoIPRecoveryRequired(
+                        f"GeoIP pair is committed; cleanup remains pending at {journal}"
+                    ) from exc
+
+                return {
+                    "committed": True,
+                    "provider_config": str(config),
+                    "cache_artifact": str(artifact),
+                    "sha256": inspection["sha256"],
+                    "selected_tags": selected,
+                    "runtime_active": False,
+                }
+            finally:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
+    except GeoIPFilesystemError as exc:
+        raise GeoIPTransactionError(
+            f"Cannot safely access GeoIP transaction filesystem: {exc}"
+        ) from exc
 
 
 def _tx_layout_paths(
