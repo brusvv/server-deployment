@@ -875,3 +875,154 @@ Estimated overall repository refactor completion: **about 50% (reasonable uncert
 6. Run disposable-VM, live Panel/API, two-node cascade and real client-traffic acceptance separately from repository CI.
 
 No VPS, Panel, node, service, firewall or production configuration was changed as part of this repository checkpoint.
+
+
+## Current branch checkpoint — exact code/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+This dated checkpoint supersedes the older current-state claims above. Historical sections are retained as evidence and must be read at their stated source SHAs. The source audit below is bound to the exact code/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`; subsequent commits made solely to update audit documents do not change that implementation baseline.
+
+### 1. Repository snapshot, branch and PR
+
+- Repository: `brusvv/server-deployment`.
+- Audited branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact source/test HEAD: `2ca41cc3addb35bbd9dc5502fbb79154839df163` — `Add descriptor-relative GeoIP journal staging primitives`.
+- PR [#18](https://github.com/brusvv/server-deployment/pull/18): **OPEN**, **DRAFT**, **MERGEABLE**; base branch: `feature/sni-cutover-manager-design`; not merged.
+- Since the previous implementation checkpoint `f6835ee21bd868cb2c7264a677b6224fb7a3090a`, the branch is 71 commits ahead and zero behind. The commit delta is not a progress metric: it includes audit docs, test fixtures and narrow hardening slices as well as code.
+- The recursive source tree at the audited HEAD contains 393 entries.
+
+### 2. Changes since the previous implementation checkpoint
+
+The substantive code/test deltas in this interval are concentrated in two areas:
+
+1. **Management result handling.** The TUI `manage_run()` wrapper now recognizes `RECOVERY_REQUIRED` for the four plan-driven actions that can publish state before an error: Generation source selection, source override editing, DLC preparation and provider selection. A focused regression invokes the real Bash wrapper and verifies that unrelated exit-code-2 results remain ordinary failures.
+2. **GeoIP filesystem hardening.** Added a transaction-scoped `GeoIPTransactionFS` with pinned no-follow directory descriptors and descriptor-relative file/lock/fsync primitives. Added nonblocking FIFO handling, basename validation, private owner/single-link checks, bounded regular-file reads, exclusive writes, descriptor-relative rename/unlink/stat and journal-stage publication helpers. Added path-substitution, lock, FIFO, I/O and injected journal-publication regressions.
+
+Other changes in this interval add or refresh documentation, action-contract assertions and tests. Do not count those as completed product workflows. In particular, no broad ingress, backup-restore, ownership-removal, Client Whitelist or live cascade workflow became production-accepted in this interval.
+
+### 3. Management UI / CLI — exact metrics
+
+| Measure | Audited value |
+|---|---:|
+| Registered actions | 30 |
+| Registered read-only / mutating | 25 / 5 |
+| Unique Bash dispatcher action cases | 30 |
+| Catalogued menu rows / menu keys | 60 / 60 |
+| Distinct action IDs in menu catalog | 56 |
+| Shared-dispatcher / legacy-direct menu rows | 32 / 28 |
+| Read-only / mutating / destructive menu rows | 24 / 35 / 1 |
+| Read-only rows on shared dispatcher | 24 / 24 |
+| Mutating rows on shared dispatcher | 8 / 35 |
+| Mutating legacy-direct rows | 27 / 35 |
+| Destructive legacy-direct rows | 1 / 1 |
+| Unique action IDs exposed by the management CLI | 25 |
+| Mutating CLI action IDs | 0 |
+
+The 30 registered IDs match 30 unique cases in the handwritten allow-listed Bash dispatcher. The 25 unique CLI IDs are read-only; all five mutating registered IDs remain unavailable through the public management CLI. Eight migrated menu rows represent five mutating IDs because Generation source selection has four menu entries.
+
+The catalog remains a logical menu-action inventory, not the complete runtime graph. Source files contain repeated `manage_run` expressions for two mutually exclusive rollback branches and re-use of the source-list label in separate screens. Tests check catalog label presence and contract consistency, not every navigation edge, visibility/state probe, subprocess or external-tool handoff. The actual home menu remains the legacy nine-choice layout. The agreed task-oriented seven-area navigation is not implemented. JSON metadata, Bash dispatcher, CLI parser and screen handlers remain separately maintained; the registry is not an executable source of truth.
+
+### 4. What is actually implemented
+
+**Action contracts.** `lib/management/action_contracts.py` contains versioned `ActionPlan` contracts, resource observations, per-resource ownership, typed configuration-file observations, digests, strict parsing, `ResourceOutcome` and `ActionResult`. Statuses include `PARTIAL` and `RECOVERY_REQUIRED`. These contracts are used by some workflow pilots; they are not yet universal across all mutations.
+
+**Accepted mutation pilots.**
+
+- `backup.create`: private operation lock/journal, staged archive creation, archive validation and digest/read-back, publication and journal reconciliation. This is a configured-files backup, not a full machine image. Restore remains disabled.
+- `routing.generation.source.select`: typed plan, explicit confirmation, lock-time state comparison and compare-and-swap config publication.
+- `routing.sources.edit`: candidate digest bound to the plan, explicit confirmation, backup, revalidation/read-back and recovery-required result for ambiguous publication/rollback.
+- `routing.dlc.prepare`: immutable Generation/DLC observations and desired revisions, separate per-resource locks and exact commit verification, independent outcomes and `PARTIAL` / `RECOVERY_REQUIRED`. It is not a cross-resource atomic commit and has no durable operation journal.
+- `routing.sources.provider.select`: deterministic lock order and journaled two-file transaction for provider configuration plus Client Whitelist override, with staged candidates, verified backups, read-back, rollback and recovery.
+
+The remaining 27 mutating catalog rows still call legacy paths directly. They include Client Whitelist update/enable/disable/reconcile and API setup; Response Rules; Xray Server Guard/nftables apply, update and rollback; routing source-update schedule/run/approve/rollback; Remnawave API/user operations; HAProxy bootstrap/Xray inbound; WARP and Bridge. Do not migrate them to a dispatcher merely to increase the coverage ratio.
+
+### 5. Routing control plane and GeoIP / GeoSite
+
+**GeoSite / domain sources.** Source-provider selection now has a journaled two-file config transaction. Generation source selection and pinned DLC preparation have their own typed workflows. The Client Whitelist artifact and provenance sidecar have a dedicated local transaction and read hardening. However, the complete input set (Generation/DLC/provider/manual overrides/RU-zone and exact parsed source bytes) is not yet captured under one typed preview and continuous lock lease through expansion and local publication. Remnawave template synchronization remains a separate side effect and needs explicit per-resource outcomes and `PARTIAL` recovery semantics. The full routing-control-plane target remains an architectural design, not one end-to-end runtime compiler/deployer.
+
+**GeoIP.** The independent Xray GeoIP provider validates Xray GeoIPList protobuf data, release asset/checksum metadata, tags and digest-bound preview. The private config/cache transaction has strict journal validation, phase invariants, digest checks, backups, rollback/recovery and substantial fsync/fault-injection coverage. The new `GeoIPTransactionFS` helper pins private state/routing/sources/cache/transaction directory FDs, rejects symlink/path substitution and provides descriptor-relative lock/read/write/rename/unlink/stat/list/fsync operations. `geoip_cache.py` now has `_tx_write_stage(fs, ...)` and `_tx_write_journal(fs, ...)` helpers, with tests.
+
+**Critical GeoIP limitation:** the active `apply_geoip_preview_plan()` / `recover_geoip_cache_transaction()` lifecycle still uses `Path` and path-based lock, journal read/write, target observation, backup/stage, publication, rollback, recovery and orphan-cleanup operations. The new descriptor-relative writers are helper-level tests and are not yet called from the active lifecycle. Do not claim transaction-level TOCTOU closure. The next GeoIP change must migrate all these operations together through one retained descriptor context, not a partial mixture. GeoIP remains isolated, not registered as a management action, does not update the live Xray Resource Directory or Panel, and reports `runtime_active: false`.
+
+### 6. Ingress, MTProxyL, HAProxy, Xray, Nginx/WEB and cascade
+
+- The repository contains HAProxy bootstrap inspection and provider discovery, MTProxyL runtime inspector, WEB preflight/offline-render checks, Xray inbound and PROXY Protocol contracts, and separate runtime-evidence helpers.
+- CI installs a real HAProxy binary and the official Xray core for isolated PROXY Protocol wire tests. The HAProxy wire test verifies emitted PROXY data and the Xray receiver test verifies protocol parsing on an isolated local stream. This is stronger than mocks but is not a public VLESS/REALITY, TLS or client-traffic acceptance test.
+- The tests do not establish live WEB/ACME/certificate lifecycle, complete SNI cutover and rollback, all external-HAProxy modes, production Nginx client-IP preservation, public :443 operation or actual end-to-end user traffic.
+- MTProxyL runtime/preflight/offline-render checks are not equivalent to a live external provider transition or a production service restart.
+- WARP/MASQUE has local/unit coverage, not live egress/Panel acceptance.
+- Cascade audit and bridge adapters exist, but no verified two-node A→B cascade with a real client connection is accepted at this checkpoint.
+
+### 7. Backup / restore / ownership / uninstall
+
+- Backup archive creation uses a private append-only operation journal, exclusive lock, staging, archive validation and digest verification; ambiguous publication is journaled for reconciliation. The backup scope is the configured backup manifest, not the entire VPS or all runtime state.
+- Backup restore is deliberately disabled before extraction. It explicitly states that no files were changed because safe no-follow staged extraction with rollback/recovery is not implemented.
+- Ownership ledger schema/store supports no-follow opens, identity/owner/mode/link checks, locking, compare-and-swap and atomic fsync publication. This proves the ledger store, not end-to-end ownership registration for every component.
+- The component-removal workflow inventories Compose files, systemd services and configured paths, then stops before confirmation or side effects because ownership cannot yet be proven. Keep it fail-closed.
+- Self-uninstall is a separate explicitly confirmed destructive path; it is not proof of safe removal of installed components/services. Preserve its distinct semantics and backup retention behavior.
+
+### 8. Test manifest and exact-HEAD CI
+
+The current `tests/test-manifest.json` contains **80 entries: 50 fast and 30 integration**. A path-by-path check found every manifest entry referenced by `tests/ci-fast.sh` or `tests/ci-integration.sh`; Fast/static also runs manifest validation. Current evidence levels include unit/static contracts, local config/filesystem/Git fixtures, PTY tests, mocked commands/Docker, local fault injection, and isolated real HAProxy / Xray PROXY Protocol wire receivers.
+
+Exact source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`:
+
+- Push shell checks: **PASS**, [run 49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721). Both Fast/static and Integration/filesystem jobs completed successfully.
+- PR shell checks: **PASS**, [run 49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857). Both Fast/static and Integration/filesystem jobs completed successfully.
+- Remnawave user migration fixtures: **PASS**, [run 49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881).
+
+There were no failed, cancelled, queued or in-progress jobs in these three exact-HEAD runs. No workflow-dispatch run was returned for this SHA. CI acceptance is limited to the configured repository/local suite. Manifest-defined acceptance outside CI still includes disposable VM, live API/Panel, restore recovery under VM fault, live ingress/certificate lifecycle, WARP egress, live routing/subscription template/firewall application, two-node cascade and real client traffic. Those are **not run / not accepted** by the listed workflows.
+
+### 9. Weighted readiness and remaining work
+
+Overall architecture-refactor readiness is estimated at **51% (uncertainty 47–55%)**, approximately **49% remaining**. This changes the previous `f6835ee` estimate of about 50% by only one percentage point. The increase recognizes the TUI recovery-result correction and additional tested GeoIP descriptor-relative primitives. It does not award complete transaction safety for GeoIP because its active lifecycle remains pathname-based. The 71-commit distance is not used as a progress metric.
+
+| Direction | Weight | Readiness | Weighted points |
+|---|---:|---:|---:|
+| Architecture and layer boundaries | 10% | 55% | 5.50 |
+| Shared contracts and models | 8% | 68% | 5.44 |
+| Configuration and state management | 10% | 40% | 4.00 |
+| Management UI/CLI convergence | 10% | 55% | 5.50 |
+| Read-only action layer | 6% | 95% | 5.70 |
+| Mutating lifecycle | 12% | 43% | 5.16 |
+| Transactions and recovery | 12% | 55% | 6.60 |
+| Routing control plane | 10% | 42% | 4.20 |
+| Ingress and integrations | 8% | 45% | 3.60 |
+| Ownership and security | 5% | 45% | 2.25 |
+| Backup and restore | 4% | 55% | 2.20 |
+| Runtime acceptance | 5% | 15% | 0.75 |
+| **Total** | **100%** |  | **50.90 ≈ 51%** |
+
+The highest-confidence progress is read-only dispatcher/CLI coverage and several bounded resource-specific mutation pilots. The largest remaining blockers are complete Client Whitelist orchestration, the legacy mutation surface, configuration-source convergence, full GeoIP dirfd transaction integration, ownership registration, restore, task-oriented TUI/CLI convergence and runtime acceptance.
+
+### 10. Prioritized continuation
+
+**P0 — security and data integrity**
+
+1. Finish GeoIP's complete descriptor-relative apply/recovery lifecycle in one transaction-scoped context; preserve locks, phases, CAS/digests, fsync/read-back, rollback/recovery, hard-link and bounded orphan cleanup. Add deterministic substitution/fault/FD-close tests and rerun exact-HEAD CI. Do not mix pathname and descriptor-relative operations.
+2. Keep component deletion disabled until creation/adoption paths register reliable ownership identity. Keep backup restore disabled until no-follow staged extraction, journal, rollback and recovery are accepted.
+3. Preserve ambiguous stage, backup and journal material whenever publication/recovery state is uncertain.
+
+**P1 — complete high-value workflows**
+
+1. Build the all-input Client Whitelist preview plan and retained lock lease through local artifact+provenance publication; model Remnawave synchronization as a separate outcome, with explicit partial/retry/recovery semantics. Only then migrate its TUI entrypoint to the dispatcher.
+2. Implement independent resource lifecycle contracts for Client Protection enable/disable/reconcile.
+3. Convert source update schedule/run/approve/rollback to pinned, plan-bound, confirmed, revalidated and recoverable operations.
+4. Complete one documented ingress topology at a time (embedded HAProxy/MTProxyL/Xray/WEB), with SNI, PROXY Protocol, TLS/certificate, service and rollback acceptance. Do not infer external HAProxy parity.
+5. Connect ownership-ledger writes to actual create/adopt paths before designing destructive removal.
+
+**P2 — architecture and navigation convergence**
+
+1. Mechanically align action registry, menu catalog, dispatcher and CLI route definitions without weakening the handwritten allow-list in the interim.
+2. Extract TUI visibility/state probes and implement the task-oriented navigation after backend actions and evidence contracts are stable.
+3. Migrate remaining mutation one by one only after complete plan/confirm/revalidate/apply/verify/recovery acceptance; no percentage-driven migration and no mutating CLI exposure early.
+4. Continue configuration/state source-of-truth migration with compatibility and rollback tests.
+
+**P3 — UX and debt**
+
+Improve consistent result rendering, progress, operator recovery guidance, duplicate metadata and diagnostics. Optimize only against measured bottlenecks; prefer focused resource transactions to abstract universal transaction engines.
+
+**Separate disposable-VM / live acceptance.** Repository CI is not a VPS sign-off. Before rollout, execute disposable-VM Standard/Extended install, upgrade/idempotency, backup/restore and interrupted-recovery, HAProxy SNI/ACME/WEB service lifecycle, Xray/PROXY Protocol, and ownership/uninstall scenarios. Then run nonproduction live Panel/API tests, live WARP/MASQUE egress, Client Whitelist template synchronization and a two-node Cascade A→B path with actual VLESS/REALITY user traffic. Save versions, image ID, configs, logs and rollback outcome as a separate acceptance record.
+
+### 11. Operational boundary
+
+This audit and its repository-documentation updates use GitHub repository APIs only. **No production VPS, Remnawave Panel, node, systemd service, firewall, Xray/HAProxy runtime or production configuration was accessed or changed.** PR #18 was not merged. The PR remains Draft.
