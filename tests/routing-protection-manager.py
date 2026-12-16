@@ -609,47 +609,81 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert "Panel changed: None" in report
 
 
-# A successful local artifact build plus an ordinary Panel sync failure is partial.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "b" * 64,
-    "panel_changed": False,
-}), \
-     patch.object(pm.client_protection, "sync_active_client_whitelist",
-                  side_effect=RuntimeError("Panel API unavailable")), \
-     patch.object(pm.client_whitelist_lifecycle, "status",
-                  return_value={"status": "ACTIVE"}):
+# The legacy direct menu action now orchestrates an exact candidate preview,
+# typed confirmation and one candidate apply; it must not rebuild on a second read.
+candidate_preview = {
+    "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
+    "status": "READY",
+    "operation_id": "a" * 32,
+    "plan_sha256": "b" * 64,
+    "artifact_sha256": "c" * 64,
+    "sidecar_sha256": "d" * 64,
+    "candidate_file": "/tmp/candidate.json",
+    "input_count": 17,
+    "panel_preview": {"active": False, "lifecycle_status": "OFF"},
+}
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
+     patch.object(pm, "apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
     )
-    assert result["mode"] == "PARTIAL"
-    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
-    assert result["template_sync"]["mode"] == "FAILED"
-    assert result["template_sync"]["status"] == "ACTIVE"
-    assert result["panel_changed"] is False
-    assert "artifact is already updated" in result["follow_up"]
+    assert result["mode"] == "CONFIRMATION_REQUIRED"
+    assert result["candidate_file"] == candidate_preview["candidate_file"]
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    apply.assert_not_called()
+    preview.assert_called_once()
 
-# A locally generated artifact is reported separately from an unsuccessful Panel sync.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "b" * 64,
-    "panel_changed": False,
-}), \
-     patch.object(pm.client_protection, "sync_active_client_whitelist",
-                  side_effect=RuntimeError("Panel read-back failed")), \
-     patch.object(pm.client_whitelist_lifecycle, "status",
-                  return_value={"status": "RECOVERY_REQUIRED"}):
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
+        confirm_fn=lambda _preview: False,
     )
-    assert result["mode"] == "RECOVERY_REQUIRED"
-    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
-    assert result["template_sync"]["status"] == "RECOVERY_REQUIRED"
-    assert result["panel_changed"] is None
-    assert result["firewall_changed"] is False
-    assert "before any retry" in result["follow_up"]
+    assert result["mode"] == "CANCELLED"
+    apply.assert_not_called()
+
+for candidate_result in (
+    {
+        "mode": "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED",
+        "status": "VERIFIED",
+        "action_result": {"status": "verified"},
+    },
+    {
+        "mode": "PARTIAL",
+        "status": "PARTIAL",
+        "action_result": {"status": "partial"},
+    },
+    {
+        "mode": "RECOVERY_REQUIRED",
+        "status": "RECOVERY_REQUIRED",
+        "action_result": {"status": "recovery_required"},
+    },
+    {
+        "mode": "FAILED",
+        "status": "FAILED",
+        "action_result": {"status": "failed"},
+    },
+):
+    with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+         patch.object(pm, "apply_whitelist_candidate", return_value=candidate_result) as apply:
+        result = pm.update_whitelist_and_templates(
+            output="/tmp/generated/client-whitelist.txt",
+            whitelist_api_state="/tmp/whitelist-api.json",
+            lifecycle_state_file="/tmp/lifecycle.json",
+            confirm_fn=lambda value: value["plan_sha256"] == candidate_preview["plan_sha256"],
+        )
+        assert result["mode"] == candidate_result["mode"]
+        assert result["status"] == candidate_result["status"]
+        assert result["preview"]["operation_id"] == candidate_preview["operation_id"]
+        apply.assert_called_once_with(
+            candidate_preview["candidate_file"],
+            confirmed=True,
+            expected_plan_sha256=candidate_preview["plan_sha256"],
+            whitelist_api_state="/tmp/whitelist-api.json",
+            lifecycle_state_file="/tmp/lifecycle.json",
+            subscription_api_call_fn=None,
+            template_api_call_fn=None,
+        )
 
 # Interactive provider prompts share the same RU/EN language contract.
 _original_language = pm.os.environ.get("SD_LANGUAGE")
