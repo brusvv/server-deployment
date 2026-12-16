@@ -2913,3 +2913,112 @@ for uncertain_phase in ("PREPARED", "APPLYING"):
                     limit=65536,
                     label=f"{uncertain_phase}/{failure_kind} journal after recovery",
                 ) is None
+
+
+# Crash matrix for APPLYING after durable phase publication and between target mutations.
+# Model restart before any replace, after the first replace but before its journal
+# update, and after the first target's cleared stage reference has been journaled.
+for crash_point in ("before_first_replace", "after_first_replace_before_journal", "after_first_target_journal"):
+    with tempfile.TemporaryDirectory(
+        prefix=f"geoip-txfs-applying-crash-{crash_point}-",
+    ) as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        operation_id = (
+            "3" if crash_point == "before_first_replace"
+            else "4" if crash_point == "after_first_replace_before_journal"
+            else "5"
+        ) + "c" * 31
+        originals = {
+            "config": b"crash-original-provider-config",
+            "artifact": b"crash-original-geoip-cache",
+        }
+        candidates = {
+            "config": b"crash-candidate-provider-config",
+            "artifact": b"crash-candidate-geoip-cache",
+        }
+        locations = {
+            "config": ("sources", "geoip-provider.yaml"),
+            "artifact": ("cache", "geoip.dat"),
+        }
+
+        with GeoIPTransactionFS(state) as fs:
+            entries = {}
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                old = originals[key]
+                new = candidates[key]
+                target_fd = fs.create_exclusive(directory, target_name)
+                try:
+                    os.write(target_fd, old)
+                    os.fsync(target_fd)
+                finally:
+                    os.close(target_fd)
+                backup_name = _tx_write_backup(
+                    fs, directory, target_name, old, operation_id,
+                    expected_digest=hashlib.sha256(old).hexdigest(),
+                )
+                stage_name = _tx_write_stage(
+                    fs, directory, target_name, new, operation_id, "stage",
+                )
+                entries[key] = {
+                    "before_sha256": hashlib.sha256(old).hexdigest(),
+                    "after_sha256": hashlib.sha256(new).hexdigest(),
+                    "backup_name": backup_name,
+                    "stage_name": stage_name,
+                }
+
+            document = _tx_test_document(
+                state, operation_id, "APPLYING",
+                entries["config"], entries["artifact"],
+            )
+            _tx_write_journal(fs, document)
+
+            if crash_point != "before_first_replace":
+                directory, target_name = locations["config"]
+                fs.replace(
+                    directory, entries["config"]["stage_name"],
+                    directory, target_name,
+                )
+                fs.fsync_file(directory, target_name)
+                fs.fsync_directory(directory)
+
+                if crash_point == "after_first_target_journal":
+                    document["config"]["stage_name"] = None
+                    _tx_write_journal(fs, document)
+
+            expected_before_recovery = {
+                "config": (
+                    candidates["config"]
+                    if crash_point != "before_first_replace"
+                    else originals["config"]
+                ),
+                "artifact": originals["artifact"],
+            }
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{crash_point} pre-recovery {key}",
+                ) == expected_before_recovery[key]
+
+        # A new FS context represents the restarted process. Recovery must
+        # restore the original pair regardless of the precise interruption point.
+        with GeoIPTransactionFS(state) as recovery_fs:
+            _tx_recover_locked(
+                recovery_fs,
+                Path(document["config_path"]),
+                Path(document["artifact_path"]),
+            )
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert recovery_fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{crash_point} post-recovery {key}",
+                ) == originals[key]
+            assert recovery_fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"{crash_point} journal after recovery",
+            ) is None
