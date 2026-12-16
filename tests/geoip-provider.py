@@ -2095,6 +2095,114 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-committed-mismatch-"
 
 
 
+
+
+# Partial descriptor-relative rollback is recoverable after the second target fails.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-partial-rollback-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "5" * 32
+    old_config, new_config = b"partial-old-config", b"partial-new-config"
+    old_artifact, new_artifact = b"partial-old-artifact", b"partial-new-artifact"
+    with GeoIPTransactionFS(state) as fs:
+        entries = {}
+        for key, directory, name, old, new in (
+            ("config", "sources", "geoip-provider.yaml", old_config, new_config),
+            ("artifact", "cache", "geoip.dat", old_artifact, new_artifact),
+        ):
+            target_fd = fs.create_exclusive(directory, name)
+            try:
+                os.write(target_fd, old)
+                os.fsync(target_fd)
+            finally:
+                os.close(target_fd)
+            backup_name = _tx_write_backup(
+                fs, directory, name, old, operation_id,
+                expected_digest=hashlib.sha256(old).hexdigest(),
+            )
+            stage_name = _tx_write_stage(fs, directory, name, new, operation_id, "stage")
+            fs.replace(directory, stage_name, directory, name)
+            fs.fsync_file(directory, name)
+            fs.fsync_directory(directory)
+            entries[key] = {
+                "before_sha256": hashlib.sha256(old).hexdigest(),
+                "after_sha256": hashlib.sha256(new).hexdigest(),
+                "backup_name": backup_name,
+                "stage_name": None,
+            }
+        document = _tx_test_document(
+            state, operation_id, "APPLYING", entries["config"], entries["artifact"],
+        )
+        _tx_write_journal(fs, document)
+        original_replace = fs.replace
+        injected = [False]
+
+        def fail_second_restore(
+            source_directory: str, source_name: str,
+            destination_directory: str, destination_name: str,
+        ) -> None:
+            if (
+                source_directory == "cache"
+                and destination_directory == "cache"
+                and source_name.endswith(".restore." + source_name.rsplit(".", 1)[-1])
+                and not injected[0]
+            ):
+                injected[0] = True
+                raise OSError("injected second-target restore publication failure")
+            original_replace(
+                source_directory, source_name, destination_directory, destination_name,
+            )
+
+        with patch.object(fs, "replace", side_effect=fail_second_restore):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("partial rollback failure was not surfaced")
+
+        assert injected[0], "second-target restore fault was not reached"
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="partially restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="not-yet-restored artifact",
+        ) == new_artifact
+        journal_raw = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="partial rollback journal",
+        )
+        assert json.loads(journal_raw)["phase"] == "RECOVERY_REQUIRED"
+        for directory, name in (
+            ("sources", entries["config"]["backup_name"]),
+            ("cache", entries["artifact"]["backup_name"]),
+        ):
+            assert fs.read_regular(
+                directory, name, limit=1024, label="retained partial rollback backup",
+                require_private=True,
+            ) is not None
+
+        # A retry starts from the durable recovery-required journal and restores
+        # both targets, including the target already restored by the first attempt.
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="retried config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="retried artifact",
+        ) == old_artifact
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after partial rollback retry",
+        ) is None
+
+
 # Terminal cleanup is retryable and must not downgrade ROLLED_BACK after partial cleanup.
 with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-cleanup-retry-") as temp:
     root = Path(temp)
