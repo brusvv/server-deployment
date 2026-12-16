@@ -67,7 +67,7 @@ def append_restore(state: Path, op: str, event: str, **details: object) -> None:
         **details,
     )
     journal = state / "backup-operations.jsonl"
-    assert journal.read_bytes().endswith(b"\\n"), "Restore journal event was not newline-terminated"
+    assert journal.read_bytes().endswith(bytes([10])), "Restore journal event was not newline-terminated"
 
 
 def reconcile(state: Path, backup: Path, *roots: Path, ok: bool = True) -> subprocess.CompletedProcess[str]:
