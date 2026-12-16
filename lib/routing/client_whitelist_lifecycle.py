@@ -6,7 +6,9 @@ from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
 import base64
+import functools
 import hashlib
+import os
 from pathlib import Path
 import re
 from typing import Any, Callable
@@ -15,6 +17,7 @@ import yaml
 
 import remnawave_api
 from routing import subscription_settings
+from routing.client_whitelist_candidate import ordered_lock_lease
 from routing.whitelist import api as whitelist_api
 from routing.whitelist import renderers as whitelist_renderers
 
@@ -27,6 +30,37 @@ STATE_KIND = "server-deployment-client-whitelist-lifecycle"
 
 class ClientWhitelistLifecycleError(RuntimeError):
     """Client Whitelist lifecycle operation cannot proceed safely."""
+
+
+def _serialized_lifecycle(function):
+    """Serialize every mutating lifecycle entrypoint for one state file."""
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        state_path = Path(kwargs.get("state_file", DEFAULT_STATE_FILE)).expanduser().absolute()
+        parent = state_path.parent
+        whitelist_api._reject_symlink_components(parent)
+        try:
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot prepare private lifecycle state directory: {parent}: {exc}"
+            ) from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise ClientWhitelistLifecycleError(
+                f"lifecycle state directory must be owned by the current operator: {parent}"
+            )
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(parent, 0o700)
+        lock_path = parent / ".client-whitelist-lifecycle.lock"
+        try:
+            with ordered_lock_lease((lock_path,)):
+                return function(*args, **kwargs)
+        except ClientWhitelistLifecycleError:
+            raise
+        except Exception as exc:
+            raise
+    return wrapper
 
 
 def _now() -> str:
@@ -128,8 +162,16 @@ def _panel_and_plan(
     selectors_file: str | Path,
     sidecar_file: str | Path,
     template_api_call_fn: Callable | None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> tuple[dict[str, Any], whitelist_api.WhitelistPlan]:
-    data = whitelist_api.load_generated_expansion(expanded_list_path)
+    data = whitelist_api.load_generated_expansion(
+        expanded_list_path,
+        expected_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
     panel = whitelist_api._load_panel_credentials(
         client_whitelist_state_file,
         api_call_fn=template_api_call_fn,
@@ -549,6 +591,7 @@ def preview_managed_state_reconcile(
     )["report"]
 
 
+@_serialized_lifecycle
 def reconcile_managed_state(
     *,
     confirmed: bool = False,
@@ -686,6 +729,7 @@ def reconcile_managed_state(
     }
 
 
+@_serialized_lifecycle
 def enable_or_update(
     expanded_list_path: str | Path,
     *,
@@ -703,6 +747,9 @@ def enable_or_update(
     state_file: str | Path = DEFAULT_STATE_FILE,
     subscription_api_call_fn: Callable | None = None,
     template_api_call_fn: Callable | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Enable or update Client Whitelist while retaining the first pre-enable state."""
     if confirmed is not True:
@@ -769,6 +816,9 @@ def enable_or_update(
         selectors_file=selectors_file,
         sidecar_file=sidecar_file,
         template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
     )
     if (
         not isinstance(expected_plan_fingerprint, str)
@@ -831,13 +881,21 @@ def enable_or_update(
         baseline_sidecar_existed = current_sidecar_exists
         created_at = _now()
 
+    observed_artifact_sha256 = _artifact_sha256(expanded_list_path)
+    if (
+        expected_candidate_artifact_sha256 is not None
+        and observed_artifact_sha256 != expected_candidate_artifact_sha256
+    ):
+        raise ClientWhitelistLifecycleError(
+            "generated Client Whitelist artifact changed before the Panel plan could be committed"
+        )
     intended = {
         "schema_version": STATE_SCHEMA,
         "kind": STATE_KIND,
         "status": "APPLYING",
         "created_at": created_at,
         "updated_at": _now(),
-        "artifact_sha256": _artifact_sha256(expanded_list_path),
+        "artifact_sha256": observed_artifact_sha256,
         "delivery_fingerprint": expected_delivery_fingerprint,
         "plan_sha256": actual_plan_fingerprint,
         "scope_mode": scope_mode,
@@ -851,6 +909,13 @@ def enable_or_update(
     _write_state(state_file, intended)
 
     def verify_before_patch() -> None:
+        if expected_candidate_artifact_sha256 is not None:
+            whitelist_api.load_generated_expansion(
+                expanded_list_path,
+                expected_artifact_sha256=expected_candidate_artifact_sha256,
+                expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+                enforce_current_sources=enforce_current_sources,
+            )
         if client_protection is not None:
             _latest_panel, latest_settings = client_protection._load_settings_snapshot(
                 subscription_settings_state_file,
@@ -897,6 +962,13 @@ def enable_or_update(
         if conflicts:
             raise ClientWhitelistLifecycleError(
                 "post-apply verification failed: " + "; ".join(conflicts)
+            )
+        if expected_candidate_artifact_sha256 is not None:
+            whitelist_api.load_generated_expansion(
+                expanded_list_path,
+                expected_artifact_sha256=expected_candidate_artifact_sha256,
+                expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+                enforce_current_sources=enforce_current_sources,
             )
         intended["status"] = "ACTIVE"
         intended["updated_at"] = _now()
@@ -1023,6 +1095,7 @@ def preview_disable(
     }
 
 
+@_serialized_lifecycle
 def disable(
     *,
     confirmed: bool = False,
