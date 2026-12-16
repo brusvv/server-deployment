@@ -144,6 +144,25 @@ def _assert_private_parent(
         os.close(path_fd)
 
 
+def _private_directory_identity(value: Any, label: str) -> dict[str, int]:
+    fields = ("device", "inode", "mode", "uid", "gid")
+    if not isinstance(value, dict) or set(value) != set(fields):
+        raise RestorePrepareError(f"{label} identity is missing or malformed")
+    result: dict[str, int] = {}
+    for field in fields:
+        item = value.get(field)
+        if not isinstance(item, int) or isinstance(item, bool) or item < 0:
+            raise RestorePrepareError(f"{label} identity has an invalid {field}")
+        result[field] = item
+    if (
+        result["inode"] == 0
+        or result["mode"] != 0o700
+        or result["uid"] != os.geteuid()
+    ):
+        raise RestorePrepareError(f"{label} identity is not a private effective-user-owned directory")
+    return result
+
+
 def _journal(
     state_dir: str | os.PathLike[str],
     plan: dict[str, Any],
@@ -289,6 +308,9 @@ def prepare_restore_operation(
                 or not re.fullmatch(r"[0-9a-f]{64}", str(snapshot.get("manifest_file_sha256", "")))
             ):
                 raise RestorePrepareError("current-state snapshot did not return a verified, operation-bound result")
+            snapshot_root_identity = _private_directory_identity(
+                snapshot.get("snapshot_root"), "snapshot operation root"
+            )
             _journal(
                 state_dir, plan, "restore_snapshot",
                 snapshot_name, staging_name, root_identities_sha256,
@@ -296,6 +318,7 @@ def prepare_restore_operation(
                 staging_parent_path, staging_parent_identity,
                 snapshot_sha256=snapshot["snapshot_sha256"],
                 snapshot_manifest_file_sha256=snapshot["manifest_file_sha256"],
+                snapshot_root_identity=snapshot_root_identity,
                 resource_count=snapshot["resource_count"],
                 total_file_bytes=snapshot["total_file_bytes"],
             )
@@ -323,6 +346,9 @@ def prepare_restore_operation(
                 resource["expected_size"] for resource in plan["resources"]
                 if resource["type"] == "file"
             )
+            staging_root_identity = _private_directory_identity(
+                staged.get("root"), "staging operation root"
+            )
             if (
                 staged.get("verified") is not True
                 or staged.get("operation_id") != operation_id
@@ -338,6 +364,7 @@ def prepare_restore_operation(
                 snapshot_parent_path, snapshot_parent_identity,
                 staging_parent_path, staging_parent_identity,
                 staged_manifest_sha256=staged["manifest_sha256"],
+                staging_root_identity=staging_root_identity,
                 file_count=staged["files"],
                 total_file_bytes=staged["total_bytes"],
             )
