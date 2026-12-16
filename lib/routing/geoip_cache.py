@@ -74,7 +74,18 @@ def _tx_write_stage(
     stage_name = f".{target_name}.{operation_id}.{suffix}.{secrets.token_hex(4)}"
     fs.write_exclusive(directory, stage_name, raw, 0o600)
     # The stage entry must be durable before a journal can refer to it.
-    fs.fsync_directory(directory)
+    try:
+        fs.fsync_directory(directory)
+    except Exception:
+        # No journal can refer to this stage yet. Remove it when possible; if
+        # cleanup itself fails, the private orphan remains inert and bounded
+        # orphan cleanup can reclaim it after the grace period.
+        try:
+            fs.unlink(directory, stage_name, missing_ok=True)
+            fs.fsync_directory(directory)
+        except OSError:
+            pass
+        raise
     return stage_name
 
 
@@ -236,7 +247,23 @@ def _tx_write_journal(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     # If replace or a later fsync fails, leave evidence in place. The caller
     # must inspect the journal through this same pinned context and preserve
     # stages/backups whenever publication is uncertain.
-    fs.replace("geoip-transactions", stage_name, "geoip-transactions", journal_name)
+    try:
+        fs.replace("geoip-transactions", stage_name, "geoip-transactions", journal_name)
+    except Exception:
+        # If rename did not happen, the stage is provably unreferenced and can
+        # be removed. If it disappeared, publication may have happened; retain
+        # the journal state for the caller's same-context uncertainty check.
+        try:
+            fs.stat("geoip-transactions", stage_name)
+        except FileNotFoundError:
+            pass
+        else:
+            try:
+                fs.unlink("geoip-transactions", stage_name)
+                fs.fsync_directory("geoip-transactions")
+            except OSError:
+                pass
+        raise
     fs.fsync_file("geoip-transactions", journal_name)
     fs.fsync_directory("geoip-transactions")
 
