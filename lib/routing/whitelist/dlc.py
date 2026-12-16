@@ -1430,6 +1430,38 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.apply:
+            # The standalone writer is a legacy low-level entrypoint. Route
+            # publication through the same ordered resource lease as the
+            # candidate-backed manager so it cannot race preview/apply or a
+            # source promotion. A build-only write is refused while the
+            # Panel lifecycle is ACTIVE.
+            from routing.protection_manager import build_whitelist_artifact
+
+            result = build_whitelist_artifact(
+                repo_dir=args.repo_dir,
+                ru_zone=args.ru_zone,
+                output=args.output,
+                manifest_path=args.manifest,
+                require_lifecycle_off=True,
+            )
+            print(json.dumps({
+                "mode": "applied",
+                "sha256": result["sha256"],
+                "sidecar_sha256": result["sidecar_sha256"],
+                "dlc_repository": result["dlc_repository"],
+                "dlc_release": result["dlc_release"],
+                "dlc_commit": result["dlc_commit"],
+                "suffix_domains": result["suffix_domains"],
+                "exact_domains": result["exact_domains"],
+                "cidrs": result["ipv4_cidrs"],
+                "ru_zone": result["ru_zone"],
+                "output": result["output"],
+                "panel_changed": False,
+                "firewall_changed": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
         manifest = load_source_manifest(args.manifest)
         data_dir = verify_dlc_checkout(args.repo_dir, manifest)
         expanded = expand_client_whitelist(
@@ -1447,13 +1479,12 @@ def main(argv: list[str] | None = None) -> int:
             "ru_zone": expanded.source_metadata["ru_zone"],
             "output": str(Path(args.output)),
         }
-        if args.dry_run:
-            print(json.dumps({"mode": "dry-run", **summary}, ensure_ascii=False, indent=2))
-            return 0
-        digest = write_expansion(args.output, expanded)
-        print(json.dumps({"mode": "applied", **summary, "sha256": digest}, ensure_ascii=False, indent=2))
+        print(json.dumps({"mode": "dry-run", **summary}, ensure_ascii=False, indent=2))
         return 0
     except (DLCExpansionError, RoutingDataError) as exc:
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
