@@ -37,20 +37,20 @@ Current branch source blob identifiers:
 | File | Blob SHA | Observed responsibility |
 |---|---|---|
 | `modules/07-backup.sh` | `ceb0f78ee388a1316603808435f5a99536ee2989` | Create/list/validate/restore command entry points; unchanged by this work |
-| `lib/backup_operation_journal.py` | `629ab1a29343eb847b3ed0edb341f66c39d00005` | Shared Backup/Restore append-only journal, strict Restore event/state validation, artifact parent path/identity binding, shared operation lock and Backup reconcile isolation |
+| `lib/backup_operation_journal.py` | `f1336357f40292118c73b1e8fa50df5a921efed1` | Shared Backup/Restore append-only journal, strict Restore event/state validation, artifact parent/operation-root identity binding, shared lock and Backup reconcile isolation |
 | `lib/backup_archive.py` | `081d385373fa9b79fffe5dcfcfcdf9d7e9f03016` | Descriptor-bound archive validation, canonical member manifest, archive/member digests and limits |
-| `lib/backup_restore.py` | `67e8e49bb95e90e7fe8eb0353f5214919e14d07f` | Private descriptor-relative stage extraction only; no destination publication |
+| `lib/backup_restore.py` | `b49ba37e52602039737b9c27f871d07ab83210ff` | Private descriptor-relative stage extraction only; no destination publication |
 | `lib/backup_restore_plan.py` | `97f766418bf0d384eb500c6267b7b8860a9923d3` | Read-only Observe/Plan/Revalidate with target fingerprints and plan digest |
-| `lib/backup_restore_snapshot.py` | `179295a69c8df8b529157bdcf6e07860ed3648d9` | Private verified current-state snapshot, bound to operation ID and plan digest |
-| `lib/backup_restore_prepare.py` | `7fb3e67ba63822f6aa9480eb6c593feeabb154a0` | Journaled preparation coordinator; pins/verifies snapshot/stage parents and stops at PREPARED |
+| `lib/backup_restore_snapshot.py` | `f1950fd477fa02195b6650fb5081a2090aa73f0c` | Private verified current-state snapshot, bound to operation ID/plan digest, returns operation-root identity |
+| `lib/backup_restore_prepare.py` | `2b36787e91f079995758e0fa76e2806542cbd6ab` | Journaled preparation coordinator; pins/verifies parent and child artifact identities, stops at PREPARED |
 | `lib/backup_restore_recovery.py` | `db4369f48843c7242272904bf97555c32575630f` | Read-only verification of journaled parents, operation roots, snapshot blobs and staged tree; no apply/recovery mutation |
 | `tests/backup-restore-snapshot.py` | `e4a3de354cceb6e1f42eb4cf32f22c835fcbf58f` | Disposable snapshot/read-back/absence/write/fsync failure fixtures |
-| `tests/backup-restore-prepare.py` | `bc132958a40894a3ddb0b42f3a071bfe201f004e` | Journaled prepare, parent path/inode binding, symlink alias and parent substitution fixtures |
+| `tests/backup-restore-prepare.py` | `10d76857e4541e11a46cedae4351f93bfd4a97e9` | Journaled prepare, parent/child path identity binding, symlink alias and parent/child substitution fixtures |
 | `tests/backup-restore-recovery.py` | `e071a9a638651cbf96f5284e624a7fac622ae395` | Read-only recovery inspection: snapshot/stage verification, tampering, FIFO, root/parent replacement and journal drift |
 | `tests/backup-restore-safety.sh` | `f5fbd052a466b5f3e588f4ecb86103136b411a7a` | Backup create/list regressions and explicit disabled-restore assertion |
-| `tests/backup-operation-journal.py` | `2fbe9071941384a8625153d806e776b72d75e8ef` | Backup/Restore journal transitions, JSONL framing, artifact parent immutability and Backup reconcile isolation |
+| `tests/backup-operation-journal.py` | `b1cc4269cf096da0d4822ed50649c84995baeaf6` | Backup/Restore journal transitions, JSONL framing, artifact identity immutability and Backup reconcile isolation |
 | `tests/backup-create-fault-injection.sh` | `ce628d8e2fc78b43abb1d28f6e394e416d292022` | Backup-create failure, publication and concurrency tests |
-| `tests/backup-archive-validation.py` | `bb62878bbf28cfc9e80c614952771afdd8d87e50` | Unified archive security suite; invokes staging, plan, snapshot and prepare fixtures |
+| `tests/backup-archive-validation.py` | `cbd9f8f39e62eff67004a4678802559f06a3a465` | Unified archive security suite; invokes staging, plan, snapshot, prepare and recovery fixtures |
 | `tests/backup-restore-staging.py` | `24758cc08591b5e8658da651b174a691b8251fa3` | Descriptor-relative staging and injected write/fsync failures |
 | `tests/backup-restore-plan.py` | `5000737dcc5d09d3d6d28b9a5da651a151ec0cb6` | Read-only plan, target drift, root replacement, hard-link and archive mutation tests |
 
