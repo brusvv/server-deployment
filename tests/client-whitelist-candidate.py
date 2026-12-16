@@ -84,6 +84,35 @@ with tempfile.TemporaryDirectory() as temporary:
     assert restored == candidate
     assert restored.verify_digest()
 
+    # Non-file observations bind checkout identity/ref/dirty state and renderer inputs.
+    context = {
+        "dlc.checkout": "origin=https://github.com/v2fly/domain-list-community.git;head=" + "a" * 40 + ";clean=true",
+        "renderer.source": "sha256:" + "b" * 64,
+    }
+    context_candidate = ClientWhitelistCandidate.build(
+        observations,
+        artifact,
+        sidecar,
+        operation_id="c" * 32,
+        created_at="2026-12-17T00:00:00+00:00",
+        context=context,
+    )
+    revalidate_observations(context_candidate, current_context=context)
+    raises(CandidateError, revalidate_observations, context_candidate)
+    drifted_context = dict(context)
+    drifted_context["dlc.checkout"] = "origin=https://github.com/v2fly/domain-list-community.git;head=" + "d" * 40 + ";clean=false"
+    raises(
+        CandidateError,
+        revalidate_observations,
+        context_candidate,
+        current_context=drifted_context,
+    )
+    context_round_trip = ClientWhitelistCandidate.from_dict(
+        json.loads(json.dumps(context_candidate.to_dict()))
+    )
+    assert context_round_trip == context_candidate
+    assert context_round_trip.verify_digest()
+
     # Persist is exclusive, private, durable and reloadable.
     candidate_dir = root / "candidates"
     candidate_dir.mkdir(mode=0o700)
