@@ -1044,8 +1044,9 @@ def build_whitelist_artifact(
     ru_zone: str | Path = DEFAULT_RU_ZONE,
     output: str | Path = DEFAULT_WHITELIST_OUTPUT,
     manifest_path: str | Path = DEFAULT_MANIFEST,
+    require_lifecycle_off: bool = True,
 ) -> dict[str, Any]:
-    """Build and publish only local bytes under the shared Client Whitelist resource lease."""
+    """Build local bytes under the shared lease; refuse to desynchronize an ACTIVE Panel lifecycle."""
     output_path = Path(output).expanduser().absolute()
     ru_zone_path = Path(ru_zone).expanduser().absolute()
     default_manifest = (
@@ -1076,6 +1077,13 @@ def build_whitelist_artifact(
     lock_paths = _client_whitelist_lock_paths(preliminary_context)
 
     with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+        lifecycle_status = client_whitelist_lifecycle.status(lifecycle_path).get("status")
+        if require_lifecycle_off and lifecycle_status != "OFF":
+            raise ProtectionManagerError(
+                "local-only Client Whitelist build is blocked while lifecycle state is "
+                + str(lifecycle_status)
+                + "; use client-update to preview and apply one exact candidate with Panel synchronization"
+            )
         if (
             default_manifest
             and generation_source_module.read_source_config(config_path) != config_before
@@ -1154,6 +1162,9 @@ def build_whitelist_artifact(
         "output": str(output_path),
         "sha256": digest,
         "sidecar_sha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "dlc_repository": manifest["dlc"]["repository"],
+        "dlc_release": manifest["dlc"]["release"],
+        "dlc_commit": manifest["dlc"]["commit"],
         "suffix_domains": len(expanded.suffix_domains),
         "exact_domains": len(expanded.exact_domains),
         "total_domains": expanded.domain_count,
@@ -2763,6 +2774,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo_dir=args.repo_dir,
                 ru_zone=args.ru_zone,
                 output=args.output,
+                require_lifecycle_off=True,
             )
         elif args.action == "client-update":
             # This legacy menu action is kept root/TTY-gated until its dispatcher migration.
