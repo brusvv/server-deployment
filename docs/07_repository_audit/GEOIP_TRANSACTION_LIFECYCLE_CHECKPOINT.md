@@ -34,16 +34,23 @@ The helper layer currently pins state/routing/sources/cache/geoip-transactions d
 
 CI above proves configured repository tests only. No live VPS/runtime acceptance is claimed.
 
+## Implemented in this branch
+
+- Added pure lexical path/layout validation for the public recovery entry point.
+- Migrated `recover_geoip_cache_transaction()` to one `GeoIPTransactionFS`, one descriptor-relative lock, descriptor-relative target type/hard-link validation, `_tx_recover_locked()` and descriptor-relative bounded orphan cleanup.
+- Added a public recovery regression that disables legacy pathname lock/recovery/orphan-scan helpers and `Path.lstat`/`os.scandir`, verifies the exact pinned lock is acquired and an old orphan is removed.
+- Added public recovery rejection coverage for a symlink target.
+
+This is a partial lifecycle migration only. `apply_geoip_preview_plan()` still uses the legacy pathname transaction flow and remains the next implementation target. The latest CI state must be checked before treating this slice as accepted.
+
 ## Next implementation order
 
-1. **Lexical layout validation:** pure validation of absolute paths, exact logical directories and fixed basenames; preserve equality with plan path strings and reject overlaps. Do not perform filesystem mutations here.
-2. **Pinned layout setup:** create exactly one `GeoIPTransactionFS` for the state root. Let its descriptor-relative constructor create/validate private children. After the context opens, do not inspect or mutate managed directories by pathname.
-3. **Lock lifetime:** acquire exactly one `fs.acquire_lock("geoip-transactions", "geoip-cache.lock")` and retain it through recovery, orphan cleanup, apply/rollback and terminal cleanup. Close lock in `finally`, then let the context close its directory FDs.
-4. **Active recovery:** call `_tx_recover_locked(fs, config, artifact)` with the same context and lock. Preserve journal paths for schema identity/diagnostics only.
-5. **Orphan cleanup:** implement dirfd scan using `fs.list_names`, `fs.stat`, `fs.unlink`, retaining filename patterns, owner/mode/link-count checks, 24-hour age threshold and per-directory scan/candidate bounds. Run only while holding the transaction lock and after confirming no journal exists.
-6. **Apply publication:** port stage/backup creation, PREPARED/APPLYING/COMMITTED journaling, target replacement/read-back, rollback and cleanup to the same context. Preserve publication uncertainty behavior and fault-hook boundaries.
-7. **Recovery/public acceptance:** migrate public recovery, test lock contention and descriptor substitution across sources/cache/transaction dirs, assert FD closure on all failures, preserve every existing fault test, add manifest/runner coverage only if new test files are introduced.
-8. Remove legacy pathname transaction helpers only after call-graph/tests prove no active transaction path uses them.
+1. **Apply context setup:** reuse the same lexical layout validation and establish one pinned `GeoIPTransactionFS` plus one lock before any transaction side effects.
+2. **Apply input/CAS reads:** read current config/cache targets through pinned FDs and preserve preview-plan digest comparison, release validation and result shape.
+3. **Apply publication:** port stage/backup creation, PREPARED/APPLYING/COMMITTED journaling, target replacement/read-back, rollback and cleanup to the same context. Preserve publication uncertainty behavior and fault-hook boundaries.
+4. **Apply failure reconciliation:** all automatic recovery must call `_tx_recover_locked(fs, ...)` using the already-held context and lock; never open a second context or use pathname helpers.
+5. **Regression acceptance:** preserve every existing fault test; add apply public-path tests that fail if pathname I/O is used, test lock contention and descriptor substitution across sources/cache/transaction dirs, and assert FD closure on all failures.
+6. Remove legacy pathname transaction helpers only after call-graph/tests prove no active transaction path uses them.
 
 ## Safety constraints
 
