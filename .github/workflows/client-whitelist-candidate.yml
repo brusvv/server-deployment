@@ -29,5 +29,8 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Run specialized candidate tests
+      - name: Run immutable candidate primitive tests
         run: python3 tests/client-whitelist-candidate.py
+
+      - name: Run preview/apply transaction tests
+        run: python3 tests/client-whitelist-transaction.py
