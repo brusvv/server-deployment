@@ -37,7 +37,7 @@ def make_archive(path: Path, root: Path, payload: bytes = b"restore-payload\n") 
 
 
 def open_ro(path: Path) -> int:
-    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
 
 
 def expect_stage_failure(*args, **kwargs) -> str:
