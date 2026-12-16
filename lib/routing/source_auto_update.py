@@ -63,7 +63,7 @@ def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
     lifecycle_state = STATE / "routing" / "client-whitelist-lifecycle.json"
     provider_locks = (
         DEFAULT_PROVIDER_FILE.parent / ("." + DEFAULT_PROVIDER_FILE.name + ".lock"),
-        DEFAULT_OVERRIDE_FILE.parent / ".client-whitelist-overrides.lock",
+        DEFAULT_PROVIDER_FILE.parent / ".client-whitelist-overrides.lock",
     )
     paths = [
         *provider_locks,
