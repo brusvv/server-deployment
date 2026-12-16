@@ -207,8 +207,18 @@ def _write_journal(path: Path, document: dict[str, Any]) -> None:
             pass
 
 
-def _journal_read(path: Path, config: Path, artifact: Path) -> dict[str, Any] | None:
-    raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal", require_private=True)
+def _journal_read(
+    path: Path, config: Path, artifact: Path, *,
+    fs: GeoIPTransactionFS | None = None,
+) -> dict[str, Any] | None:
+    """Read and validate the journal; when fs is supplied, never resolve its pathname."""
+    if fs is None:
+        raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal", require_private=True)
+    else:
+        raw = fs.read_regular(
+            "geoip-transactions", path.name, limit=_MAX_JOURNAL_BYTES,
+            label="GeoIP transaction journal", require_private=True,
+        )
     if raw is None:
         return None
     try:
