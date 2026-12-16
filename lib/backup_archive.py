@@ -21,6 +21,8 @@ MAX_MEMBER_COUNT = 20_000
 MAX_TOTAL_FILE_BYTES = 4 * 1024 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 1024 * 1024 * 1024
 MAX_MEMBER_PATH_BYTES = 4096
+MAX_MEMBER_DEPTH = 128
+MAX_TOTAL_PATH_COMPONENTS = 40_000
 MAX_EXPANDED_ARCHIVE_BYTES = MAX_TOTAL_FILE_BYTES + MAX_MEMBER_COUNT * 8192 + 16 * 1024 * 1024
 READ_CHUNK_BYTES = 1024 * 1024
 MANIFEST_SCHEMA = 1
@@ -288,6 +290,7 @@ def inspect_archive_fd(
                 names: set[str] = set()
                 member_types: dict[str, str] = {}
                 normalized: list[tuple[tarfile.TarInfo, str, str]] = []
+                total_path_components = 0
 
                 for member in members:
                     name = member.name
@@ -339,6 +342,18 @@ def inspect_archive_fd(
                             name=repr(name),
                         ))
                     names.add(name)
+
+                    canonical_parts = name.split("/")
+                    if len(canonical_parts) > MAX_MEMBER_DEPTH:
+                        raise ArchiveValidationError(
+                            f"Archive member path exceeds the component depth limit: {name!r}"
+                        )
+                    total_path_components += len(canonical_parts)
+                    if total_path_components > MAX_TOTAL_PATH_COMPONENTS:
+                        raise ArchiveValidationError(
+                            "Archive exceeds the total path component limit "
+                            f"({total_path_components} > {MAX_TOTAL_PATH_COMPONENTS})"
+                        )
 
                     if not any(_inside(name, root) for root in roots):
                         raise ArchiveValidationError(_operator_text(
