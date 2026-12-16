@@ -43,8 +43,10 @@ Current branch source blob identifiers:
 | `lib/backup_restore_plan.py` | `97f766418bf0d384eb500c6267b7b8860a9923d3` | Read-only Observe/Plan/Revalidate with target fingerprints and plan digest |
 | `lib/backup_restore_snapshot.py` | `179295a69c8df8b529157bdcf6e07860ed3648d9` | Private verified current-state snapshot, bound to operation ID and plan digest |
 | `lib/backup_restore_prepare.py` | `7fb3e67ba63822f6aa9480eb6c593feeabb154a0` | Journaled preparation coordinator; pins/verifies snapshot/stage parents and stops at PREPARED |
+| `lib/backup_restore_recovery.py` | `db4369f48843c7242272904bf97555c32575630f` | Read-only verification of journaled parents, operation roots, snapshot blobs and staged tree; no apply/recovery mutation |
 | `tests/backup-restore-snapshot.py` | `e4a3de354cceb6e1f42eb4cf32f22c835fcbf58f` | Disposable snapshot/read-back/absence/write/fsync failure fixtures |
 | `tests/backup-restore-prepare.py` | `bc132958a40894a3ddb0b42f3a071bfe201f004e` | Journaled prepare, parent path/inode binding, symlink alias and parent substitution fixtures |
+| `tests/backup-restore-recovery.py` | `e071a9a638651cbf96f5284e624a7fac622ae395` | Read-only recovery inspection: snapshot/stage verification, tampering, FIFO, root/parent replacement and journal drift |
 | `tests/backup-restore-safety.sh` | `f5fbd052a466b5f3e588f4ecb86103136b411a7a` | Backup create/list regressions and explicit disabled-restore assertion |
 | `tests/backup-operation-journal.py` | `2fbe9071941384a8625153d806e776b72d75e8ef` | Backup/Restore journal transitions, JSONL framing, artifact parent immutability and Backup reconcile isolation |
 | `tests/backup-create-fault-injection.sh` | `ce628d8e2fc78b43abb1d28f6e394e416d292022` | Backup-create failure, publication and concurrency tests |
@@ -280,6 +282,28 @@ State-machine gates reject APPLYING or resource progress before verified snapsho
 
 Backup-only `reconcile` now validates and skips Restore event records rather than interpreting them as Backup archives or deleting Restore evidence. It reports `restore_pending=N`, returns non-zero while any Restore operation is non-terminal, and leaves pending Restore snapshot/stage artifacts and journal records untouched. This is a conservative visibility/refusal mechanism, not a Restore crash-recovery executor.
 
+### 5.11 Read-only recovery artifact inspector added on the work branch
+
+`lib/backup_restore_recovery.py` adds `inspect_restore_operation()`. It is a read-only evidence verifier; it does not resume apply, roll back resources, clean up, rename, chmod/chown or mutate destination paths.
+
+Inputs are explicit: state directory, operation ID, already-open archive FD, typed allowed-root list and the immutable plan supplied/confirmed by the caller. The inspector does not guess an archive path or reconstruct a plan from untrusted journal text.
+
+Verification performed:
+
+- Loads the shared Restore journal and checks that the first event is `restore_started`, the operation ID matches, and the journaled plan/archive/member-manifest/root digests match the supplied immutable plan.
+- Revalidates the archive through the same FD and re-runs read-only destination plan validation. A changed archive or changed destination plan fails closed.
+- Reopens each journaled snapshot/staging parent path from `/` using descriptor-relative `O_DIRECTORY|O_NOFOLLOW` traversal; compares device/inode/mode/UID/GID with the durable journal identity.
+- Reopens each operation-specific snapshot/staging child directory with `O_NOFOLLOW` and compares its identity with the `restore_snapshot`/`restore_stage` event identity.
+- Reads the snapshot manifest as bounded canonical JSON, verifies the manifest-file digest and canonical snapshot digest, checks operation/plan/archive/member/root identities and the complete resource inventory.
+- Verifies each snapshot blob with streaming SHA-256 using fixed-size `pread` chunks; checks file type, owner, mode, link count, size, before-state digest and exact snapshot directory inventory. It does not load large blobs wholly into memory.
+- Verifies the staged tree through descriptor-relative directory FDs against the archive manifest: exact file/directory inventory, fixed owner/modes, size and digest for every file, and journaled counts/byte totals.
+- Reopens the operation directories and parent paths after inspection, revalidates the destination plan again and rereads the journal. If the artifact tree, destination plan or journal changed during inspection, it refuses the result.
+- Returns `recoverable_evidence_verified=true` only when both snapshot and stage events exist and verify for a PREPARED/RECOVERY_REQUIRED operation. It always returns `apply_ready=false`.
+
+The test suite includes: verified PREPARED evidence; proof that inspection leaves the journal, snapshot, stage and destination bytes unchanged; snapshot blob tampering; staged file tampering; FIFO substituted for a staged regular file; operation-root inode replacement; parent symlink replacement; missing staging evidence after a snapshot-only RECOVERY_REQUIRED operation; and simulated journal drift between initial and final reads.
+
+This is not yet a restart recovery executor. It does not discover the archive FD or immutable plan automatically after reboot, decide whether to resume/rollback resource changes, execute rollback, or clean up orphan artifacts. Terminal operations are summarized without re-verifying historical artifacts. The caller must explicitly supply the original archive FD and plan; until archive-source discovery and end-to-end recovery are reviewed, inspector output is diagnostic evidence only and must not authorize writes.
+
 ## 6. Required Restore architecture — design only, not implemented
 
 The following is the minimum proposed contract. It is not a claim that the current code performs these stages.
@@ -439,8 +463,11 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Recovery | malformed/truncated shared JSONL journal | Existing reader fails closed on incomplete trailing records; Restore-specific crash/recovery matrix MISSING |
 | Recovery | legal/illegal Restore phase transitions | Implemented and tested through PREPARED/APPLYING/RECOVERY_REQUIRED/terminal transitions |
 | Recovery | Backup reconcile sees pending Restore operation | Implemented and tested: reports restore_pending and leaves Restore evidence unchanged |
-| Recovery | artifact parent path/device/inode available after restart | MISSING — deterministic basenames are journaled, parent paths and identities are not |
-| Recovery | repeated recovery from RECOVERY_REQUIRED | No recovery executor; MISSING |
+| Recovery | artifact parent path/device/inode available after restart | Journal persists parent and operation-root identities; read-only inspector reopens/verifies them; restart recovery executor MISSING |
+| Recovery | snapshot manifest/blob integrity after restart | Read-only inspector verifies canonical manifest and streaming per-blob SHA-256; tested |
+| Recovery | staged tree inventory/digests after restart | Read-only inspector verifies exact staged tree against archive manifest; tamper/FIFO/root replacement tests |
+| Recovery | journal/archive/plan drift during inspection | Final journal reread, archive/plan revalidation and second artifact pass; journal drift fixture tested |
+| Recovery | repeated recovery from RECOVERY_REQUIRED | Inspector can verify evidence only; no recovery executor; MISSING |
 | Recovery | cleanup only of confirmed owned orphan resources | No recovery cleanup; MISSING for Restore |
 | Current-state backup | before-state blob/manifest digest and read-back | Implemented and tested for successful private snapshot fixtures |
 | Current-state backup | write failure / fsync failure | Injected write and fsync failure tests verify partial evidence is retained |
@@ -509,6 +536,15 @@ Code/test HEAD: `934b5b757606f2f995c185e48dc011bb94461c54`.
 
 The Fast/static archive-validation suite invokes archive, staging, plan, snapshot and journaled-prepare fixtures, including parent path/inode binding and substitution rejection. Integration/filesystem passes the unchanged Backup create/fault-injection/disabled-Restore regressions and the expanded Backup/Restore operation-journal suite.
 
+### Current read-only recovery-inspector code/test HEAD
+
+Code/test HEAD: `55f6ff6f0b3372fe369733ebf9aa30641f870887`.
+
+- [Push shell checks #49931392831](https://github.com/brusvv/server-deployment/actions/runs/49931392831) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- [PR shell checks #49931400001](https://github.com/brusvv/server-deployment/actions/runs/49931400001) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
+
+The Fast/static archive-validation suite now also invokes `tests/backup-restore-recovery.py`. The recovery suite verifies journaled before-state and staged archive evidence without modifying the destination, and fails closed on tampering, FIFO substitution, parent/operation-root replacement or journal drift.
+
 These CI results prove only the currently registered local/fixture/filesystem regressions. They do not prove Restore apply, rollback, crash recovery or disposable-VM acceptance. No disposable VM acceptance is claimed.
 
 ## 10. Blockers and acceptance gates
@@ -521,7 +557,7 @@ Restore remains disabled until all of the following are completed and reviewed:
 4. Complete and review ownership/mode policy for every target class. Existing targets are preserved; absent targets remain blocked until explicit create policy exists.
 5. Descriptor-relative private staging is implemented and fixture-tested.
 6. Verified private current-state snapshot is implemented and journal-linked through prepare; it is not yet a rollback/recovery executor.
-7. A compatible Restore event namespace/state machine now exists in the shared journal; artifact parent absolute paths and device/inode/mode/UID/GID identities are persisted and validated across events. Implement the restart recovery executor that reopens these paths without symlinks, verifies the exact snapshot/stage artifacts, classifies crash windows and safely resumes/rolls back.
+7. A compatible Restore event namespace/state machine exists; parent and operation-root absolute paths/identities are durably journaled. A read-only recovery inspector can reopen and verify snapshot/stage evidence, but archive-source/plan rediscovery after reboot, crash-window classification, resume/rollback and safe orphan cleanup remain MISSING.
 8. Destination-local publication primitive with concurrent replacement protection is MISSING.
 9. Per-resource apply/read-back/reverse-order rollback/idempotent recovery is MISSING.
 10. Complete remaining archive/plan/stage/publication/recovery fault-injection coverage, especially concurrent parent substitution, publication crash windows and rollback.
@@ -550,6 +586,6 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 
 ## 12. Final status
 
-**Definition of Done is not met.** The work branch now includes descriptor-bound archive inspection, canonical per-file manifest, private descriptor-relative staging, read-only Observe/Plan/Revalidate, verified current-state snapshot, journaled prepare through PREPARED, and durable journal binding of snapshot/staging parent paths plus directory identities. The coordinator rejects symlink aliases and detects parent replacement before PREPARED; Backup reconciliation safely reports pending Restore operations without touching their evidence. It still does not implement interactive confirmation/UI, restart recovery executor, destination-local publication, apply, rollback, idempotent crash recovery or disposable-VM acceptance. The existing Restore command remains fail-closed.
+**Definition of Done is not met.** The work branch now includes descriptor-bound archive inspection, canonical per-file manifest, private descriptor-relative staging, read-only Observe/Plan/Revalidate, verified current-state snapshot, journaled prepare through PREPARED, durable parent and operation-root identities, and a read-only recovery inspector that verifies snapshot/stage evidence after restart. Backup reconciliation safely reports pending Restore operations without touching their evidence. It still does not implement interactive confirmation/UI, archive/plan rediscovery, restart recovery execution, destination-local publication, apply, rollback, idempotent crash recovery or disposable-VM acceptance. The existing Restore command remains fail-closed.
 
 No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
