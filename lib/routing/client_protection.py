@@ -388,6 +388,7 @@ def sync_active_client_whitelist(
     expected_delivery_fingerprint: str | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    expected_lifecycle_state_sha256: str | None = None,
     enforce_current_sources: bool = True,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
@@ -535,6 +536,7 @@ def sync_active_client_whitelist(
         "template_api_call_fn": template_api_call_fn,
         "expected_candidate_artifact_sha256": expected_candidate_artifact_sha256,
         "expected_candidate_sidecar_sha256": expected_candidate_sidecar_sha256,
+        "expected_lifecycle_state_sha256": expected_lifecycle_state_sha256,
         "enforce_current_sources": enforce_current_sources,
     }
     if explicit_all_formats:
