@@ -320,26 +320,34 @@ def _tx_recover_locked(
             for key in ("config", "artifact")
         )
 
+    def finish_cleanup() -> None:
+        try:
+            _tx_cleanup(fs, document)
+        except Exception as exc:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP transaction state is verified; descriptor-relative cleanup remains pending at {journal}"
+            ) from exc
+
     if phase == "COMMITTED":
         if not pair_matches("after_sha256"):
             raise GeoIPRecoveryRequired(
                 f"GeoIP COMMITTED targets do not match the journal; preserve journal and backups at {journal}"
             )
-        _tx_cleanup(fs, document)
+        finish_cleanup()
         return
     if phase == "ROLLED_BACK":
         if not pair_matches("before_sha256"):
             raise GeoIPRecoveryRequired(
                 f"GeoIP ROLLED_BACK targets do not match the journal; preserve journal and backups at {journal}"
             )
-        _tx_cleanup(fs, document)
+        finish_cleanup()
         return
     if phase == "PREPARED":
         if not pair_matches("before_sha256"):
             raise GeoIPRecoveryRequired(
                 f"GeoIP PREPARED targets changed before publication; preserve journal and backups at {journal}"
             )
-        _tx_cleanup(fs, document)
+        finish_cleanup()
         return
     if phase not in {"APPLYING", "RECOVERY_REQUIRED"}:
         raise GeoIPRecoveryRequired(
@@ -356,7 +364,6 @@ def _tx_recover_locked(
             raise GeoIPRecoveryRequired("GeoIP descriptor-relative rollback verification failed")
         document["phase"] = "ROLLED_BACK"
         _tx_write_journal(fs, document)
-        _tx_cleanup(fs, document)
     except GeoIPRecoveryRequired:
         raise
     except Exception as exc:
@@ -369,6 +376,10 @@ def _tx_recover_locked(
         raise GeoIPRecoveryRequired(
             f"GeoIP descriptor-relative recovery is incomplete; preserve journal and backups at {journal}"
         ) from exc
+
+    # Once ROLLED_BACK is durable, cleanup failure must not downgrade the phase:
+    # some backups may already have been removed, so retry must only clean up.
+    finish_cleanup()
 
 
 def _fsync_file(path: Path) -> None:
