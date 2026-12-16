@@ -505,6 +505,7 @@ def expand_dlc_tags(
     data_dir: str | Path,
     *,
     reject_unsupported: bool = False,
+    observed_files: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Expand recursive include directives, failing on missing tags and cycles."""
     root = Path(data_dir)
@@ -523,7 +524,18 @@ def expand_dlc_tags(
         active.append(tag)
         try:
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                raw_bytes = path.read_bytes()
+                if len(raw_bytes) > 8 * 1024 * 1024:
+                    raise DLCExpansionError(f"DLC tag file exceeds 8 MiB: {tag}")
+                lines = raw_bytes.decode("utf-8").splitlines()
+                if observed_files is not None:
+                    observed_files[tag] = {
+                        "path": str(path),
+                        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                        "size_bytes": len(raw_bytes),
+                    }
+            except DLCExpansionError:
+                raise
             except (OSError, UnicodeError) as exc:
                 raise DLCExpansionError(f"cannot read DLC tag {tag}: {exc}") from exc
             for line_number, raw in enumerate(lines, start=1):
@@ -657,12 +669,14 @@ def expand_client_whitelist(
     *,
     ru_zone_path: str | Path | None = None,
     pinned_checkout_verified: bool = False,
+    observed_dlc_files: dict[str, dict[str, Any]] | None = None,
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
     suffix, exact = expand_dlc_tags(
         dlc["tags"], data_dir,
         reject_unsupported=manifest.get("_source_provider_id", "v2fly") != "v2fly",
+        observed_files=observed_dlc_files,
     )
     has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
 
@@ -716,6 +730,13 @@ def expand_client_whitelist(
         "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
         "source_repository": manifest["dlc"]["repository"],
         "dlc_tags_sha256": _selected_dlc_tags_sha256(dlc["tags"]),
+        "dlc_tag_files": (
+            {
+                key: observed_dlc_files[key]
+                for key in sorted(observed_dlc_files)
+            }
+            if observed_dlc_files is not None else {}
+        ),
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
         "generation_source": manifest.get("_generation_source", {
             "source": "local", "label": "Локальная копия",
