@@ -539,6 +539,13 @@ def create_current_state_snapshot(
             "snapshot_name": snapshot_name,
             "snapshot_sha256": snapshot_sha,
             "manifest_file_sha256": manifest_file_sha,
+            "snapshot_root": {
+                "device": snapshot_root_st.st_dev,
+                "inode": snapshot_root_st.st_ino,
+                "mode": stat.S_IMODE(snapshot_root_st.st_mode),
+                "uid": snapshot_root_st.st_uid,
+                "gid": snapshot_root_st.st_gid,
+            },
             "resource_count": len(resource_entries),
             "file_count": sum(1 for item in resource_entries if item.get("blob")),
             "total_file_bytes": current_total,
