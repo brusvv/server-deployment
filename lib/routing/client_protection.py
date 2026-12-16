@@ -171,8 +171,9 @@ def _load_settings_snapshot(
 
 
 def preview_active_client_protection(
-    expanded_list_path: str | Path = DEFAULT_EXPANDED_LIST,
+    expanded_list_path: str | Path | None = None,
     *,
+    expanded_data: whitelist_api.ExpandedClientList | None = None,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
     host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
@@ -182,6 +183,17 @@ def preview_active_client_protection(
     template_api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
     """Read-only combined view of Response Rules and selected client templates."""
+    if expanded_list_path is not None and expanded_data is not None:
+        raise ClientProtectionError(
+            "supply either expanded_list_path or expanded_data, not both"
+        )
+    candidate_path = (
+        expanded_list_path
+        if expanded_list_path is not None
+        else DEFAULT_EXPANDED_LIST
+        if expanded_data is None
+        else None
+    )
     _settings_panel, settings = _load_settings_snapshot(
         subscription_settings_state_file,
         api_call_fn=subscription_api_call_fn,
@@ -241,7 +253,8 @@ def preview_active_client_protection(
         return report
 
     plan = whitelist_api.preview_client_whitelist(
-        expanded_list_path,
+        candidate_path,
+        expanded_data=expanded_data,
         formats=formats,
         state_file=client_whitelist_state_file,
         host_state_file=host_inspector_state_file,
