@@ -1587,6 +1587,21 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
             "geoip-transactions", "geoip-cache.transaction.json",
             limit=64 * 1024, label="descriptor journal", require_private=True,
         ) == expected
+        # The production journal reader can consume the same pinned directory FD.
+        from routing.geoip_cache import _journal_read
+        full_document = {
+            "schema_version": 1,
+            "kind": "server-deployment-geoip-cache-transaction",
+            "operation_id": operation_id,
+            "phase": "PREPARED",
+            "config_path": str(state / "routing" / "sources" / "geoip-provider.yaml"),
+            "artifact_path": str(state / "routing" / "cache" / "geoip.dat"),
+            "config": {"before_sha256": "absent", "after_sha256": "0" * 64, "backup_name": None, "stage_name": ".geoip-provider.yaml." + operation_id + ".stage.12345678"},
+            "artifact": {"before_sha256": "absent", "after_sha256": "1" * 64, "backup_name": None, "stage_name": ".geoip.dat." + operation_id + ".stage.12345678"},
+        }
+        _tx_write_journal(fs, full_document)
+        journal_path = state / "routing" / "geoip-transactions" / "geoip-cache.transaction.json"
+        assert _journal_read(journal_path, Path(full_document["config_path"]), Path(full_document["artifact_path"]), fs=fs) == full_document
         journal_path = state / "routing" / "geoip-transactions" / "geoip-cache.transaction.json"
         assert journal_path.stat().st_mode & 0o777 == 0o600
 
