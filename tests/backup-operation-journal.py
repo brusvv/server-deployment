@@ -251,6 +251,26 @@ def main() -> None:
         else:
             raise AssertionError("Restore journal accepted an invalid snapshot root identity")
         assert inspect_restore_operations(state)[invalid_artifact_root_op]["phase"] is None
+        # The invalid snapshot event was rejected, but restore_started is
+        # durable. Complete this valid fixture operation before later pending
+        # counts are asserted.
+        append_restore(
+            state, invalid_artifact_root_op, "restore_snapshot",
+            snapshot_sha256="b" * 64,
+            snapshot_manifest_file_sha256="c" * 64,
+            resource_count=0,
+            total_file_bytes=0,
+        )
+        append_restore(
+            state, invalid_artifact_root_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=0,
+            total_file_bytes=0,
+        )
+        append_restore(state, invalid_artifact_root_op, "restore_phase", phase="PREPARED")
+        append_restore(state, invalid_artifact_root_op, "restore_phase", phase="APPLYING")
+        append_restore(state, invalid_artifact_root_op, "restore_phase", phase="COMMITTED")
+        assert inspect_restore_operations(state)[invalid_artifact_root_op]["terminal"] is True
 
         malformed_parent_op = "a" * 32
         try:
