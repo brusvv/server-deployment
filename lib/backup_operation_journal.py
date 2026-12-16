@@ -291,8 +291,10 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                     if phase not in (None, "PREPARED", "APPLYING", "RECOVERY_REQUIRED"):
                         raise JournalError(f"Restore operation {operation_id} cannot require recovery from {phase}")
                 elif next_phase in ("COMMITTED", "ROLLED_BACK"):
-                    if phase not in ("APPLYING", "RECOVERY_REQUIRED"):
-                        raise JournalError(f"Restore operation {operation_id} cannot enter terminal phase from {phase}")
+                    if phase != "APPLYING":
+                        raise JournalError(
+                            f"Restore operation {operation_id} must re-enter APPLYING before terminal phase; current phase is {phase}"
+                        )
                     if not snapshot_seen or not stage_seen:
                         raise JournalError(
                             f"Restore operation {operation_id} cannot enter a terminal phase before verified snapshot and staging"
