@@ -7,6 +7,7 @@ and perform child operations with dir_fd=... APIs.
 """
 from __future__ import annotations
 
+import fcntl
 import os
 from pathlib import Path
 import stat
@@ -218,6 +219,29 @@ class GeoIPTransactionFS:
             directory, name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode,
         )
+
+    def acquire_lock(self, directory: str, name: str) -> int:
+        """Open and exclusively lock a private regular file relative to a pinned directory."""
+        fd = self.open_file(
+            directory, name, os.O_CREAT | os.O_RDWR, 0o600,
+        )
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or info.st_nlink != 1
+                or info.st_mode & 0o077
+            ):
+                raise GeoIPFilesystemError(
+                    f"GeoIP transaction lock must be owned by the effective user, single-link and private: {name}"
+                )
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return fd
+        except Exception:
+            os.close(fd)
+            raise
 
     def read_regular(
         self, directory: str, name: str, *, limit: int,
