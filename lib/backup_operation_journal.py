@@ -144,6 +144,39 @@ def append_event(args: argparse.Namespace) -> None:
     _append(state, record)
 
 
+RESTORE_PARENT_IDENTITY_FIELDS = ("device", "inode", "mode", "uid", "gid")
+
+
+def _validate_restore_parent(
+    path: Any,
+    identity: Any,
+    label: str,
+    record_number: int | str,
+) -> None:
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path == "/"
+        or "\\x00" in path
+        or "\\\\" in path
+        or os.path.normpath(path) != path
+    ):
+        raise JournalError(f"restore journal record {record_number} has a non-canonical {label} path")
+    components = path.split("/")[1:]
+    if not components or any(part in ("", ".", "..") for part in components):
+        raise JournalError(f"restore journal record {record_number} has unsafe components in {label} path")
+    if not isinstance(identity, dict) or set(identity) != set(RESTORE_PARENT_IDENTITY_FIELDS):
+        raise JournalError(f"restore journal record {record_number} has an invalid {label} identity")
+    for field in RESTORE_PARENT_IDENTITY_FIELDS:
+        value = identity.get(field)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise JournalError(
+                f"restore journal record {record_number} has an invalid {label} identity field {field}"
+            )
+    if identity["inode"] == 0 or identity["mode"] != 0o700:
+        raise JournalError(f"restore journal record {record_number} has an unsafe {label} identity")
+
+
 def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     op = item.get("operation_id")
     if item.get("operation_type") != "restore":
@@ -151,6 +184,18 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     for key in ("plan_digest", "archive_sha256", "member_manifest_sha256", "root_identities_sha256"):
         if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
             raise JournalError(f"restore journal record {number} has invalid {key}")
+    _validate_restore_parent(
+        item.get("snapshot_parent_path"),
+        item.get("snapshot_parent_identity"),
+        "snapshot parent",
+        number,
+    )
+    _validate_restore_parent(
+        item.get("staging_parent_path"),
+        item.get("staging_parent_identity"),
+        "staging parent",
+        number,
+    )
     snapshot_name = item.get("snapshot_name")
     staging_name = item.get("staging_name")
     if not isinstance(snapshot_name, str) or not RESTORE_SNAPSHOT_RE.fullmatch(snapshot_name):
@@ -240,6 +285,8 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
             "operation_id", "operation_type", "plan_digest", "archive_sha256",
             "member_manifest_sha256", "root_identities_sha256",
             "snapshot_name", "staging_name",
+            "snapshot_parent_path", "snapshot_parent_identity",
+            "staging_parent_path", "staging_parent_identity",
         )
         identity = {key: events[0].get(key) for key in identity_keys}
         snapshot_seen = False
@@ -445,6 +492,10 @@ def append_restore_event(
     snapshot_name: str,
     staging_name: str,
     root_identities_sha256: str,
+    snapshot_parent_path: str,
+    snapshot_parent_identity: dict[str, int],
+    staging_parent_path: str,
+    staging_parent_identity: dict[str, int],
     **details: Any,
 ) -> dict[str, Any]:
     """Append one strictly validated Restore event to the existing JSONL journal.
@@ -502,6 +553,10 @@ def append_restore_event(
         "root_identities_sha256": root_identities_sha256,
         "snapshot_name": snapshot_name,
         "staging_name": staging_name,
+        "snapshot_parent_path": snapshot_parent_path,
+        "snapshot_parent_identity": snapshot_parent_identity,
+        "staging_parent_path": staging_parent_path,
+        "staging_parent_identity": staging_parent_identity,
     }
     record.update(details)
     _validate_restore_record(record, "pending")
