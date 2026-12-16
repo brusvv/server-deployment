@@ -345,6 +345,36 @@ with patch.dict(sys.modules, {
     assert applied["panel_changed"] is False
 
 
+# A prepared GitHub Generation snapshot is revalidated against its exact
+# origin, commit and clean worktree after acquiring the snapshot lock.
+github_generation_context = {
+    "source": "github",
+    "repository_root": "/tmp/generation-snapshot",
+    "snapshot_path": "/tmp/generation-snapshot",
+    "repository": "https://github.com/brusvv/server-deployment.git",
+    "commit": "a" * 40,
+}
+with patch.object(pm, "_client_whitelist_git_context", return_value={
+    "origin": "https://github.com/brusvv/server-deployment.git",
+    "head": "a" * 40,
+    "branch": "<detached>",
+    "worktree": "clean",
+}):
+    pm._verify_generation_snapshot_identity(github_generation_context)
+with patch.object(pm, "_client_whitelist_git_context", return_value={
+    "origin": "https://github.com/brusvv/server-deployment.git",
+    "head": "b" * 40,
+    "branch": "<detached>",
+    "worktree": "clean",
+}):
+    try:
+        pm._verify_generation_snapshot_identity(github_generation_context)
+    except pm.ProtectionManagerError as exc:
+        assert "snapshot changed after preparation" in str(exc)
+    else:
+        raise AssertionError("a newer Generation snapshot was accepted with the old preparation context")
+
+
 # DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
