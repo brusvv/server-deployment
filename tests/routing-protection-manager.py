@@ -375,6 +375,21 @@ with patch.object(pm, "_client_whitelist_git_context", return_value={
         raise AssertionError("a newer Generation snapshot was accepted with the old preparation context")
 
 
+# Candidate state preparation must not chmod a shared sticky/world-writable
+# directory (for example /tmp) as a side effect of a custom output path.
+with tempfile.TemporaryDirectory() as temp:
+    shared_dir = Path(temp) / "shared"
+    shared_dir.mkdir()
+    shared_dir.chmod(0o1777)
+    try:
+        pm._ensure_private_candidate_directory(shared_dir)
+    except pm.ProtectionManagerError as exc:
+        assert "shared or world-writable" in str(exc)
+    else:
+        raise AssertionError("shared world-writable candidate directory was accepted")
+    assert stat.S_IMODE(shared_dir.stat().st_mode) == 0o777 | stat.S_ISVTX
+
+
 # DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
