@@ -139,7 +139,7 @@ Current ceilings are constants in the validator:
 
 The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
 
-The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, character-device/unknown tar entry rejection, and prompt rejection of a FIFO used as the archive path. It also invokes the new `tests/backup-restore-staging.py` fixture suite, which covers nested descriptor-relative stage creation, fixed private modes, no-overwrite operation IDs, stale manifest rejection, partial writes, write failure evidence and fsync failure evidence. The existing Fast/static runner already invokes this archive test file; no shared runner or manifest change was made.
+The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, character-device/unknown tar entry rejection, PAX/GNU sparse metadata rejection, and prompt rejection of a FIFO used as the archive path. It invokes `tests/backup-restore-staging.py` for descriptor-relative staging/fault evidence and `tests/backup-restore-plan.py` for read-only Observe/Plan/Revalidate, target content/mode drift, symlink roots, hard-linked targets and absent-target blockers. The existing Fast/static runner already invokes this archive test file; no shared runner or manifest change was made.
 
 ### 5.3 Important boundary: validation is not destination pinning
 
@@ -193,6 +193,27 @@ Contract implemented:
 - On any failure after stage creation, partial staging is deliberately retained. The caller must journal the expected staging name before invocation and decide recovery/cleanup from durable journal evidence.
 
 The stage is under the supplied staging-parent filesystem. It is **not** guaranteed to be on the destination filesystem and therefore is not a publication-ready rename source. A future apply executor must create destination-local publication stages or use another reviewed same-filesystem strategy.
+
+### 5.7 Read-only Observe / Plan / Revalidate added on the work branch
+
+`lib/backup_restore_plan.py` adds `observe_restore_plan()` and `revalidate_restore_plan()`. These functions are read-only and are not connected to the Restore CLI/UI.
+
+Root specification is explicit: each configured allowlisted path must be declared as `directory` or `file`. This is necessary because the configured HAProxy file root can be nested beneath the MTProxyL directory root. The planner selects the most-specific matching root, permits a file root only at its exact path, and rejects descendants below a configured file root.
+
+Observe:
+
+- Inspects the archive through the same already-open descriptor and binds the plan to archive identity, archive SHA-256 and canonical member-manifest SHA-256.
+- Opens the supplied filesystem root and each configured directory/file-root parent with descriptor-relative no-follow traversal; captures device/inode/owner/group/mode/links/timestamps for the root and path chain.
+- Rejects missing configured directory roots, symlinked root components, non-regular file roots, hard-linked file roots, unsafe writable directory components and unexpected filesystem-boundary crossings under a destination root.
+- Captures every planned resource path from the archive manifest, with expected type, size and digest.
+- For existing files, requires regular single-link files, captures content SHA-256 and complete relevant metadata, and records the explicit policy to preserve current UID/GID/mode rather than trust archive metadata.
+- For existing directories, captures identity and metadata, and records a preserve-existing-directory policy.
+- For absent targets or absent parent components, records the missing state and adds a blocker. It does not create directories or files.
+- Computes a canonical SHA-256 over the complete immutable plan, including operation ID, roots, resource identities, before fingerprints, archive digest and member-manifest digest.
+
+Revalidate re-runs Observe against the same archive FD and exact allowed-root specification. Any changed archive, root identity, parent identity, target content, target type, owner/group/mode, link count or relevant timestamps changes the plan digest and returns a stale-plan refusal. The caller must obtain and confirm a new plan; no implicit plan mutation is performed.
+
+The current plan deliberately reports `apply_ready=false` even when all observations match. The Restore-specific current-state backup, durable Restore journal, destination-local publication, ownership policy for newly created resources, apply, rollback and recovery are not implemented. This planner proves only read-only observation and stale-plan detection; it is not an authorization to mutate destinations.
 
 ## 6. Required Restore architecture — design only, not implemented
 
@@ -327,11 +348,11 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Archive | compressed/per-file/total/count/path ceilings | EXISTING |
 | Archive | malformed archive | malformed input EXISTING; valid-archive truncation offsets MISSING |
 | Archive | changed archive after preview | MISSING — no Restore preview exists |
-| Plan | destination root replacement/symlink substitution | MISSING |
-| Plan | target content/owner/mode change after preview | MISSING |
-| Plan | archive digest change after preview | MISSING |
-| Plan | stale confirmation rejection | MISSING |
-| Plan | unapproved target outside allowlist | validator checks allowlist; plan-level test MISSING |
+| Plan | destination root replacement/symlink substitution | Symlink rejection tested; distinct inode replacement revalidation still MISSING |
+| Plan | target content/owner/mode change after preview | Content and mode drift tested; UID/GID/parent-chain fault matrix incomplete |
+| Plan | archive digest change after preview | Descriptor-bound archive reinspection is implemented; in-place mutation fault injection MISSING |
+| Plan | stale confirmation rejection | Read-only plan revalidation rejects stale digests; interactive confirmation flow MISSING |
+| Plan | unapproved target outside allowlist | Validator allowlist plus plan-level file-root-descendant rejection |
 | Staging | stage write failure / ENOSPC | MISSING |
 | Staging | stage fsync failure | MISSING |
 | Staging | stage path/parent substitution | MISSING |
@@ -435,6 +456,6 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 
 ## 12. Final status
 
-**Definition of Done is not met.** The work branch adds descriptor-bound archive inspection, a canonical per-file manifest and a private descriptor-relative staging extractor with fixture fault tests. It does not implement the Restore plan/confirmation/revalidation lifecycle, pinned production destination roots, a restore-specific current-state backup, destination publication, per-resource journal, rollback or idempotent recovery. The existing Restore command remains fail-closed.
+**Definition of Done is not met.** The work branch adds descriptor-bound archive inspection, a canonical per-file manifest, private descriptor-relative staging and read-only Observe/Plan/Revalidate with fixture tests. It does not implement interactive confirmation, a verified restore-specific current-state backup, durable per-resource Restore journal, destination publication, apply, rollback or idempotent recovery. The existing Restore command remains fail-closed.
 
 No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
