@@ -447,6 +447,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
