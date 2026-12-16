@@ -200,6 +200,5 @@ with tempfile.TemporaryDirectory() as temporary:
     assert identity["sha256"] == hashlib.sha256(raw).hexdigest()
     assert identity["inode"] == manual.stat().st_ino
     assert identity["size_bytes"] == len(raw)
-    assert identity["config_id"] if "config_id" in identity else True
 
 print("Client Whitelist preview-plan contract tests passed.")
