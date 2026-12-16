@@ -760,7 +760,7 @@ for failed_target in ("config", "artifact"):
                 raise OSError(f"injected {failed_target} target rename failure")
             return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-        with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_target_stage_rename):
+        with patch.object(GeoIPTransactionFS, "replace", new=fail_target_stage_rename):
             try:
                 apply_geoip_preview_plan(
                     plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -802,7 +802,7 @@ with tempfile.TemporaryDirectory() as temp:
             raise OSError("injected published target fsync failure")
         return real_fsync_file(fs, directory, name)
 
-    with patch.object(GeoIPTransactionFS, "fsync_file", side_effect=fail_first_published_target_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_file", new=fail_first_published_target_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -847,7 +847,7 @@ with tempfile.TemporaryDirectory() as temp:
                 raise OSError("injected backup directory fsync failure")
         return real_fsync_dir(fs, directory)
 
-    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_backup_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_backup_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -890,7 +890,7 @@ with tempfile.TemporaryDirectory() as temp:
             raise PermissionError("injected backup unlink failure")
         return real_unlink(fs, directory, name, missing_ok=missing_ok)
 
-    with patch.object(GeoIPTransactionFS, "unlink", side_effect=fail_one_backup_unlink):
+    with patch.object(GeoIPTransactionFS, "unlink", new=fail_one_backup_unlink):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -941,7 +941,7 @@ with tempfile.TemporaryDirectory() as temp:
             raise OSError("injected PREPARED journal replace failure")
         return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_prepared_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", new=fail_prepared_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -992,7 +992,7 @@ with tempfile.TemporaryDirectory() as temp:
                 raise OSError("injected PREPARED journal directory fsync failure")
         return real_fsync_dir(fs, directory)
 
-    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_prepared_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_prepared_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1105,7 +1105,7 @@ with tempfile.TemporaryDirectory() as temp:
                 raise OSError("injected APPLYING journal replace failure")
         return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_applying_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", new=fail_applying_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1148,7 +1148,7 @@ with tempfile.TemporaryDirectory() as temp:
                 raise OSError("injected APPLYING journal directory fsync failure")
         return real_fsync_dir(fs, directory)
 
-    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_applying_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_applying_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
