@@ -21,7 +21,6 @@ from backup_restore_plan import (
     _canonical_json,
     _metadata,
     _normalize_root_specs,
-    _same_object,
     revalidate_restore_plan,
 )
 
@@ -290,11 +289,13 @@ def _snapshot_resource(
     if before["state"] == "absent-parent":
         if root["kind"] != "directory":
             raise RestoreSnapshotError(f"absent file root parent is unsupported for snapshot: {path}")
-        parent_parts = relative_parts[:-1]
         parent_expected = before.get("parent_chain", [])
-        nested_expected = parent_expected[1:] if parent_expected else []
+        if not parent_expected:
+            raise RestoreSnapshotError(f"missing-parent plan lacks parent identity evidence: {path}")
+        existing_parent_parts = relative_parts[: max(0, len(parent_expected) - 1)]
+        nested_expected = parent_expected[1:]
         parent_fd, _ = _open_dir_chain(
-            root_record["fd"], parent_parts, nested_expected,
+            root_record["fd"], existing_parent_parts, nested_expected,
             expected_device=root_record["identity"]["device"],
         )
         try:
@@ -308,6 +309,14 @@ def _snapshot_resource(
             "path": path, "type": expected_type, "state": "absent-parent",
             "missing_components": missing, "before": before,
             "blob": None,
+        }, current_total)
+
+    if expected_type == "dir" and root["kind"] == "directory" and not relative_parts:
+        root_st = os.fstat(root_record["fd"])
+        _same_metadata(root_st, before["metadata"], path)
+        return ({
+            "path": path, "type": "dir", "state": "present",
+            "before": before, "metadata": before["metadata"], "blob": None,
         }, current_total)
 
     parent_fd, basename = _open_resource_parent(
@@ -386,6 +395,8 @@ def _snapshot_resource(
                 after_source = os.fstat(source_fd)
                 _same_metadata(after_source, expected_metadata, path)
                 content_sha = digest.hexdigest()
+                if content_sha != before.get("content_sha256"):
+                    raise RestoreSnapshotError(f"current target content differs from approved plan: {path}")
                 os.fsync(blob_fd)
                 blob_st = os.fstat(blob_fd)
                 if (
@@ -462,9 +473,6 @@ def create_current_state_snapshot(
         or stat.S_IMODE(parent_st.st_mode) != 0o700
     ):
         raise RestoreSnapshotError("snapshot parent must be an owned directory with mode 0700")
-    if os.listdir(snapshot_parent_fd) is None:
-        raise RestoreSnapshotError("cannot list snapshot parent descriptor")
-
     try:
         revalidated = revalidate_restore_plan(
             archive_fd, allowed_roots, plan, plan["filesystem_root"]
