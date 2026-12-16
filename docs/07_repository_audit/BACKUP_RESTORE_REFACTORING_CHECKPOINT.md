@@ -4,7 +4,7 @@
 
 **Статус:** RESTORE DISABLED — implementation gate NOT PASSED
 
-**Тип изменения в этом checkpoint:** audit/design plus archive-validation prerequisite; Restore apply remains unimplemented and disabled.
+**Тип изменения в этом checkpoint:** audit/design, descriptor-bound archive manifest and isolated staging executor; Restore apply remains unimplemented and disabled.
 
 ## 1. Git baseline and ownership
 
@@ -137,7 +137,7 @@ Current ceilings are constants in the validator:
 
 The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
 
-The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, and character-device/unknown tar entry rejection. The existing CI runner already invokes this same archive test file; no shared runner or manifest change is needed for these additions.
+The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, and character-device/unknown tar entry rejection. It also invokes the new `tests/backup-restore-staging.py` fixture suite, which covers nested descriptor-relative stage creation, fixed private modes, no-overwrite operation IDs, stale manifest rejection, partial writes, write failure evidence and fsync failure evidence. The existing Fast/static runner already invokes this archive test file; no shared runner or manifest change was made.
 
 ### 5.3 Important boundary: validation is not destination pinning
 
@@ -171,6 +171,26 @@ The new inspection path:
 - Preserves the caller's descriptor offset.
 
 This manifest is generated from the archive and is not embedded, signed, or independently trusted. It is an input to a future immutable Restore plan, not an authorization to write any destination. The path-based destination `lstat` walk remains an early check only; it is not race-safe destination identity pinning.
+
+### 5.6 Isolated staging extractor added on the work branch
+
+`lib/backup_restore.py` adds `stage_archive_fd()`. This is a staging-only primitive and is not called by `restore_backup()`.
+
+Contract implemented:
+
+- Requires descriptor-relative `O_NOFOLLOW`, `O_DIRECTORY`, `O_NONBLOCK`, `O_EXCL`, `dir_fd`, `pread` and FD-based directory listing capabilities; unsupported platforms fail closed.
+- Requires a caller-supplied staging-parent FD that is an owned private directory with mode 0700. It does not resolve or reopen the parent by pathname.
+- Requires a 32-hex operation ID and creates exactly `.sd-restore-<operation_id>` with no-overwrite `mkdir(dir_fd=...)`. Existing names are never reused.
+- Requires the confirmed canonical manifest digest; it re-inspects the same archive FD before extraction and again after extraction.
+- Replays entries in archive order and compares normalized member path, type and size to the confirmed manifest. It never uses `extractall()`.
+- Creates nested stage directories using descriptor-relative `mkdir/open` with no-follow semantics; checks directory type, owner, mode and filesystem device.
+- Creates staged files with `O_EXCL|O_NOFOLLOW`, writes with partial-write handling, enforces declared size and per-file digest, fsyncs file and parent directory, and reads the file back through the pinned FD.
+- Uses a fixed staging policy: directories mode 0700, files mode 0600, owner is the effective user. Archive UID/GID/mode are not applied.
+- Walks the staged tree through directory FDs, compares the complete name inventory to the manifest (no extras or missing files), verifies file type/link count/owner/mode/device/size/digest, and fsyncs directories.
+- Revalidates that the visible staging directory entry still refers to the pinned staging inode before returning.
+- On any failure after stage creation, partial staging is deliberately retained. The caller must journal the expected staging name before invocation and decide recovery/cleanup from durable journal evidence.
+
+The stage is under the supplied staging-parent filesystem. It is **not** guaranteed to be on the destination filesystem and therefore is not a publication-ready rename source. A future apply executor must create destination-local publication stages or use another reviewed same-filesystem strategy.
 
 ## 6. Required Restore architecture — design only, not implemented
 
@@ -362,7 +382,7 @@ bash tests/ci-integration.sh
 git diff --check
 ```
 
-These commands were **not run by this audit**. The runtime environment used for this work could not clone/fetch the repository through the container network; this is not represented as a successful local test execution.
+These commands were **not run locally**. The runtime container could not resolve GitHub to clone/fetch the repository; CI results for the latest branch HEAD are tracked separately and are not represented as local test execution.
 
 ## 9. Current CI evidence
 
@@ -413,6 +433,6 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 
 ## 12. Final status
 
-**Definition of Done is not met.** The work branch adds a descriptor-bound archive inspection/manifest prerequisite and extends its archive security tests. It does not implement a Restore plan/confirmation lifecycle, pinned destination roots, staging extraction, current-state backup, destination publication, rollback or Restore recovery. The existing Restore command remains fail-closed.
+**Definition of Done is not met.** The work branch adds descriptor-bound archive inspection, a canonical per-file manifest and a private descriptor-relative staging extractor with fixture fault tests. It does not implement the Restore plan/confirmation/revalidation lifecycle, pinned production destination roots, a restore-specific current-state backup, destination publication, per-resource journal, rollback or idempotent recovery. The existing Restore command remains fail-closed.
 
 No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
