@@ -291,3 +291,22 @@ The Xray GeoIP provider/cache work adds a separate backend transaction, but no a
 3. Server Guard, nftables, HAProxy/Xray inbound, WARP and Bridge: require capability and ownership evidence, scoped plan, explicit confirmation, revalidation, journal, read-back/runtime verification and recovery.
 4. Remnawave API setup/user migration and source-update apply/schedule paths: add workflow-specific secret-safe identities, resumability and recovery.
 5. Component removal and backup restore: remain fail-closed until ownership, staged publication/extraction and recovery acceptance are complete.
+
+
+## Repeat audit refresh — exact source baseline `56688df78ac17b814e9a9fca946c73e5e56bb4f5` (2026-12-16)
+
+The action counts remain unchanged from the 2026-12-15 snapshot: 30 registered actions (25 read-only, five mutating), 60 menu rows / 56 unique IDs, 32 shared-dispatcher rows and 28 legacy-direct rows. Of the 60 menu rows, 24 are read-only, 35 mutating and one destructive. All 24 read-only rows use the shared dispatcher; eight mutating callsites are migrated, while 27 mutating and one destructive remain legacy-direct. The GeoIP transaction backend is not an action and is not included in these counts.
+
+### Recovery-result reporting correction
+
+The typed result contract maps `RECOVERY_REQUIRED` to exit code 2. Both `routing.generation.source.select` and `routing.sources.edit` can legitimately return that status after a possible file publication. The TUI wrapper previously showed a generic failure banner for those two actions even though the backend JSON carried a recovery reference. The wrapper now reports `RECOVERY_REQUIRED` for both. The generation-source registry metadata now includes exit code 2, matching the backend contract. The regression invokes the real `manage_run()` function with a stub backend and checks that unrelated exit-2 results are not mislabeled as recovery.
+
+The implementation and regression test are in the same refactoring increment; post-change CI evidence is recorded in the repository audit after the workflow completes.
+
+### Confirmed operational boundaries
+
+- `backup.create` has journal/lock/staging/final-path verification; the archive remains a configured-files backup, not a complete VPS backup.
+- `restore` still validates and then stops before extraction. It is intentionally unavailable until staged no-follow restore, journal, rollback and recovery are implemented.
+- Component uninstall still fails closed before side effects because resource ownership cannot be proven.
+- Self-uninstall remains an explicitly confirmed destructive operation; it removes the project directory, log directory and configured state, preserves the backup directory, and does not remove installed services or Docker data.
+- The registered mutation list remains TUI-only. The legacy direct mutation families remain the next major risk area; no generic dispatcher migration should be performed without a workflow-specific lifecycle.

@@ -63,7 +63,7 @@ manage_run() {
     local status=$?
     if [[ "$status" -eq 130 ]]; then
       printf '\n  %s\n' "$(_menu_t manage_cancelled)"
-    elif [[ "$status" -eq 2 && ( ( "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" ) ) || ( "${1:-}" == "python3" && "${3:-}" == "client-update" ) ) ]]; then
+    elif [[ "$status" -eq 2 && ( ( "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" || "${2:-}" == "routing.generation.source.select" || "${2:-}" == "routing.sources.edit" ) ) || ( "${1:-}" == "python3" && "${3:-}" == "client-update" ) ) ]]; then
       printf '\n  %s\n' "$(_menu_t manage_recovery_required)"
     elif [[ "$status" -eq 3 ]]; then
       printf '\n  %s\n' "$(_menu_t manage_partial)"

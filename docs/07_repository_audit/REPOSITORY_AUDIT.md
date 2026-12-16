@@ -417,3 +417,63 @@ The external WEB path also leaves its HAProxy route in place when WEB is disable
 **Required behavior:** keep `EXTERNAL_HAPROXY` unavailable until Server Deployment implements its own provider boundary and the complete route matrix is accepted. Reuse upstream fragments only as inputs to a normalized full config plan; never treat a generated fragment or the use of a system HAProxy binary as proof of provider ownership.
 
 **Required tests:** prove that provider inspection identifies the exact systemd unit/config/binary; ensure disable/uninstall removes only project-owned routes; test Xray, WEB, Selfmask, ACME and Telemt together; verify PROXY protocol and source-IP behavior; and verify rollback after validation/reload/health failures.
+
+
+## Repeat audit — exact remote branch HEAD `56688df78ac17b814e9a9fca946c73e5e56bb4f5` (2026-12-16)
+
+This refresh rechecks current source rather than treating earlier checkpoints as implementation evidence. The working branch is `feature/mtproxyl-haproxy-nginx-inspector`; PR #18 remains open, Draft and mergeable. On the audit baseline, Push shell checks, PR Fast/static, PR Integration/filesystem and Migration/API fixtures all completed successfully (workflow runs [49687302908](https://github.com/brusvv/server-deployment/actions/runs/49687302908), [49687312870](https://github.com/brusvv/server-deployment/actions/runs/49687312870), [49687313059](https://github.com/brusvv/server-deployment/actions/runs/49687313059)). These are source/fixture CI results, not live VPS acceptance. GitHub API cannot establish whether a separate local checkout contains uncommitted changes.
+
+### Current architecture and execution boundaries
+
+- `install.sh` remains the bootstrap/check entry point. Bash still owns host-facing orchestration, TUI navigation, service/process integration and shell-stage execution. Python holds substantial domain logic for routing, Remnawave, archive validation, provider discovery, compatibility and filesystem transactions. This division is directionally appropriate, but the boundary is not consistently enforced because screen files still call Python managers and legacy shell scripts directly.
+- `installer/manage.sh` contains the TUI entry point and home menu; `installer/management-cli.sh` is a separate handwritten CLI argument router; `installer/management-actions.sh` is a handwritten Bash `case` dispatcher. The JSON registry and menu catalog are validation/documentation metadata, not an executable runtime registry. Dispatcher cases, CLI parsing and registry definitions can still drift.
+- The implemented top-level TUI is still the older nine-choice arrangement: backups, diagnostics, routing, network services, data transfer/migration, API configuration, external panels, uninstall and overview. The target task-oriented hierarchy (Overview, Remnawave, Ingress, Routing/Protection, Tunnels, Backups, System/Maintenance) is not implemented. User migration remains under Data Transfer rather than Remnawave → Users. This is a confirmed architecture/UX gap, not a claim that the current menu is nonfunctional.
+- The 60-row menu catalog is a callsite inventory, not a complete navigation graph. It does not enumerate every status probe, every spawned helper, external-tool handoff or all branches/visibility rules. Screen code still computes state locally; for example, `manage_xray_server_guard_state()`, `manage_nftables_guard_menu()` and `manage_source_updates_menu()` derive UI states from multiple backend calls.
+- `ActionPlan`, `ActionPlanV2/V3` and `ActionResult` are typed data contracts. Their module explicitly does not execute operations, persist state, prompt operators or authorize changes. They are used by selected source-selection/provider/DLC/backup workflows, but they do not form a general execution engine for every mutating action.
+
+### Recounted UI and action metadata
+
+| Metric | Current on audit baseline |
+|---|---:|
+| Registered actions | 30 |
+| Registered read-only actions | 25 |
+| Registered mutating actions | 5 |
+| Menu catalog rows | 60 |
+| Distinct menu action IDs | 56 |
+| Shared-dispatcher rows | 32 |
+| Legacy-direct rows | 28 |
+| Read-only menu rows | 24 |
+| Mutating menu rows | 35 |
+| Destructive menu rows | 1 |
+
+All 24 catalogued read-only rows use the shared dispatcher. Eight mutating callsites are migrated (backup creation, four generation-source selector callsites, source-override editing, DLC preparation and provider selection). The remaining 27 mutating and one destructive callsites remain legacy-direct. All five registered mutating actions are TUI-only; no mutating CLI route is exposed. These counts are menu rows/callsites, not 60 unique backend workflows.
+
+### Lifecycle and safety checks
+
+**Mutations.** The five registered mutating actions have plan/confirmation and operation-specific revalidation. The provider selection workflow has a durable two-file journal and recovery path; DLC preparation has per-resource locks and typed per-resource outcomes but no durable journal; generation-source and source-override changes have lock/CAS and read-back checks, with manual recovery when post-publication verification is uncertain. These are individual workflows, not a shared transaction engine. Twenty-seven mutating menu callsites and one destructive callsite still bypass the shared action boundary; see [Mutating Action Inventory](MUTATING_ACTION_INVENTORY.md).
+
+**Backup.** Creation now has an exclusive lock, operation journal, staged archive validation, no-overwrite publication, final-path SHA-256 verification and final-path archive validation. The configured archive is explicitly not a full VPS backup: it excludes Docker volumes, database data, `/etc/letsencrypt`, firewall state and the full disk. Restore validates the archive and then deliberately exits before extraction because staged no-follow apply, durable restore journaling, rollback and recovery are not implemented. Restore must remain unavailable in the user workflow.
+
+**Uninstall.** Component removal currently discovers candidate services/paths and then fails closed before confirmation or side effects because discovery is not ownership proof; the ownership ledger/adoption mechanism is still missing. This mitigates the historical dangerous removal path but does not implement component uninstall. Self-uninstall is different and remains available: it requires the exact word `DELETE`, refuses automatic removal outside `/opt/server-deployment`, removes the project directory plus its configured state and log directory, and preserves `/var/backups/server-deployment`; its UI warns that installed services and Docker data are not touched. It is still a destructive operation because project state, including WARP/shared API-token state, is removed.
+
+**Ingress.** Provider discovery is read-only. It distinguishes candidate presence, selected provider, unit/process/listener evidence and ownership uncertainty; it does not adopt a provider or change a service. The provider contract explicitly leaves adoption unperformed. MTProxyL runtime evidence is applicable only when the report is structurally valid, fresh (15 minutes maximum) and bound to the current HAProxy configuration fingerprint. Even then, PROXY Protocol negotiation and client traffic acceptance remain UNKNOWN. Candidate discovery is not proof of installed ownership, backend readiness or live traffic.
+
+**GeoIP.** The latest descriptor-relative GeoIP filesystem work is preparatory infrastructure. The transaction context and bounded file I/O helpers are not yet integrated throughout `geoip_cache.py` apply/recovery/publication; pathname-based transaction operations remain. Do not claim transaction-wide TOCTOU closure or runtime activation.
+
+### AUD-022 — TUI hides recovery-required status for two registered mutating actions
+
+**Severity:** P2 / operation reporting and safe retry guidance  
+**Audit baseline:** `56688df78ac17b814e9a9fca946c73e5e56bb4f5`  
+**Files/functions:** `installer/manage.sh::manage_run()`; `lib/routing/generation_source.py::apply_source_selection()`; `lib/routing/protection_manager.py::main()` and `edit_domain_source_overrides()`; `lib/management/action_contracts.py::ActionResult`.
+
+**Observed behavior.** `ActionStatus.RECOVERY_REQUIRED` is contractually exit code 2. Generation-source selection returns this result if a replacement may already have occurred but read-back/permission/directory-sync verification fails. Source override editing returns it when the override may have been replaced but final verification fails. On the audit baseline, `manage_run()` classified exit 2 as recovery-required only for `routing.dlc.prepare`, `routing.sources.provider.select` and the legacy `client-update` path. The two other registered actions fell through to the generic failed banner. The source registry also incorrectly listed only `[1]` as failure codes for generation-source selection, despite its recovery-required result using 2.
+
+**Why it matters.** The backend's structured JSON still contains recovery details, but the TUI's final human-facing status does not tell the operator that the file may already have changed and must be inspected before retry. This is a misleading result classification at a potentially post-publication failure boundary.
+
+**Fix in this audit increment.** `manage_run()` now classifies exit 2 as recovery-required for `routing.generation.source.select` and `routing.sources.edit`. The registry metadata now includes exit 2 for generation-source recovery. `tests/management-actions-contract.py` checks the metadata and executes the actual extracted `manage_run()` function with a stub backend: all four plan-based recovery actions must show the recovery banner, while an unrelated read-only action returning 2 remains a generic failure. Exact-head post-fix CI is to be checked after this commit.
+
+**Regression test:** `python3 tests/management-actions-contract.py` (also part of `tests/ci-fast.sh`).
+
+### Remaining audit and implementation gates
+
+This is a repeated source audit of the highest-risk management, routing, backup, uninstall and ingress paths; it is not a completed line-by-line audit of every tracked executable. Still required: full call/dependency maps for install/profile orchestration, all TUI branches and external handoffs; full mutating-operation inventory from every screen and module; backup restore design/VM acceptance; resource ownership/adoption; configuration parser consolidation; Remnawave/eGamesAPI live contract acceptance; HAProxy/Xray/MTProxyL lifecycle fault injection; two-node cascade and WARP/MASQUE traffic acceptance. No production service, VPS, firewall or Panel was changed during this audit.

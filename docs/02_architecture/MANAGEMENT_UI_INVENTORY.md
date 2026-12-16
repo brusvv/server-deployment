@@ -652,3 +652,16 @@ The new GeoIP provider and cache-transaction modules are not registered in the a
 - Dispatcher cases, CLI parsing and JSON action metadata are still maintained separately; the registry is not the executable source of truth.
 - The callsite catalog validates managed menu labels, not the full navigation graph, state probes, visibility, subprocesses or external-tool handoffs.
 - Mutating CLI commands remain intentionally unavailable pending workflow-specific plan, approval, ownership, revalidation, journal, verification and recovery contracts.
+
+
+## Repeat audit refresh — exact source baseline `56688df78ac17b814e9a9fca946c73e5e56bb4f5` (2026-12-16)
+
+The registry/catalog counts have not changed since the preceding refresh: **30** registered actions (25 read-only, five mutating), **60** menu callsites / **56** unique action IDs, **32** shared-dispatcher rows and **28** legacy-direct rows. The catalog contains 24 read-only, 35 mutating and one destructive row. All read-only rows use the shared dispatcher; 27 mutating and one destructive callsites remain direct.
+
+The actual home menu remains the legacy nine-choice layout. The task-oriented seven-area menu is still a target, not an implementation. User migration is still in the top-level Data Transfer area, and the CLI parser, Bash dispatcher and JSON metadata remain separately maintained. The catalog does not validate the complete navigation/state-probe/external-tool graph.
+
+### TUI operation result reporting
+
+The common `manage_run()` wrapper now recognizes exit code 2 as `RECOVERY_REQUIRED` for all four plan-driven actions that expose that result: `routing.dlc.prepare`, `routing.sources.provider.select`, `routing.generation.source.select` and `routing.sources.edit`. It continues to show generic failure for unrelated actions returning 2. The generation-source registry's failure-code metadata now includes the recovery code. A focused regression executes the actual wrapper function with a stub backend and checks both sides of this distinction.
+
+The UI still computes several visibility states locally inside screen handlers. This remains a separate inspector/policy extraction task; it was not mixed into the result-reporting fix.

@@ -18,6 +18,7 @@ def main() -> None:
     assert isinstance(actions, list) and actions
 
     dispatcher = (ROOT / "installer" / "management-actions.sh").read_text(encoding="utf-8")
+    manage_entry = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
     cli = (ROOT / "installer" / "management-cli.sh").read_text(encoding="utf-8")
     menu_files = [ROOT / "installer" / "manage.sh", *sorted((ROOT / "installer" / "management" / "menus").glob("*.sh"))]
     tui = "\n".join(path.read_text(encoding="utf-8") for path in menu_files)
@@ -377,9 +378,39 @@ def main() -> None:
 
         result = action.get("result", {})
         assert result.get("success_exit_codes") == [0], action_id
-        expected_failure_codes = [1, 2] if action_id == "routing.sources.edit" else ([1, 2, 130] if action_id == "routing.sources.provider.select" else ([1, 2, 3, 130] if action_id == "routing.dlc.prepare" else [1]))
+        expected_failure_codes = {
+            "routing.generation.source.select": [1, 2],
+            "routing.sources.edit": [1, 2],
+            "routing.sources.provider.select": [1, 2, 130],
+            "routing.dlc.prepare": [1, 2, 3, 130],
+        }.get(action_id, [1])
         assert result.get("failure_exit_codes") == expected_failure_codes, action_id
         assert result.get("usage_exit_code") == 2, action_id
+
+    # Exercise the actual TUI wrapper with a stub backend that returns exit 2.
+    # Recovery-capable mutating actions must show the recovery banner; unrelated
+    # exit-2 results must remain ordinary failures.
+    manage_run_match = re.search(r"(?ms)^manage_run\\(\\) \\{\\n.*?^\\}", manage_entry)
+    assert manage_run_match, "manage_run() must remain directly testable"
+    recovery_probe = """
+_menu_t() { printf '%s' "$1"; }
+manage_pause() { :; }
+management_action() { return 2; }
+""" + manage_run_match.group(0) + "\\n"
+    for recovery_action in (
+        "routing.dlc.prepare",
+        "routing.sources.provider.select",
+        "routing.generation.source.select",
+        "routing.sources.edit",
+    ):
+        recovery_probe += f'manage_run fixture management_action "{recovery_action}"\\n'
+    recovery_probe += 'manage_run fixture management_action "system.validate"\\n'
+    recovery_result = subprocess.run(
+        ["bash", "-c", recovery_probe], capture_output=True, text=True, check=False
+    )
+    assert recovery_result.returncode == 0, (recovery_result.stdout, recovery_result.stderr)
+    assert recovery_result.stdout.count("manage_recovery_required") == 4, recovery_result.stdout
+    assert "manage_failed (exit 2)" in recovery_result.stderr, recovery_result.stderr
 
     registered = ids
     for source_name, source in (("CLI", cli), ("TUI", tui)):
