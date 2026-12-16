@@ -697,21 +697,23 @@ for failed_target in ("config", "artifact"):
         plan = build_geoip_preview_plan(
             discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
         )
-        real_replace = os.replace
-        target = config_path if failed_target == "config" else artifact_path
+        real_replace = GeoIPTransactionFS.replace
+        target_directory = "sources" if failed_target == "config" else "cache"
+        target_name = "geoip-provider.yaml" if failed_target == "config" else "geoip.dat"
         injected = {"done": False}
 
-        def fail_target_stage_rename(source, destination):
+        def fail_target_stage_rename(fs, source_directory, source_name, destination_directory, destination_name):
             if (
                 not injected["done"]
-                and Path(destination) == target
-                and ".stage." in Path(source).name
+                and destination_directory == target_directory
+                and destination_name == target_name
+                and ".stage." in source_name
             ):
                 injected["done"] = True
                 raise OSError(f"injected {failed_target} target rename failure")
-            return real_replace(source, destination)
+            return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-        with patch.object(geoip_cache_module.os, "replace", side_effect=fail_target_stage_rename):
+        with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_target_stage_rename):
             try:
                 apply_geoip_preview_plan(
                     plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -743,16 +745,16 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_file = geoip_cache_module._fsync_file
+    real_fsync_file = GeoIPTransactionFS.fsync_file
     injected = {"done": False}
 
-    def fail_first_published_target_fsync(path):
-        if Path(path) in (config_path, artifact_path) and not injected["done"]:
+    def fail_first_published_target_fsync(fs, directory, name):
+        if (directory, name) in (("sources", "geoip-provider.yaml"), ("cache", "geoip.dat")) and not injected["done"]:
             injected["done"] = True
             raise OSError("injected published target fsync failure")
-        return real_fsync_file(path)
+        return real_fsync_file(fs, directory, name)
 
-    with patch.object(geoip_cache_module, "_fsync_file", side_effect=fail_first_published_target_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_file", side_effect=fail_first_published_target_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -784,16 +786,19 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    fsync_count = {"sources": 0}
     injected = {"done": False}
 
-    def fail_backup_directory_fsync(path):
-        if Path(path) == config_path.parent and not injected["done"]:
-            injected["done"] = True
-            raise OSError("injected backup directory fsync failure")
-        return real_fsync_dir(path)
+    def fail_backup_directory_fsync(fs, directory):
+        if directory == "sources":
+            fsync_count["sources"] += 1
+            if fsync_count["sources"] == 2 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected backup directory fsync failure")
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_backup_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_backup_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -826,16 +831,16 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_unlink = geoip_cache_module.os.unlink
+    real_unlink = GeoIPTransactionFS.unlink
     injected = {"done": False}
 
-    def fail_one_backup_unlink(path, *args, **kwargs):
-        if Path(path).name.endswith(".backup") and not injected["done"]:
+    def fail_one_backup_unlink(fs, directory, name, *, missing_ok=False):
+        if name.endswith(".backup") and not injected["done"]:
             injected["done"] = True
             raise PermissionError("injected backup unlink failure")
-        return real_unlink(path, *args, **kwargs)
+        return real_unlink(fs, directory, name, missing_ok=missing_ok)
 
-    with patch.object(geoip_cache_module.os, "unlink", side_effect=fail_one_backup_unlink):
+    with patch.object(GeoIPTransactionFS, "unlink", side_effect=fail_one_backup_unlink):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -875,17 +880,17 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_replace = geoip_cache_module.os.replace
+    real_replace = GeoIPTransactionFS.replace
     injected = {"done": False}
     journal = transaction_dir / "geoip-cache.transaction.json"
 
-    def fail_prepared_journal_replace(source, destination):
-        if Path(destination) == journal and not injected["done"]:
+    def fail_prepared_journal_replace(fs, source_directory, source_name, destination_directory, destination_name):
+        if destination_directory == "geoip-transactions" and destination_name == journal.name and not injected["done"]:
             injected["done"] = True
             raise OSError("injected PREPARED journal replace failure")
-        return real_replace(source, destination)
+        return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_prepared_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_prepared_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -922,17 +927,20 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    tx_fsyncs = {"count": 0}
     injected = {"done": False}
     journal = transaction_dir / "geoip-cache.transaction.json"
 
-    def fail_prepared_journal_directory_fsync(path):
-        if Path(path) == transaction_dir and not injected["done"]:
-            injected["done"] = True
-            raise OSError("injected PREPARED journal directory fsync failure")
-        return real_fsync_dir(path)
+    def fail_prepared_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
+            tx_fsyncs["count"] += 1
+            if tx_fsyncs["count"] == 2 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected PREPARED journal directory fsync failure")
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_prepared_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_prepared_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1033,17 +1041,17 @@ with tempfile.TemporaryDirectory() as temp:
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
     journal = transaction_dir / "geoip-cache.transaction.json"
-    real_replace = geoip_cache_module.os.replace
+    real_replace = GeoIPTransactionFS.replace
     journal_replacements = {"count": 0}
 
-    def fail_applying_journal_replace(source, destination):
-        if Path(destination) == journal:
+    def fail_applying_journal_replace(fs, source_directory, source_name, destination_directory, destination_name):
+        if destination_directory == "geoip-transactions" and destination_name == journal.name:
             journal_replacements["count"] += 1
             if journal_replacements["count"] == 2:
                 raise OSError("injected APPLYING journal replace failure")
-        return real_replace(source, destination)
+        return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_applying_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", side_effect=fail_applying_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1053,7 +1061,7 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise AssertionError("GeoIP transaction ignored APPLYING journal replace failure")
 
-    assert journal_replacements["count"] >= 3, "rollback journal was not durably written"
+    assert journal_replacements["count"] == 2, "APPLYING replacement fault was not reached after PREPARED"
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not journal.exists()
@@ -1075,17 +1083,17 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
     tx_fsyncs = {"count": 0}
 
-    def fail_applying_journal_directory_fsync(path):
-        if Path(path) == transaction_dir:
+    def fail_applying_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
             tx_fsyncs["count"] += 1
-            if tx_fsyncs["count"] == 2:
+            if tx_fsyncs["count"] == 4:
                 raise OSError("injected APPLYING journal directory fsync failure")
-        return real_fsync_dir(path)
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_applying_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", side_effect=fail_applying_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
