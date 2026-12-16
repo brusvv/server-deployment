@@ -23,7 +23,7 @@ In `lib/routing/geoip_cache.py`:
 - Apply fault-injection tests are retargeted from pathname operations (`os.replace`, `_fsync_file`, `_fsync_dir`, `os.unlink`) to the descriptor-relative `GeoIPTransactionFS` methods.
 - Orphan-cleanup and lock-contention tests now exercise pinned `GeoIPTransactionFS` contexts; public apply also has root-path substitution and FD-closure regressions.
 
-The descriptor-relative lifecycle is accepted by the configured repository CI on exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`: push run `49916994236` and PR run `49917012188` both passed Fast/static and Integration/filesystem. Fast/static includes `tests/geoip-provider.py`, `tests/remnawave-user-migration-api.py`, compilation and ShellCheck. No live VPS/runtime acceptance is claimed.
+The descriptor-relative lifecycle is accepted by the configured repository CI on exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`: push run `49917789754` and PR run `49917804615` both passed Fast/static and Integration/filesystem. Fast/static includes `tests/geoip-provider.py`, `tests/remnawave-user-migration-api.py`, compilation and ShellCheck. No live VPS/runtime acceptance is claimed.
 
 ## CI evidence observed
 
@@ -32,6 +32,8 @@ The descriptor-relative lifecycle is accepted by the configured repository CI on
 - GeoIP feature branch PR run [49896537132](https://github.com/brusvv/server-deployment/actions/runs/49896537132): Fast/static SUCCESS; Integration/filesystem SUCCESS, on documentation commit `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`.
 - Descriptor-only lifecycle push run [49916994236](https://github.com/brusvv/server-deployment/actions/runs/49916994236): Fast/static SUCCESS; Integration/filesystem SUCCESS, exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`.
 - Descriptor-only lifecycle PR run [49917012188](https://github.com/brusvv/server-deployment/actions/runs/49917012188): Fast/static SUCCESS; Integration/filesystem SUCCESS, same exact code/test HEAD.
+- Bounded FD-relative directory enumeration push run [49917789754](https://github.com/brusvv/server-deployment/actions/runs/49917789754): Fast/static SUCCESS; Integration/filesystem SUCCESS, exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`.
+- Bounded FD-relative directory enumeration PR run [49917804615](https://github.com/brusvv/server-deployment/actions/runs/49917804615): Fast/static SUCCESS; Integration/filesystem SUCCESS, same exact code/test HEAD.
 - Migration/API fixtures were confirmed on main workstream HEAD `35019f3c7c8357c6a4f9125b8e070811296accb1` in run [49722414986](https://github.com/brusvv/server-deployment/actions/runs/49722414986). This is not a migration-fixture run for this GeoIP implementation branch.
 - Main PR #18 baseline: [#18](https://github.com/brusvv/server-deployment/pull/18), OPEN, Draft, mergeable; HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb`.
 - PR #30: [#30](https://github.com/brusvv/server-deployment/pull/30), OPEN, Draft, mergeable at last read; HEAD `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`. Its body was not changed in this checkpoint.
