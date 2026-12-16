@@ -850,15 +850,24 @@ def _validate_expansion_provenance(
         raise DLCExpansionError("generated whitelist source provenance is not an object")
     if source.get("dlc_checkout_verified") is not True:
         raise DLCExpansionError("generated whitelist was not expanded from a verified pinned DLC checkout")
-    current = expected_manifest or load_source_manifest(overrides_path=overrides_path)
+    current = (
+        expected_manifest
+        if expected_manifest is not None
+        else load_source_manifest(overrides_path=overrides_path)
+        if enforce_current_sources
+        else None
+    )
     expected_fields = {
-        "archive_sha256": current["source"]["archive_sha256"],
-        "guide_sha256": current["guide"]["sha256"],
-        "dlc_release": current["dlc"]["release"],
-        "dlc_commit": current["dlc"]["commit"],
-        "dlc_tags_sha256": _selected_dlc_tags_sha256(current["dlc"]["tags"]),
-        "manual_sources": current["client_whitelist"]["_manual_sources"],
-        "renderer_tags": {"xray_proxy": current["client_whitelist"]["proxy_tag"], "xray_direct": current["client_whitelist"]["direct_tag"]},
+        "archive_sha256": current["source"]["archive_sha256"] if current is not None else None,
+        "guide_sha256": current["guide"]["sha256"] if current is not None else None,
+        "dlc_release": current["dlc"]["release"] if current is not None else None,
+        "dlc_commit": current["dlc"]["commit"] if current is not None else None,
+        "dlc_tags_sha256": _selected_dlc_tags_sha256(current["dlc"]["tags"]) if current is not None else None,
+        "manual_sources": current["client_whitelist"]["_manual_sources"] if current is not None else None,
+        "renderer_tags": (
+            {"xray_proxy": current["client_whitelist"]["proxy_tag"], "xray_direct": current["client_whitelist"]["direct_tag"]}
+            if current is not None else None
+        ),
     }
     if enforce_current_sources:
         if source.get("source_overrides_sha256") != current.get("_source_overrides_sha256"):
@@ -891,7 +900,10 @@ def _validate_expansion_provenance(
     ru = source.get("ru_zone")
     if not isinstance(ru, dict) or ru.get("overlap_check") != "passed" or not isinstance(ru.get("sha256"), str) or not _SHA256_RE.fullmatch(ru["sha256"]):
         raise DLCExpansionError("generated whitelist lacks valid RU-zone overlap evidence")
-    minimum = current["validation"]["minimum_ru_zone_records"] if enforce_current_sources else 1000
+    minimum = (
+        current["validation"]["minimum_ru_zone_records"]
+        if enforce_current_sources and current is not None else 1000
+    )
     if type(ru.get("raw_record_count")) is not int or ru["raw_record_count"] < minimum or type(ru.get("unique_network_count")) is not int or ru["unique_network_count"] < minimum or ru.get("checked_proxy_cidr_count") != cidr_count:
         raise DLCExpansionError("generated whitelist RU-zone evidence is incomplete")
 
@@ -1263,6 +1275,9 @@ def load_generated_expansion(
     path: str | Path,
     *,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    expected_artifact_sha256: str | None = None,
+    expected_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> ExpandedClientList:
     """Load only a checksum-matched, provenance-bearing, RU-validated output."""
     output = Path(path).expanduser().absolute()
@@ -1281,9 +1296,20 @@ def load_generated_expansion(
                 raise DLCExpansionError(f"{label} parent must have mode 0700: {candidate.parent}")
         except OSError as exc:
             raise DLCExpansionError(f"cannot inspect {label}: {exc}") from exc
+    if expected_artifact_sha256 is not None and not _SHA256_RE.fullmatch(expected_artifact_sha256):
+        raise DLCExpansionError("expected candidate artifact SHA-256 is invalid")
+    if expected_sidecar_sha256 is not None and not _SHA256_RE.fullmatch(expected_sidecar_sha256):
+        raise DLCExpansionError("expected candidate provenance SHA-256 is invalid")
     try:
-        raw = output.read_bytes()
-        manifest = json.loads(sidecar.read_text(encoding="utf-8"))
+        raw = _tx_read(output, "generated whitelist")
+        sidecar_raw = _tx_read(sidecar, "whitelist provenance")
+        if raw is None or sidecar_raw is None:
+            raise DLCExpansionError("generated whitelist or provenance is missing")
+        if expected_artifact_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_artifact_sha256:
+            raise DLCExpansionError("generated whitelist differs from the confirmed Client Whitelist candidate")
+        if expected_sidecar_sha256 is not None and hashlib.sha256(sidecar_raw).hexdigest() != expected_sidecar_sha256:
+            raise DLCExpansionError("generated provenance differs from the confirmed Client Whitelist candidate")
+        manifest = json.loads(sidecar_raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise DLCExpansionError(f"cannot read generated whitelist or provenance: {exc}") from exc
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
@@ -1366,6 +1392,7 @@ def load_generated_expansion(
         exact_count=len(exact),
         cidr_count=len(networks),
         overrides_path=overrides_path,
+        enforce_current_sources=enforce_current_sources,
     )
     if not suffix and not exact and not networks:
         raise DLCExpansionError("generated whitelist is empty")
