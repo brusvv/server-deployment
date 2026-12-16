@@ -169,8 +169,8 @@ assert absent.to_config_observation().observed_state == ConfigFileState.ABSENT
 with tempfile.TemporaryDirectory() as temporary:
     data = Path(temporary) / "data"
     data.mkdir()
-    root_bytes = b"domain:example.com\\ninclude:child\\n"
-    child_bytes = b"full:login.example.com\\n"
+    root_bytes = b"domain:example.com\ninclude:child\n"
+    child_bytes = b"full:login.example.com\n"
     (data / "root").write_bytes(root_bytes)
     (data / "child").write_bytes(child_bytes)
     observations = []
@@ -192,11 +192,11 @@ with tempfile.TemporaryDirectory() as temporary:
 
     # The shared bounded reader exposes the same identity contract for tracked inputs.
     manual = data / "manual.txt"
-    manual.write_bytes(b"domain:manual.example\\n")
+    manual.write_bytes(b"domain:manual.example\n")
     raw, identity = _read_regular_file_snapshot(
         manual, max_size=1024, label="test manual source"
     )
-    assert raw == b"domain:manual.example\\n"
+    assert raw == b"domain:manual.example\n"
     assert identity["sha256"] == hashlib.sha256(raw).hexdigest()
     assert identity["inode"] == manual.stat().st_ino
     assert identity["size_bytes"] == len(raw)
