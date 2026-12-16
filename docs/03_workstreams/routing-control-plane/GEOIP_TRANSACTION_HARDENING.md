@@ -77,7 +77,8 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Cover partial rollback where the first target is restored and the second restore publication fails; retry from `RECOVERY_REQUIRED` restores the complete pair while preserving recovery material.
 - [x] Cover journal replace that publishes and then reports failure, journal file-fsync failure after rename, and cleanup unlink followed by directory-fsync failure with idempotent retry.
 - [x] Cover the full terminal-recovery path when backup unlink succeeds but directory fsync fails: keep the `ROLLED_BACK` journal and complete cleanup on retry.
-- [ ] Complete the remaining cleanup-boundary matrix (journal unlink/fsync, stage/restore cleanup, backup cleanup across both directories) and exercise full recovery decisions after each uncertain journal-publication outcome.
+- [x] Complete cleanup-boundary coverage for stage and restore unlink/fsync uncertainty, backup cleanup in both target directories, and final journal unlink/fsync uncertainty. Confirm retries are idempotent and journal removal occurs only after all transaction resources have been processed.
+- [ ] Exercise full recovery decisions after each uncertain journal-publication outcome, including PREPARED/APPLYING phase transitions and process interruption between publication and target mutation.
 - [ ] Integrate the recovery path only after the remaining crash matrix is green.
 
 The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
@@ -103,7 +104,7 @@ Retain and adapt tests for:
 - hard-linked journal and rollback backup rejection;
 - recovery retry after partial rollback, including a failure after the first target has already been restored;
 - journal publication uncertainty when replace reports failure after publishing, and when file fsync fails after rename;
-- cleanup unlink followed by directory-fsync failure (retry must be idempotent);
+- cleanup unlink followed by directory-fsync failure for stage, restore and backup resources (retry must be idempotent);\n- backup cleanup fsync uncertainty independently in both `sources` and `cache`;\n- final journal unlink followed by transaction-directory fsync failure, proving journal removal is the final cleanup boundary;
 - full `ROLLED_BACK` recovery retry after a backup was unlinked but its directory fsync reported failure;
 - terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
