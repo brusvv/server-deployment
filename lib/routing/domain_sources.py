@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from routing.client_whitelist_candidate import ordered_lock_lease
 from routing.common.models import (
     DomainRule,
     NetworkRule,
@@ -308,31 +309,33 @@ def write_source_override(
         sort_keys=False,
         default_flow_style=False,
     ).encode("utf-8")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    lock_path = parent / ".client-whitelist-overrides.lock"
+    with ordered_lock_lease((lock_path,)):
+        descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-        final_info = target.stat()
-        if (
-            target.read_bytes() != content
-            or not stat.S_ISREG(final_info.st_mode)
-            or stat.S_IMODE(final_info.st_mode) != 0o600
-        ):
-            raise DomainSourceError("domain source override failed final read-back or permission verification")
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.chmod(target, 0o600)
+            directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            final_info = target.stat()
+            if (
+                target.read_bytes() != content
+                or not stat.S_ISREG(final_info.st_mode)
+                or stat.S_IMODE(final_info.st_mode) != 0o600
+            ):
+                raise DomainSourceError("domain source override failed final read-back or permission verification")
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
     return hashlib.sha256(content).hexdigest()
