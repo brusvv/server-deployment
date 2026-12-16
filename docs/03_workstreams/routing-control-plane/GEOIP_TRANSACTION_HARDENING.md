@@ -63,6 +63,7 @@ Target layout validation must be split into a pure lexical/plan validation stage
 
 ### 1. Add missing descriptor primitives and focused tests
 
+- [x] Verify constructor traversal remains anchored to the pinned state-root FD if its pathname is replaced before opening `routing`; verify a failed partial `GeoIPTransactionFS` initialization closes every acquired child descriptor.
 - [x] Apply the private-directory owner/mode policy when the requested path is `/` itself; the empty component walk must not bypass final-component validation. Add a regression test for `open_directory('/', private=True)`.
 Only add primitives that the transaction implementation needs (for example safe mode validation or a bounded regular-file metadata helper). Each primitive must have tests for symlink, FIFO, hard-link and pathname replacement behavior where applicable.
 
