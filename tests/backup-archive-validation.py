@@ -63,6 +63,7 @@ def check_cli(path: pathlib.Path, expected: bool, language: str | None = None) -
         text=True,
         check=False,
         env=env,
+        timeout=5,
     )
     assert (result.returncode == 0) is expected, (
         f"{path.name}: expected valid={expected}, got {result.returncode}\n"
@@ -222,6 +223,11 @@ def main() -> None:
         archive_link = folder / "archive-link.tar.gz"
         archive_link.symlink_to(valid)
         check_cli(archive_link, False)
+
+        # Opening a special archive path must fail promptly rather than block on a FIFO.
+        archive_fifo = folder / "archive-fifo.tar.gz"
+        os.mkfifo(archive_fifo)
+        check_cli(archive_fifo, False)
 
         suid = folder / "suid.tar.gz"
         make_archive(suid, [("opt/remnawave/unsafe-binary", b"payload", "suid_file")])
