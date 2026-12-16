@@ -41,7 +41,7 @@ Do not combine these four tasks into one change. In particular, do not move the 
 
 ## Implementation progress — current branch
 
-Latest pushed implementation HEAD: `e718da26b47623209f771157e2f891c8c8ab8bd4`.
+Latest implementation is on branch `feature/client-whitelist-all-input-plan`; read the exact branch HEAD before acceptance.
 
 Implemented in `lib/routing/whitelist/dlc.py`:
 
@@ -51,6 +51,8 @@ Implemented in `lib/routing/whitelist/dlc.py`:
 - Recursive DLC expansion can optionally return an observation for each actually consumed tag file, including recursively included files. Existing two-value return behavior is preserved.
 - Manifest, provider config and domain overrides can optionally append snapshot observations through `load_source_manifest(input_observations=...)`. Existing raw-content call contracts remain supported.
 - RU-zone overlap validation now parses the bytes returned by the bounded snapshot reader and returns that file identity alongside record/overlap counts.
+- Added `render_expansion(expanded, generated_at=...)`, a pure renderer returning exact artifact and sidecar bytes without publication. `write_expansion()` now uses it.
+- `_load_generation_manifest()` forwards the observation collector; `source_preview()` returns manifest/provider/override, tracked manual, recursively included DLC and RU-zone observations.
 
 Implemented in `lib/routing/protection_manager.py`:
 
@@ -59,7 +61,7 @@ Implemented in `lib/routing/protection_manager.py`:
 
 Tests:
 
-- `tests/client-whitelist-plan.py` covers recursive include observations and the common snapshot reader.
+- `tests/client-whitelist-plan.py` covers recursive include observations, the common snapshot reader and deterministic pure-renderer output for a fixed timestamp.
 - The first CI run at `1583c473` failed because the new test fixture encoded literal backslash-n sequences instead of newline characters. The fixture was corrected in commit `8857780`.
 - Integration/filesystem passed on the earlier run, while Fast/static failed only at the new fixture assertion.
 - Subsequent commits `caf54d5`, `f580c08`, `5e186cc` and `e718da2` extended the input snapshot work. CI for the latest HEAD must be treated as pending until exact-head jobs finish.
