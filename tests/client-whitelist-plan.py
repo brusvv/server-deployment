@@ -29,6 +29,7 @@ from routing.whitelist.dlc import (  # noqa: E402
     _read_regular_file_snapshot,
 )
 from routing.whitelist import api as whitelist_api  # noqa: E402
+from routing import protection_manager as protection_manager  # noqa: E402
 
 H = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
 COMMIT = "a" * 40
@@ -257,5 +258,98 @@ for kwargs in ({}, {"expanded_list_path": "published.txt", "expanded_data": expa
         pass
     else:
         raise AssertionError("Panel preview accepted an ambiguous candidate source")
+
+# The manager composes the candidate, typed source observations and lifecycle state without publication.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    manifest = {"dlc": {"release": "pinned-ref", "commit": COMMIT}}
+    generation_context = {
+        "source": "local",
+        "label": "Local source",
+        "repository_root": str(root),
+    }
+    manifest_observation = {
+        "config_id": "routing.sources.manifest",
+        "path": str(root / "manifest.yaml"),
+        "file_type": "regular",
+        "device": 1,
+        "inode": 2,
+        "mode": 0o644,
+        "size_bytes": 12,
+        "sha256": H("manifest"),
+    }
+
+    def _load_manager_manifest(**kwargs):
+        kwargs["input_observations"].append(manifest_observation)
+        return manifest, generation_context
+
+    def _git_result(_repo, *args):
+        if args[:2] == ("remote", "get-url"):
+            return "https://github.com/v2fly/domain-list-community.git"
+        if args[:2] == ("rev-parse", "--verify"):
+            return COMMIT
+        return ""
+
+    def _absent_manager_file(path, *, config_id, label, max_size=4 * 1024 * 1024):
+        return InputFileIdentity(
+            config_id=config_id,
+            path=str(Path(path).absolute()),
+            observed_state=ConfigFileState.ABSENT,
+            file_type="absent",
+        )
+
+    active_panel_preview = {
+        "delivery_fingerprint": H("delivery"),
+        "client_whitelist_preview": {
+            "plan_sha256": H("template-plan"),
+            "templates": [{
+                "format": "xray",
+                "template_type": "XRAY",
+                "name": "default-xray",
+                "uuid": "template-xray",
+                "before_sha256": H("before"),
+                "after_sha256": H("after"),
+            }],
+        },
+    }
+
+    def _build_manager_plan(lifecycle_status):
+        with (
+            patch.object(protection_manager, "_load_generation_manifest", side_effect=_load_manager_manifest),
+            patch.object(protection_manager, "verify_dlc_checkout", return_value=root / "data"),
+            patch.object(protection_manager, "expand_client_whitelist", return_value=expanded_fixture),
+            patch.object(protection_manager, "_git", side_effect=_git_result),
+            patch.object(protection_manager, "_client_whitelist_optional_file_observation", side_effect=_absent_manager_file),
+            patch.object(protection_manager, "render_expansion", return_value=(b"candidate", b"sidecar")),
+            patch.object(protection_manager.client_whitelist_lifecycle, "status", return_value={"status": lifecycle_status}),
+            patch.object(protection_manager.client_protection, "preview_active_client_protection", return_value=active_panel_preview) as panel_preview,
+        ):
+            plan = protection_manager.preview_whitelist_plan(
+                repo_dir=root,
+                ru_zone=root / "ru.zone",
+                output=root / "generated.txt",
+                lifecycle_state_file=root / "lifecycle.json",
+                generated_at="2026-12-17T12:00:00+00:00",
+            )
+            return plan, panel_preview
+
+    off_plan, off_panel_preview = _build_manager_plan("OFF")
+    assert off_plan.lifecycle_status == "OFF"
+    assert off_plan.delivery_fingerprint is None
+    assert off_plan.template_targets == ()
+    assert off_plan.candidate_artifact_sha256 == H("candidate")
+    assert off_plan.candidate_sidecar_sha256 == H("sidecar")
+    assert off_plan.verify_digest()
+    off_panel_preview.assert_not_called()
+
+    active_plan, active_panel_preview_call = _build_manager_plan("ACTIVE")
+    assert active_plan.lifecycle_status == "ACTIVE"
+    assert active_plan.delivery_fingerprint == H("delivery")
+    assert active_plan.template_plan_sha256 == H("template-plan")
+    assert len(active_plan.template_targets) == 1
+    assert active_plan.template_targets[0].format == "xray"
+    assert active_plan.verify_digest()
+    assert active_panel_preview_call.call_args.kwargs["expanded_data"] is expanded_fixture
+
 
 print("Client Whitelist preview-plan contract tests passed.")
