@@ -378,6 +378,8 @@ def sync_active_client_whitelist(
     expanded_list_path: str | Path = DEFAULT_EXPANDED_LIST,
     *,
     confirm_fn: Callable[[dict[str, Any]], bool] | None = None,
+    expected_plan_fingerprint: str | None = None,
+    expected_delivery_fingerprint: str | None = None,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
     host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
@@ -479,6 +481,22 @@ def sync_active_client_whitelist(
     changed_templates = plan.get("changed_templates")
     if type(changed_templates) is not int or changed_templates < 0:
         raise ClientProtectionError("active Client Whitelist preview returned an invalid change count")
+    if (
+        expected_plan_fingerprint is not None
+        and plan["plan_sha256"] != expected_plan_fingerprint
+    ):
+        raise ClientProtectionError(
+            "Panel template plan changed after the confirmed Client Whitelist candidate; "
+            "no template PATCH was attempted"
+        )
+    if (
+        expected_delivery_fingerprint is not None
+        and preview["delivery_fingerprint"] != expected_delivery_fingerprint
+    ):
+        raise ClientProtectionError(
+            "Subscription Settings delivery rules changed after the confirmed Client Whitelist candidate; "
+            "no template PATCH was attempted"
+        )
 
     if changed_templates and confirm_fn is not None and not confirm_fn(preview):
         return {
