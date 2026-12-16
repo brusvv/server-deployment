@@ -288,6 +288,7 @@ def load_source_manifest(
     manifest_raw: bytes | object = _READ_FROM_PATH,
     provider_config_raw: bytes | None | object = _READ_FROM_PATH,
     overrides_raw: bytes | None | object = _READ_FROM_PATH,
+    input_observations: list[dict[str, Any]] | None = None,
 ) -> dict:
     """Load and validate the reviewed source inventory and pinned DLC ref."""
     manifest_path = Path(path)
@@ -296,9 +297,12 @@ def load_source_manifest(
         raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
     try:
         if manifest_raw is _READ_FROM_PATH:
-            if manifest_path.stat().st_size > 256 * 1024:
-                raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-            manifest_text = manifest_path.read_text(encoding="utf-8")
+            manifest_bytes, manifest_identity = _read_regular_file_snapshot(
+                manifest_path, max_size=256 * 1024, label="Client Whitelist source manifest"
+            )
+            if input_observations is not None:
+                input_observations.append({"config_id": "routing.sources.manifest", **manifest_identity})
+            manifest_text = manifest_bytes.decode("utf-8")
         else:
             if not isinstance(manifest_raw, bytes):
                 raise DLCExpansionError("source manifest raw content must be bytes")
@@ -313,7 +317,23 @@ def load_source_manifest(
 
     try:
         if provider_config_raw is _READ_FROM_PATH:
-            provider_config, provider_digest = load_provider_config(provider_config_path)
+            try:
+                provider_bytes, provider_identity = _read_regular_file_snapshot(
+                    Path(provider_config_path), max_size=64 * 1024, label="domain provider config"
+                )
+            except DLCExpansionError as exc:
+                if isinstance(exc.__cause__, FileNotFoundError):
+                    provider_bytes, provider_identity = None, None
+                else:
+                    raise
+            provider_config, provider_digest = load_provider_config(
+                provider_config_path, raw_content=provider_bytes
+            )
+            if input_observations is not None:
+                input_observations.append({
+                    "config_id": "routing.sources.provider",
+                    **(provider_identity or {"path": str(provider_config_path), "file_type": "absent"}),
+                })
         else:
             provider_config, provider_digest = load_provider_config(
                 provider_config_path, raw_content=provider_config_raw
@@ -459,7 +479,23 @@ def load_source_manifest(
     if overrides_path is not None:
         try:
             if overrides_raw is _READ_FROM_PATH:
-                effective = apply_source_override(root, path=overrides_path)
+                try:
+                    override_bytes, override_identity = _read_regular_file_snapshot(
+                        Path(overrides_path), max_size=256 * 1024, label="Client Whitelist source overrides"
+                    )
+                except DLCExpansionError as exc:
+                    if isinstance(exc.__cause__, FileNotFoundError):
+                        override_bytes, override_identity = None, None
+                    else:
+                        raise
+                effective = apply_source_override(
+                    root, path=overrides_path, raw_content=override_bytes
+                )
+                if input_observations is not None:
+                    input_observations.append({
+                        "config_id": "routing.sources.overrides",
+                        **(override_identity or {"path": str(overrides_path), "file_type": "absent"}),
+                    })
             else:
                 effective = apply_source_override(
                     root, path=overrides_path, raw_content=overrides_raw
