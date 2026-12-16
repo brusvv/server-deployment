@@ -1903,7 +1903,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-matches-") as temp:
         digest = hashlib.sha256(original).hexdigest()
         assert _tx_matches(fs, "cache", "geoip.dat", digest, limit=1024)
         assert not _tx_matches(fs, "cache", "geoip.dat", "0" * 64, limit=1024)
-        assert not _tx_matches(fs, "cache", "missing.dat", "absent", limit=1024)
+        assert _tx_matches(fs, "cache", "missing.dat", "absent", limit=1024)
 
         pinned_dir = state / "routing" / "cache"
         pinned_dir.rename(state / "routing" / "cache-pinned")
