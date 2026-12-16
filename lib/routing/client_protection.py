@@ -180,6 +180,9 @@ def preview_active_client_protection(
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     subscription_api_call_fn: Callable | None = None,
     template_api_call_fn: Callable | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Read-only combined view of Response Rules and selected client templates."""
     _settings_panel, settings = _load_settings_snapshot(
@@ -248,6 +251,9 @@ def preview_active_client_protection(
         selectors_file=selectors_file,
         sidecar_file=sidecar_file,
         api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
     )
     plan_by_format = {
         item["format"]: item for item in plan.get("templates", [])
@@ -380,6 +386,9 @@ def sync_active_client_whitelist(
     confirm_fn: Callable[[dict[str, Any]], bool] | None = None,
     expected_plan_fingerprint: str | None = None,
     expected_delivery_fingerprint: str | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
     host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
@@ -438,6 +447,9 @@ def sync_active_client_whitelist(
             selectors_file=selectors_file,
             sidecar_file=sidecar_file,
             api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
         )
         if plan.get("total_templates") != len(formats):
             raise ClientProtectionError(
@@ -465,6 +477,9 @@ def sync_active_client_whitelist(
             sidecar_file=sidecar_file,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
         )
         if preview.get("status") != "READY":
             reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
@@ -518,6 +533,9 @@ def sync_active_client_whitelist(
         "state_file": lifecycle_state_file,
         "subscription_api_call_fn": subscription_api_call_fn,
         "template_api_call_fn": template_api_call_fn,
+        "expected_candidate_artifact_sha256": expected_candidate_artifact_sha256,
+        "expected_candidate_sidecar_sha256": expected_candidate_sidecar_sha256,
+        "enforce_current_sources": enforce_current_sources,
     }
     if explicit_all_formats:
         lifecycle_options["formats_override"] = formats
