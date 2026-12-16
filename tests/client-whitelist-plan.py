@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ from routing.client_whitelist_plan import (  # noqa: E402
     InputFileIdentity,
     TemplateTargetObservation,
 )
+from routing.whitelist.dlc import expand_dlc_tags, _read_regular_file_snapshot  # noqa: E402
 
 H = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
 COMMIT = "a" * 40
@@ -161,5 +163,42 @@ absent = InputFileIdentity(
     file_type="absent",
 )
 assert absent.to_config_observation().observed_state == ConfigFileState.ABSENT
+
+
+# Recursive DLC expansion reports the exact files and bytes consumed by parsing.
+with tempfile.TemporaryDirectory() as temporary:
+    data = Path(temporary) / "data"
+    data.mkdir()
+    root_bytes = b"domain:example.com\\ninclude:child\\n"
+    child_bytes = b"full:login.example.com\\n"
+    (data / "root").write_bytes(root_bytes)
+    (data / "child").write_bytes(child_bytes)
+    observations = []
+    suffix, exact = expand_dlc_tags(
+        ["root"], data, file_observations=observations
+    )
+    assert suffix == ["example.com"]
+    assert exact == ["login.example.com"]
+    assert [item["tag"] for item in observations] == ["root", "child"]
+    by_tag = {item["tag"]: item for item in observations}
+    for tag, raw in (("root", root_bytes), ("child", child_bytes)):
+        observed = by_tag[tag]
+        assert observed["sha256"] == hashlib.sha256(raw).hexdigest()
+        assert observed["size_bytes"] == len(raw)
+        assert observed["file_type"] == "regular"
+        assert observed["device"] >= 0 and observed["inode"] > 0
+        assert observed["mode"] >= 0
+        assert Path(observed["path"]).name == tag
+
+    # The shared bounded reader exposes the same identity contract for tracked inputs.
+    manual = data / "manual.txt"
+    manual.write_bytes(b"domain:manual.example\\n")
+    raw, identity = _read_regular_file_snapshot(
+        manual, max_size=1024, label="test manual source"
+    )
+    assert raw == b"domain:manual.example\\n"
+    assert identity["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert identity["inode"] == manual.stat().st_ino
+    assert identity["size_bytes"] == len(raw)
 
 print("Client Whitelist preview-plan contract tests passed.")
