@@ -7,9 +7,11 @@ must publish the candidate bytes through the existing artifact transaction.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -132,6 +134,68 @@ class FileFingerprint:
         if not isinstance(value, dict) or set(value) != keys:
             raise CandidateError("file fingerprint has an invalid shape")
         return cls(**value)
+
+
+@contextmanager
+def ordered_lock_lease(paths: Iterable[str | Path]):
+    """Acquire a caller-ordered set of private lock files and release in reverse.
+
+    The caller defines the global resource order. Every writer of a managed
+    resource must use the matching lock path; an unrelated new lock does not
+    serialize a writer that ignores it.
+    """
+    lock_paths = tuple(Path(item).expanduser().absolute() for item in paths)
+    if len(set(lock_paths)) != len(lock_paths):
+        raise CandidateError("ordered lock lease contains duplicate paths")
+    if any(not path.name or path.name in {".", ".."} for path in lock_paths):
+        raise CandidateError("ordered lock lease contains an invalid lock path")
+
+    descriptors: list[int] = []
+    try:
+        for path in lock_paths:
+            _reject_symlink_components(path)
+            try:
+                parent = path.parent.stat()
+            except OSError as exc:
+                raise CandidateError(f"cannot inspect lock directory {path.parent}: {exc}") from exc
+            if (
+                not stat.S_ISDIR(parent.st_mode)
+                or stat.S_IMODE(parent.st_mode) != 0o700
+                or parent.st_uid != os.geteuid()
+            ):
+                raise CandidateError(
+                    f"lock directory must be owned by the current operator with mode 0700: {path.parent}"
+                )
+            try:
+                descriptor = os.open(
+                    path,
+                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_CLOEXEC", 0),
+                    0o600,
+                )
+            except OSError as exc:
+                raise CandidateError(f"cannot open ordered lock {path}: {exc}") from exc
+            try:
+                info = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise CandidateError(f"ordered lock is not a private regular single-link file: {path}")
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                descriptors.append(descriptor)
+            except Exception:
+                os.close(descriptor)
+                raise
+        yield
+    finally:
+        for descriptor in reversed(descriptors):
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
 
 
 def observe_file(
@@ -577,6 +641,7 @@ __all__ = [
     "FileFingerprint",
     "load_candidate",
     "observe_file",
+    "ordered_lock_lease",
     "persist_candidate",
     "revalidate_observations",
 ]
