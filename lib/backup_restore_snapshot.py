@@ -111,6 +111,19 @@ def _open_dir_chain(
         raise
 
 
+def _chain_metadata(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Accept the planner's path+metadata chain records, not arbitrary paths."""
+    result: list[dict[str, Any]] = []
+    for item in chain:
+        if not isinstance(item, dict):
+            raise RestoreSnapshotError("approved parent-chain record is malformed")
+        metadata = item.get("metadata", item)
+        if not isinstance(metadata, dict):
+            raise RestoreSnapshotError("approved parent-chain metadata is malformed")
+        result.append(metadata)
+    return result
+
+
 def _same_metadata(actual: os.stat_result, expected: dict[str, Any], path: str) -> None:
     if _metadata(actual) != expected:
         raise RestoreSnapshotError(f"destination metadata/fingerprint changed since preview: {path}")
@@ -201,7 +214,7 @@ def _snapshot_resource(
         if not parent_expected:
             raise RestoreSnapshotError(f"missing-parent plan lacks parent identity evidence: {path}")
         existing_parent_parts = relative_parts[: max(0, len(parent_expected) - 1)]
-        nested_expected = parent_expected[1:]
+        nested_expected = _chain_metadata(parent_expected[1:])
         parent_fd, _ = _open_dir_chain(
             root_record["fd"], existing_parent_parts, nested_expected,
             expected_device=root_record["identity"]["device"],
