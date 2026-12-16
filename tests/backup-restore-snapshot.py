@@ -35,7 +35,7 @@ def make_archive(path: Path) -> None:
         payload = b"new-settings-from-archive\n"
         member = tarfile.TarInfo("opt/app/nested/settings.yml")
         member.size = len(payload)
-        member.mode = 0o4755
+        member.mode = 0o644  # Permitted archive mode is still not the snapshot target mode.
         member.uid = 12345
         member.gid = 23456
         archive.addfile(member, io.BytesIO(payload))
