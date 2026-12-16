@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any, Callable
 
 import yaml
@@ -57,8 +58,6 @@ def _serialized_lifecycle(function):
             with ordered_lock_lease((lock_path,)):
                 return function(*args, **kwargs)
         except ClientWhitelistLifecycleError:
-            raise
-        except Exception as exc:
             raise
     return wrapper
 
