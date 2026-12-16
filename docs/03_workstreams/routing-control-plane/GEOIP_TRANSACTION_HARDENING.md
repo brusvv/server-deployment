@@ -76,6 +76,7 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Cover `PREPARED` cleanup, `APPLYING` rollback, `COMMITTED` mismatch preservation and retry after terminal cleanup failure.
 - [x] Cover partial rollback where the first target is restored and the second restore publication fails; retry from `RECOVERY_REQUIRED` restores the complete pair while preserving recovery material.
 - [x] Cover journal replace that publishes and then reports failure, journal file-fsync failure after rename, and cleanup unlink followed by directory-fsync failure with idempotent retry.
+- [x] Cover the full terminal-recovery path when backup unlink succeeds but directory fsync fails: keep the `ROLLED_BACK` journal and complete cleanup on retry.
 - [ ] Complete the remaining cleanup-boundary matrix (journal unlink/fsync, stage/restore cleanup, backup cleanup across both directories) and exercise full recovery decisions after each uncertain journal-publication outcome.
 - [ ] Integrate the recovery path only after the remaining crash matrix is green.
 
@@ -103,6 +104,7 @@ Retain and adapt tests for:
 - recovery retry after partial rollback, including a failure after the first target has already been restored;
 - journal publication uncertainty when replace reports failure after publishing, and when file fsync fails after rename;
 - cleanup unlink followed by directory-fsync failure (retry must be idempotent);
+- full `ROLLED_BACK` recovery retry after a backup was unlinked but its directory fsync reported failure;
 - terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
 - process interruption at every durable boundary.
