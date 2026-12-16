@@ -37,6 +37,14 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
             elif kind == "fifo":
                 info.type = tarfile.FIFOTYPE
                 archive.addfile(info)
+            elif kind == "char":
+                info.type = tarfile.CHRTYPE
+                info.devmajor = 1
+                info.devminor = 3
+                archive.addfile(info)
+            elif kind == "unknown":
+                info.type = b"X"
+                archive.addfile(info)
             else:
                 if kind == "suid_file":
                     info.mode = 0o4755
@@ -155,6 +163,8 @@ def main() -> None:
             ("opt/remnawave/link", b"../../etc", "symlink"),
             ("opt/remnawave/hardlink", b"opt/remnawave/docker-compose.yml", "hardlink"),
             ("opt/remnawave/fifo", b"", "fifo"),
+            ("opt/remnawave/device", b"", "char"),
+            ("opt/remnawave/unknown", b"", "unknown"),
         ]
         for index, entry in enumerate(malicious):
             archive = folder / f"bad-{index}.tar.gz"
