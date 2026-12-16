@@ -1196,6 +1196,10 @@ def _ensure_private_candidate_directory(path: str | Path) -> Path:
         raise ProtectionManagerError(f"cannot prepare private Client Whitelist directory {target}: {exc}") from exc
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
         raise ProtectionManagerError(f"Client Whitelist directory must be owned by the current operator: {target}")
+    if info.st_mode & stat.S_ISVTX or info.st_mode & stat.S_IWOTH:
+        raise ProtectionManagerError(
+            f"refusing to change permissions on a shared or world-writable directory: {target}"
+        )
     if stat.S_IMODE(info.st_mode) != 0o700:
         try:
             os.chmod(target, 0o700)
