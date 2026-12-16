@@ -220,6 +220,55 @@ def _read_regular_file(
         os.close(fd)
 
 
+def _digest_regular_file(
+    parent_fd: int,
+    name: str,
+    label: str,
+    *,
+    max_bytes: int,
+    expected_mode: int = 0o600,
+) -> tuple[int, str]:
+    if not isinstance(name, str) or not name or "/" in name or name in (".", ".."):
+        raise RestoreRecoveryInspectionError(f"invalid {label} basename")
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(name, flags, dir_fd=parent_fd)
+    except OSError as exc:
+        raise RestoreRecoveryInspectionError(f"cannot safely open {label}: {exc}") from exc
+    try:
+        before = os.fstat(fd)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != expected_mode
+            or before.st_size < 0
+            or before.st_size > max_bytes
+        ):
+            raise RestoreRecoveryInspectionError(f"{label} has unsafe type, owner, mode, link count or size")
+        digest = hashlib.sha256()
+        offset = 0
+        while offset < before.st_size:
+            chunk = os.pread(fd, min(CHUNK_SIZE, before.st_size - offset), offset)
+            if not chunk:
+                raise RestoreRecoveryInspectionError(f"{label} was truncated while hashing")
+            digest.update(chunk)
+            offset += len(chunk)
+        if os.pread(fd, 1, before.st_size):
+            raise RestoreRecoveryInspectionError(f"{label} grew while hashing")
+        after = os.fstat(fd)
+        if (
+            _identity(after) != _identity(before)
+            or after.st_size != before.st_size
+            or after.st_mtime_ns != before.st_mtime_ns
+            or after.st_ctime_ns != before.st_ctime_ns
+        ):
+            raise RestoreRecoveryInspectionError(f"{label} changed while being hashed")
+        return before.st_size, digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
 def _verify_snapshot(
     snapshot_fd: int,
     event: dict[str, Any],
@@ -297,7 +346,7 @@ def _verify_snapshot(
         if blob_name != expected_blob or blob_name in expected_blobs:
             raise RestoreRecoveryInspectionError(f"snapshot has an unsafe or duplicate blob reference: {blob_name!r}")
         expected_blobs.add(blob_name)
-        blob_data, _ = _read_regular_file(
+        blob_size, blob_digest = _digest_regular_file(
             snapshot_fd,
             blob_name,
             f"snapshot blob {blob_name}",
@@ -309,9 +358,9 @@ def _verify_snapshot(
             not isinstance(size, int)
             or isinstance(size, bool)
             or size < 0
-            or size != len(blob_data)
+            or size != blob_size
             or not isinstance(digest, str)
-            or _sha256(blob_data) != digest
+            or blob_digest != digest
             or digest != planned["before"].get("content_sha256")
         ):
             raise RestoreRecoveryInspectionError(f"snapshot blob {blob_name} does not match the recorded before-state")
