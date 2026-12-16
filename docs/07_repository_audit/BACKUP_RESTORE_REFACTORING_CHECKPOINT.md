@@ -221,7 +221,7 @@ Observe:
 
 Revalidate re-runs Observe against the same archive FD and exact allowed-root specification. Any changed archive, root identity, parent identity, target content, target type, owner/group/mode, link count or relevant timestamps changes the plan digest and returns a stale-plan refusal. The caller must obtain and confirm a new plan; no implicit plan mutation is performed.
 
-The current plan deliberately reports `apply_ready=false` even when all observations match. The Restore-specific current-state backup, durable Restore journal, destination-local publication, ownership policy for newly created resources, apply, rollback and recovery are not implemented. This planner proves only read-only observation and stale-plan detection; it is not an authorization to mutate destinations.
+The current plan deliberately reports `apply_ready=false` even when all observations match. The verified current-state snapshot and shared Restore journal/prepare lifecycle are implemented in §§5.8–5.10, but this planner remains a read-only observation component and is not an authorization to mutate destinations. Destination publication/apply, rollback, idempotent crash recovery, interactive confirmation and ownership policy for newly created resources are still outstanding.
 
 ### 5.8 Private current-state snapshot added on the work branch
 
@@ -415,6 +415,8 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Plan | archive digest change after preview | In-place mutation of the already-open archive object is tested and fails revalidation |
 | Plan | stale confirmation rejection | Read-only plan revalidation rejects stale digests; interactive confirmation flow MISSING |
 | Plan | unapproved target outside allowlist | Validator allowlist plus plan-level file-root-descendant rejection |
+| Journal | Restore event ordering and PREPARED/APPLYING/recovery/terminal transitions | Implemented and tested; does not yet persist artifact parent locations/identities or execute crash recovery |
+| Prepare | start → snapshot → stage → PREPARED ordering and failure evidence | Implemented and fixture-tested; apply_ready remains false |
 | Staging | stage write failure / ENOSPC | Injected write failure is tested and partial evidence retained; ENOSPC-specific simulation MISSING |
 | Staging | stage fsync failure | Injected fsync failure is tested and partial evidence retained |
 | Staging | stage path/parent substitution | Final staging directory entry identity is checked; concurrent substitution injection MISSING |
