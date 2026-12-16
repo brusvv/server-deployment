@@ -1048,4 +1048,43 @@ with tempfile.TemporaryDirectory() as temp:
     assert digest1 == digest2
     assert load_generated_expansion(artifact_path)
 
+# An immutable candidate publishes its exact preview bytes and uses content CAS
+# under the artifact lock; a stale second apply cannot replace the first result.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    expanded = load_generated_expansion(artifact_path)
+    artifact_bytes, sidecar_bytes = dlc_module.render_expansion_candidate(
+        expanded,
+        generated_at="2026-12-17T00:00:00+00:00",
+    )
+    expected_before = {
+        "artifact": dlc_module._tx_digest(artifact_path.read_bytes()),
+        "sidecar": dlc_module._tx_digest(sidecar_path.read_bytes()),
+    }
+    candidate_digest = dlc_module.publish_expansion_candidate(
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert candidate_digest == hashlib.sha256(artifact_bytes).hexdigest()
+    assert artifact_path.read_bytes() == artifact_bytes
+    assert sidecar_path.read_bytes() == sidecar_bytes
+    saved_artifact = artifact_path.read_bytes()
+    saved_sidecar = sidecar_path.read_bytes()
+    raises(
+        dlc_module.DLCExpansionError,
+        dlc_module.publish_expansion_candidate,
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
+
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
