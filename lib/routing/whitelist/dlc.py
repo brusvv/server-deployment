@@ -1114,7 +1114,7 @@ def render_expansion(
         "source": expanded.source_metadata,
     }
     sidecar_raw = (
-        json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\\n"
+        json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
     ).encode("utf-8")
     return artifact_raw, sidecar_raw
 
