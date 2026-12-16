@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
+import routing.geoip_cache as geoip_cache_module  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
     GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
@@ -579,7 +580,6 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
 
 
 # The orphan cleaner also has a hard total-entry budget, not only a match budget.
-import routing.geoip_cache as geoip_cache_module  # noqa: E402
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
