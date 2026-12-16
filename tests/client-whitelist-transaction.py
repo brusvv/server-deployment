@@ -266,6 +266,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert report["mode"] == "READ_ONLY_CLIENT_WHITELIST_CANDIDATE"
     assert report["status"] == "READY"
     assert report["panel_preview"]["active"] is False
+    assert report["action_plan"]["action_id"] == "routing.clientwhitelist.apply"
+    assert report["action_plan"]["operation_id"] == report["operation_id"]
+    assert report["action_plan"]["confirmation_required"] is True
     candidate = client_whitelist_candidate.load_candidate(report["candidate_file"])
     assert candidate.plan_sha256 == report["plan_sha256"]
     assert candidate.artifact_bytes == fx["artifact_bytes"]
