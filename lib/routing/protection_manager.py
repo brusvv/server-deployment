@@ -40,6 +40,7 @@ from routing import (  # noqa: E402
     source_provider as source_provider_module,
     source_provider_transaction as source_provider_transaction_module,
 )
+from routing.whitelist import api as whitelist_api_module  # noqa: E402
 from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
 from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
 from routing.server_guard import (  # noqa: E402
