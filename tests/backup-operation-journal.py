@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from backup_operation_journal import append_restore_event, inspect_restore_operations
+from backup_operation_journal import JournalError, append_restore_event, inspect_restore_operations
 HELPER = ROOT / "lib" / "backup_operation_journal.py"
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
 PLAN = "a" * 64
@@ -185,6 +185,67 @@ def main() -> None:
         append_restore(state, terminal_op, "restore_phase", phase="COMMITTED")
         terminal_states = inspect_restore_operations(state)
         assert terminal_states[terminal_op]["terminal"] is True
+
+        # RECOVERY_REQUIRED cannot bypass verified snapshot/staging prerequisites.
+        invalid_op = "7" * 32
+        append_restore(state, invalid_op, "restore_started")
+        append_restore(state, invalid_op, "restore_phase", phase="RECOVERY_REQUIRED")
+        for forbidden_phase in ("APPLYING", "COMMITTED", "ROLLED_BACK"):
+            try:
+                append_restore(state, invalid_op, "restore_phase", phase=forbidden_phase)
+            except JournalError:
+                pass
+            else:
+                raise AssertionError(
+                    f"Restore without snapshot/stage entered forbidden phase {forbidden_phase}"
+                )
+        resource_details = {
+            "resource_index": 0,
+            "resource_path": "opt/app/settings.yml",
+            "resource_type": "file",
+            "step": "apply_intent",
+            "before_state": "present",
+            "before_sha256": "b" * 64,
+            "snapshot_blob": "resource-000001.blob",
+        }
+        try:
+            append_restore(state, invalid_op, "restore_resource", **resource_details)
+        except JournalError:
+            pass
+        else:
+            raise AssertionError("Restore without snapshot/stage recorded resource progress")
+        invalid_state = inspect_restore_operations(state)[invalid_op]
+        assert invalid_state["phase"] == "RECOVERY_REQUIRED"
+        assert invalid_state["terminal"] is False
+
+        # A reviewed recovery may resume APPLYING only when both artifacts
+        # were already verified and journaled before RECOVERY_REQUIRED.
+        recovery_op = "8" * 32
+        append_restore(state, recovery_op, "restore_started")
+        append_restore(
+            state, recovery_op, "restore_snapshot",
+            snapshot_sha256="4" * 64,
+            snapshot_manifest_file_sha256="5" * 64,
+            resource_count=1,
+            total_file_bytes=32,
+        )
+        append_restore(
+            state, recovery_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=1,
+            total_file_bytes=24,
+        )
+        append_restore(state, recovery_op, "restore_phase", phase="PREPARED")
+        append_restore(state, recovery_op, "restore_phase", phase="RECOVERY_REQUIRED")
+        append_restore(state, recovery_op, "restore_phase", phase="APPLYING")
+        append_restore(state, recovery_op, "restore_resource", **resource_details)
+        append_restore(
+            state, recovery_op, "restore_resource",
+            **{**resource_details, "step": "applied", "after_sha256": "f" * 64},
+        )
+        append_restore(state, recovery_op, "restore_phase", phase="COMMITTED")
+        assert inspect_restore_operations(state)[recovery_op]["terminal"] is True
+
         pending_result = reconcile(state, backup, source, ok=False)
         assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
         assert restore_snapshot.is_dir() and restore_stage.is_dir()
