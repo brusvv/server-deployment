@@ -4,7 +4,7 @@
 
 **Статус:** RESTORE DISABLED — implementation gate NOT PASSED
 
-**Тип изменения в этом checkpoint:** audit + implementation design only; no restore runtime code changed.
+**Тип изменения в этом checkpoint:** audit/design plus archive-validation prerequisite; Restore apply remains unimplemented and disabled.
 
 ## 1. Git baseline and ownership
 
@@ -137,6 +137,8 @@ Current ceilings are constants in the validator:
 
 The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
 
+The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, and character-device/unknown tar entry rejection. The existing CI runner already invokes this same archive test file; no shared runner or manifest change is needed for these additions.
+
 ### 5.3 Important boundary: validation is not destination pinning
 
 The validator's archive file descriptor is protected against a final-component symlink at open time, but the restore caller does not retain a pinned archive descriptor or an archive identity token across preview, confirmation, staging, and apply.
@@ -150,6 +152,24 @@ The current validator must not be weakened. Restore must add descriptor-relative
 The current validator rejects special permission bits, but it does not define a safe application policy for ordinary owner/group/mode metadata. The archive is produced using numeric-owner tar semantics, so the tar stream may carry UID/GID/mode metadata. A future Restore must not blindly apply those values.
 
 No ownership subsystem changes are authorized by this task. If the correct owner/group for a new or replaced resource cannot be derived from an explicit supported policy, Restore must refuse that resource and preserve the fail-closed state.
+
+### 5.5 Descriptor-bound inspection prerequisite added on the work branch
+
+The work branch now exposes `inspect_archive_fd(fd, allowed_roots, filesystem_root="/")` while keeping the existing path-based CLI/API entry point compatible.
+
+The new inspection path:
+
+- Accepts an already-open descriptor; the caller retains ownership of that descriptor.
+- Captures device, inode, size, mode, UID/GID, link count, mtime and ctime.
+- Computes SHA-256 from the descriptor using `pread`, so hashing does not itself move the caller's file offset.
+- Reads the full gzip stream to validate the compressed stream/trailer and enforces a separate expanded-stream ceiling (`MAX_EXPANDED_ARCHIVE_BYTES`) against trailing or metadata expansion.
+- Parses only regular-file and directory entries. Symlinks, hard links, FIFO, devices, unknown types and sparse/special entry types are rejected.
+- Returns a generated schema-1 manifest with normalized member paths, type, size and per-file SHA-256.
+- Records archive owner/group/mode only as untrusted evidence. It does not apply metadata.
+- Rechecks the opened descriptor identity and SHA-256 after inspection; a changed object/content is rejected.
+- Preserves the caller's descriptor offset.
+
+This manifest is generated from the archive and is not embedded, signed, or independently trusted. It is an input to a future immutable Restore plan, not an authorization to write any destination. The path-based destination `lstat` walk remains an early check only; it is not race-safe destination identity pinning.
 
 ## 6. Required Restore architecture — design only, not implemented
 
@@ -392,6 +412,6 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 
 ## 12. Final status
 
-**Definition of Done is not met.** No restore implementation, extraction, destination publication, rollback or Restore recovery has been delivered. The work completed here is a current-HEAD source audit, branch isolation and a detailed fail-closed design/checkpoint.
+**Definition of Done is not met.** The work branch adds a descriptor-bound archive inspection/manifest prerequisite and extends its archive security tests. It does not implement a Restore plan/confirmation lifecycle, pinned destination roots, staging extraction, current-state backup, destination publication, rollback or Restore recovery. The existing Restore command remains fail-closed.
 
 No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
