@@ -123,6 +123,13 @@ def main() -> None:
                 "restore_phase",
             ]
             assert state_item["events"][-1]["phase"] == "PREPARED"
+            started_event = state_item["events"][0]
+            assert started_event["snapshot_parent_path"] == str(snapshot_parent)
+            assert started_event["staging_parent_path"] == str(staging_parent)
+            assert started_event["snapshot_parent_identity"]["device"] == snapshot_parent.stat().st_dev
+            assert started_event["snapshot_parent_identity"]["inode"] == snapshot_parent.stat().st_ino
+            assert started_event["staging_parent_identity"]["device"] == staging_parent.stat().st_dev
+            assert started_event["staging_parent_identity"]["inode"] == staging_parent.stat().st_ino
             assert (snapshot_parent / (".sd-restore-before-" + "1" * 32) / "manifest.json").is_file()
             staged_file = (
                 staging_parent / (".sd-restore-" + "1" * 32)
@@ -160,6 +167,65 @@ def main() -> None:
             assert not (stage2 / (".sd-restore-" + "2" * 32)).exists()
         finally:
             close_fixture(afd2, sfd2, tfd2)
+
+        # A symlink alias is not accepted as a parent path even when it
+        # ultimately resolves to the same pinned directory descriptor.
+        alias_root = base / "parent-alias"
+        _, state_alias, snap_alias, stage_alias, afd_alias, sfd_alias, tfd_alias, plan_alias = fixture(
+            alias_root, "6" * 32
+        )
+        alias_path = alias_root / "snapshot-parent-alias"
+        alias_path.symlink_to(snap_alias, target_is_directory=True)
+        try:
+            error = expect_prepare_failure(
+                afd_alias, root_specs(), plan_alias, state_alias, sfd_alias, tfd_alias,
+                str(alias_path), str(stage_alias)
+            )
+            assert "safely open" in error or "canonical" in error
+            assert inspect_restore_operations(state_alias) == {}
+            assert not (snap_alias / (".sd-restore-before-" + "6" * 32)).exists()
+            assert not (stage_alias / (".sd-restore-" + "6" * 32)).exists()
+        finally:
+            close_fixture(afd_alias, sfd_alias, tfd_alias)
+
+        # If the staging parent path is replaced after staging, its pinned FD
+        # still retains the artifact, but the coordinator must refuse PREPARED
+        # and journal RECOVERY_REQUIRED with the original parent identity.
+        swap_root = base / "parent-swap"
+        _, state_swap, snap_swap, stage_swap, afd_swap, sfd_swap, tfd_swap, plan_swap = fixture(
+            swap_root, "7" * 32
+        )
+        moved_stage_parent = stage_swap.with_name("staging-pinned-original")
+        real_stage = backup_restore_prepare.stage_archive_fd
+
+        def stage_then_replace_parent(*args, **kwargs):
+            result = real_stage(*args, **kwargs)
+            stage_swap.rename(moved_stage_parent)
+            stage_swap.mkdir(mode=0o700)
+            os.chmod(stage_swap, 0o700)
+            return result
+
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "stage_archive_fd",
+                side_effect=stage_then_replace_parent,
+            ):
+                error = expect_prepare_failure(
+                    afd_swap, root_specs(), plan_swap, state_swap, sfd_swap, tfd_swap,
+                    str(snap_swap), str(stage_swap)
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state_swap)["7" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            started_event = state_item["events"][0]
+            assert started_event["staging_parent_path"] == str(stage_swap)
+            assert started_event["staging_parent_identity"]["inode"] == moved_stage_parent.stat().st_ino
+            retained_stage = moved_stage_parent / (".sd-restore-" + "7" * 32)
+            assert retained_stage.is_dir()
+            assert not (stage_swap / (".sd-restore-" + "7" * 32)).exists()
+        finally:
+            close_fixture(afd_swap, sfd_swap, tfd_swap)
 
         # Snapshot failure is durably marked RECOVERY_REQUIRED before any stage.
         snap_fail = base / "snapshot-failure"
