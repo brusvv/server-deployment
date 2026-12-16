@@ -1,0 +1,33 @@
+name: Client Whitelist candidate regressions
+
+on:
+  push:
+    branches:
+      - feature/client-whitelist-transaction-lifecycle
+  pull_request:
+    branches:
+      - feature/mtproxyl-haproxy-nginx-inspector
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-whitelist-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  immutable-candidate:
+    name: Immutable candidate filesystem regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Run specialized candidate tests
+        run: python3 tests/client-whitelist-candidate.py
