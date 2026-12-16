@@ -358,11 +358,20 @@ def _read_records(state: Path) -> list[dict[str, Any]]:
         if not isinstance(item, dict) or item.get("schema") != 1:
             raise JournalError(f"journal record {number} has an unsupported schema")
         op = item.get("operation_id")
-        if not isinstance(op, str) or not OP_RE.fullmatch(op) or item.get("event") not in EVENTS:
-            raise JournalError(f"journal record {number} has invalid identity or event")
-        if not re.fullmatch(r"[0-9a-f]{64}", str(item.get("plan_digest", ""))):
-            raise JournalError(f"journal record {number} has invalid plan digest")
+        event = item.get("event")
+        if not isinstance(op, str) or not OP_RE.fullmatch(op):
+            raise JournalError(f"journal record {number} has invalid operation_id")
+        if event in RESTORE_EVENTS:
+            _validate_restore_record(item, number)
+        elif event in EVENTS:
+            if item.get("operation_type") == "restore":
+                raise JournalError(f"backup journal record {number} has a restore operation type")
+            if not isinstance(item.get("plan_digest"), str) or not SHA_RE.fullmatch(item["plan_digest"]):
+                raise JournalError(f"journal record {number} has invalid plan digest")
+        else:
+            raise JournalError(f"journal record {number} has an unknown event")
         records.append(item)
+    _restore_operation_states(records)
     return records
 
 
