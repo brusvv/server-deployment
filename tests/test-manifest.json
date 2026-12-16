@@ -705,6 +705,18 @@
       "notes": "Checks RU/EN rendering for the source promotion and rollback CLI confirmation strings; does not execute a source promotion, rollback or Panel mutation."
     },
     {
+      "id": "client-whitelist-preview-plan",
+      "path": "tests/client-whitelist-plan.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the immutable Client Whitelist preview-plan contract: ActionPlanV3 resource/config binding, no-follow file identity, candidate artifact/provenance digests, expansion counts, active Panel delivery/template fingerprints, OFF-state exclusion and fail-closed rejection of non-regular inputs. Pure contract tests; no files are published and no Panel API is called."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",
