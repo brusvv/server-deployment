@@ -274,10 +274,31 @@ with tempfile.TemporaryDirectory() as temp:
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    result = apply_geoip_preview_plan(
-        geoip_plan, discovered, downloaded,
-        transaction_dir=transaction_dir,
-    )
+    apply_lock_calls = []
+    real_apply_lock = GeoIPTransactionFS.acquire_lock
+
+    def track_apply_lock(fs, directory, name):
+        apply_lock_calls.append((directory, name))
+        return real_apply_lock(fs, directory, name)
+
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", track_apply_lock),
+        patch.object(geoip_cache_module, "_lock", side_effect=AssertionError("legacy pathname lock used by apply")),
+        patch.object(geoip_cache_module, "_recover_locked", side_effect=AssertionError("legacy pathname recovery used by apply")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", side_effect=AssertionError("legacy pathname orphan cleanup used by apply")),
+        patch.object(geoip_cache_module, "_read_regular", side_effect=AssertionError("legacy pathname target read used by apply")),
+        patch.object(geoip_cache_module, "_write_stage", side_effect=AssertionError("legacy pathname stage used by apply")),
+        patch.object(geoip_cache_module, "_write_journal", side_effect=AssertionError("legacy pathname journal used by apply")),
+        patch.object(geoip_cache_module, "_restore", side_effect=AssertionError("legacy pathname restore used by apply")),
+        patch.object(geoip_cache_module, "_cleanup", side_effect=AssertionError("legacy pathname cleanup used by apply")),
+        patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used by apply")),
+        patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used by apply")),
+    ):
+        result = apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+        )
+    assert apply_lock_calls == [("geoip-transactions", "geoip-cache.lock")]
     assert result["committed"] is True
     assert result["runtime_active"] is False
     assert artifact_path.read_bytes() == downloaded
