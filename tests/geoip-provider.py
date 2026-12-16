@@ -1630,6 +1630,129 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
 
 
+
+
+# Journal publication can succeed before replace reports an uncertain failure.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-publish-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "d" * 32
+    prepared = {
+        "schema_version": 1, "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id, "phase": "PREPARED",
+    }
+    applying = dict(prepared, phase="APPLYING")
+    with GeoIPTransactionFS(state) as fs:
+        _tx_write_journal(fs, prepared)
+        original_replace = fs.replace
+        injected = [False]
+
+        def replace_then_raise(
+            source_directory: str, source_name: str,
+            target_directory: str, target_name: str,
+        ) -> None:
+            original_replace(source_directory, source_name, target_directory, target_name)
+            if target_name == "geoip-cache.transaction.json" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-publication journal replace uncertainty")
+
+        with patch.object(fs, "replace", side_effect=replace_then_raise):
+            try:
+                _tx_write_journal(fs, applying)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("journal writer ignored post-publication replace failure")
+
+        assert injected[0]
+        published = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after uncertain replace",
+        )
+        assert json.loads(published)["phase"] == "APPLYING"
+        # Publication has happened, so the stage name must no longer exist.
+        assert not any(
+            name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.")
+            for name in fs.list_names("geoip-transactions")
+        )
+
+
+# A journal file-fsync failure after rename leaves the new journal visible and intact.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-fsync-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "e" * 32
+    prepared = {
+        "schema_version": 1, "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id, "phase": "PREPARED",
+    }
+    applying = dict(prepared, phase="APPLYING")
+    with GeoIPTransactionFS(state) as fs:
+        _tx_write_journal(fs, prepared)
+        original_fsync_file = fs.fsync_file
+        injected = [False]
+
+        def fail_journal_fsync(directory: str, name: str) -> None:
+            if directory == "geoip-transactions" and name == "geoip-cache.transaction.json" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-rename journal file fsync failure")
+            original_fsync_file(directory, name)
+
+        with patch.object(fs, "fsync_file", side_effect=fail_journal_fsync):
+            try:
+                _tx_write_journal(fs, applying)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("journal writer ignored post-rename file-fsync failure")
+        assert injected[0]
+        published = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after file-fsync uncertainty",
+        )
+        assert json.loads(published)["phase"] == "APPLYING"
+
+
+# Cleanup unlink followed by directory-fsync failure is idempotently retryable.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-cleanup-fsync-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "f" * 32
+    resource_name = f".geoip.dat.{operation_id}.backup"
+    with GeoIPTransactionFS(state) as fs:
+        fd = fs.create_exclusive("cache", resource_name)
+        try:
+            os.write(fd, b"cleanup material")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_cleanup_dir_fsync(directory: str) -> None:
+            if directory == "cache" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected cleanup directory-fsync failure")
+            original_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_cleanup_dir_fsync):
+            try:
+                _tx_cleanup_resource(fs, "cache", "geoip.dat", resource_name)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("cleanup ignored post-unlink directory-fsync failure")
+        assert injected[0]
+        assert fs.read_regular(
+            "cache", resource_name, limit=1024, label="unlinked cleanup resource",
+        ) is None
+        # The retry sees the resource already absent and safely returns False.
+        assert _tx_cleanup_resource(fs, "cache", "geoip.dat", resource_name) is False
+
+
 # Descriptor-relative backup publication and restore stay on the pinned target directory.
 with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-restore-") as temp:
     root = Path(temp)
