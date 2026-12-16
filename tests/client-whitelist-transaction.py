@@ -301,6 +301,15 @@ with tempfile.TemporaryDirectory() as temporary:
     assert applied["status"] == "VERIFIED"
     assert applied["panel"]["status"] == "skipped"
     assert applied["artifact"]["changed"] is True
+    assert applied["action_result"]["status"] == "verified"
+    assert applied["action_result"]["changed"] is True
+    assert {
+        item["resource_id"]: item["status"]
+        for item in applied["action_result"]["resource_outcomes"]
+    } == {
+        "client_whitelist.artifact_pair": "succeeded",
+        "remnawave.subscription_templates": "skipped",
+    }
     assert fx["output"].read_bytes() == fx["artifact_bytes"]
     assert Path(str(fx["output"]) + ".manifest.json").read_bytes() == fx["sidecar_bytes"]
 
@@ -353,6 +362,14 @@ with tempfile.TemporaryDirectory() as temporary:
         )
     assert partial["status"] == "PARTIAL"
     assert partial["artifact"]["status"] == "succeeded"
+    assert partial["action_result"]["status"] == "partial"
+    assert {
+        item["resource_id"]: item["status"]
+        for item in partial["action_result"]["resource_outcomes"]
+    } == {
+        "client_whitelist.artifact_pair": "succeeded",
+        "remnawave.subscription_templates": "failed",
+    }
     assert fx["output"].read_bytes() == candidate.artifact_bytes
 
     lock_patch, context_patch = prepare_apply_mocks(fx)
@@ -421,6 +438,15 @@ with tempfile.TemporaryDirectory() as temporary:
         )
     assert recovery["status"] == "RECOVERY_REQUIRED"
     assert recovery["recovery_reference"] == str(fx["lifecycle_state"])
+    assert recovery["action_result"]["status"] == "recovery_required"
+    assert recovery["action_result"]["recovery_reference"] == str(fx["lifecycle_state"])
+    assert {
+        item["resource_id"]: item["status"]
+        for item in recovery["action_result"]["resource_outcomes"]
+    } == {
+        "client_whitelist.artifact_pair": "succeeded",
+        "remnawave.subscription_templates": "recovery_required",
+    }
     assert fx["output"].is_file()
 
 print("Client Whitelist candidate preview/apply transaction tests passed.")
