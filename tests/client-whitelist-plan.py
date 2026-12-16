@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -21,7 +22,12 @@ from routing.client_whitelist_plan import (  # noqa: E402
     InputFileIdentity,
     TemplateTargetObservation,
 )
-from routing.whitelist.dlc import expand_dlc_tags, _read_regular_file_snapshot  # noqa: E402
+from routing.whitelist.dlc import (  # noqa: E402
+    ExpandedClientList,
+    expand_dlc_tags,
+    render_expansion,
+    _read_regular_file_snapshot,
+)
 
 H = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
 COMMIT = "a" * 40
@@ -200,5 +206,28 @@ with tempfile.TemporaryDirectory() as temporary:
     assert identity["sha256"] == hashlib.sha256(raw).hexdigest()
     assert identity["inode"] == manual.stat().st_ino
     assert identity["size_bytes"] == len(raw)
+
+
+# Pure renderer is deterministic for a fixed timestamp and has no publication side effects.
+expanded_fixture = ExpandedClientList(
+    suffix_domains=("example.com",),
+    exact_domains=("login.example.com",),
+    networks=("192.0.2.0/24",),
+    source_metadata={"fixture": True},
+)
+with patch("routing.whitelist.dlc._validate_expansion_provenance"):
+    artifact_a, sidecar_a = render_expansion(
+        expanded_fixture, generated_at="2026-12-17T12:00:00+00:00"
+    )
+    artifact_b, sidecar_b = render_expansion(
+        expanded_fixture, generated_at="2026-12-17T12:00:00+00:00"
+    )
+    artifact_c, sidecar_c = render_expansion(
+        expanded_fixture, generated_at="2026-12-17T12:01:00+00:00"
+    )
+assert artifact_a == artifact_b == artifact_c
+assert sidecar_a == sidecar_b
+assert sidecar_a != sidecar_c
+assert json.loads(sidecar_a)["output_sha256"] == hashlib.sha256(artifact_a).hexdigest()
 
 print("Client Whitelist preview-plan contract tests passed.")
