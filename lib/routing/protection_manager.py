@@ -1159,6 +1159,9 @@ def _client_whitelist_lock_paths(context: dict[str, str]) -> tuple[Path, ...]:
     output = Path(context["artifact.path"])
     paths.append(output.parent / ("." + output.name + ".lock"))
 
+    lifecycle_path = Path(context["lifecycle.state_path"])
+    paths.append(lifecycle_path.parent / ".client-whitelist-lifecycle.lock")
+
     unique = tuple(sorted(set(paths), key=lambda item: str(item)))
     for lock_path in unique:
         _ensure_private_candidate_directory(lock_path.parent)
@@ -1193,6 +1196,7 @@ def _client_whitelist_candidate_context(
     selected_repo: Path,
     output: Path,
     ru_zone: Path,
+    lifecycle_state_file: Path,
 ) -> dict[str, str]:
     repository_root = Path(generation_context["repository_root"]).expanduser().absolute()
     manifest_path = Path(generation_context["manifest_path"]).expanduser().absolute()
@@ -1235,6 +1239,7 @@ def _client_whitelist_candidate_context(
         "dlc.branch": dlc_probe["branch"],
         "dlc.worktree": dlc_probe["worktree"],
         "artifact.path": str(output.expanduser().absolute()),
+        "lifecycle.state_path": str(lifecycle_state_file.expanduser().absolute()),
         "ru_zone.path": str(ru_zone.expanduser().absolute()),
         "ru_zone.policy": "IPv4-only in current Client Whitelist validator",
     }
@@ -1279,10 +1284,12 @@ def _client_whitelist_candidate_observations(
     ru_zone: Path,
     whitelist_api_state: Path,
     lifecycle_state_file: Path,
+    include_generation_config: bool,
 ) -> list[Any]:
     observations: list[Any] = []
-    config_path = Path(generation_source_module.CONFIG_FILE).expanduser().absolute()
-    _add_client_whitelist_observation(observations, "generation.config", config_path)
+    if include_generation_config:
+        config_path = Path(generation_source_module.CONFIG_FILE).expanduser().absolute()
+        _add_client_whitelist_observation(observations, "generation.config", config_path)
     _add_client_whitelist_observation(
         observations, "generation.manifest", manifest["_source_manifest_path"],
         expected_sha256=manifest["_source_manifest_sha256"],
@@ -1459,6 +1466,9 @@ def _preview_candidate_panel(
                 selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
                 sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
                 api_call_fn=template_api_call_fn,
+                expected_candidate_artifact_sha256=hashlib.sha256(artifact_bytes).hexdigest(),
+                expected_candidate_sidecar_sha256=hashlib.sha256(sidecar_bytes).hexdigest(),
+                enforce_current_sources=False,
             )
             delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
         else:
@@ -1471,6 +1481,9 @@ def _preview_candidate_panel(
                 sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
                 subscription_api_call_fn=subscription_api_call_fn,
                 template_api_call_fn=template_api_call_fn,
+                expected_candidate_artifact_sha256=hashlib.sha256(artifact_bytes).hexdigest(),
+                expected_candidate_sidecar_sha256=hashlib.sha256(sidecar_bytes).hexdigest(),
+                enforce_current_sources=False,
             )
             if report.get("status") != "READY":
                 reasons = report.get("protection_scope", {}).get("manual_review_reasons", [])
@@ -1565,7 +1578,7 @@ def preview_whitelist_candidate(
         repo_dir or _active_dlc_repo_dir(preliminary_manifest)
     ).expanduser().absolute()
     preliminary_context = _client_whitelist_candidate_context(
-        generation_context, preliminary_manifest, preliminary_repo, output_path, ru_zone_path
+        generation_context, preliminary_manifest, preliminary_repo, output_path, ru_zone_path, lifecycle_path
     )
     lock_paths = _client_whitelist_lock_paths(preliminary_context)
 
@@ -1605,7 +1618,7 @@ def preview_whitelist_candidate(
             expected_manifest=manifest,
         )
         context = _client_whitelist_candidate_context(
-            generation_context, manifest, selected_repo, output_path, ru_zone_path
+            generation_context, manifest, selected_repo, output_path, ru_zone_path, lifecycle_path
         )
         observations = _client_whitelist_candidate_observations(
             manifest,
@@ -1614,6 +1627,7 @@ def preview_whitelist_candidate(
             ru_zone=ru_zone_path,
             whitelist_api_state=whitelist_state_path,
             lifecycle_state_file=lifecycle_path,
+            include_generation_config=default_manifest,
         )
 
     # Do Panel GETs outside local file locks. The exact local candidate bytes
@@ -1846,6 +1860,9 @@ def apply_whitelist_candidate(
             lifecycle_state_file=lifecycle_state_file,
             expected_plan_fingerprint=context["panel.plan_sha256"],
             expected_delivery_fingerprint=context["panel.delivery_fingerprint"],
+            expected_candidate_artifact_sha256=candidate.artifact_sha256,
+            expected_candidate_sidecar_sha256=candidate.sidecar_sha256,
+            enforce_current_sources=False,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
         )
