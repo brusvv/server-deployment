@@ -26,19 +26,6 @@ from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
 
-def _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir):
-    state_root = Path(config_path).parents[2]
-    for directory in (
-        state_root,
-        state_root / "routing",
-        Path(config_path).parent,
-        Path(artifact_path).parent,
-        Path(transaction_dir),
-    ):
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(directory, 0o700)
-
-
 
 from routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
@@ -255,6 +242,20 @@ from routing.geoip_cache import (  # noqa: E402
     apply_geoip_preview_plan,
     recover_geoip_cache_transaction,
 )
+
+def _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir):
+    state_root = Path(config_path).parents[2]
+    for directory in (
+        state_root,
+        state_root / "routing",
+        Path(config_path).parent,
+        Path(artifact_path).parent,
+        Path(transaction_dir),
+    ):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
+
+
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
