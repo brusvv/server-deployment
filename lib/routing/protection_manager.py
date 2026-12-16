@@ -46,8 +46,10 @@ from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
+    DEFAULT_IPV6_ZONE_FILE as SERVER_GUARD_IPV6_ZONE,
     load_guard_source,
     load_ru_zone,
+    load_ru_ipv6_zone,
     preview_server_ru_guard,
 )
 from routing.nft_guard import (  # noqa: E402
@@ -1161,6 +1163,7 @@ def _client_whitelist_lock_paths(context: dict[str, str]) -> tuple[Path, ...]:
 
     ru_zone_lock = Path(context["ru_zone.lock_path"])
     paths.append(ru_zone_lock)
+    paths.append(Path(context["ru_zone.ipv6_lock_path"]))
 
     lifecycle_path = Path(context["lifecycle.state_path"])
     paths.append(lifecycle_path.parent / ".client-whitelist-lifecycle.lock")
@@ -1251,7 +1254,17 @@ def _client_whitelist_candidate_context(
         "ru_zone.lock_path": str(
             remnawave_api.DEFAULT_STATE_DIR / "routing" / "locks" / ".ru-zone.lock"
         ),
-        "ru_zone.policy": "IPv4-only in current Client Whitelist validator",
+        "ru_zone.policy": "IPv4 source is parsed and overlap-validated by Client Whitelist",
+        "ru_zone.ipv6.path": str(
+            Path(os.environ.get("SD_RU_IPV6_ZONE_FILE", str(SERVER_GUARD_IPV6_ZONE)))
+            .expanduser().absolute()
+        ),
+        "ru_zone.ipv6_lock_path": str(
+            remnawave_api.DEFAULT_STATE_DIR / "routing" / "locks" / ".ru6-zone.lock"
+        ),
+        "ru_zone.ipv6.policy": (
+            "tracked and separately validated; not consumed by current Client Whitelist IPv4-only renderer"
+        ),
     }
     for key, value in context.items():
         if not isinstance(value, str) or not value:
@@ -1374,6 +1387,25 @@ def _client_whitelist_candidate_observations(
         )
     else:
         _add_client_whitelist_observation(observations, "ru_zone.ipv4", ru_zone)
+
+    ipv6_zone_path = Path(
+        os.environ.get("SD_RU_IPV6_ZONE_FILE", str(SERVER_GUARD_IPV6_ZONE))
+    ).expanduser().absolute()
+    ipv6_observed, _ipv6_raw = whitelist_candidate_module.observe_file(
+        "ru_zone.ipv6", ipv6_zone_path
+    )
+    if ipv6_observed.state == "present":
+        try:
+            ipv6_snapshot = load_ru_ipv6_zone(ipv6_zone_path)
+        except Exception as exc:
+            raise ProtectionManagerError(
+                f"IPv6 RU-zone exists but does not pass its source validation: {exc}"
+            ) from exc
+        if ipv6_snapshot.sha256 != ipv6_observed.sha256:
+            raise ProtectionManagerError(
+                "IPv6 RU-zone changed while its candidate fingerprint was being prepared"
+            )
+    observations.append(ipv6_observed)
 
     implementation_modules = (
         ("implementation.dlc", whitelist_dlc_module),
