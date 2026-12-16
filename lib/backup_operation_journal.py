@@ -583,8 +583,17 @@ def reconcile(args: argparse.Namespace) -> int:
     if not backup_dir.is_absolute() or backup_dir == Path("/") or backup_dir.is_symlink():
         raise JournalError("backup directory is not a safe absolute directory")
     records = _read_records(state)
+    # Restore records share the append-only journal but are governed by a
+    # separate transaction state machine. Backup reconciliation must never
+    # interpret Restore events as Backup publication records or delete their
+    # operation-scoped snapshot/staging evidence.
+    restore_states = _restore_operation_states(records)
+    restore_pending = sum(1 for item in restore_states.values() if not item["terminal"])
+
     operations: dict[str, list[dict[str, Any]]] = {}
     for record in records:
+        if record.get("event") in RESTORE_EVENTS:
+            continue
         operations.setdefault(record["operation_id"], []).append(record)
 
     ambiguous = 0
@@ -665,8 +674,14 @@ def reconcile(args: argparse.Namespace) -> int:
         })
         recovered += 1
 
-    print(f"Backup journal reconciliation: recovered={recovered}, ambiguous={ambiguous}")
-    return 2 if ambiguous else 0
+    print(
+        "Backup journal reconciliation: "
+        f"recovered={recovered}, ambiguous={ambiguous}, restore_pending={restore_pending}"
+    )
+    # A pending Restore is deliberately not auto-reconciled here. Return a
+    # non-zero status so automation cannot mistake unresolved Restore state
+    # for a fully quiescent system.
+    return 2 if ambiguous or restore_pending else 0
 
 
 def main() -> int:
