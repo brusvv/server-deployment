@@ -52,6 +52,8 @@ Implemented in `lib/routing/whitelist/dlc.py`:
 - Manifest, provider config and domain overrides can optionally append snapshot observations through `load_source_manifest(input_observations=...)`. Existing raw-content call contracts remain supported.
 - RU-zone overlap validation now parses the bytes returned by the bounded snapshot reader and returns that file identity alongside record/overlap counts.
 - Added `render_expansion(expanded, generated_at=...)`, a pure renderer returning exact artifact and sidecar bytes without publication. `write_expansion()` now uses it.
+- `whitelist_api.preview_client_whitelist()` now accepts the exact in-memory `ExpandedClientList` candidate as an alternative to the legacy published path. It rejects missing or ambiguous candidate sources; the API does not reload the generated artifact when in-memory data is supplied.
+- Added a regression proving that the in-memory Panel preview passes the same object to the template planner and never calls `load_generated_expansion()`.
 - `_load_generation_manifest()` forwards the observation collector; `source_preview()` returns manifest/provider/override, tracked manual, recursively included DLC and RU-zone observations.
 
 Implemented in `lib/routing/protection_manager.py`:
@@ -68,16 +70,17 @@ Tests:
 
 Important limitation: the snapshot helper is a bounded no-follow file-descriptor reader with identity checks; it is not yet a directory-FD-relative transaction layer. Do not describe this WL-01 helper as providing the descriptor-pinning guarantees implemented separately in GeoIP.
 
-## Confirmed gaps
+## Confirmed gaps — after in-memory Panel preview increment
 
-1. `build_whitelist_artifact()` loads the source manifest and inputs, verifies the DLC checkout, expands the list, then publishes the artifact/sidecar. There is no single immutable preview object binding all those observations and the generated candidate.
-2. `load_source_manifest()` supports raw bytes for the manifest, provider config and domain overrides, but tracked manual rule files are read internally by `_load_tracked_rule_file()`; their path, digest and parsed count are recorded, but full file identity is not part of an all-input plan.
-3. `expand_dlc_tags()` recursively reads selected DLC files but does not expose per-file digests/identities for every included tag.
-4. `validate_ru_zone_overlap()` reads the RU-zone file and records its SHA-256 and IPv4 parse/overlap counts. The current Client Whitelist source schema and parser accept IPv4 CIDRs only; no IPv6 RU-zone input is consumed by this generator. Do not invent an IPv6 observation or claim IPv6 overlap validation. Reconcile this explicitly if IPv6 becomes part of the actual Client Whitelist policy.
-5. `write_expansion()` creates artifact and provenance sidecar as a recoverable local pair, but its generated timestamp is created during publication and is not currently bound to a prior preview plan.
-6. `whitelist_api.preview_client_whitelist()` reads the already-published artifact from disk. It cannot currently build the Panel template plan from the candidate `ExpandedClientList` held in memory.
-7. `client_protection.preview_active_client_protection()` is likewise path-based. The current manager builds/publishes the local artifact first, then synchronizes an active Panel lifecycle.
-8. `update_whitelist_and_templates()` can report PARTIAL/RECOVERY_REQUIRED, but WL-03 must later return normalized per-resource `ResourceOutcome` values and explicit retry/recovery semantics. Do not solve that in WL-01.
+1. There is still no single manager-level immutable preview builder that binds all input observations, the generated candidate bytes, source checkout identity, existing artifact/sidecar state and Panel plan into `ClientWhitelistPreviewPlan`.
+2. The generation-source selector/config and checkout context are summarized, but are not yet represented as complete typed resource/file observations in the final plan. Capture source mode, selected repository/snapshot, branch/ref, commit and clean/dirty state.
+3. Recursive DLC tag files and tracked manual files now expose per-file observations. The DLC observations still need stable unique `config_id` values when converted to `InputFileIdentity`; manual-source plan paths must be absolute normalized paths while retaining the repository-relative provenance path separately.
+4. `validate_ru_zone_overlap()` reads the RU-zone file through the bounded snapshot reader and records its identity plus IPv4 parse/overlap counts. The current Client Whitelist source schema and parser accept IPv4 CIDRs only; no IPv6 RU-zone input is consumed by this generator. Do not invent an IPv6 observation or claim IPv6 overlap validation.
+5. `render_expansion()` now produces deterministic artifact and sidecar bytes for a fixed timezone-aware `generated_at`, without publication. The future plan builder must use this exact pair and bind both digests.
+6. `whitelist_api.preview_client_whitelist()` now accepts either the legacy published artifact path or an in-memory `ExpandedClientList`, with an explicit exactly-one-source guard. The manager/lifecycle preview call chain has not yet been migrated to pass the in-memory candidate.
+7. `client_protection.preview_active_client_protection()` remains path-based. The manager still publishes the local artifact before active Panel synchronization; WL-01 must instead produce a no-side-effect preview from one candidate object.
+8. Existing artifact and provenance-sidecar states are not yet captured in the outer plan. ACTIVE lifecycle delivery fingerprint, template target observations, Sing-box sidecar/selector/host-inspector state and template plan digest also need to be composed into the same plan.
+9. `update_whitelist_and_templates()` can report PARTIAL/RECOVERY_REQUIRED, but WL-03 must later return normalized per-resource `ResourceOutcome` values and explicit retry/recovery semantics. Do not solve that in WL-01.
 
 ## WL-01 plan requirements
 
