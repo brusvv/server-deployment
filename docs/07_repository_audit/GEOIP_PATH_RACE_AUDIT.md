@@ -125,3 +125,24 @@ one `GeoIPTransactionFS` context. Do not mix pathname and dirfd operations in
 a live transaction. Preserve all existing journal-phase, fsync, fault-injection,
 hard-link, backup and recovery tests. GeoIP remains isolated and
 `runtime_active: false`.
+
+
+## Descriptor-relative journal staging helpers — checked source HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+The current source adds two helper functions to `geoip_cache.py`: `_tx_write_stage(fs, ...)` and `_tx_write_journal(fs, ...)`. The helper tests prove stage creation and journal publication through a `GeoIPTransactionFS` instance, including private mode, file/directory fsync, read-back and an injected rename failure that leaves the previous journal intact.
+
+The filesystem context now has the required primitives for a cohesive migration: pinned no-follow directory FDs, basename-only operations, bounded regular-file reads, exclusive writes, descriptor-relative rename/unlink/stat, flock, directory listing and fsync. Tests additionally cover path replacement after pinning, FIFO rejection/nonblocking behavior and lock-file owner/link/mode checks.
+
+**The transaction remains path-based.** A source inspection of the current lifecycle shows that the active `apply_geoip_preview_plan()` and `recover_geoip_cache_transaction()` still use the existing `Path` helpers for lock, journal read, backup, target staging/publication, rollback, recovery and orphan cleanup. The new `_tx_write_stage` and `_tx_write_journal` functions are not called from those active paths. Consequently, this increment does not close the parent-component race documented above and must not be used as evidence of transaction-level TOCTOU safety.
+
+### Required next slice
+
+Migrate the complete lifecycle in one bounded change, with one retained `GeoIPTransactionFS` context from before lock acquisition until all success/recovery paths exit:
+
+1. Pin all required state/routing/sources/cache/transaction directory descriptors and acquire the lock through the pinned transaction directory.
+2. Convert every resource observation, journal read/write, backup/stage creation, publication, rollback, recovery and orphan scan/unlink to descriptor-relative operations. Do not mix pathname and dirfd operations within one operation.
+3. Preserve existing digest revalidation, journal phase windows, hard-link and owner checks, lock lifetime, exact fsync order, read-back and bounded cleanup policy.
+4. Add substitution tests at lock, journal, target publication, rollback, recovery and orphan-cleanup boundaries, plus FD-closure assertions for success, failure, contention and recovery-required results.
+5. Run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows before designing the GeoIP management action. Keep GeoIP `runtime_active: false`, with no CLI/TUI, Xray, Panel or service activation.
+
+Exact-HEAD CI for source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS**. This acceptance covers the implemented helper and configured repository suite, not a live resource directory or production environment.
