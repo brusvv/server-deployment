@@ -49,11 +49,29 @@ def read_events(state: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in (state / "backup-operations.jsonl").read_text().splitlines()]
 
 
-def append_restore(state: Path, op: str, event: str, **details: object) -> None:
+def append_restore(
+    state: Path,
+    op: str,
+    event: str,
+    *,
+    snapshot_parent_path: str = "/tmp/restore-snapshot-parent",
+    snapshot_parent_identity: dict[str, int] | None = None,
+    staging_parent_path: str = "/tmp/restore-staging-parent",
+    staging_parent_identity: dict[str, int] | None = None,
+    **details: object,
+) -> None:
     plan_digest = "d" * 64
     archive_sha = "b" * 64
     member_sha = "c" * 64
     roots_sha = "e" * 64
+    snapshot_identity = snapshot_parent_identity or {
+        "device": 1, "inode": 2, "mode": 0o700,
+        "uid": os.geteuid(), "gid": os.getegid(),
+    }
+    staging_identity = staging_parent_identity or {
+        "device": 1, "inode": 3, "mode": 0o700,
+        "uid": os.geteuid(), "gid": os.getegid(),
+    }
     append_restore_event(
         state,
         op,
@@ -64,6 +82,10 @@ def append_restore(state: Path, op: str, event: str, **details: object) -> None:
         f".sd-restore-before-{op}",
         f".sd-restore-{op}",
         roots_sha,
+        snapshot_parent_path,
+        snapshot_identity,
+        staging_parent_path,
+        staging_identity,
         **details,
     )
     journal = state / "backup-operations.jsonl"
@@ -156,6 +178,43 @@ def main() -> None:
         assert restore_states[restore_op]["phase"] == "PREPARED"
         assert restore_states[restore_op]["terminal"] is False
         before_restore_reconcile = read_events(state)
+        # Artifact parent paths and their stable directory identities are
+        # part of the immutable Restore operation identity across every event.
+        parent_identity_op = "9" * 32
+        append_restore(state, parent_identity_op, "restore_started")
+        try:
+            append_restore(
+                state,
+                parent_identity_op,
+                "restore_snapshot",
+                snapshot_parent_identity={
+                    "device": 1, "inode": 99, "mode": 0o700,
+                    "uid": os.geteuid(), "gid": os.getegid(),
+                },
+                snapshot_sha256="a" * 64,
+                snapshot_manifest_file_sha256="b" * 64,
+                resource_count=0,
+                total_file_bytes=0,
+            )
+        except JournalError:
+            pass
+        else:
+            raise AssertionError("Restore journal accepted a changed artifact parent inode")
+        assert inspect_restore_operations(state)[parent_identity_op]["phase"] is None
+
+        malformed_parent_op = "a" * 32
+        try:
+            append_restore(
+                state,
+                malformed_parent_op,
+                "restore_started",
+                snapshot_parent_path="/tmp/../unsafe-parent",
+            )
+        except JournalError:
+            pass
+        else:
+            raise AssertionError("Restore journal accepted a non-canonical artifact parent path")
+
         pending_result = reconcile(state, backup, source, ok=False)
         assert pending_result.returncode == 2, pending_result.stdout
         assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
