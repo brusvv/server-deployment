@@ -2656,3 +2656,115 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-unlink-fsync-") as t
             "geoip-transactions", "geoip-cache.transaction.json",
             limit=65536, label="journal after no-op retry",
         ) is None
+
+
+# Recovery decisions after uncertain PREPARED/APPLYING journal publication.
+# The rename is performed before the injected error, so recovery must trust the
+# journal visible through the same pinned directory and reconcile its phase.
+for uncertain_phase in ("PREPARED", "APPLYING"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-recover-uncertain-{uncertain_phase.lower()}-") as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        operation_id = "d" * 32 if uncertain_phase == "PREPARED" else "e" * 32
+        originals = {
+            "config": b"original-provider-config",
+            "artifact": b"original-geoip-cache",
+        }
+        candidates = {
+            "config": b"candidate-provider-config",
+            "artifact": b"candidate-geoip-cache",
+        }
+        locations = {
+            "config": ("sources", "geoip-provider.yaml"),
+            "artifact": ("cache", "geoip.dat"),
+        }
+
+        with GeoIPTransactionFS(state) as fs:
+            entries = {}
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                old = originals[key]
+                new = candidates[key]
+                target_fd = fs.create_exclusive(directory, target_name)
+                try:
+                    os.write(target_fd, old)
+                    os.fsync(target_fd)
+                finally:
+                    os.close(target_fd)
+                backup_name = _tx_write_backup(
+                    fs, directory, target_name, old, operation_id,
+                    expected_digest=hashlib.sha256(old).hexdigest(),
+                )
+                stage_name = _tx_write_stage(
+                    fs, directory, target_name, new, operation_id, "stage",
+                )
+                entries[key] = {
+                    "before_sha256": hashlib.sha256(old).hexdigest(),
+                    "after_sha256": hashlib.sha256(new).hexdigest(),
+                    "backup_name": backup_name,
+                    "stage_name": stage_name,
+                }
+
+            document = _tx_test_document(
+                state, operation_id, uncertain_phase,
+                entries["config"], entries["artifact"],
+            )
+            if uncertain_phase == "APPLYING":
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    fs.replace(directory, entries[key]["stage_name"], directory, target_name)
+                    fs.fsync_file(directory, target_name)
+                    fs.fsync_directory(directory)
+
+            original_replace = fs.replace
+            injected = [False]
+
+            def publish_then_report_failure(
+                source_directory: str, source_name: str,
+                destination_directory: str, destination_name: str,
+            ) -> None:
+                original_replace(
+                    source_directory, source_name, destination_directory, destination_name,
+                )
+                if (
+                    destination_directory == "geoip-transactions"
+                    and destination_name == "geoip-cache.transaction.json"
+                    and not injected[0]
+                ):
+                    injected[0] = True
+                    raise OSError(f"injected uncertain {uncertain_phase} journal publication")
+
+            with patch.object(fs, "replace", side_effect=publish_then_report_failure):
+                try:
+                    _tx_write_journal(fs, document)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError(
+                        f"{uncertain_phase} journal publication uncertainty was not surfaced"
+                    )
+
+            assert injected[0]
+            visible = fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"visible uncertain {uncertain_phase} journal",
+            )
+            assert json.loads(visible)["phase"] == uncertain_phase
+
+            # PREPARED leaves both targets untouched and only discards staged
+            # resources. APPLYING restores both original targets from backups.
+            _tx_recover_locked(
+                fs, Path(document["config_path"]), Path(document["artifact_path"]),
+            )
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{uncertain_phase} recovery {key}",
+                ) == originals[key]
+            assert fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"journal after {uncertain_phase} recovery",
+            ) is None
