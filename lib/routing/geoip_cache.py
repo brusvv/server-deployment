@@ -418,6 +418,18 @@ def _matches(path: Path, expected: str, *, limit: int) -> bool:
     return _digest(_read_regular(path, limit=limit, label="GeoIP transaction target")) == expected
 
 
+def _tx_matches(
+    fs: GeoIPTransactionFS, directory: str, target_name: str,
+    expected: str, *, limit: int,
+) -> bool:
+    """Compare a managed target through its pinned directory descriptor."""
+    raw = fs.read_regular(
+        directory, target_name, limit=limit,
+        label="GeoIP transaction target",
+    )
+    return _digest(raw) == expected
+
+
 def _restore(target: Path, entry: dict[str, Any], *, limit: int) -> None:
     before = entry["before_sha256"]
     if before == _ABSENT:
