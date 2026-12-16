@@ -1045,30 +1045,123 @@ def build_whitelist_artifact(
     output: str | Path = DEFAULT_WHITELIST_OUTPUT,
     manifest_path: str | Path = DEFAULT_MANIFEST,
 ) -> dict[str, Any]:
-    """Write the generated list and provenance sidecar locally; no Panel request is made."""
-    manifest, generation_context = _load_generation_manifest(manifest_path=manifest_path)
-    selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
-    data_dir = verify_dlc_checkout(selected_repo, manifest)
-    expanded = expand_client_whitelist(
-        manifest,
-        data_dir,
-        ru_zone_path=ru_zone,
-        pinned_checkout_verified=True,
+    """Build and publish only local bytes under the shared Client Whitelist resource lease."""
+    output_path = Path(output).expanduser().absolute()
+    ru_zone_path = Path(ru_zone).expanduser().absolute()
+    default_manifest = (
+        Path(manifest_path).expanduser().absolute()
+        == Path(DEFAULT_MANIFEST).expanduser().absolute()
     )
-    digest = write_expansion(output, expanded)
+    config_path = Path(generation_source_module.CONFIG_FILE).expanduser().absolute()
+    config_before = generation_source_module.read_source_config(config_path)
+    manifest, generation_context = _load_generation_manifest(
+        manifest_path=manifest_path
+    )
+    selected_manifest = Path(generation_context["manifest_path"]).expanduser().absolute()
+    repository_root = Path(generation_context["repository_root"]).expanduser().absolute()
+    preliminary_repo = Path(
+        repo_dir or _active_dlc_repo_dir(manifest)
+    ).expanduser().absolute()
+    lifecycle_path = Path(
+        client_whitelist_lifecycle.DEFAULT_STATE_FILE
+    ).expanduser().absolute()
+    preliminary_context = _client_whitelist_candidate_context(
+        generation_context,
+        manifest,
+        preliminary_repo,
+        output_path,
+        ru_zone_path,
+        lifecycle_path,
+    )
+    lock_paths = _client_whitelist_lock_paths(preliminary_context)
+
+    with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+        if (
+            default_manifest
+            and generation_source_module.read_source_config(config_path) != config_before
+        ):
+            raise ProtectionManagerError(
+                "Generation source selection changed while the local build lock set was prepared"
+            )
+        # Reload all file-backed sources only after their shared locks are held.
+        manifest = load_source_manifest(
+            selected_manifest,
+            overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
+            provider_config_path=DEFAULT_DOMAIN_PROVIDER_FILE,
+            repository_root=repository_root,
+        )
+        selected_repo = Path(
+            repo_dir or _active_dlc_repo_dir(manifest)
+        ).expanduser().absolute()
+        if selected_repo != preliminary_repo:
+            raise ProtectionManagerError(
+                "DLC provider selection changed while the local build lock set was prepared"
+            )
+        data_dir = verify_dlc_checkout(selected_repo, manifest)
+        dlc_probe = _client_whitelist_git_context(selected_repo)
+        if (
+            dlc_probe["head"] != manifest["dlc"]["commit"]
+            or dlc_probe["worktree"] != "clean"
+        ):
+            raise ProtectionManagerError(
+                "DLC checkout identity changed or is dirty; local build was refused"
+            )
+
+        observed_dlc_files: dict[str, dict[str, Any]] = {}
+        expanded = expand_client_whitelist(
+            manifest,
+            data_dir,
+            ru_zone_path=ru_zone_path,
+            pinned_checkout_verified=True,
+            observed_dlc_files=observed_dlc_files,
+        )
+        artifact_bytes, sidecar_bytes = whitelist_dlc_module.render_expansion_candidate(
+            expanded,
+            overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
+            expected_manifest=manifest,
+        )
+
+        sidecar_path = Path(str(output_path) + ".manifest.json")
+        before_artifact = whitelist_candidate_module.observe_file(
+            "artifact.current", output_path
+        )[0]
+        before_sidecar = whitelist_candidate_module.observe_file(
+            "provenance.current", sidecar_path
+        )[0]
+        expected_before = {
+            "artifact": (
+                whitelist_dlc_module._TX_ABSENT
+                if before_artifact.state == "absent"
+                else str(before_artifact.sha256)
+            ),
+            "sidecar": (
+                whitelist_dlc_module._TX_ABSENT
+                if before_sidecar.state == "absent"
+                else str(before_sidecar.sha256)
+            ),
+        }
+        digest = whitelist_dlc_module.publish_expansion_candidate(
+            output_path,
+            artifact_bytes,
+            sidecar_bytes,
+            expected_before=expected_before,
+            lock_held=True,
+        )
+
     return {
         "mode": "LOCAL_ARTIFACT_BUILT",
         "generation_source": _generation_source_details(generation_context),
-        "output": str(Path(output)),
+        "output": str(output_path),
         "sha256": digest,
+        "sidecar_sha256": hashlib.sha256(sidecar_bytes).hexdigest(),
         "suffix_domains": len(expanded.suffix_domains),
         "exact_domains": len(expanded.exact_domains),
         "total_domains": expanded.domain_count,
         "ipv4_cidrs": expanded.cidr_count,
         "ru_zone": expanded.source_metadata["ru_zone"],
         "panel_changed": False,
+        "firewall_changed": False,
     }
-
 
 
 
