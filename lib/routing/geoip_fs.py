@@ -276,7 +276,10 @@ class GeoIPTransactionFS:
                 if total > limit:
                     raise GeoIPFilesystemError(f"{label} exceeds its size limit: {name}")
                 chunks.append(block)
-            if total != info.st_size:
+            after = os.fstat(fd)
+            stable_before = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            stable_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+            if total != info.st_size or stable_after != stable_before:
                 raise GeoIPFilesystemError(f"{label} changed while being read: {name}")
             return b"".join(chunks)
         finally:
