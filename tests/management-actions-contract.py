@@ -276,7 +276,7 @@ def main() -> None:
             assert "routing.dlc.prepare" not in cli
             assert 'elif [[ "$status" -eq 3 ]]' in tui
             assert "manage_partial" in en and "manage_partial" in ru
-            assert 'elif [[ "$status" -eq 2 && ( ( "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" ) ) || ( "${1:-}" == "python3" && "${3:-}" == "client-update" ) ) ]]' in tui
+            assert 'elif [[ "$status" -eq 2 && ( ( "${1:-}" == "management_action" && ( "${2:-}" == "routing.dlc.prepare" || "${2:-}" == "routing.sources.provider.select" || "${2:-}" == "routing.generation.source.select" || "${2:-}" == "routing.sources.edit" ) ) || ( "${1:-}" == "python3" && "${3:-}" == "client-update" ) ) ]]' in tui
             assert "manage_recovery_required" in en and "manage_recovery_required" in ru
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" prepare-dlc' not in tui
             protection_manager = (ROOT / "lib" / "routing" / "protection_manager.py").read_text(encoding="utf-8")
