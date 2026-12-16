@@ -283,14 +283,14 @@ with tempfile.TemporaryDirectory() as temp:
 
     with (
         patch.object(GeoIPTransactionFS, "acquire_lock", track_apply_lock),
-        patch.object(geoip_cache_module, "_lock", side_effect=AssertionError("legacy pathname lock used by apply")),
-        patch.object(geoip_cache_module, "_recover_locked", side_effect=AssertionError("legacy pathname recovery used by apply")),
-        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", side_effect=AssertionError("legacy pathname orphan cleanup used by apply")),
-        patch.object(geoip_cache_module, "_read_regular", side_effect=AssertionError("legacy pathname target read used by apply")),
-        patch.object(geoip_cache_module, "_write_stage", side_effect=AssertionError("legacy pathname stage used by apply")),
-        patch.object(geoip_cache_module, "_write_journal", side_effect=AssertionError("legacy pathname journal used by apply")),
-        patch.object(geoip_cache_module, "_restore", side_effect=AssertionError("legacy pathname restore used by apply")),
-        patch.object(geoip_cache_module, "_cleanup", side_effect=AssertionError("legacy pathname cleanup used by apply")),
+        patch.object(geoip_cache_module, "_lock", create=True, side_effect=AssertionError("legacy pathname lock used by apply")),
+        patch.object(geoip_cache_module, "_recover_locked", create=True, side_effect=AssertionError("legacy pathname recovery used by apply")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", create=True, side_effect=AssertionError("legacy pathname orphan cleanup used by apply")),
+        patch.object(geoip_cache_module, "_read_regular", create=True, side_effect=AssertionError("legacy pathname target read used by apply")),
+        patch.object(geoip_cache_module, "_write_stage", create=True, side_effect=AssertionError("legacy pathname stage used by apply")),
+        patch.object(geoip_cache_module, "_write_journal", create=True, side_effect=AssertionError("legacy pathname journal used by apply")),
+        patch.object(geoip_cache_module, "_restore", create=True, side_effect=AssertionError("legacy pathname restore used by apply")),
+        patch.object(geoip_cache_module, "_cleanup", create=True, side_effect=AssertionError("legacy pathname cleanup used by apply")),
         patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used by apply")),
         patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used by apply")),
     ):
@@ -3324,9 +3324,9 @@ with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-dirfd-") as temp:
     # These patches make any fallback to the legacy pathname transaction path fail.
     with (
         patch.object(GeoIPTransactionFS, "acquire_lock", track_pinned_lock),
-        patch.object(geoip_cache_module, "_lock", side_effect=AssertionError("legacy pathname lock used")),
-        patch.object(geoip_cache_module, "_recover_locked", side_effect=AssertionError("legacy pathname recovery used")),
-        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", side_effect=AssertionError("legacy pathname orphan cleanup used")),
+        patch.object(geoip_cache_module, "_lock", create=True, side_effect=AssertionError("legacy pathname lock used")),
+        patch.object(geoip_cache_module, "_recover_locked", create=True, side_effect=AssertionError("legacy pathname recovery used")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", create=True, side_effect=AssertionError("legacy pathname orphan cleanup used")),
         patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used")),
         patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used")),
     ):
