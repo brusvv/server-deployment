@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: descriptor-relative recovery is now connected to the public recovery entry point, including pinned layout, lock, target validation and bounded orphan cleanup. The public apply path remains pathname-based and is not yet migrated; therefore the complete GeoIP transaction lifecycle is **not yet descriptor-safe**.
+> Status: both public entry points now use a pinned `GeoIPTransactionFS` and descriptor-relative lock. Public apply and recovery share the descriptor-relative journal, backup, stage, publish, rollback, cleanup and orphan-cleanup helpers. Fault-injection tests are being retargeted to the FD primitives; full CI acceptance on the latest HEAD is still pending.
 
 ## Scope
 
@@ -22,8 +22,10 @@ At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
 - The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
-- The branch now contains isolated descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation. They are intentionally not called by the public transaction entry points.
-- **Current gap:** `recover_geoip_cache_transaction()` now uses one pinned `GeoIPTransactionFS` and its descriptor-relative lock/recovery/orphan-cleanup path. `apply_geoip_preview_plan()` still uses pathname-based layout setup, lock, staging, backup, journal publication, target replacement, rollback and cleanup. The apply migration and removal of the legacy lifecycle remain pending.
+- The branch contains descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation.
+- `recover_geoip_cache_transaction()` uses one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
+- `apply_geoip_preview_plan()` now uses the same pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, PREPARED/APPLYING/COMMITTED journal publication, target replacement/read-back, rollback and terminal cleanup.
+- The legacy pathname helpers remain in the module for compatibility with the still-running test migration and must be removed only after call-graph review proves no active transaction path uses them.
 
 ## Non-negotiable transaction invariants
 
@@ -84,9 +86,10 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Extend uncertain PREPARED/APPLYING publication coverage to journal file-fsync and transaction-directory fsync failures; reopen `GeoIPTransactionFS` before recovery to model process restart and verify both targets plus journal cleanup.
 - [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
 - [x] Integrate the descriptor-relative recovery path into `recover_geoip_cache_transaction()` with one pinned context and lock; migrate orphan cleanup to the same context.
-- [ ] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle.
+- [x] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle to the same pinned context and lock.
+- [ ] Complete fault-injection retargeting and run Fast/static, Integration/filesystem and migration/API fixtures on the exact final HEAD.
 
-`recover_geoip_cache_transaction()` now calls `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under one descriptor-relative lock. `apply_geoip_preview_plan()` remains on the pathname-based lifecycle; do not treat recovery migration as full transaction acceptance.
+`recover_geoip_cache_transaction()` and `apply_geoip_preview_plan()` now call `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under their single descriptor-relative lock. Apply also uses the same context for all transaction resources. CI acceptance is still required before considering the migration complete.
 
 ### 4. Migrate apply
 
