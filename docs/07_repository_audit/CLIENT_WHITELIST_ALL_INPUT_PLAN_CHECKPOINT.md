@@ -58,29 +58,30 @@ Implemented in `lib/routing/whitelist/dlc.py`:
 
 Implemented in `lib/routing/protection_manager.py`:
 
-- `_load_generation_manifest()` forwards an optional observation collector.
-- `source_preview()` now exposes observations for manifest/provider/overrides, tracked manual files, recursive DLC tags and RU-zone input.
+- Added `preview_whitelist_plan()`: it resolves and validates the pinned DLC checkout, expands one `ExpandedClientList`, renders the exact candidate artifact/sidecar byte pair once, and builds `ClientWhitelistPreviewPlan` without publishing either file.
+- Converts manifest/provider/override, tracked manual, recursive DLC and RU-zone observations to typed `InputFileIdentity` values with normalized absolute paths and stable unique IDs.
+- Captures existing generated artifact and provenance sidecar, lifecycle state, Client Whitelist API state, generation-source selector, template selectors, host-inspector state, sing-box ownership sidecar and Subscription Settings API state as present/absent file observations. Only metadata and digests enter the plan; file contents and credentials are not serialized.
+- Captures the pinned DLC checkout as a typed `ResourceObservation`; captures the generation-source GitHub snapshot or local checkout when its Git identity is available. The source mode, label, repository, branch, commit and DLC origin/ref/commit/clean state are also bound into plan preconditions.
+- OFF lifecycle creates a plan without Panel template targets. ACTIVE lifecycle calls `preview_active_client_protection(expanded_data=...)` and binds its delivery fingerprint, template plan digest and per-template before/after fingerprints from the same in-memory candidate.
+- The existing generation-source resolver may synchronize its isolated GitHub snapshot before the plan is built. The plan builder itself does not publish generated artifacts or mutate Panel state.
 
 Tests:
 
-- `tests/client-whitelist-plan.py` covers recursive include observations, the common snapshot reader and deterministic pure-renderer output for a fixed timestamp.
-- The first CI run at `1583c473` failed because the new test fixture encoded literal backslash-n sequences instead of newline characters. The fixture was corrected in commit `8857780`.
-- Integration/filesystem passed on the earlier run, while Fast/static failed only at the new fixture assertion.
-- Subsequent commits `caf54d5`, `f580c08`, `5e186cc` and `e718da2` extended the input snapshot work. CI for the latest HEAD must be treated as pending until exact-head jobs finish.
+- `tests/client-whitelist-plan.py` now covers recursive include observations, bounded reads, deterministic rendering, direct in-memory Panel preview, and manager-level OFF/ACTIVE plan composition.
+- The previous exact-head shell checks at `f16ea16a` passed (Push and PR workflows). Later manager-plan commits supersede that HEAD; checks for the current HEAD must be treated as pending until completed.
+- The CI workflow is registered through the existing test manifest; no production/VPS checks were run.
 
 Important limitation: the snapshot helper is a bounded no-follow file-descriptor reader with identity checks; it is not yet a directory-FD-relative transaction layer. Do not describe this WL-01 helper as providing the descriptor-pinning guarantees implemented separately in GeoIP.
 
-## Confirmed gaps — after in-memory Panel preview increment
+## Confirmed gaps — current manager plan increment
 
-1. There is still no single manager-level immutable preview builder that binds all input observations, the generated candidate bytes, source checkout identity, existing artifact/sidecar state and Panel plan into `ClientWhitelistPreviewPlan`.
-2. The generation-source selector/config and checkout context are summarized, but are not yet represented as complete typed resource/file observations in the final plan. Capture source mode, selected repository/snapshot, branch/ref, commit and clean/dirty state.
-3. Recursive DLC tag files and tracked manual files now expose per-file observations. The DLC observations still need stable unique `config_id` values when converted to `InputFileIdentity`; manual-source plan paths must be absolute normalized paths while retaining the repository-relative provenance path separately.
-4. `validate_ru_zone_overlap()` reads the RU-zone file through the bounded snapshot reader and records its identity plus IPv4 parse/overlap counts. The current Client Whitelist source schema and parser accept IPv4 CIDRs only; no IPv6 RU-zone input is consumed by this generator. Do not invent an IPv6 observation or claim IPv6 overlap validation.
-5. `render_expansion()` now produces deterministic artifact and sidecar bytes for a fixed timezone-aware `generated_at`, without publication. The future plan builder must use this exact pair and bind both digests.
-6. `whitelist_api.preview_client_whitelist()` now accepts either the legacy published artifact path or an in-memory `ExpandedClientList`, with an explicit exactly-one-source guard. The manager/lifecycle preview call chain has not yet been migrated to pass the in-memory candidate.
-7. `client_protection.preview_active_client_protection()` remains path-based. The manager still publishes the local artifact before active Panel synchronization; WL-01 must instead produce a no-side-effect preview from one candidate object.
-8. Existing artifact and provenance-sidecar states are not yet captured in the outer plan. ACTIVE lifecycle delivery fingerprint, template target observations, Sing-box sidecar/selector/host-inspector state and template plan digest also need to be composed into the same plan.
-9. `update_whitelist_and_templates()` can report PARTIAL/RECOVERY_REQUIRED, but WL-03 must later return normalized per-resource `ResourceOutcome` values and explicit retry/recovery semantics. Do not solve that in WL-01.
+1. The builder currently collects input bytes/identities and a single candidate render, but there is not yet a full apply-time revalidation contract. That belongs to WL-02 and must compare every observation under the ordered lock lease.
+2. Generation-source config and checkout identity are captured. For local generation source, a typed checkout resource is included only when a valid Git origin/HEAD can be observed; non-Git local source directories still rely on exact consumed-file observations and source preconditions.
+3. Source observations are converted to unique IDs by hashing the normalized absolute path into each config ID. Repository-relative provenance remains in the expansion sidecar; the plan identity uses the normalized absolute path.
+4. `validate_ru_zone_overlap()` records the RU-zone identity plus IPv4 parse/overlap counts. The current Client Whitelist source schema and parser accept IPv4 CIDRs only; no IPv6 RU-zone input is consumed by this generator.
+5. ACTIVE Panel preview binds delivery fingerprint and template before/after hashes. The local selector, host-inspector, sing-box sidecar, API state and Subscription Settings API state are observed separately. No Panel PATCH is performed.
+6. `update_whitelist_and_templates()` still publishes the artifact before active Panel synchronization. This legacy apply path is intentionally unchanged; WL-02/WL-03 must replace it with plan revalidation, transaction and normalized per-resource outcomes.
+7. The plan builder is not yet exposed through CLI/menu/dispatcher. That remains WL-04, after WL-01..03 acceptance.
 
 ## WL-01 plan requirements
 
