@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 
 SCHEMA_VERSION = 1
@@ -213,6 +213,7 @@ class ClientWhitelistCandidate:
     operation_id: str
     created_at: str
     observations: tuple[FileFingerprint, ...]
+    context: tuple[tuple[str, str], ...]
     artifact_b64: str
     sidecar_b64: str
     artifact_sha256: str
@@ -231,6 +232,20 @@ class ClientWhitelistCandidate:
         ids = [item.resource_id for item in self.observations]
         if len(set(ids)) != len(ids):
             raise CandidateError("candidate input resource IDs must be unique")
+        if not isinstance(self.context, tuple):
+            raise CandidateError("candidate context must be an immutable tuple")
+        context_keys = []
+        for item in self.context:
+            if (
+                not isinstance(item, tuple) or len(item) != 2
+                or not isinstance(item[0], str) or not _RESOURCE_ID_RE.fullmatch(item[0])
+                or not isinstance(item[1], str) or not item[1] or len(item[1]) > 8192
+                or any(ord(char) < 32 for char in item[1])
+            ):
+                raise CandidateError("candidate context observation is invalid")
+            context_keys.append(item[0])
+        if context_keys != sorted(context_keys) or len(context_keys) != len(set(context_keys)):
+            raise CandidateError("candidate context keys must be unique and sorted")
         if not _SHA256_RE.fullmatch(self.artifact_sha256):
             raise CandidateError("candidate artifact digest is invalid")
         if not _SHA256_RE.fullmatch(self.sidecar_sha256):
@@ -273,6 +288,7 @@ class ClientWhitelistCandidate:
             "operation_id": self.operation_id,
             "created_at": self.created_at,
             "observations": [item.to_dict() for item in self.observations],
+            "context": [{"key": key, "value": value} for key, value in self.context],
             "artifact_b64": self.artifact_b64,
             "sidecar_b64": self.sidecar_b64,
             "artifact_sha256": self.artifact_sha256,
@@ -294,6 +310,7 @@ class ClientWhitelistCandidate:
         *,
         operation_id: str | None = None,
         created_at: str | None = None,
+        context: Mapping[str, str] | Iterable[tuple[str, str]] = (),
     ) -> "ClientWhitelistCandidate":
         items = tuple(sorted(observations, key=lambda item: item.resource_id))
         if not items or any(not isinstance(item, FileFingerprint) for item in items):
@@ -308,12 +325,14 @@ class ClientWhitelistCandidate:
             raise CandidateError("candidate publication bytes exceed the size limit")
         op = operation_id or secrets.token_hex(16)
         timestamp = created_at or datetime.now(timezone.utc).isoformat()
+        context_items = tuple(sorted(context.items() if isinstance(context, Mapping) else context))
         values = {
             "schema_version": SCHEMA_VERSION,
             "kind": KIND,
             "operation_id": op,
             "created_at": timestamp,
             "observations": [item.to_dict() for item in items],
+            "context": [{"key": key, "value": value} for key, value in context_items],
             "artifact_b64": base64.b64encode(artifact_bytes).decode("ascii"),
             "sidecar_b64": base64.b64encode(sidecar_bytes).decode("ascii"),
             "artifact_sha256": _sha256(artifact_bytes),
@@ -324,6 +343,7 @@ class ClientWhitelistCandidate:
             operation_id=op,
             created_at=timestamp,
             observations=items,
+            context=context_items,
             artifact_b64=values["artifact_b64"],
             sidecar_b64=values["sidecar_b64"],
             artifact_sha256=values["artifact_sha256"],
@@ -335,7 +355,7 @@ class ClientWhitelistCandidate:
     def from_dict(cls, value: Any) -> "ClientWhitelistCandidate":
         keys = {
             "schema_version", "kind", "operation_id", "created_at",
-            "observations", "artifact_b64", "sidecar_b64",
+            "observations", "context", "artifact_b64", "sidecar_b64",
             "artifact_sha256", "sidecar_sha256", "plan_sha256",
         }
         if not isinstance(value, dict) or set(value) != keys:
@@ -343,12 +363,19 @@ class ClientWhitelistCandidate:
         if value["schema_version"] != SCHEMA_VERSION or value["kind"] != KIND:
             raise CandidateError("candidate schema or kind is unsupported")
         observations = value["observations"]
-        if not isinstance(observations, list):
-            raise CandidateError("candidate observations must be a list")
+        context = value["context"]
+        if not isinstance(observations, list) or not isinstance(context, list):
+            raise CandidateError("candidate observations/context must be lists")
+        context_items = []
+        for item in context:
+            if not isinstance(item, dict) or set(item) != {"key", "value"}:
+                raise CandidateError("candidate context entry has an invalid shape")
+            context_items.append((item["key"], item["value"]))
         return cls(
             operation_id=value["operation_id"],
             created_at=value["created_at"],
             observations=tuple(FileFingerprint.from_dict(item) for item in observations),
+            context=tuple(context_items),
             artifact_b64=value["artifact_b64"],
             sidecar_b64=value["sidecar_b64"],
             artifact_sha256=value["artifact_sha256"],
@@ -357,7 +384,11 @@ class ClientWhitelistCandidate:
         )
 
 
-def revalidate_observations(candidate: ClientWhitelistCandidate) -> None:
+def revalidate_observations(
+    candidate: ClientWhitelistCandidate,
+    *,
+    current_context: Mapping[str, str] | None = None,
+) -> None:
     """Fail closed when any observed source file differs from the preview.
 
     Caller must already hold the globally agreed locks for every resource in
@@ -365,6 +396,21 @@ def revalidate_observations(candidate: ClientWhitelistCandidate) -> None:
     """
     if not isinstance(candidate, ClientWhitelistCandidate) or not candidate.verify_digest():
         raise CandidateError("cannot revalidate an invalid Client Whitelist candidate")
+    if candidate.context:
+        if current_context is None:
+            raise CandidateError("candidate requires revalidation of its non-file resource context")
+        normalized_context = tuple(sorted(current_context.items()))
+        if normalized_context != candidate.context:
+            changed = sorted(
+                key for key in set(dict(candidate.context)) | set(current_context)
+                if dict(candidate.context).get(key) != current_context.get(key)
+            )
+            raise CandidateError(
+                "Client Whitelist candidate is stale: non-file resource context changed: "
+                + ", ".join(changed)
+            )
+    elif current_context not in (None, {}):
+        raise CandidateError("unexpected non-file context was supplied for this candidate")
     for expected in candidate.observations:
         current, _raw = observe_file(expected.resource_id, expected.path)
         if current != expected:
