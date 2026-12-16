@@ -1015,7 +1015,13 @@ def source_preview(
     selected_repo = Path(repo_dir) if repo_dir is not None else _active_dlc_repo_dir(manifest)
     data_dir = verify_dlc_checkout(selected_repo, manifest)
     expanded = expand_client_whitelist(manifest, data_dir, ru_zone_path=ru_zone)
-    input_observations.extend(manifest.get("_client_whitelist_input_observations", []))
+    input_observations.extend(expanded.source_metadata.get("manual_sources", {}).values())
+    input_observations.extend(expanded.source_metadata.get("dlc_tag_files", []))
+    if expanded.source_metadata.get("ru_zone") is not None:
+        input_observations.append({
+            "config_id": "routing.sources.ru_zone",
+            **expanded.source_metadata["ru_zone"],
+        })
     return {
         "mode": "READ_ONLY_SOURCE_PREVIEW",
         "generation_source": _generation_source_details(generation_context),
