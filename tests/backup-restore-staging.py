@@ -37,6 +37,10 @@ def make_archive(path: Path, root: Path, payload: bytes = b"restore-payload\n") 
 
 
 def open_ro(path: Path) -> int:
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def open_dir(path: Path) -> int:
     return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
 
 
@@ -65,7 +69,7 @@ def main() -> None:
         archive = base / "backup.tar.gz"
         make_archive(archive, destination_root)
         archive_fd = open_ro(archive)
-        parent_fd = open_ro(staging_parent)
+        parent_fd = open_dir(staging_parent)
         try:
             manifest = inspect_archive_fd(archive_fd, [str(destination_root)])
             operation_id = "1" * 32
