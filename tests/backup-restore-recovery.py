@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 import backup_restore_prepare
 from backup_restore_plan import observe_restore_plan
 from backup_restore_prepare import prepare_restore_operation
+import backup_restore_recovery
 from backup_restore_recovery import (
     RestoreRecoveryInspectionError,
     inspect_restore_operation,
@@ -176,6 +177,32 @@ def main() -> None:
             assert tree_digest(snapshot_root) == snapshot_before
             assert tree_digest(staging_root) == stage_before
             assert happy["settings"].read_bytes() == destination_before
+
+            # If the journal's event set changes between the initial read and
+            # final consistency read, inspection must fail closed.
+            real_inspect = backup_restore_recovery.inspect_restore_operations
+            journal_reads = 0
+
+            def mutate_journal_read(state_dir):
+                nonlocal journal_reads
+                result = real_inspect(state_dir)
+                journal_reads += 1
+                if journal_reads == 2:
+                    result["1" * 32]["events"] = list(result["1" * 32]["events"]) + [
+                        {"event": "restore_phase", "phase": "RECOVERY_REQUIRED"}
+                    ]
+                return result
+
+            with mock.patch.object(
+                backup_restore_recovery,
+                "inspect_restore_operations",
+                side_effect=mutate_journal_read,
+            ):
+                error = expect_inspection_failure(
+                    happy["state"], "1" * 32, happy["archive_fd"],
+                    roots(), happy["plan"],
+                )
+            assert "journal changed" in error
         finally:
             close_fixture(happy)
 
