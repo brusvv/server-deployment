@@ -300,6 +300,17 @@ def main() -> None:
             f"stdout: {plan_result.stdout}\\nstderr: {plan_result.stderr}"
         )
 
+        snapshot_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-snapshot.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert snapshot_result.returncode == 0, (
+            "Restore snapshot suite failed\\n"
+            f"stdout: {snapshot_result.stdout}\\nstderr: {snapshot_result.stderr}"
+        )
+
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
         make_archive(collision, [
