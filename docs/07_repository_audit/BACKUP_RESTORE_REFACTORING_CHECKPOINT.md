@@ -41,6 +41,8 @@ Current branch source blob identifiers:
 | `lib/backup_archive.py` | `081d385373fa9b79fffe5dcfcfcdf9d7e9f03016` | Descriptor-bound archive validation, canonical member manifest, archive/member digests and limits |
 | `lib/backup_restore.py` | `67e8e49bb95e90e7fe8eb0353f5214919e14d07f` | Private descriptor-relative stage extraction only; no destination publication |
 | `lib/backup_restore_plan.py` | `93975cb580e486bc5c25e3e15dee019a276bc1e1` | Read-only Observe/Plan/Revalidate with target fingerprints and plan digest |
+| `lib/backup_restore_snapshot.py` | `ecb972a2bb8d3e9b10261a402763f5d7cae26bfb` | Private verified current-state snapshot, bound to operation ID and plan digest; not journal-integrated |
+| `tests/backup-restore-snapshot.py` | `e4a3de354cceb6e1f42eb4cf32f22c835fcbf58f` | Disposable snapshot/read-back/absence/write/fsync failure fixtures |
 | `tests/backup-restore-safety.sh` | `f5fbd052a466b5f3e588f4ecb86103136b411a7a` | Backup create/list regressions and explicit disabled-restore assertion |
 | `tests/backup-operation-journal.py` | `9e9fe936d8d9ca307d07e39853e40b3a5e99b87d` | Backup-create journal and crash reconciliation tests |
 | `tests/backup-create-fault-injection.sh` | `ce628d8e2fc78b43abb1d28f6e394e416d292022` | Backup-create failure, publication and concurrency tests |
@@ -219,6 +221,27 @@ Revalidate re-runs Observe against the same archive FD and exact allowed-root sp
 
 The current plan deliberately reports `apply_ready=false` even when all observations match. The Restore-specific current-state backup, durable Restore journal, destination-local publication, ownership policy for newly created resources, apply, rollback and recovery are not implemented. This planner proves only read-only observation and stale-plan detection; it is not an authorization to mutate destinations.
 
+### 5.8 Private current-state snapshot added on the work branch
+
+`lib/backup_restore_snapshot.py` adds `create_current_state_snapshot(archive_fd, allowed_roots, plan, snapshot_parent_fd)`. It is not called by `restore_backup()` and is not yet a complete transactional Restore operation.
+
+The snapshot primitive:
+
+- Requires the plan operation ID, the exact typed root specification and a caller-supplied snapshot-parent directory FD owned by the effective user with mode 0700.
+- Revalidates the full archive-bound plan before creating any snapshot artifact.
+- Pins the filesystem root and each configured target root/file-root parent through no-follow descriptor-relative opens, then compares them to the approved plan identities.
+- Reopens each existing resource under pinned root/parent directory descriptors and compares exact identity, owner/group/mode, link count, size and timestamps with the plan.
+- Copies only existing regular single-link files into operation-local blobs named by deterministic generated indices; blob files use O_EXCL/O_NOFOLLOW, effective owner and mode 0600.
+- Hashes source bytes while copying, checks the source metadata again after the copy, compares the digest with the approved before fingerprint, fsyncs each blob and reads it back through its FD.
+- Records existing directory metadata without copying directories recursively; only archive-listed resources can be snapshot resources.
+- Records absent targets and absent-parent chains explicitly; it does not create missing targets or parent directories.
+- Creates a canonical manifest bound to operation ID, plan SHA-256, archive SHA-256, archive member-manifest SHA-256, root identities, every resource's before state/metadata, and any blob names/digests.
+- Writes the manifest with O_EXCL/O_NOFOLLOW at mode 0600, fsyncs it and read-backs its exact bytes/digest.
+- Revalidates the entire approved plan again after copying all resources, before final manifest publication. Any content/metadata/root/archive drift aborts and leaves the operation directory as evidence.
+- Never deletes partial snapshot artifacts. Errors after operation directory creation explicitly report that evidence was retained.
+
+This is a before-state snapshot artifact, not yet a journal-authorized rollback mechanism. The caller must durably append a Restore start record before creating this snapshot and record the verified snapshot digest afterward. That compatible Restore journal extension is the next required step; until it exists, the snapshot must not be used to authorize apply. The snapshot parent filesystem is caller-supplied; this function does not publish to destination roots.
+
 ## 6. Required Restore architecture — design only, not implemented
 
 The following is the minimum proposed contract. It is not a claim that the current code performs these stages.
@@ -373,7 +396,10 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Recovery | malformed/truncated Restore journal | Restore journal does not exist |
 | Recovery | repeated recovery from RECOVERY_REQUIRED | MISSING |
 | Recovery | cleanup only of confirmed owned orphan resources | MISSING for Restore |
-| Current-state backup | backup creation failure or digest mismatch | MISSING for Restore-specific snapshot |
+| Current-state backup | before-state blob/manifest digest and read-back | Implemented and tested for successful private snapshot fixtures |
+| Current-state backup | write failure / fsync failure | Injected write and fsync failure tests verify partial evidence is retained |
+| Current-state backup | target content/metadata drift during snapshot | Pre/post plan revalidation and per-file before-digest check implemented; concurrent race injection remains incomplete |
+| Current-state backup | operation journal linkage and crash reconciliation | MISSING — Restore events are not yet integrated into the existing journal |
 | VM acceptance | end-to-end multi-resource rollback on disposable VM | NOT RUN / required gate |
 
 Existing Backup-create fault injections remain valuable and must not be deleted. They do not prove Restore safety.
@@ -421,14 +447,13 @@ The GitHub Actions runs associated with the source/base integration HEAD `7e55e4
 - [PR shell checks #49908572343](https://github.com/brusvv/server-deployment/actions/runs/49908572343) — SUCCESS.
 - [PR migration/API fixtures #49908572361](https://github.com/brusvv/server-deployment/actions/runs/49908572361) — SUCCESS.
 
-### Work branch exact HEAD
+### Work branch code/test HEAD
 
-Current work branch HEAD at this checkpoint update: `0401f689a1ae491bcedf77f47913607b16c178be`.
+Code/test HEAD: `022a7328250ff8baa79123bacdfbe0a87a4a7e13`.
 
-- [Push shell checks #49918687793](https://github.com/brusvv/server-deployment/actions/runs/49918687793) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
-- [PR shell checks #49918703019](https://github.com/brusvv/server-deployment/actions/runs/49918703019) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- [Push shell checks #49920792582](https://github.com/brusvv/server-deployment/actions/runs/49920792582) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
 
-The existing Fast/static run invokes `tests/backup-archive-validation.py`, which in turn invokes both new fixture suites `tests/backup-restore-staging.py` and `tests/backup-restore-plan.py`. Integration/filesystem also passed the unchanged existing Backup create/disabled Restore regressions.
+The Fast/static archive-validation suite invokes the archive, staging, plan and current-state snapshot fixture suites. Integration/filesystem also passed the unchanged Backup create fault-injection tests and disabled-Restore assertion.
 
 These CI results prove only the currently registered local/fixture/filesystem regressions. They do not prove Restore apply, rollback, crash recovery or disposable-VM acceptance. No disposable VM acceptance is claimed.
 
@@ -471,6 +496,6 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 
 ## 12. Final status
 
-**Definition of Done is not met.** The work branch adds descriptor-bound archive inspection, a canonical per-file manifest, private descriptor-relative staging and read-only Observe/Plan/Revalidate with fixture tests. It does not implement interactive confirmation, a verified restore-specific current-state backup, durable per-resource Restore journal, destination publication, apply, rollback or idempotent recovery. The existing Restore command remains fail-closed.
+**Definition of Done is not met.** The work branch adds descriptor-bound archive inspection, a canonical per-file manifest, private descriptor-relative staging, read-only Observe/Plan/Revalidate and a verified private current-state snapshot with fixture tests. It does not implement interactive confirmation, compatible Restore journal linkage/phase transitions, destination-local publication, apply, rollback or idempotent recovery. The existing Restore command remains fail-closed.
 
 No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
