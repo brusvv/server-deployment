@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from routing import client_whitelist_candidate  # noqa: E402
+from routing import client_whitelist_lifecycle  # noqa: E402
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
 from routing import protection_manager as pm  # noqa: E402
 
@@ -369,6 +370,36 @@ with tempfile.TemporaryDirectory() as temporary:
     assert sync.call_args.kwargs["expected_plan_fingerprint"] == "a" * 64
     assert sync.call_args.kwargs["expected_candidate_artifact_sha256"] == candidate.artifact_sha256
     assert sync.call_args.kwargs["enforce_current_sources"] is False
+    lifecycle_observation = next(
+        item for item in candidate.observations if item.resource_id == "lifecycle.state"
+    )
+    assert sync.call_args.kwargs["expected_lifecycle_state_sha256"] == lifecycle_observation.sha256
+
+# A concurrent disable/reconcile that changes the lifecycle state after
+# candidate preview must block enable_or_update before any Panel interaction.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    os.chmod(root, 0o700)
+    lifecycle_file = root / "lifecycle.json"
+    write_private(lifecycle_file, b'{"status":"ACTIVE","state_sha256":"old"}\n')
+    observed, _ = client_whitelist_candidate.observe_file("lifecycle.state", lifecycle_file)
+    lifecycle_file.write_bytes(b'{"status":"OFF","state_sha256":"new"}\n')
+    raises = client_whitelist_lifecycle.ClientWhitelistLifecycleError
+    try:
+        client_whitelist_lifecycle.enable_or_update(
+            root / "missing-artifact.txt",
+            confirmed=True,
+            expected_plan_fingerprint="a" * 64,
+            expected_candidate_artifact_sha256="b" * 64,
+            expected_candidate_sidecar_sha256="c" * 64,
+            expected_lifecycle_state_sha256=observed.sha256,
+            state_file=lifecycle_file,
+        )
+    except raises as exc:
+        assert "lifecycle state changed" in str(exc)
+    else:
+        raise AssertionError("lifecycle state drift was allowed to re-enable Client Whitelist")
+    assert lifecycle_file.read_bytes() == b'{"status":"OFF","state_sha256":"new"}\n'
 
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
