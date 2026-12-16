@@ -1926,6 +1926,17 @@ def apply_whitelist_candidate(
             "recovery_reference": str(lifecycle_state_file),
             "panel_changed": False,
             "firewall_changed": False,
+            "action_result": action_result(
+                ActionStatus.RECOVERY_REQUIRED,
+                "CLIENT_WHITELIST_RECOVERY_REQUIRED",
+                "The local artifact was verified, but the Panel lifecycle checkpoint could not be bound to the confirmed candidate.",
+                local_changed,
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                    ResourceOutcome("remnawave.subscription_templates", "recovery_required", True, "PANEL_LIFECYCLE_UNBOUND", str(lifecycle_state_file)),
+                ),
+                recovery_reference=str(lifecycle_state_file),
+            ),
         }
     if not panel_active:
         try:
@@ -1948,6 +1959,16 @@ def apply_whitelist_candidate(
                 "panel": panel_outcome,
                 "panel_changed": False,
                 "firewall_changed": False,
+                "action_result": action_result(
+                    ActionStatus.PARTIAL,
+                    "CLIENT_WHITELIST_PARTIAL",
+                    "The local artifact was verified, but lifecycle state changed before the Panel phase.",
+                    local_changed,
+                    (
+                        ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                        ResourceOutcome("remnawave.subscription_templates", "failed", False, "PANEL_LIFECYCLE_CHANGED"),
+                    ),
+                ),
             }
         panel_outcome = {
             "resource": "remnawave_subscription_templates",
@@ -1957,13 +1978,24 @@ def apply_whitelist_candidate(
         }
         return {
             "mode": "CLIENT_WHITELIST_ARTIFACT_PUBLISHED",
-            "status": "SUCCEEDED",
+            "status": "VERIFIED",
             "operation_id": candidate.operation_id,
             "plan_sha256": candidate.plan_sha256,
             "artifact": local_outcome,
             "panel": panel_outcome,
             "panel_changed": False,
             "firewall_changed": False,
+            "action_result": action_result(
+                ActionStatus.VERIFIED,
+                "CLIENT_WHITELIST_VERIFIED",
+                "The exact local artifact and provenance were published and read back; Panel lifecycle remained OFF.",
+                local_changed,
+                (
+                    ResourceOutcome("client_whitelist.artifact_pair", "succeeded", local_changed, "ARTIFACT_PAIR_VERIFIED"),
+                    ResourceOutcome("remnawave.subscription_templates", "skipped", False, "PANEL_LIFECYCLE_OFF"),
+                ),
+                checks=("artifact_sha256_read_back", "provenance_sha256_read_back", "panel_lifecycle_off_revalidated"),
+            ),
         }
 
     try:
