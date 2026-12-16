@@ -338,6 +338,170 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
     return states
 
 
+def acquire_operation_lock(state_dir: str | Path, nonblocking: bool = True) -> int:
+    """Acquire the same exclusive operation lock used by Backup creation.
+
+    Restore orchestration must hold this FD from revalidation through snapshot,
+    staging, publication and terminal journal publication. The caller owns the
+    returned FD and must close it in every exit path.
+    """
+    state = _secure_state_dir(str(state_dir))
+    lock_path = state / "backup-create.lock"
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise JournalError(f"cannot safely open shared Backup/Restore operation lock: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
+            raise JournalError("shared Backup/Restore operation lock must be a regular owned single-link file")
+        os.fchmod(fd, 0o600)
+        os.fsync(fd)
+        operation = fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0)
+        try:
+            fcntl.flock(fd, operation)
+        except BlockingIOError as exc:
+            raise JournalError("another Backup/Restore operation holds the shared operation lock") from exc
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _append_restore_record(state: Path, record: dict[str, Any]) -> None:
+    journal_path = state / "backup-operations.jsonl"
+    flags = (
+        os.O_RDWR | os.O_APPEND | os.O_CREAT
+        | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        fd = os.open(journal_path, flags, 0o600)
+    except OSError as exc:
+        raise JournalError(f"cannot safely open Restore operation journal: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid()
+            or st.st_nlink != 1
+            or st.st_size > MAX_JOURNAL_BYTES
+        ):
+            raise JournalError("Restore operation journal is not a bounded owned single-link regular file")
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+        # The file lock serializes validation + append with both Backup and
+        # Restore journal writers. A Restore record is never appended if the
+        # existing JSONL or current operation state is ambiguous.
+        existing = _read_records(state)
+        if any(item.get("operation_id") == record["operation_id"] for item in existing):
+            same_operation = [item for item in existing if item.get("operation_id") == record["operation_id"]]
+            if not same_operation or same_operation[0].get("operation_type") != "restore":
+                raise JournalError("Restore operation_id collides with an existing Backup operation")
+        candidate = existing + [record]
+        _restore_operation_states(candidate)
+
+        payload = (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\\n").encode()
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise JournalError("short write while appending Restore operation journal")
+            view = view[written:]
+        os.fsync(fd)
+        dir_fd = os.open(state, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except (JournalError, OSError):
+        raise
+    finally:
+        os.close(fd)
+
+
+def append_restore_event(
+    state_dir: str | Path,
+    operation_id: str,
+    event: str,
+    plan_digest: str,
+    archive_sha256: str,
+    member_manifest_sha256: str,
+    snapshot_name: str,
+    staging_name: str,
+    root_identities_sha256: str,
+    **details: Any,
+) -> dict[str, Any]:
+    """Append one strictly validated Restore event to the existing JSONL journal.
+
+    All Restore operations share schema 1 with Backup creation but have an
+    explicit operation_type discriminator and event namespace. The writer
+    serializes append/transition validation under the journal FD lock. A
+    separate operation lock should still be held by the caller for the full
+    transaction lifecycle.
+    """
+    if not OP_RE.fullmatch(operation_id):
+        raise JournalError("invalid Restore operation_id")
+    for value, label in (
+        (plan_digest, "plan_digest"),
+        (archive_sha256, "archive_sha256"),
+        (member_manifest_sha256, "member_manifest_sha256"),
+        (root_identities_sha256, "root_identities_sha256"),
+    ):
+        if not isinstance(value, str) or not SHA_RE.fullmatch(value):
+            raise JournalError(f"invalid Restore {label}")
+    if event not in RESTORE_EVENTS:
+        raise JournalError("invalid Restore event")
+
+    allowed_details = {
+        "restore_started": set(),
+        "restore_snapshot": {
+            "snapshot_sha256", "snapshot_manifest_file_sha256",
+            "resource_count", "total_file_bytes",
+        },
+        "restore_stage": {
+            "staged_manifest_sha256", "file_count", "total_file_bytes",
+        },
+        "restore_phase": {"phase"},
+        "restore_resource": {
+            "resource_index", "resource_path", "resource_type", "step",
+            "before_state", "before_sha256", "after_sha256", "snapshot_blob",
+        },
+    }
+    unexpected = set(details) - allowed_details[event]
+    missing = allowed_details[event] - set(details)
+    if unexpected or missing:
+        raise JournalError(
+            f"Restore {event} details mismatch: missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+        )
+
+    record: dict[str, Any] = {
+        "schema": 1,
+        "operation_type": "restore",
+        "operation_id": operation_id,
+        "event": event,
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "plan_digest": plan_digest,
+        "archive_sha256": archive_sha256,
+        "member_manifest_sha256": member_manifest_sha256,
+        "root_identities_sha256": root_identities_sha256,
+        "snapshot_name": snapshot_name,
+        "staging_name": staging_name,
+    }
+    record.update(details)
+    _validate_restore_record(record, "pending")
+    state = _secure_state_dir(str(state_dir))
+    _append_restore_record(state, record)
+    return record
+
+
+def inspect_restore_operations(state_dir: str | Path) -> dict[str, dict[str, Any]]:
+    """Read-only projection of Restore phases/resource progress from JSONL."""
+    state = _secure_state_dir(str(state_dir), create=False)
+    return _restore_operation_states(_read_records(state))
+
+
 def _read_records(state: Path) -> list[dict[str, Any]]:
     path = state / "backup-operations.jsonl"
     try:
