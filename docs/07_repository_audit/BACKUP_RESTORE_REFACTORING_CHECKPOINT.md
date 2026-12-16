@@ -351,16 +351,16 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Archive | duplicate names and file/parent collision | exact duplicate and file ancestor EXISTING; normalized-name variants MISSING |
 | Archive | compressed/per-file/total/count/path ceilings | EXISTING |
 | Archive | malformed archive | malformed input EXISTING; valid-archive truncation offsets MISSING |
-| Archive | changed archive after preview | MISSING — no Restore preview exists |
+| Archive | in-place archive mutation after read-only preview | Tested through the retained archive FD; revalidation rejects the mutation |
 | Plan | destination root replacement/symlink substitution | Symlink rejection and replacement by a distinct directory inode at the same path are tested |
 | Plan | target content/owner/mode change after preview | Content and mode drift tested; UID/GID/parent-chain fault matrix incomplete |
 | Plan | archive digest change after preview | In-place mutation of the already-open archive object is tested and fails revalidation |
 | Plan | stale confirmation rejection | Read-only plan revalidation rejects stale digests; interactive confirmation flow MISSING |
 | Plan | unapproved target outside allowlist | Validator allowlist plus plan-level file-root-descendant rejection |
-| Staging | stage write failure / ENOSPC | MISSING |
-| Staging | stage fsync failure | MISSING |
-| Staging | stage path/parent substitution | MISSING |
-| Staging | staged manifest/read-back mismatch | MISSING |
+| Staging | stage write failure / ENOSPC | Injected write failure is tested and partial evidence retained; ENOSPC-specific simulation MISSING |
+| Staging | stage fsync failure | Injected fsync failure is tested and partial evidence retained |
+| Staging | stage path/parent substitution | Final staging directory entry identity is checked; concurrent substitution injection MISSING |
+| Staging | staged manifest/read-back mismatch | Successful full manifest/read-back verification tested; injected post-write tampering MISSING |
 | Publication | destination type/link-count/ownership revalidation | MISSING |
 | Publication | failure before first publication | MISSING |
 | Publication | failure after first publication | MISSING |
