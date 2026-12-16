@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import os
 import stat
 import sys
@@ -410,7 +411,7 @@ def inspect_archive_fd(
     if _stat_signature(after) != signature_before or archive_sha_after != archive_sha_before:
         raise ArchiveValidationError("Backup archive changed while it was being validated")
 
-    return {
+    manifest: dict[str, Any] = {
         "schema": MANIFEST_SCHEMA,
         "archive": {
             "format": "tar.gz",
@@ -427,6 +428,9 @@ def inspect_archive_fd(
         },
         "members": manifest_members,
     }
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    manifest["manifest_sha256"] = hashlib.sha256(canonical).hexdigest()
+    return manifest
 
 
 def validate_archive(
