@@ -204,8 +204,13 @@ class GeoIPTransactionFS:
     ) -> int:
         name = self._basename(name)
         return os.open(
-            name, flags | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
-            mode, dir_fd=self.directory_fd(directory),
+            name,
+            flags
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0),
+            mode,
+            dir_fd=self.directory_fd(directory),
         )
 
     def create_exclusive(self, directory: str, name: str, mode: int = 0o600) -> int:
