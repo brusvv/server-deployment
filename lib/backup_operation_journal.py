@@ -16,8 +16,16 @@ from pathlib import Path
 from typing import Any
 
 EVENTS = {"started", "staging", "staged", "published", "verified", "failed", "interrupted", "ambiguous"}
+RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_phase", "restore_resource"}
+RESTORE_PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
+RESTORE_RESOURCE_STEPS = {"apply_intent", "applied", "rollback_intent", "rolled_back", "recovery_required"}
+RESTORE_TERMINAL_PHASES = {"COMMITTED", "ROLLED_BACK"}
 TERMINAL = {"verified", "failed", "interrupted", "ambiguous"}
 OP_RE = re.compile(r"^[0-9a-f]{32}$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+RESTORE_SNAPSHOT_RE = re.compile(r"^\\.sd-restore-before-([0-9a-f]{32})$")
+RESTORE_STAGE_RE = re.compile(r"^\\.sd-restore-([0-9a-f]{32})$")
+RESTORE_BLOB_RE = re.compile(r"^resource-[0-9]{6}\\.blob$")
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
 
@@ -134,6 +142,184 @@ def append_event(args: argparse.Namespace) -> None:
             raise JournalError("invalid archive SHA-256")
         record["archive_sha256"] = args.archive_sha256
     _append(state, record)
+
+
+def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
+    op = item.get("operation_id")
+    if item.get("operation_type") != "restore":
+        raise JournalError(f"restore journal record {number} has no restore operation type")
+    for key in ("plan_digest", "archive_sha256", "member_manifest_sha256", "root_identities_sha256"):
+        if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
+            raise JournalError(f"restore journal record {number} has invalid {key}")
+    snapshot_name = item.get("snapshot_name")
+    staging_name = item.get("staging_name")
+    if not isinstance(snapshot_name, str) or not RESTORE_SNAPSHOT_RE.fullmatch(snapshot_name):
+        raise JournalError(f"restore journal record {number} has an unsafe snapshot name")
+    if not isinstance(staging_name, str) or not RESTORE_STAGE_RE.fullmatch(staging_name):
+        raise JournalError(f"restore journal record {number} has an unsafe staging name")
+    if RESTORE_SNAPSHOT_RE.fullmatch(snapshot_name).group(1) != op or RESTORE_STAGE_RE.fullmatch(staging_name).group(1) != op:
+        raise JournalError(f"restore journal record {number} artifact names do not match operation_id")
+
+    event = item.get("event")
+    if event == "restore_started":
+        return
+    if event == "restore_snapshot":
+        for key in ("snapshot_sha256", "snapshot_manifest_file_sha256"):
+            if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
+                raise JournalError(f"restore snapshot record {number} has invalid {key}")
+        for key in ("resource_count", "total_file_bytes"):
+            value = item.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise JournalError(f"restore snapshot record {number} has invalid {key}")
+        return
+    if event == "restore_phase":
+        if item.get("phase") not in RESTORE_PHASES:
+            raise JournalError(f"restore journal record {number} has an invalid phase")
+        return
+    if event == "restore_resource":
+        index = item.get("resource_index")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            raise JournalError(f"restore resource record {number} has an invalid resource_index")
+        path = item.get("resource_path")
+        if (
+            not isinstance(path, str) or not path or path.startswith("/")
+            or "\\x00" in path or "\\\\" in path
+            or any(part in ("", ".", "..") for part in path.split("/"))
+        ):
+            raise JournalError(f"restore resource record {number} has an unsafe resource_path")
+        if item.get("resource_type") not in ("file", "dir"):
+            raise JournalError(f"restore resource record {number} has an invalid resource_type")
+        if item.get("step") not in RESTORE_RESOURCE_STEPS:
+            raise JournalError(f"restore resource record {number} has an invalid step")
+        if item.get("before_state") not in ("present", "absent", "absent-parent"):
+            raise JournalError(f"restore resource record {number} has an invalid before_state")
+        before_sha = item.get("before_sha256")
+        after_sha = item.get("after_sha256")
+        if before_sha is not None and (not isinstance(before_sha, str) or not SHA_RE.fullmatch(before_sha)):
+            raise JournalError(f"restore resource record {number} has an invalid before_sha256")
+        if after_sha is not None and (not isinstance(after_sha, str) or not SHA_RE.fullmatch(after_sha)):
+            raise JournalError(f"restore resource record {number} has an invalid after_sha256")
+        blob = item.get("snapshot_blob")
+        if blob is not None and (not isinstance(blob, str) or not RESTORE_BLOB_RE.fullmatch(blob)):
+            raise JournalError(f"restore resource record {number} has an unsafe snapshot_blob")
+        if item.get("before_state") == "present" and item.get("resource_type") == "file":
+            if before_sha is None or blob is None:
+                raise JournalError(f"restore resource record {number} lacks its before digest or snapshot blob")
+        return
+    raise JournalError(f"restore journal record {number} has an unknown event")
+
+
+def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    operation_types: dict[str, set[str]] = {}
+    for item in records:
+        operation_id = item["operation_id"]
+        kind = "restore" if item.get("event") in RESTORE_EVENTS else "backup-create"
+        operation_types.setdefault(operation_id, set()).add(kind)
+        if kind == "restore":
+            grouped.setdefault(operation_id, []).append(item)
+
+    for operation_id, kinds in operation_types.items():
+        if len(kinds) > 1:
+            raise JournalError(f"operation_id is shared by Backup and Restore records: {operation_id}")
+
+    states: dict[str, dict[str, Any]] = {}
+    for operation_id, events in grouped.items():
+        if not events or events[0]["event"] != "restore_started":
+            raise JournalError(f"Restore operation {operation_id} does not begin with restore_started")
+
+        identity_keys = (
+            "operation_id", "operation_type", "plan_digest", "archive_sha256",
+            "member_manifest_sha256", "root_identities_sha256",
+            "snapshot_name", "staging_name",
+        )
+        identity = {key: events[0].get(key) for key in identity_keys}
+        snapshot_seen = False
+        phase: str | None = None
+        terminal = False
+        resource_steps: dict[int, str] = {}
+        resource_identity: dict[int, tuple[Any, ...]] = {}
+
+        for index, item in enumerate(events):
+            for key, value in identity.items():
+                if item.get(key) != value:
+                    raise JournalError(
+                        f"Restore operation {operation_id} changed {key} in record {index + 1}"
+                    )
+            event = item["event"]
+            if index == 0:
+                continue
+            if terminal:
+                raise JournalError(f"Restore operation {operation_id} has records after a terminal phase")
+
+            if event == "restore_started":
+                raise JournalError(f"Restore operation {operation_id} has duplicate restore_started")
+            if event == "restore_snapshot":
+                if snapshot_seen or phase is not None:
+                    raise JournalError(f"Restore operation {operation_id} has an out-of-order snapshot record")
+                snapshot_seen = True
+                continue
+            if event == "restore_phase":
+                next_phase = item["phase"]
+                if next_phase == "PREPARED":
+                    if not snapshot_seen or phase is not None:
+                        raise JournalError(f"Restore operation {operation_id} cannot enter PREPARED before snapshot verification")
+                elif next_phase == "APPLYING":
+                    if phase not in ("PREPARED", "RECOVERY_REQUIRED"):
+                        raise JournalError(f"Restore operation {operation_id} cannot enter APPLYING from {phase}")
+                elif next_phase == "RECOVERY_REQUIRED":
+                    if phase not in (None, "PREPARED", "APPLYING", "RECOVERY_REQUIRED"):
+                        raise JournalError(f"Restore operation {operation_id} cannot require recovery from {phase}")
+                elif next_phase in ("COMMITTED", "ROLLED_BACK"):
+                    if phase not in ("APPLYING", "RECOVERY_REQUIRED"):
+                        raise JournalError(f"Restore operation {operation_id} cannot enter terminal phase from {phase}")
+                    terminal = True
+                phase = next_phase
+                continue
+            if event == "restore_resource":
+                if phase not in ("APPLYING", "RECOVERY_REQUIRED"):
+                    raise JournalError(f"Restore operation {operation_id} recorded a resource outside APPLYING/RECOVERY_REQUIRED")
+                resource_index = item["resource_index"]
+                immutable = (
+                    item["resource_path"], item["resource_type"],
+                    item["before_state"], item.get("before_sha256"),
+                    item.get("snapshot_blob"), item.get("after_sha256"),
+                )
+                previous_identity = resource_identity.get(resource_index)
+                if previous_identity is not None and previous_identity[:5] != immutable[:5]:
+                    raise JournalError(
+                        f"Restore operation {operation_id} changed the plan for resource {resource_index}"
+                    )
+                resource_identity[resource_index] = immutable
+                step = item["step"]
+                previous_step = resource_steps.get(resource_index)
+                allowed_steps = {
+                    None: {"apply_intent", "recovery_required"},
+                    "apply_intent": {"applied", "recovery_required"},
+                    "applied": {"rollback_intent", "recovery_required"},
+                    "rollback_intent": {"rolled_back", "recovery_required"},
+                    "rolled_back": set(),
+                    "recovery_required": {
+                        "apply_intent", "applied", "rollback_intent",
+                        "rolled_back", "recovery_required",
+                    },
+                }
+                if step not in allowed_steps.get(previous_step, set()):
+                    raise JournalError(
+                        f"Restore operation {operation_id} has invalid resource step {previous_step} -> {step}"
+                    )
+                resource_steps[resource_index] = step
+                continue
+            raise JournalError(f"Restore operation {operation_id} has an unknown event")
+
+        states[operation_id] = {
+            "events": events,
+            "phase": phase,
+            "snapshot_verified": snapshot_seen,
+            "terminal": terminal,
+            "resource_steps": resource_steps,
+        }
+    return states
 
 
 def _read_records(state: Path) -> list[dict[str, Any]]:
