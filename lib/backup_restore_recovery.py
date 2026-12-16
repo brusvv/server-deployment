@@ -438,6 +438,13 @@ def inspect_restore_operation(
                 "snapshot",
             )
             snapshot_result = _verify_snapshot(snapshot_fd, snapshot_event, plan)
+            final_snapshot_fd = _open_artifact_directory(
+                snapshot_parent_fd,
+                started["snapshot_name"],
+                snapshot_identity,
+                "snapshot",
+            )
+            os.close(final_snapshot_fd)
 
         if stage_event is not None:
             stage_identity = _validate_identity(
@@ -476,6 +483,13 @@ def inspect_restore_operation(
                 "total_file_bytes": total_bytes,
                 "root_identity": _identity(os.fstat(staging_fd)),
             }
+            final_staging_fd = _open_artifact_directory(
+                staging_parent_fd,
+                started["staging_name"],
+                stage_identity,
+                "staging",
+            )
+            os.close(final_staging_fd)
 
         # Re-open both absolute parent paths at the end so a parent substitution
         # during this read-only inspection is also detected.
@@ -491,6 +505,14 @@ def inspect_restore_operation(
             staging_parent_fd,
             "staging parent",
         )
+        final_plan = revalidate_restore_plan(
+            archive_fd,
+            allowed_roots,
+            plan,
+            plan.get("filesystem_root"),
+        )
+        if not final_plan.get("revalidated") or final_plan.get("plan_sha256") != plan.get("plan_sha256"):
+            raise RestoreRecoveryInspectionError("destination plan changed during artifact inspection")
 
         snapshot_ok = snapshot_result is not None
         stage_ok = stage_result is not None
