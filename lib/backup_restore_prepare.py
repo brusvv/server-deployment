@@ -59,18 +59,89 @@ def _root_specs(allowed_roots: list[dict[str, str]]) -> list[dict[str, str]]:
     return sorted(result, key=lambda item: (item["path"], item["kind"]))
 
 
-def _assert_private_parent(fd: int, label: str) -> os.stat_result:
-    try:
-        st = os.fstat(fd)
-    except OSError as exc:
-        raise RestorePrepareError(f"cannot inspect {label} descriptor: {exc}") from exc
+def _open_absolute_private_directory(path: str, label: str) -> int:
     if (
-        not stat.S_ISDIR(st.st_mode)
-        or st.st_uid != os.geteuid()
-        or stat.S_IMODE(st.st_mode) != 0o700
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path == "/"
+        or chr(0) in path
+        or chr(92) in path
+        or os.path.normpath(path) != path
     ):
-        raise RestorePrepareError(f"{label} must be an owned directory with mode 0700")
-    return st
+        raise RestorePrepareError(f"{label} path must be a canonical absolute non-root path")
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        current_fd = os.open("/", flags)
+    except OSError as exc:
+        raise RestorePrepareError(f"cannot open filesystem root while resolving {label}: {exc}") from exc
+
+    try:
+        for component in path.split("/")[1:]:
+            if not component or component in (".", ".."):
+                raise RestorePrepareError(f"{label} path contains a non-canonical component")
+            try:
+                child_fd = os.open(component, flags, dir_fd=current_fd)
+            except OSError as exc:
+                raise RestorePrepareError(
+                    f"cannot safely open {label} path component {component!r}: {exc}"
+                ) from exc
+            os.close(current_fd)
+            current_fd = child_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def _parent_identity(st: os.stat_result) -> dict[str, int]:
+    return {
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "mode": stat.S_IMODE(st.st_mode),
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+    }
+
+
+def _assert_private_parent(
+    fd: int,
+    label: str,
+    path: str,
+    expected_identity: dict[str, int] | None = None,
+) -> dict[str, int]:
+    path_fd = _open_absolute_private_directory(path, label)
+    try:
+        try:
+            descriptor_st = os.fstat(fd)
+            path_st = os.fstat(path_fd)
+        except OSError as exc:
+            raise RestorePrepareError(f"cannot inspect {label} identity: {exc}") from exc
+
+        for st in (descriptor_st, path_st):
+            if (
+                not stat.S_ISDIR(st.st_mode)
+                or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) != 0o700
+            ):
+                raise RestorePrepareError(f"{label} must be an owned directory with mode 0700")
+
+        descriptor_identity = _parent_identity(descriptor_st)
+        path_identity = _parent_identity(path_st)
+        if descriptor_identity != path_identity:
+            raise RestorePrepareError(
+                f"{label} path does not resolve to the caller-supplied pinned directory descriptor"
+            )
+        if expected_identity is not None and descriptor_identity != expected_identity:
+            raise RestorePrepareError(f"{label} path or directory identity changed during preparation")
+        return descriptor_identity
+    finally:
+        os.close(path_fd)
 
 
 def _journal(
@@ -80,6 +151,10 @@ def _journal(
     snapshot_name: str,
     staging_name: str,
     root_identities_sha256: str,
+    snapshot_parent_path: str,
+    snapshot_parent_identity: dict[str, int],
+    staging_parent_path: str,
+    staging_parent_identity: dict[str, int],
     **details: Any,
 ) -> dict[str, Any]:
     return append_restore_event(
@@ -92,6 +167,10 @@ def _journal(
         snapshot_name=snapshot_name,
         staging_name=staging_name,
         root_identities_sha256=root_identities_sha256,
+        snapshot_parent_path=snapshot_parent_path,
+        snapshot_parent_identity=snapshot_parent_identity,
+        staging_parent_path=staging_parent_path,
+        staging_parent_identity=staging_parent_identity,
         **details,
     )
 
@@ -102,6 +181,10 @@ def _mark_recovery_required(
     snapshot_name: str,
     staging_name: str,
     root_identities_sha256: str,
+    snapshot_parent_path: str,
+    snapshot_parent_identity: dict[str, int],
+    staging_parent_path: str,
+    staging_parent_identity: dict[str, int],
     reason: str,
 ) -> None:
     try:
@@ -112,6 +195,10 @@ def _mark_recovery_required(
             snapshot_name,
             staging_name,
             root_identities_sha256,
+            snapshot_parent_path,
+            snapshot_parent_identity,
+            staging_parent_path,
+            staging_parent_identity,
             phase="RECOVERY_REQUIRED",
         )
     except (JournalError, OSError) as journal_exc:
@@ -127,6 +214,8 @@ def prepare_restore_operation(
     state_dir: str | os.PathLike[str],
     snapshot_parent_fd: int,
     staging_parent_fd: int,
+    snapshot_parent_path: str,
+    staging_parent_path: str,
 ) -> dict[str, Any]:
     """Journal and verify the snapshot/stage artifacts, stopping at PREPARED.
 
@@ -152,9 +241,15 @@ def prepare_restore_operation(
     if not isinstance(root_identities, list):
         raise RestorePrepareError("Restore plan has no canonical destination root identity list")
     root_identities_sha256 = _sha256(root_identities)
-    # Reject unusable artifact parents before creating a journaled operation.
-    _assert_private_parent(snapshot_parent_fd, "snapshot parent")
-    _assert_private_parent(staging_parent_fd, "staging parent")
+    # Pin the caller-supplied descriptors to canonical, no-symlink absolute
+    # paths. Persist these paths and stable identities so a future recovery
+    # process can reopen and verify the exact same parent directories.
+    snapshot_parent_identity = _assert_private_parent(
+        snapshot_parent_fd, "snapshot parent", snapshot_parent_path
+    )
+    staging_parent_identity = _assert_private_parent(
+        staging_parent_fd, "staging parent", staging_parent_path
+    )
     lock_fd: int | None = None
     started = False
 
@@ -172,6 +267,8 @@ def prepare_restore_operation(
         _journal(
             state_dir, plan, "restore_started",
             snapshot_name, staging_name, root_identities_sha256,
+            snapshot_parent_path, snapshot_parent_identity,
+            staging_parent_path, staging_parent_identity,
         )
         started = True
 
@@ -195,6 +292,8 @@ def prepare_restore_operation(
             _journal(
                 state_dir, plan, "restore_snapshot",
                 snapshot_name, staging_name, root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
                 snapshot_sha256=snapshot["snapshot_sha256"],
                 snapshot_manifest_file_sha256=snapshot["manifest_file_sha256"],
                 resource_count=snapshot["resource_count"],
@@ -204,7 +303,10 @@ def prepare_restore_operation(
             reason = f"Restore snapshot preparation failed: {exc}"
             _mark_recovery_required(
                 state_dir, plan, snapshot_name, staging_name,
-                root_identities_sha256, reason,
+                root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
+                reason,
             )
             raise RestorePrepareError(f"{reason}; operation marked RECOVERY_REQUIRED") from exc
 
@@ -233,6 +335,8 @@ def prepare_restore_operation(
             _journal(
                 state_dir, plan, "restore_stage",
                 snapshot_name, staging_name, root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
                 staged_manifest_sha256=staged["manifest_sha256"],
                 file_count=staged["files"],
                 total_file_bytes=staged["total_bytes"],
@@ -245,9 +349,31 @@ def prepare_restore_operation(
             )
             raise RestorePrepareError(f"{reason}; operation marked RECOVERY_REQUIRED") from exc
 
+        try:
+            _assert_private_parent(
+                snapshot_parent_fd, "snapshot parent", snapshot_parent_path,
+                snapshot_parent_identity,
+            )
+            _assert_private_parent(
+                staging_parent_fd, "staging parent", staging_parent_path,
+                staging_parent_identity,
+            )
+        except RestorePrepareError as exc:
+            reason = f"Restore artifact parent changed during preparation: {exc}"
+            _mark_recovery_required(
+                state_dir, plan, snapshot_name, staging_name,
+                root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
+                reason,
+            )
+            raise RestorePrepareError(f"{reason}; operation marked RECOVERY_REQUIRED") from exc
+
         _journal(
             state_dir, plan, "restore_phase",
             snapshot_name, staging_name, root_identities_sha256,
+            snapshot_parent_path, snapshot_parent_identity,
+            staging_parent_path, staging_parent_identity,
             phase="PREPARED",
         )
         return {
@@ -264,7 +390,10 @@ def prepare_restore_operation(
         if started:
             _mark_recovery_required(
                 state_dir, plan, snapshot_name, staging_name,
-                root_identities_sha256, f"Restore preparation journal/lock failure: {exc}",
+                root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
+                f"Restore preparation journal/lock failure: {exc}",
             )
         raise RestorePrepareError(f"Restore preparation refused: {exc}") from exc
     finally:
