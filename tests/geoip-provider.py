@@ -266,6 +266,7 @@ with tempfile.TemporaryDirectory() as temp:
     whitelist_state = root / "state" / "client-whitelist" / "generated.txt"
     geosite_config.parent.mkdir(parents=True, exist_ok=True)
     whitelist_state.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geosite_config.write_bytes(b"geosite-provider-state-must-remain-byte-identical")
     whitelist_state.write_bytes(b"client-whitelist-state-must-remain-byte-identical")
     geosite_before = geosite_config.read_bytes()
@@ -301,6 +302,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
