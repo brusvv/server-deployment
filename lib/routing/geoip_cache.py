@@ -289,6 +289,16 @@ def _tx_cleanup_journal(fs: GeoIPTransactionFS) -> bool:
     return True
 
 
+def _tx_bounded_names(fs: GeoIPTransactionFS, directory: str) -> list[str]:
+    """List at most the cleanup budget plus one sentinel entry."""
+    names = fs.list_names(directory, limit=_MAX_DIRECTORY_ENTRIES_SCANNED + 1)
+    if len(names) > _MAX_DIRECTORY_ENTRIES_SCANNED:
+        raise GeoIPRecoveryRequired(
+            f"GeoIP transaction cleanup scan budget exceeded in {directory}"
+        )
+    return names
+
+
 def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     """Delete transaction resources first and the journal last."""
     operation_id = document["operation_id"]
@@ -307,7 +317,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
         restore_pattern = re.compile(
             rf"\.{re.escape(target_name)}\.{operation_id}\.restore\.[a-z0-9_]{{8}}"
         )
-        for name in fs.list_names(directory):
+        for name in _tx_bounded_names(fs, directory):
             if restore_pattern.fullmatch(name):
                 _tx_cleanup_resource(
                     fs, directory, target_name, name, kinds=("restore",),
@@ -316,7 +326,7 @@ def _tx_cleanup(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     journal_pattern = re.compile(
         rf"\.geoip-cache\.transaction\.json\.{operation_id}\.journal\.[a-z0-9_]{{8}}"
     )
-    for name in fs.list_names("geoip-transactions"):
+    for name in _tx_bounded_names(fs, "geoip-transactions"):
         if journal_pattern.fullmatch(name):
             _tx_cleanup_resource(
                 fs, "geoip-transactions", "geoip-cache.transaction.json",
@@ -915,7 +925,7 @@ def _tx_cleanup_orphaned_stages(
         scanned = 0
         inspected = 0
         changed = False
-        for name in fs.list_names(directory):
+        for name in _tx_bounded_names(fs, directory):
             if scanned >= _MAX_DIRECTORY_ENTRIES_SCANNED or inspected >= _MAX_ORPHANS_PER_DIRECTORY:
                 break
             scanned += 1
