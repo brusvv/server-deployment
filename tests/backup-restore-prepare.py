@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Disposable-filesystem tests for journaled Restore preparation."""
+from __future__ import annotations
+
+import io
+import os
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import backup_restore_prepare
+from backup_operation_journal import (
+    JournalError,
+    acquire_operation_lock,
+    inspect_restore_operations,
+)
+from backup_restore_plan import observe_restore_plan
+
+
+def make_archive(path: Path) -> None:
+    with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+        directory = tarfile.TarInfo("opt/app/")
+        directory.type = tarfile.DIRTYPE
+        archive.addfile(directory)
+
+        member = tarfile.TarInfo("opt/app/settings.yml")
+        payload = b"restored-application-settings\n"
+        member.size = len(payload)
+        archive.addfile(member, io.BytesIO(payload))
+
+        proxy = tarfile.TarInfo("etc/haproxy/haproxy.cfg")
+        proxy_payload = b"frontend restored\n"
+        proxy.size = len(proxy_payload)
+        archive.addfile(proxy, io.BytesIO(proxy_payload))
+
+
+def open_file(path: Path) -> int:
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def open_dir(path: Path) -> int:
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def root_specs() -> list[dict[str, str]]:
+    return [
+        {"path": "/opt/app", "kind": "directory"},
+        {"path": "/etc/haproxy/haproxy.cfg", "kind": "file"},
+    ]
+
+
+def fixture(base: Path, operation_id: str) -> tuple[Path, Path, Path, Path, int, int, int, dict[str, object]]:
+    fsroot = base / "fsroot"
+    app = fsroot / "opt" / "app"
+    haproxy_parent = fsroot / "etc" / "haproxy"
+    app.mkdir(parents=True)
+    haproxy_parent.mkdir(parents=True)
+    (app / "settings.yml").write_bytes(b"current-application-settings\n")
+    (haproxy_parent / "haproxy.cfg").write_bytes(b"frontend current\n")
+
+    archive = base / "backup.tar.gz"
+    make_archive(archive)
+    state = base / "state"
+    snapshot_parent = base / "snapshots"
+    staging_parent = base / "staging"
+    for path in (state, snapshot_parent, staging_parent):
+        path.mkdir(mode=0o700)
+        os.chmod(path, 0o700)
+
+    archive_fd = open_file(archive)
+    snapshot_fd = open_dir(snapshot_parent)
+    staging_fd = open_dir(staging_parent)
+    plan = observe_restore_plan(
+        archive_fd, root_specs(), str(fsroot), operation_id=operation_id
+    )
+    return fsroot, state, snapshot_parent, staging_parent, archive_fd, snapshot_fd, staging_fd, plan
+
+
+def close_fixture(archive_fd: int, snapshot_fd: int, staging_fd: int) -> None:
+    os.close(archive_fd)
+    os.close(snapshot_fd)
+    os.close(staging_fd)
+
+
+def expect_prepare_failure(*args, **kwargs) -> str:
+    try:
+        backup_restore_prepare.prepare_restore_operation(*args, **kwargs)
+    except backup_restore_prepare.RestorePrepareError as exc:
+        return str(exc)
+    raise AssertionError("Restore preparation unexpectedly succeeded")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="sd-restore-prepare-") as raw:
+        base = Path(raw)
+
+        # Happy path: journal start -> verified snapshot -> verified stage -> PREPARED.
+        fsroot, state, snapshot_parent, staging_parent, archive_fd, snapshot_fd, staging_fd, plan = fixture(
+            base / "happy", "1" * 32
+        )
+        try:
+            result = backup_restore_prepare.prepare_restore_operation(
+                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd
+            )
+            assert result["prepared"] is True
+            assert result["phase"] == "PREPARED"
+            assert result["apply_ready"] is False
+            states = inspect_restore_operations(state)
+            state_item = states["1" * 32]
+            assert state_item["phase"] == "PREPARED"
+            assert state_item["snapshot_verified"] is True
+            events = [item["event"] for item in state_item["events"]]
+            assert events == [
+                "restore_started",
+                "restore_snapshot",
+                "restore_stage",
+                "restore_phase",
+            ]
+            assert state_item["events"][-1]["phase"] == "PREPARED"
+            assert (snapshot_parent / (".sd-restore-before-" + "1" * 32) / "manifest.json").is_file()
+            staged_file = (
+                staging_parent / (".sd-restore-" + "1" * 32)
+                / "opt" / "app" / "settings.yml"
+            )
+            assert staged_file.read_bytes() == b"restored-application-settings\n"
+
+            # Lock is released on return.
+            probe_fd = acquire_operation_lock(state)
+            os.close(probe_fd)
+
+            # Reusing an operation ID cannot append a second restore_started or overwrite artifacts.
+            error = expect_prepare_failure(
+                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd
+            )
+            assert "duplicate" in error or "collides" in error or "journal" in error
+        finally:
+            close_fixture(archive_fd, snapshot_fd, staging_fd)
+
+        # A stale plan is refused before a journal start record is written.
+        stale_root = base / "stale"
+        fsroot2, state2, snap2, stage2, afd2, sfd2, tfd2, plan2 = fixture(
+            stale_root, "2" * 32
+        )
+        try:
+            (fsroot2 / "opt" / "app" / "settings.yml").write_bytes(b"changed after preview\n")
+            error = expect_prepare_failure(
+                afd2, root_specs(), plan2, state2, sfd2, tfd2
+            )
+            assert "stale" in error or "revalidation" in error
+            assert inspect_restore_operations(state2) == {}
+            assert not (snap2 / (".sd-restore-before-" + "2" * 32)).exists()
+            assert not (stage2 / (".sd-restore-" + "2" * 32)).exists()
+        finally:
+            close_fixture(afd2, sfd2, tfd2)
+
+        # Snapshot failure is durably marked RECOVERY_REQUIRED before any stage.
+        snap_fail = base / "snapshot-failure"
+        _, state3, snap3, stage3, afd3, sfd3, tfd3, plan3 = fixture(
+            snap_fail, "3" * 32
+        )
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "create_current_state_snapshot",
+                side_effect=OSError("injected snapshot failure"),
+            ):
+                error = expect_prepare_failure(
+                    afd3, root_specs(), plan3, state3, sfd3, tfd3
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state3)["3" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["snapshot_verified"] is False
+            assert not (snap3 / (".sd-restore-before-" + "3" * 32)).exists()
+            assert not (stage3 / (".sd-restore-" + "3" * 32)).exists()
+        finally:
+            close_fixture(afd3, sfd3, tfd3)
+
+        # Stage failure occurs only after the snapshot is journaled and preserves it.
+        stage_fail = base / "stage-failure"
+        _, state4, snap4, stage4, afd4, sfd4, tfd4, plan4 = fixture(
+            stage_fail, "4" * 32
+        )
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "stage_archive_fd",
+                side_effect=OSError("injected staging failure"),
+            ):
+                error = expect_prepare_failure(
+                    afd4, root_specs(), plan4, state4, sfd4, tfd4
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state4)["4" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["snapshot_verified"] is True
+            events = [item["event"] for item in state_item["events"]]
+            assert events == ["restore_started", "restore_snapshot", "restore_phase"]
+            assert (snap4 / (".sd-restore-before-" + "4" * 32) / "manifest.json").is_file()
+            assert not (stage4 / (".sd-restore-" + "4" * 32)).exists()
+        finally:
+            close_fixture(afd4, sfd4, tfd4)
+
+        # The shared Backup/Restore operation lock excludes concurrent preparation.
+        locked = base / "locked"
+        _, state5, snap5, stage5, afd5, sfd5, tfd5, plan5 = fixture(
+            locked, "5" * 32
+        )
+        lock_fd = acquire_operation_lock(state5)
+        try:
+            error = expect_prepare_failure(
+                afd5, root_specs(), plan5, state5, sfd5, tfd5
+            )
+            assert "operation lock" in error
+            assert inspect_restore_operations(state5) == {}
+            assert not (snap5 / (".sd-restore-before-" + "5" * 32)).exists()
+            assert not (stage5 / (".sd-restore-" + "5" * 32)).exists()
+        finally:
+            os.close(lock_fd)
+            close_fixture(afd5, sfd5, tfd5)
+
+    print("Journaled Restore preparation tests passed.")
+
+
+if __name__ == "__main__":
+    main()
