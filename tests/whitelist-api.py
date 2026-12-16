@@ -1076,14 +1076,34 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar_path.read_bytes() == sidecar_bytes
     saved_artifact = artifact_path.read_bytes()
     saved_sidecar = sidecar_path.read_bytes()
-    raises(
-        dlc_module.DLCExpansionError,
-        dlc_module.publish_expansion_candidate,
+    # The same immutable operation is safe to retry after an already verified
+    # local commit, even though its original before-fingerprint is now stale.
+    digest_retry = dlc_module.publish_expansion_candidate(
         artifact_path,
         artifact_bytes,
         sidecar_bytes,
         expected_before=expected_before,
         operation_id="f" * 32,
+    )
+    assert digest_retry == candidate_digest
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
+
+    # A different candidate cannot reuse the stale before-fingerprint.
+    changed_artifact = artifact_bytes + b"\n"
+    changed_metadata = json.loads(sidecar_bytes.decode("utf-8"))
+    changed_metadata["output_sha256"] = hashlib.sha256(changed_artifact).hexdigest()
+    changed_sidecar = (
+        json.dumps(changed_metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    raises(
+        dlc_module.DLCExpansionError,
+        dlc_module.publish_expansion_candidate,
+        artifact_path,
+        changed_artifact,
+        changed_sidecar,
+        expected_before=expected_before,
+        operation_id="e" * 32,
     )
     assert artifact_path.read_bytes() == saved_artifact
     assert sidecar_path.read_bytes() == saved_sidecar
