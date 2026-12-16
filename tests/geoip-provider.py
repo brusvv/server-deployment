@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
-    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_restore, _tx_write_backup,
+    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_restore, _tx_write_backup,
     _tx_write_journal, _tx_write_stage,
 )
 from routing.geoip_fs import (  # noqa: E402
@@ -1884,3 +1884,58 @@ for alias_kind in ("symlink", "hardlink"):
                 raise AssertionError(f"GeoIP cleanup accepted a {alias_kind} resource")
             assert outside.read_bytes() == b"do-not-delete"
 
+
+
+# Descriptor-relative target matching remains bound to the pinned directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-matches-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    original = b"pinned target bytes"
+    with GeoIPTransactionFS(state) as fs:
+        target_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(target_fd, original)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        digest = hashlib.sha256(original).hexdigest()
+        assert _tx_matches(fs, "cache", "geoip.dat", digest, limit=1024)
+        assert not _tx_matches(fs, "cache", "geoip.dat", "0" * 64, limit=1024)
+        assert not _tx_matches(fs, "cache", "missing.dat", "absent", limit=1024)
+
+        pinned_dir = state / "routing" / "cache"
+        pinned_dir.rename(state / "routing" / "cache-pinned")
+        outside = root / "outside"
+        outside.mkdir()
+        (state / "routing" / "cache").symlink_to(outside, target_is_directory=True)
+        assert _tx_matches(fs, "cache", "geoip.dat", digest, limit=1024)
+        assert not (outside / "geoip.dat").exists()
+
+# Descriptor-relative target matching rejects symlink and special-file substitutions.
+for target_kind in ("symlink", "fifo"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-matches-{target_kind}-") as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        outside = root / "outside-target"
+        outside.write_bytes(b"outside")
+        os.chmod(outside, 0o600)
+        with GeoIPTransactionFS(state) as fs:
+            target = state / "routing" / "cache" / "geoip.dat"
+            if target_kind == "symlink":
+                target.symlink_to(outside)
+            else:
+                os.mkfifo(target, 0o600)
+            try:
+                _tx_matches(
+                    fs, "cache", "geoip.dat",
+                    hashlib.sha256(b"outside").hexdigest(), limit=1024,
+                )
+            except GeoIPFilesystemError:
+                pass
+            else:
+                raise AssertionError(f"GeoIP target matcher accepted a {target_kind}")
+            assert outside.read_bytes() == b"outside"
