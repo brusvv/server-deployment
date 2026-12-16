@@ -31,9 +31,12 @@ def _require_descriptor_primitives() -> None:
         hasattr(os, "O_NOFOLLOW"),
         hasattr(os, "O_DIRECTORY"),
         hasattr(os, "O_CLOEXEC"),
+        hasattr(os, "O_NONBLOCK"),
         hasattr(os, "pread"),
         os.open in getattr(os, "supports_dir_fd", set()),
         os.mkdir in getattr(os, "supports_dir_fd", set()),
+        os.stat in getattr(os, "supports_dir_fd", set()),
+        os.stat in getattr(os, "supports_follow_symlinks", set()),
         os.listdir in getattr(os, "supports_fd", set()),
     )
     if not all(required):
@@ -262,7 +265,7 @@ def _verify_stage_directory(
                 os.close(child_fd)
             continue
 
-        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
         try:
             file_fd = os.open(name, flags, dir_fd=directory_fd)
         except OSError as exc:
@@ -403,14 +406,23 @@ def stage_archive_fd(
         )
         root_after = os.fstat(root_fd)
         parent_after = os.fstat(staging_parent_fd)
+        try:
+            stage_entry = os.stat(stage_name, dir_fd=staging_parent_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise RestoreStageError(f"cannot revalidate staged directory entry: {exc}") from exc
         if (
-            root_after.st_dev != root_stat.st_dev
+            not stat.S_ISDIR(stage_entry.st_mode)
+            or stage_entry.st_dev != root_stat.st_dev
+            or stage_entry.st_ino != root_stat.st_ino
+            or root_after.st_dev != root_stat.st_dev
             or root_after.st_ino != root_stat.st_ino
             or root_after.st_uid != os.geteuid()
+            or root_after.st_nlink < 2
             or stat.S_IMODE(root_after.st_mode) != 0o700
             or parent_after.st_dev != parent_before.st_dev
             or parent_after.st_ino != parent_before.st_ino
             or parent_after.st_uid != parent_before.st_uid
+            or parent_after.st_gid != parent_before.st_gid
             or stat.S_IMODE(parent_after.st_mode) != 0o700
         ):
             raise RestoreStageError("staging directory identity changed during extraction")
