@@ -173,23 +173,89 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["panel_changed"] is False
 
 
-# Local artifact build writes the generated list/sidecar but never calls the Panel.
+# Local build captures all sources under the shared lock lease and publishes
+# exact rendered artifact/provenance bytes through the journaled pair publisher.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     repo_dir = root / "dlc"
     repo_dir.mkdir()
     output_path = root / "generated" / "client-whitelist.txt"
-    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
-         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
-         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED), \
-         patch.object(pm, "write_expansion", return_value="b" * 64) as write:
+    data_dir = repo_dir / "data"
+    lifecycle_path = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    manifest_path = root / "repo" / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    context = {
+        "generation.config_path": "<none>",
+        "generation.snapshot_path": "<none>",
+        "generation.repository_root": str(root / "repo"),
+        "generation.selection_root": str(root / "repo"),
+        "source.provider_path": str(root / "state" / "sources" / "provider.yaml"),
+        "source.override_path": str(root / "state" / "sources" / "overrides.yaml"),
+        "dlc.checkout_path": str(repo_dir),
+        "artifact.path": str(output_path),
+        "lifecycle.state_path": str(lifecycle_path),
+        "ru_zone.path": str(root / "ru.zone"),
+        "ru_zone.lock_path": str(root / "state" / "routing" / "locks" / ".ru-zone.lock"),
+        "ru_zone.ipv6.path": str(root / "state" / "ru6.zone"),
+        "ru_zone.ipv6_lock_path": str(root / "state" / "routing" / "locks" / ".ru6-zone.lock"),
+    }
+    generation_context = {
+        "source": "local",
+        "label": "Local",
+        "repository_root": str(root / "repo"),
+        "manifest_path": str(manifest_path),
+        "snapshot_path": None,
+        "branch": None,
+        "commit": None,
+    }
+    artifact_bytes = b"domain:example.com\n"
+    sidecar_bytes = b'{"kind":"server-deployment-client-whitelist"}\n'
+    lock_path = root / "locks" / ".candidate.lock"
+    fake_absent = SimpleNamespace(state="absent", sha256=None)
+
+    with patch.object(pm.generation_source_module, "read_source_config", return_value={"schema_version": 1, "source": "local"}), \
+         patch.object(pm, "_load_generation_manifest", return_value=(MANIFEST, generation_context)), \
+         patch.object(pm, "_client_whitelist_candidate_context", return_value=context), \
+         patch.object(pm, "_client_whitelist_lock_paths", return_value=(lock_path,)) as lock_plan, \
+         patch.object(pm.whitelist_candidate_module, "ordered_lock_lease", side_effect=lambda _paths: contextlib.nullcontext()) as lease, \
+         patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "_active_dlc_repo_dir", return_value=repo_dir), \
+         patch.object(pm, "_client_whitelist_git_context", return_value={
+             "origin": "https://github.com/v2fly/domain-list-community.git",
+             "head": MANIFEST["dlc"]["commit"],
+             "branch": "<detached>",
+             "worktree": "clean",
+         }), \
+         patch.object(pm, "verify_dlc_checkout", return_value=data_dir) as verify, \
+         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED) as expand, \
+         patch.object(pm.whitelist_dlc_module, "render_expansion_candidate", return_value=(artifact_bytes, sidecar_bytes)) as render, \
+         patch.object(pm.whitelist_candidate_module, "observe_file", return_value=(fake_absent, None)), \
+         patch.object(pm.whitelist_dlc_module, "publish_expansion_candidate", return_value="b" * 64) as publish:
         result = pm.build_whitelist_artifact(
             repo_dir=repo_dir, ru_zone=root / "ru.zone", output=output_path
         )
-    write.assert_called_once_with(output_path, EXPANDED)
+
+    lock_plan.assert_called_once()
+    lease.assert_called_once_with((lock_path,))
+    verify.assert_called_once_with(repo_dir, MANIFEST)
+    expand.assert_called_once_with(
+        MANIFEST,
+        data_dir,
+        ru_zone_path=Path(root / "ru.zone"),
+        pinned_checkout_verified=True,
+        observed_dlc_files={},
+    )
+    render.assert_called_once()
+    publish.assert_called_once()
+    assert publish.call_args.args == (output_path.absolute(), artifact_bytes, sidecar_bytes)
+    assert publish.call_args.kwargs["lock_held"] is True
+    assert publish.call_args.kwargs["expected_before"] == {
+        "artifact": pm.whitelist_dlc_module._TX_ABSENT,
+        "sidecar": pm.whitelist_dlc_module._TX_ABSENT,
+    }
     assert result["mode"] == "LOCAL_ARTIFACT_BUILT"
     assert result["sha256"] == "b" * 64
     assert result["panel_changed"] is False
+    assert result["firewall_changed"] is False
 
 
 # DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
