@@ -88,6 +88,7 @@ from routing.domain_sources import (  # noqa: E402
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
 from routing import dlc_prepare  # noqa: E402
+from routing import generation_source as generation_source_module  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
     GenerationSourceError,
@@ -1151,6 +1152,11 @@ def preview_whitelist_plan(
             label="Client Whitelist lifecycle state",
         ),
         _client_whitelist_optional_file_observation(
+            generation_source_module.CONFIG_FILE,
+            config_id="routing.generation_source.config",
+            label="Client Whitelist generation-source selector",
+        ),
+        _client_whitelist_optional_file_observation(
             whitelist_api_state, config_id="routing.client_whitelist.api_state",
             label="Client Whitelist API state",
         ),
@@ -1183,6 +1189,28 @@ def preview_whitelist_plan(
         observed_origin=repository,
         worktree_clean=worktree_clean,
     )
+
+    resources = [resource]
+    if generation_context.get("source") == "github":
+        generation_root = Path(generation_context["repository_root"]).resolve(strict=True)
+        generation_origin = _git(generation_root, "remote", "get-url", "origin")
+        generation_head = _git(generation_root, "rev-parse", "--verify", "HEAD")
+        generation_clean = not bool(
+            _git(generation_root, "status", "--porcelain", "--untracked-files=all")
+        )
+        generation_commit = str(generation_context["commit"])
+        resources.append(ResourceObservation(
+            resource_id="routing.generation_source.snapshot",
+            resource_kind="git_checkout",
+            target_path=str(generation_root),
+            repository=generation_origin,
+            requested_ref=str(generation_context["branch"]),
+            desired_commit=generation_commit,
+            observed_state=ObservedResourceState.PRESENT,
+            observed_head=generation_head,
+            observed_origin=generation_origin,
+            worktree_clean=generation_clean,
+        ))
 
     stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="microseconds")
     artifact_raw, sidecar_raw = render_expansion(
@@ -1230,6 +1258,9 @@ def preview_whitelist_plan(
     source_preconditions = (
         "generation-source:" + str(generation_context.get("source", "local")),
         "generation-source-label:" + str(generation_context.get("label", "Локальная копия")),
+        "generation-source-repository:" + str(generation_context.get("repository", "local")),
+        "generation-source-branch:" + str(generation_context.get("branch", "local")),
+        "generation-source-commit:" + str(generation_context.get("commit", "working-tree")),
         "dlc-repository:" + repository,
         "dlc-requested-ref:" + str(manifest["dlc"]["release"]),
         "dlc-desired-commit:" + str(manifest["dlc"]["commit"]),
@@ -1237,7 +1268,7 @@ def preview_whitelist_plan(
         "dlc-worktree-clean:" + str(worktree_clean).lower(),
     )
     return ClientWhitelistPreviewPlan.build(
-        resources=(resource,),
+        resources=tuple(resources),
         input_files=tuple(input_files),
         candidate_artifact_sha256=artifact_digest,
         candidate_sidecar_sha256=sidecar_digest,
