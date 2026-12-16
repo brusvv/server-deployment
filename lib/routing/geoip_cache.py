@@ -244,9 +244,10 @@ def _tx_write_journal(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     stage_name = _tx_write_stage(
         fs, "geoip-transactions", journal_name, raw, operation_id, "journal",
     )
-    # If replace or a later fsync fails, leave evidence in place. The caller
-    # must inspect the journal through this same pinned context and preserve
-    # stages/backups whenever publication is uncertain.
+    # If replace fails while the stage still exists, the rename did not
+    # publish and the stage is safe to remove. If it disappeared, publication
+    # may have happened; the caller must inspect the journal through this same
+    # pinned context and preserve transaction evidence whenever uncertain.
     try:
         fs.replace("geoip-transactions", stage_name, "geoip-transactions", journal_name)
     except Exception:
