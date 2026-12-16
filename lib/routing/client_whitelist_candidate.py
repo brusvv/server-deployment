@@ -171,6 +171,7 @@ def observe_file(
             before.st_dev != after.st_dev
             or before.st_ino != after.st_ino
             or before.st_size != after.st_size
+            or before.st_mode != after.st_mode
             or before.st_mtime_ns != after.st_mtime_ns
             or len(raw) != after.st_size
         ):
@@ -186,6 +187,9 @@ def observe_file(
         not stat.S_ISREG(current.st_mode)
         or current.st_dev != after.st_dev
         or current.st_ino != after.st_ino
+        or current.st_mode != after.st_mode
+        or current.st_size != after.st_size
+        or current.st_mtime_ns != after.st_mtime_ns
     ):
         raise CandidateError(f"candidate input path was replaced during observation: {target}")
 
@@ -233,6 +237,8 @@ class ClientWhitelistCandidate:
             raise CandidateError("candidate sidecar digest is invalid")
         if not _SHA256_RE.fullmatch(self.plan_sha256):
             raise CandidateError("candidate plan digest is invalid")
+        if not isinstance(self.artifact_b64, str) or not isinstance(self.sidecar_b64, str):
+            raise CandidateError("candidate publication bytes must use base64 strings")
         artifact = self.artifact_bytes
         sidecar = self.sidecar_bytes
         if not artifact or not sidecar:
@@ -405,6 +411,17 @@ def _read_private_candidate(path: Path) -> bytes:
             raise CandidateError("persisted candidate changed while being read")
     finally:
         os.close(descriptor)
+    try:
+        current = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise CandidateError(f"persisted candidate path changed while reading: {path}") from exc
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or current.st_dev != info.st_dev
+        or current.st_ino != info.st_ino
+        or stat.S_IMODE(current.st_mode) != 0o600
+    ):
+        raise CandidateError("persisted candidate path was replaced while reading")
     return raw
 
 
@@ -421,7 +438,7 @@ def persist_candidate(path: str | Path, candidate: ClientWhitelistCandidate) -> 
         raise CandidateError(f"candidate directory must already exist: {parent}") from exc
     if (
         not stat.S_ISDIR(parent_info.st_mode)
-        or stat.S_IMODE(parent_info.st_mode) & 0o077
+        or stat.S_IMODE(parent_info.st_mode) != 0o700
         or parent_info.st_uid != os.geteuid()
     ):
         raise CandidateError("candidate directory must be owned by the current operator with mode 0700")
@@ -462,6 +479,8 @@ def persist_candidate(path: str | Path, candidate: ClientWhitelistCandidate) -> 
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
+    if load_candidate(target) != candidate:
+        raise CandidateError(f"persisted candidate read-back mismatch: {target}")
     return target
 
 
