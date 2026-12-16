@@ -73,6 +73,7 @@ def _sha256_fd(fd: int, size: int) -> str:
 def _verify_gzip_stream_fd(fd: int) -> None:
     """Read the entire gzip stream so CRC/trailer truncation cannot be skipped."""
     try:
+        original_offset = os.lseek(fd, 0, os.SEEK_CUR)
         duplicate_fd = os.dup(fd)
         raw = os.fdopen(duplicate_fd, "rb")
     except OSError as exc:
@@ -97,6 +98,11 @@ def _verify_gzip_stream_fd(fd: int) -> None:
         raise
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
         raise ArchiveValidationError(f"Backup gzip stream is truncated or corrupt: {exc}") from exc
+    finally:
+        try:
+            os.lseek(fd, original_offset, os.SEEK_SET)
+        except OSError as exc:
+            raise ArchiveValidationError(f"Cannot restore archive descriptor offset: {exc}") from exc
 
 
 def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...]) -> None:
