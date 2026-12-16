@@ -1762,8 +1762,9 @@ def _client_whitelist_action_plan(
         "artifact": observations["artifact.current"].to_dict(),
         "provenance": observations["provenance.current"].to_dict(),
     }
+    context = dict(candidate.context)
     panel_state = {
-        key: candidate.context.get(key, _CANDIDATE_NONE)
+        key: context.get(key, _CANDIDATE_NONE)
         for key in (
             "panel.active",
             "panel.lifecycle_status",
