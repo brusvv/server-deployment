@@ -20,7 +20,7 @@ import stat
 from typing import Any, Iterable, Mapping
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 KIND = "server-deployment-client-whitelist-candidate"
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_CANDIDATE_BYTES = 192 * 1024 * 1024
@@ -74,6 +74,8 @@ class FileFingerprint:
     mode: int | None = None
     device: int | None = None
     inode: int | None = None
+    mtime_ns: int | None = None
+    ctime_ns: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.resource_id, str) or not _RESOURCE_ID_RE.fullmatch(self.resource_id):
@@ -84,7 +86,10 @@ class FileFingerprint:
             raise CandidateError("fingerprint path must not contain dot components")
         if self.state not in {"present", "absent"}:
             raise CandidateError("fingerprint state is invalid")
-        values = (self.sha256, self.size_bytes, self.mode, self.device, self.inode)
+        values = (
+            self.sha256, self.size_bytes, self.mode, self.device, self.inode,
+            self.mtime_ns, self.ctime_ns,
+        )
         if self.state == "absent":
             if any(value is not None for value in values):
                 raise CandidateError("absent resource must not contain file metadata")
@@ -99,6 +104,10 @@ class FileFingerprint:
                 raise CandidateError("present resource device is invalid")
             if type(self.inode) is not int or self.inode < 1:
                 raise CandidateError("present resource inode is invalid")
+            if type(self.mtime_ns) is not int or self.mtime_ns < 0:
+                raise CandidateError("present resource mtime is invalid")
+            if type(self.ctime_ns) is not int or self.ctime_ns < 0:
+                raise CandidateError("present resource ctime is invalid")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -110,13 +119,15 @@ class FileFingerprint:
             "mode": self.mode,
             "device": self.device,
             "inode": self.inode,
+            "mtime_ns": self.mtime_ns,
+            "ctime_ns": self.ctime_ns,
         }
 
     @classmethod
     def from_dict(cls, value: Any) -> "FileFingerprint":
         keys = {
             "resource_id", "path", "state", "sha256", "size_bytes",
-            "mode", "device", "inode",
+            "mode", "device", "inode", "mtime_ns", "ctime_ns",
         }
         if not isinstance(value, dict) or set(value) != keys:
             raise CandidateError("file fingerprint has an invalid shape")
@@ -173,6 +184,7 @@ def observe_file(
             or before.st_size != after.st_size
             or before.st_mode != after.st_mode
             or before.st_mtime_ns != after.st_mtime_ns
+            or before.st_ctime_ns != after.st_ctime_ns
             or len(raw) != after.st_size
         ):
             raise CandidateError(f"candidate input changed while being read: {target}")
@@ -190,6 +202,7 @@ def observe_file(
         or current.st_mode != after.st_mode
         or current.st_size != after.st_size
         or current.st_mtime_ns != after.st_mtime_ns
+        or current.st_ctime_ns != after.st_ctime_ns
     ):
         raise CandidateError(f"candidate input path was replaced during observation: {target}")
 
@@ -202,6 +215,8 @@ def observe_file(
         mode=stat.S_IMODE(after.st_mode),
         device=after.st_dev,
         inode=after.st_ino,
+        mtime_ns=after.st_mtime_ns,
+        ctime_ns=after.st_ctime_ns,
     )
     return fingerprint, raw
 
