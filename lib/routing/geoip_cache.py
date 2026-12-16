@@ -14,7 +14,6 @@ from pathlib import Path
 import re
 import secrets
 import stat
-import tempfile
 import time
 from typing import Any, Callable
 
@@ -409,129 +408,19 @@ def _tx_recover_locked(
     finish_cleanup()
 
 
-def _fsync_file(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _fsync_dir(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _check_path(path: Path, *, label: str) -> None:
-    for component in (path, *path.parents):
-        try:
-            info = component.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode):
-            raise GeoIPTransactionError(f"Symlink in {label} path: {component}")
-        if component == path and not stat.S_ISREG(info.st_mode) and not stat.S_ISDIR(info.st_mode):
-            raise GeoIPTransactionError(f"{label} path is not a regular file or directory: {component}")
-
-
-def _read_regular(
-    path: Path, *, limit: int, label: str, require_private: bool = False,
-) -> bytes | None:
-    _check_path(path, label=label)
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise GeoIPTransactionError(f"Cannot open {label}: {path}: {exc}") from exc
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size < 0 or info.st_size > limit:
-            raise GeoIPTransactionError(f"{label} is not a bounded regular file: {path}")
-        if require_private and (
-            info.st_uid != os.geteuid()
-            or info.st_nlink != 1
-            or info.st_mode & 0o077
-        ):
-            raise GeoIPRecoveryRequired(
-                f"{label} must be owned by the effective user, single-link and private: {path}"
-            )
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            block = os.read(fd, min(1024 * 1024, limit + 1 - total))
-            if not block:
-                break
-            total += len(block)
-            if total > limit:
-                raise GeoIPTransactionError(f"{label} exceeds its size limit: {path}")
-            chunks.append(block)
-        if total != info.st_size:
-            raise GeoIPTransactionError(f"{label} changed while being read: {path}")
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
-
-
-def _write_stage(target: Path, raw: bytes, operation_id: str, suffix: str) -> Path:
-    fd, name = tempfile.mkstemp(prefix=f".{target.name}.{operation_id}.{suffix}.", dir=str(target.parent))
-    stage = Path(name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        return stage
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        try:
-            stage.unlink()
-        except OSError:
-            pass
-        raise
-
-
-def _write_journal(path: Path, document: dict[str, Any]) -> None:
-    raw = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    if len(raw) > _MAX_JOURNAL_BYTES:
-        raise GeoIPRecoveryRequired("GeoIP transaction journal exceeds its size limit")
-    stage = _write_stage(path, raw, document["operation_id"], "journal")
-    try:
-        os.replace(stage, path)
-        os.chmod(path, 0o600)
-        _fsync_file(path)
-        _fsync_dir(path.parent)
-    finally:
-        try:
-            stage.unlink()
-        except FileNotFoundError:
-            pass
-
-
 def _journal_read(
-    path: Path, config: Path, artifact: Path, *,
-    fs: GeoIPTransactionFS | None = None,
+    path: Path, config: Path, artifact: Path, *, fs: GeoIPTransactionFS,
 ) -> dict[str, Any] | None:
-    """Read and validate the journal; when fs is supplied, never resolve its pathname."""
-    if fs is None:
-        raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal", require_private=True)
-    else:
-        try:
-            raw = fs.read_regular(
-                "geoip-transactions", path.name, limit=_MAX_JOURNAL_BYTES,
-                label="GeoIP transaction journal", require_private=True,
-            )
-        except GeoIPFilesystemError as exc:
-            raise GeoIPRecoveryRequired(
-                f"GeoIP transaction journal is not safe: {exc}: {path}"
-            ) from exc
+    """Read and validate the journal only through the pinned transaction directory."""
+    try:
+        raw = fs.read_regular(
+            "geoip-transactions", path.name, limit=_MAX_JOURNAL_BYTES,
+            label="GeoIP transaction journal", require_private=True,
+        )
+    except GeoIPFilesystemError as exc:
+        raise GeoIPRecoveryRequired(
+            f"GeoIP transaction journal is not safe: {exc}: {path}"
+        ) from exc
     if raw is None:
         return None
     try:
@@ -586,10 +475,6 @@ def _journal_read(
     return doc
 
 
-def _matches(path: Path, expected: str, *, limit: int) -> bool:
-    return _digest(_read_regular(path, limit=limit, label="GeoIP transaction target")) == expected
-
-
 def _tx_matches(
     fs: GeoIPTransactionFS, directory: str, target_name: str,
     expected: str, *, limit: int,
@@ -600,221 +485,6 @@ def _tx_matches(
         label="GeoIP transaction target",
     )
     return _digest(raw) == expected
-
-
-def _restore(target: Path, entry: dict[str, Any], *, limit: int) -> None:
-    before = entry["before_sha256"]
-    if before == _ABSENT:
-        _check_path(target, label="GeoIP rollback target")
-        try:
-            target.unlink()
-        except FileNotFoundError:
-            pass
-        _fsync_dir(target.parent)
-    else:
-        backup_name = entry.get("backup_name")
-        if not backup_name:
-            raise GeoIPRecoveryRequired(f"GeoIP rollback backup is missing: {target}")
-        backup = target.parent / backup_name
-        raw = _read_regular(backup, limit=limit, label="GeoIP rollback backup", require_private=True)
-        if raw is None or _digest(raw) != before:
-            raise GeoIPRecoveryRequired(f"GeoIP rollback backup verification failed: {backup}")
-        stage = _write_stage(target, raw, secrets.token_hex(16), "restore")
-        try:
-            os.replace(stage, target)
-            os.chmod(target, 0o600)
-            _fsync_file(target)
-            _fsync_dir(target.parent)
-        finally:
-            try:
-                stage.unlink()
-            except FileNotFoundError:
-                pass
-    if not _matches(target, before, limit=limit):
-        raise GeoIPRecoveryRequired(f"GeoIP rollback read-back failed: {target}")
-
-
-def _discard_unjournaled(entries: dict[str, dict[str, Any]], config: Path, artifact: Path) -> None:
-    """Remove staged/backup files when targets were never journaled or replaced."""
-    for key, target in (("config", config), ("artifact", artifact)):
-        entry = entries.get(key, {})
-        for field in ("stage_name", "backup_name"):
-            name = entry.get(field)
-            if not name:
-                continue
-            candidate = target.parent / name
-            _check_path(candidate, label="GeoIP unjournaled staging cleanup")
-            try:
-                candidate.unlink()
-            except FileNotFoundError:
-                pass
-        _fsync_dir(target.parent)
-
-
-def _cleanup_orphaned_stages(config: Path, artifact: Path, *, now: float | None = None) -> int:
-    """Prune only old, private, single-link transaction temps when no journal exists.
-
-    A 24-hour grace period avoids racing external maintenance and makes this a
-    bounded leak-prevention mechanism, not a general-purpose temp-file cleaner.
-    """
-    cutoff = (time.time() if now is None else now) - _ORPHAN_MIN_AGE_SECONDS
-    removed = 0
-    for target in (config, artifact):
-        pattern = re.compile(
-            rf"\.{re.escape(target.name)}\.[0-9a-f]{{32}}\.(?:backup|stage|restore)(?:\.[A-Za-z0-9_-]+)?"
-        )
-        try:
-            entries = os.scandir(target.parent)
-        except FileNotFoundError:
-            continue
-        inspected = 0
-        scanned = 0
-        changed = False
-        try:
-            for entry in entries:
-                if scanned >= _MAX_DIRECTORY_ENTRIES_SCANNED or inspected >= _MAX_ORPHANS_PER_DIRECTORY:
-                    break
-                scanned += 1
-                if not pattern.fullmatch(entry.name):
-                    continue
-                inspected += 1
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                    if (
-                        not stat.S_ISREG(info.st_mode)
-                        or info.st_uid != os.geteuid()
-                        or info.st_nlink != 1
-                        or info.st_mtime > cutoff
-                        or info.st_mode & 0o077
-                    ):
-                        continue
-                    os.unlink(entry.path)
-                    removed += 1
-                    changed = True
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    continue
-        finally:
-            entries.close()
-        if changed:
-            _fsync_dir(target.parent)
-    return removed
-
-
-def _cleanup(journal: Path, doc: dict[str, Any], config: Path, artifact: Path) -> None:
-    for key, target in (("config", config), ("artifact", artifact)):
-        for field in ("backup_name", "stage_name"):
-            name = doc[key].get(field)
-            if name:
-                candidate = target.parent / name
-                _check_path(candidate, label="GeoIP transaction cleanup")
-                try:
-                    candidate.unlink()
-                except FileNotFoundError:
-                    pass
-                _fsync_dir(target.parent)
-    try:
-        journal.unlink()
-    except FileNotFoundError:
-        pass
-    _fsync_dir(journal.parent)
-
-
-def _recover_locked(config: Path, artifact: Path, journal: Path) -> None:
-    doc = _journal_read(journal, config, artifact)
-    if doc is None:
-        return
-    try:
-        if doc["phase"] == "COMMITTED" and _matches(config, doc["config"]["after_sha256"], limit=64 * 1024) and _matches(artifact, doc["artifact"]["after_sha256"], limit=_MAX_DATABASE_BYTES):
-            try:
-                _cleanup(journal, doc, config, artifact)
-            except Exception as exc:
-                raise GeoIPRecoveryRequired(f"GeoIP pair is committed; cleanup remains pending at {journal}") from exc
-            return
-        if _matches(config, doc["config"]["before_sha256"], limit=64 * 1024) and _matches(artifact, doc["artifact"]["before_sha256"], limit=_MAX_DATABASE_BYTES):
-            doc["phase"] = "ROLLED_BACK"
-            _write_journal(journal, doc)
-            _cleanup(journal, doc, config, artifact)
-            return
-        _restore(config, doc["config"], limit=64 * 1024)
-        _restore(artifact, doc["artifact"], limit=_MAX_DATABASE_BYTES)
-        doc["phase"] = "ROLLED_BACK"
-        _write_journal(journal, doc)
-        _cleanup(journal, doc, config, artifact)
-    except GeoIPRecoveryRequired:
-        raise
-    except Exception as exc:
-        try:
-            doc["phase"] = "RECOVERY_REQUIRED"
-            _write_journal(journal, doc)
-        except Exception:
-            pass
-        raise GeoIPRecoveryRequired(f"GeoIP transaction requires manual recovery; preserve journal and backups at {journal}") from exc
-
-
-def _lock(transaction_dir: Path) -> int:
-    _check_path(transaction_dir, label="GeoIP transaction directory")
-    transaction_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(transaction_dir, 0o700)
-    lock_path = transaction_dir / "geoip-cache.lock"
-    _check_path(lock_path, label="GeoIP transaction lock")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    info = os.fstat(fd)
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != os.geteuid()
-        or info.st_nlink != 1
-        or info.st_mode & 0o077
-    ):
-        os.close(fd)
-        raise GeoIPTransactionError(
-            "GeoIP transaction lock must be owned by the effective user, single-link and private"
-        )
-    os.fchmod(fd, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    return fd
-
-
-def _validate_layout(config: Path, artifact: Path, transaction_dir: Path) -> Path:
-    if (
-        config.name != "geoip-provider.yaml"
-        or config.parent.name != "sources"
-        or config.parent.parent.name != "routing"
-        or artifact.name != "geoip.dat"
-        or artifact.parent.name != "cache"
-        or artifact.parent.parent.name != "routing"
-    ):
-        raise GeoIPTransactionError("GeoIP targets must use routing/sources/geoip-provider.yaml and routing/cache/geoip.dat")
-    config_root = config.parents[2]
-    artifact_root = artifact.parents[2]
-    if config_root != artifact_root:
-        raise GeoIPTransactionError("GeoIP config and cache must belong to the same private state directory")
-    expected_transaction_dir = config_root / "routing" / "geoip-transactions"
-    if transaction_dir != expected_transaction_dir:
-        raise GeoIPTransactionError("GeoIP transaction journal/lock must use routing/geoip-transactions under the same state directory")
-    for component in (config_root, config_root / "routing", config.parent, artifact.parent, transaction_dir):
-        _check_path(component, label="GeoIP private state")
-        component.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(component, 0o700)
-    return config_root
-
-
-def _targets(plan: dict[str, Any], config_path: str | Path | None, artifact_path: str | Path | None, transaction_dir: Path) -> tuple[Path, Path]:
-    config = Path(config_path or plan.get("config_path") or DEFAULT_PROVIDER_FILE).expanduser().absolute()
-    artifact = Path(artifact_path or plan.get("artifact_path") or DEFAULT_CACHE_FILE).expanduser().absolute()
-    if str(config) != plan.get("config_path") or str(artifact) != plan.get("artifact_path"):
-        raise GeoIPTransactionError("GeoIP apply paths differ from the preview plan; rebuild the plan")
-    if config == artifact or config in artifact.parents or artifact in config.parents:
-        raise GeoIPTransactionError("GeoIP provider config and cache artifact paths overlap")
-    _validate_layout(config, artifact, transaction_dir)
-    _check_path(config, label="GeoIP config")
-    _check_path(artifact, label="GeoIP cache")
-    config_info = config.lstat() if config.exists() else None
-    artifact_info = artifact.lstat() if artifact.exists() else None
-    if config_info and artifact_info and (config_info.st_dev, config_info.st_ino) == (artifact_info.st_dev, artifact_info.st_ino):
-        raise GeoIPTransactionError("GeoIP config and cache artifact are hard-link aliases")
-    return config, artifact
 
 
 def _tx_discard_unjournaled(
