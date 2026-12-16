@@ -1151,6 +1151,8 @@ def publish_expansion_candidate(
         _tx_recover_locked(output, sidecar, journal)
         old_artifact = _tx_read(output, "generated whitelist")
         old_sidecar = _tx_read(sidecar, "whitelist provenance")
+        if old_artifact == artifact_bytes and old_sidecar == sidecar_bytes:
+            return artifact_digest
         if expected_before is not None and (
             _tx_digest(old_artifact) != expected_before["artifact"]
             or _tx_digest(old_sidecar) != expected_before["sidecar"]
