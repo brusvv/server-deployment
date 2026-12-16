@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
-    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_restore, _tx_write_backup,
+    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
     _tx_write_journal, _tx_write_stage,
 )
 from routing.geoip_fs import (  # noqa: E402
@@ -1939,3 +1939,157 @@ for target_kind in ("symlink", "fifo"):
             else:
                 raise AssertionError(f"GeoIP target matcher accepted a {target_kind}")
             assert outside.read_bytes() == b"outside"
+
+
+# Descriptor-relative recovery handles PREPARED cleanup and APPLYING rollback.
+def _tx_test_document(state: Path, operation_id: str, phase: str, config_entry: dict, artifact_entry: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id,
+        "phase": phase,
+        "config_path": str(state / "routing" / "sources" / "geoip-provider.yaml"),
+        "artifact_path": str(state / "routing" / "cache" / "geoip.dat"),
+        "config": config_entry,
+        "artifact": artifact_entry,
+    }
+
+
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-prepared-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "1" * 32
+    with GeoIPTransactionFS(state) as fs:
+        config_stage = _tx_write_stage(
+            fs, "sources", "geoip-provider.yaml", b"new-config",
+            operation_id, "stage",
+        )
+        artifact_stage = _tx_write_stage(
+            fs, "cache", "geoip.dat", b"new-artifact",
+            operation_id, "stage",
+        )
+        document = _tx_test_document(
+            state, operation_id, "PREPARED",
+            {"before_sha256": "absent", "after_sha256": hashlib.sha256(b"new-config").hexdigest(),
+             "backup_name": None, "stage_name": config_stage},
+            {"before_sha256": "absent", "after_sha256": hashlib.sha256(b"new-artifact").hexdigest(),
+             "backup_name": None, "stage_name": artifact_stage},
+        )
+        _tx_write_journal(fs, document)
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="recovered journal",
+        ) is None
+        assert config_stage not in fs.list_names("sources")
+        assert artifact_stage not in fs.list_names("cache")
+
+
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-applying-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "2" * 32
+    old_config, new_config = b"old-config", b"new-config"
+    old_artifact, new_artifact = b"old-artifact", b"new-artifact"
+    with GeoIPTransactionFS(state) as fs:
+        entries = {}
+        for key, directory, name, old, new in (
+            ("config", "sources", "geoip-provider.yaml", old_config, new_config),
+            ("artifact", "cache", "geoip.dat", old_artifact, new_artifact),
+        ):
+            target_fd = fs.create_exclusive(directory, name)
+            try:
+                os.write(target_fd, old)
+                os.fsync(target_fd)
+            finally:
+                os.close(target_fd)
+            backup_name = _tx_write_backup(
+                fs, directory, name, old, operation_id,
+                expected_digest=hashlib.sha256(old).hexdigest(),
+            )
+            candidate = _tx_write_stage(
+                fs, directory, name, new, operation_id, "stage",
+            )
+            fs.replace(directory, candidate, directory, name)
+            fs.fsync_file(directory, name)
+            fs.fsync_directory(directory)
+            entries[key] = {
+                "before_sha256": hashlib.sha256(old).hexdigest(),
+                "after_sha256": hashlib.sha256(new).hexdigest(),
+                "backup_name": backup_name,
+                "stage_name": None,
+            }
+        document = _tx_test_document(
+            state, operation_id, "APPLYING", entries["config"], entries["artifact"],
+        )
+        _tx_write_journal(fs, document)
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="restored artifact",
+        ) == old_artifact
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="recovered journal",
+        ) is None
+        assert not any(name.endswith(".backup") for name in fs.list_names("sources"))
+        assert not any(name.endswith(".backup") for name in fs.list_names("cache"))
+
+
+# A COMMITTED journal with mismatched targets is preserved, never rolled back or cleaned.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-committed-mismatch-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "3" * 32
+    with GeoIPTransactionFS(state) as fs:
+        old_config = b"committed-old-config"
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", old_config, operation_id,
+            expected_digest=hashlib.sha256(old_config).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, b"unexpected")
+        finally:
+            os.close(target_fd)
+        entry = {
+            "before_sha256": hashlib.sha256(old_config).hexdigest(),
+            "after_sha256": hashlib.sha256(b"expected").hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        document = _tx_test_document(state, operation_id, "COMMITTED", entry, absent)
+        _tx_write_journal(fs, document)
+        try:
+            _tx_recover_locked(
+                fs, Path(document["config_path"]), Path(document["artifact_path"]),
+            )
+        except GeoIPRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("COMMITTED recovery accepted mismatched targets")
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="preserved journal",
+        ) is not None
+        assert fs.read_regular(
+            "sources", backup_name, limit=1024,
+            label="preserved rollback backup", require_private=True,
+        ) == old_config
+
