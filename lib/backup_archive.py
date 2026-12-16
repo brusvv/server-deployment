@@ -439,6 +439,8 @@ def validate_archive(
     filesystem_root: str = "/",
 ) -> dict[str, Any]:
     """Path convenience API; the fd-based API is required for Restore planning."""
+    # Reject an invalid policy before touching the supplied archive path.
+    _allowed_roots(allowed_roots)
     try:
         archive_fd = os.open(
             Path(archive),
