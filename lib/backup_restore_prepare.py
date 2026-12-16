@@ -345,7 +345,10 @@ def prepare_restore_operation(
             reason = f"Restore archive staging failed: {exc}"
             _mark_recovery_required(
                 state_dir, plan, snapshot_name, staging_name,
-                root_identities_sha256, reason,
+                root_identities_sha256,
+                snapshot_parent_path, snapshot_parent_identity,
+                staging_parent_path, staging_parent_identity,
+                reason,
             )
             raise RestorePrepareError(f"{reason}; operation marked RECOVERY_REQUIRED") from exc
 
