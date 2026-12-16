@@ -35,11 +35,14 @@ from routing import (  # noqa: E402
     client_protection,
     client_whitelist_lifecycle,
     client_whitelist_candidate as whitelist_candidate_module,
+    common_models as common_models_module,
     domain_sources as domain_sources_module,
     generation_source as generation_source_module,
+    server_guard as server_guard_module,
     source_provider as source_provider_module,
     source_provider_transaction as source_provider_transaction_module,
 )
+from management import action_contracts as action_contracts_module  # noqa: E402
 from routing.whitelist import api as whitelist_api_module  # noqa: E402
 from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
 from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
@@ -1547,7 +1550,11 @@ def _client_whitelist_candidate_observations(
     implementation_modules = (
         ("implementation.dlc", whitelist_dlc_module),
         ("implementation.candidate_model", whitelist_candidate_module),
+        ("implementation.common_models", common_models_module),
+        ("implementation.action_contracts", action_contracts_module),
         ("implementation.protection_manager", sys.modules[__name__]),
+        ("implementation.remnawave_api", remnawave_api),
+        ("implementation.server_guard", server_guard_module),
         ("implementation.template_renderers", whitelist_renderers_module),
         ("implementation.whitelist_api", whitelist_api_module),
         ("implementation.client_protection", client_protection),
