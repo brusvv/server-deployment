@@ -317,3 +317,53 @@ The implementation and regression are accepted on source/test HEAD `8511c2ad966b
 Compared with the earlier 27-action snapshot (25 read-only, two mutating), the current registry has 30 actions (25 read-only, five mutating). The three additional mutating registrations are `routing.sources.edit`, `routing.dlc.prepare` and `routing.sources.provider.select`. The menu catalog remains 60 callsites / 56 unique IDs: 32 shared-dispatcher and 28 legacy-direct, of which 27 are mutating and one destructive.
 
 The recovery-result reporting patch and its actual-`manage_run()` regression passed Fast/static and Integration/filesystem on both Push and PR at code/test HEAD `8511c2ad966bd4523313a33074e53446bd9d3cee`; Migration/API fixtures also passed. See the run links in [Repository audit](REPOSITORY_AUDIT.md). The direct local `sudo ./install.sh --check` command was not run; remote CI ran the two regression scripts from `.github/workflows/ci.yml`.
+
+
+## Current mutation inventory refresh — exact source HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+This replaces the preceding current-state measurements while retaining the historical sections above.
+
+### Current counts
+
+| Measure | Count |
+|---|---:|
+| Registered actions | 30 |
+| Registered read-only / mutating | 25 / 5 |
+| Catalogued menu rows | 60 |
+| Distinct menu action IDs | 56 |
+| Shared-dispatcher / legacy-direct rows | 32 / 28 |
+| Read-only / mutating / destructive menu rows | 24 / 35 / 1 |
+| Mutating rows already on shared dispatcher | 8 |
+| Mutating legacy-direct rows | 27 |
+| Destructive legacy-direct rows | 1 |
+| Public CLI mutating action IDs | 0 |
+
+All 24 read-only rows use the shared dispatcher. The eight migrated mutating rows correspond to five registered action IDs: backup creation, Generation source selection (four menu entries), domain source override editing, DLC preparation and source-provider selection. The Bash dispatcher has 30 allow-listed action cases, matching the 30 registry IDs. The 25 unique CLI action IDs are read-only; there is no mutating CLI exposure.
+
+### Accepted workflows and their actual limits
+
+1. **Backup creation — `backup.create`.** Uses an exclusive operation lock, a private append-only journal, staged archive creation, archive validation and digest/read-back checks before the final archive is treated as published. Reconciliation handles ambiguous interrupted creation. The archive is a configured-files backup, not a complete VPS/system image. Restore remains explicitly disabled before extraction.
+2. **Generation source selection — `routing.generation.source.select`.** Uses a typed configuration plan, explicit confirmation, lock-time state comparison and compare-and-swap publication; stale plans are rejected and uncertain rollback is reported as recovery-required.
+3. **Domain source override editor — `routing.sources.edit`.** Binds the candidate document digest and the expected resource fingerprint to the plan, requires explicit confirmation, creates a backup and performs read-back. If publication/rollback state is ambiguous, it returns `RECOVERY_REQUIRED` with a recovery reference.
+4. **Pinned Generation/DLC preparation — `routing.dlc.prepare`.** Resolves immutable Generation and DLC intent, uses independent resource locks and exact commit verification, and preserves per-resource results. A Generation success followed by DLC failure is `PARTIAL`; ambiguous cleanup/rollback is `RECOVERY_REQUIRED`. It is not a cross-resource atomic commit and does not have a durable operation journal.
+5. **GeoSite source-provider selection — `routing.sources.provider.select`.** Treats provider configuration and Client Whitelist override as a reviewed two-file transaction with deterministic lock order, fingerprints, staged candidates, verified backups, durable journal, read-back, rollback and recovery. It does not rebuild the Client Whitelist artifact or synchronize Remnawave templates.
+
+The `manage_run()` recovery-result correction is accepted: the four plan workflows that can report recovery-required are presented distinctly in TUI, while unrelated exit-code-2 failures remain ordinary failures. Exact current HEAD CI passes the relevant repository suites.
+
+### Backend work that must not be counted as a migrated action
+
+The GeoIP provider/cache backend and the new descriptor-relative filesystem helpers are not management actions. No GeoIP action ID, TUI menu row, shared-dispatcher route or CLI command exists. The helper adds pinned-directory, no-follow and descriptor-relative I/O primitives and tested stage/journal writer functions, but active `apply_geoip_preview_plan()` / `recover_geoip_cache_transaction()` still use pathname-based transaction operations. It is not yet a transaction-level TOCTOU closure milestone. GeoIP remains isolated and `runtime_active: false`.
+
+### Remaining mutations and safety gates
+
+- **Client Whitelist:** full build/update plan must bind every input (Generation/DLC/source provider/manual overrides/RU-zone and parsed source bytes), retain an ordered lock lease through expansion and local artifact+provenance publication, and model Remnawave template synchronization as a separate outcome. Until partial apply/retry and recovery behavior is tested, do not move the direct update callsite.
+- **Client protection:** apply, disable and reconcile cross local artifacts and Panel templates; separate enable/disable confirmation from artifact build and API sync, and return explicit per-resource outcomes.
+- **Server protection:** Xray Server Guard and nftables apply/update/rollback need full resource-specific plan, ownership/evidence, apply, verification and recovery. Existing preview/inspect actions are read-only.
+- **Source updates:** schedule, run, approve and rollback remain direct mutations; they need pinned source identity, candidate validation, explicit approval, transaction and durable recovery.
+- **Ingress/integrations:** HAProxy bootstrap, Xray inbound, WARP, Bridge and Remnawave API/user operations must remain workflow-specific; do not make a generic dispatcher mutation merely because the registry supports an action ID.
+- **Ownership and deletion:** the ownership schema/store can validate and CAS-write a ledger, but install/adoption paths do not yet provide enough durable end-to-end resource provenance to authorize component deletion. The component remover inventories and exits fail-closed before confirmation or side effects.
+- **Restore:** archive validation is not restoration. Keep restore disabled until no-follow staged extraction, destination ownership, journal, rollback and crash recovery are all tested.
+
+The next safe vertical slice is the Client Whitelist all-input plan and lock/revalidation boundary, with independent local-artifact and Panel-sync results. Do not migrate its mutation through the dispatcher until this acceptance gate is met. Do not migrate any mutation in bulk, and do not expose mutating CLI routes early.
+
+Exact source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` passed Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881). These are repository CI results only; no live production acceptance is inferred.
