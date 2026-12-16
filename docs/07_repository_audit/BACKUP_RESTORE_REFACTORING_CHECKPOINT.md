@@ -1,0 +1,395 @@
+# Backup / Restore refactoring checkpoint
+
+**Дата аудита:** 2026-12-17  
+**Статус:** RESTORE DISABLED — implementation gate NOT PASSED  
+**Тип изменения в этом checkpoint:** audit + implementation design only; no restore runtime code changed.
+
+## 1. Git baseline and ownership
+
+| Item | Value |
+|---|---|
+| Repository | `brusvv/server-deployment` |
+| Integration branch | `feature/mtproxyl-haproxy-nginx-inspector` |
+| Integration HEAD at audit | `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb` |
+| Previous guide baseline | `35019f3c7c8357c6a4f9125b8e070811296accb1` |
+| Earlier implementation baseline | `2ca41cc3addb35bbd9dc5502fbb79154839df163` |
+| Work branch | `feature/backup-restore-transaction-lifecycle` |
+| Work branch starting SHA | `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb` |
+
+The integration branch is two commits ahead of the SHA recorded in the Execution Guide. Comparing those refs shows only documentation changes (`docs/07_repository_audit/README.md` and `REFACTORING_EXECUTION_GUIDE_2026-12-17.md`); the backup runtime files did not change in that interval. Comparing the implementation baseline `2ca41cc3...` to the current integration HEAD likewise reports documentation-only changes. The backup conclusions below were also checked directly against the current branch source blobs.
+
+The working branch was created from the exact integration HEAD above. No force-push, history rewrite, merge, or PR merge was performed.
+
+### Existing backup-related branches and PRs
+
+- PR [#4 — Harden project backup, restore and bootstrap](https://github.com/brusvv/server-deployment/pull/4) is still open. It describes an older staged-file/pre-restore-backup approach, but does not demonstrate a complete multi-resource transactional rollback and recovery lifecycle.
+- PR [#5 — Integrate hardened backup and restore workflow](https://github.com/brusvv/server-deployment/pull/5) is still open. It is an older selective integration and also explicitly leaves live restore drills to disposable VMs.
+- Branch `feature/backup-restore-integration` is substantially behind the current integration branch (compare reports 3,286 commits behind, zero ahead); it is not a suitable implementation base.
+- Branch `fix/backup-restore-bootstrap-clean-final` is heavily diverged (12 commits ahead and 3,378 behind at comparison time). Its historical diff contains the earlier backup/restore implementation; it must not be merged or rebased blindly.
+- PR #18 was not edited, retargeted, reviewed, or merged. No existing backup PR or branch was changed.
+
+## 2. Source inventory and current implementation
+
+Current branch source blob identifiers:
+
+| File | Blob SHA | Observed responsibility |
+|---|---|---|
+| `modules/07-backup.sh` | `ceb0f78ee388a1316603808435f5a99536ee2989` | Create/list/validate/restore command entry points |
+| `lib/backup_operation_journal.py` | `89ba757b56a05c1176a448faabf1b52003b8aaae` | Private append-only backup-create journal and create reconciliation |
+| `lib/backup_archive.py` | `0305a50d5dc0bc55474a9800a53ac2be111bd143` | Structural archive validation against configured target roots |
+| `tests/backup-restore-safety.sh` | `f5fbd052a466b5f3e588f4ecb86103136b411a7a` | Backup create/list regressions and explicit disabled-restore assertion |
+| `tests/backup-operation-journal.py` | `9e9fe936d8d9ca307d07e39853e40b3a5e99b87d` | Backup-create journal and crash reconciliation tests |
+| `tests/backup-create-fault-injection.sh` | `ce628d8e2fc78b43abb1d28f6e394e416d292022` | Backup-create failure, publication and concurrency tests |
+| `tests/backup-archive-validation.py` | `ba899d368059f91f585c8230a96af15d11223fc6` | Unified archive security regression suite |
+
+The configured restore allowlist is built from:
+
+- `REMNAWAVE_DIR`;
+- `MTProxyL_DIR` (default `/opt/mtproxyl`);
+- `HAPROXY_CONFIG`;
+- `$SD_ROOT/config`.
+
+The archive only covers configured application/configuration paths. It is not a VPS snapshot and does not include Docker volumes, PostgreSQL/Valkey data, TLS/ACME private state outside the configured paths, firewall state, arbitrary system paths, or unlisted runtime state.
+
+## 3. Existing Backup creation lifecycle — preserved
+
+The existing create path has a materially stronger lifecycle than Restore and should not be rewritten for cosmetic uniformity.
+
+Observed sequence in `create_backup()`:
+
+1. Validate configured backup/source directories and configured paths.
+2. Collect configured paths and deduplicate nested roots.
+3. Build a plan digest from the destination and selected relative source paths.
+4. Require interactive TTY confirmation; `SD_ASSUME_YES` does not bypass this confirmation.
+5. Re-validate the configured paths and recompute the plan digest after confirmation.
+6. Prepare private operation state and acquire the existing exclusive `backup-create.lock`.
+7. Reconcile unresolved backup-create operations before starting a new archive.
+8. Generate a unique operation ID and non-overwriting archive name.
+9. Record the operation and staging path in the append-only journal.
+10. Create the archive in a private staging file, validate it, calculate its SHA-256 and record the staged state.
+11. Publish without overwriting an existing archive using hard-link creation.
+12. Record publication, then read the final archive path back and verify its SHA-256 and archive structure.
+13. Remove the staging name and append the verified terminal event.
+
+The operation journal uses schema 1 and create-oriented events: `started`, `staging`, `staged`, `published`, `verified`, `failed`, `interrupted`, and `ambiguous`. Its reconciliation checks the published archive digest and archive validator result, preserves ambiguous published artifacts, and removes only a registered owned staging artifact in the interrupted pre-publication case.
+
+This journal is not yet a Restore journal. Its current event model does not record per-destination before/after fingerprints, ownership policy, applied-resource ordering, rollback state, or recovery material for partially restored destinations.
+
+## 4. Restore fail-closed behavior — confirmed
+
+`restore_backup()` currently:
+
+1. Requires a non-empty existing regular archive path and rejects a symlink archive path.
+2. Validates configured backup paths.
+3. Calls `backup_archive.py` with the configured allowed roots.
+4. Unconditionally exits with the message that staged, no-follow, journaled apply/rollback is not implemented.
+
+The code comment explicitly explains that direct extraction into `/` is not transaction-safe. No extraction, target mutation, pre-restore backup, service restart, or reload is performed.
+
+The existing `tests/backup-restore-safety.sh` asserts that a restore attempt fails with the disabled message, leaves a fixture target file unchanged, and does not create a `pre-restore-*.tar.gz` artifact. This fail-closed contract is correct and must remain until all acceptance gates in this document pass.
+
+## 5. Archive security contract — current behavior and remaining gaps
+
+### 5.1 Checks already implemented
+
+`lib/backup_archive.py` currently:
+
+- Opens the archive with `O_NOFOLLOW` (and `O_CLOEXEC` where available), transfers the descriptor to a file object, and requires a regular file.
+- Limits compressed archive size to 1 GiB.
+- Parses gzip-compressed tar only (`r:gz`); unsupported formats fail validation.
+- Limits member count to 20,000.
+- Limits a single regular file to 1 GiB and aggregate regular-file payload to 4 GiB.
+- Limits each member path to 4096 UTF-8 bytes.
+- Rejects empty names, absolute names, NUL names, empty path components, `.` and `..` components. A final slash is tolerated only for a directory entry and is removed before duplicate checks.
+- Requires every normalized member path to be equal to or below one of the configured allowlisted roots.
+- Rejects symbolic links, hard links, and all member types other than regular files and directories (including FIFO and device/special entries).
+- Rejects mode bits in `0o7000` (setuid, setgid and sticky).
+- Rejects duplicate normalized names.
+- Rejects a regular file that is an ancestor of another archive member.
+- Inspects existing destination path components using `lstat`, rejects symlinked components, and requires existing intermediate components to be directories.
+- Converts malformed/unreadable archive errors into a validation failure rather than authorizing extraction.
+
+Current ceilings are constants in the validator:
+
+| Limit | Value |
+|---|---:|
+| Compressed archive | 1 GiB |
+| Members | 20,000 |
+| Total regular-file payload | 4 GiB |
+| One regular file | 1 GiB |
+| Member path bytes | 4096 |
+
+### 5.2 Tests already present
+
+`tests/backup-archive-validation.py` covers:
+- traversal, absolute and out-of-scope paths;
+- archive symlink, symlink members and symlink chains through existing destination parents;
+- hard-link members and FIFO members;
+- setuid mode rejection;
+- exact duplicate names;
+- regular-file ancestor/directory collision;
+- malformed non-gzip input and empty archives;
+- missing allowlist;
+- compressed-size, member-count, per-file, total-size and path-length ceilings;
+- destination root symlink rejection.
+
+The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
+
+### 5.3 Important boundary: validation is not destination pinning
+
+The validator's archive file descriptor is protected against a final-component symlink at open time, but the restore caller does not retain a pinned archive descriptor or an archive identity token across preview, confirmation, staging, and apply.
+
+Destination checks are pathname-based `lstat` walks. They are useful validation, but they do not prevent an ancestor directory from being replaced after the check. They also do not supply a stable destination root identity or a safe descriptor-relative writer for subsequent operations.
+
+The current validator must not be weakened. Restore must add descriptor-relative destination handling and digest-bound revalidation around it.
+
+### 5.4 Metadata policy is not implemented
+
+The current validator rejects special permission bits, but it does not define a safe application policy for ordinary owner/group/mode metadata. The archive is produced using numeric-owner tar semantics, so the tar stream may carry UID/GID/mode metadata. A future Restore must not blindly apply those values.
+
+No ownership subsystem changes are authorized by this task. If the correct owner/group for a new or replaced resource cannot be derived from an explicit supported policy, Restore must refuse that resource and preserve the fail-closed state.
+
+## 6. Required Restore architecture — design only, not implemented
+
+The following is the minimum proposed contract. It is not a claim that the current code performs these stages.
+
+### 6.1 Observe
+
+- Open the selected archive once with no-follow semantics; retain the descriptor for the whole operation.
+- Capture archive device/inode/size/mtime and SHA-256; require the same opened object and digest through validate, plan, confirm, revalidate and stage.
+- Open each configured destination root as a directory descriptor with no-follow semantics; record device, inode, owner, mode and mount/filesystem identity.
+- Enumerate the validated archive manifest and determine exact resources that would be written. Do not infer targets from arbitrary user-provided paths.
+- For every existing target, capture type, device/inode, link count, UID/GID, mode, size, timestamps and content fingerprint. Reject unexpected types and hard-linked targets unless a separately reviewed safe policy exists.
+- Record missing parents and all directory identities needed to safely reach each target.
+
+### 6.2 Validate and Plan
+
+Construct an immutable Restore plan containing at least:
+
+- operation ID;
+- exact archive identity, format/schema version and SHA-256;
+- exact member manifest (normalized path, type, size, content digest);
+- resolved destination root IDs and filesystem identities;
+- exact destination paths and their existing/missing state;
+- fingerprints and metadata for every existing destination;
+- ownership/mode policy decisions per resource;
+- expected post-restore digests and metadata;
+- excluded entries, conflicts and limitations;
+- current-state backup destination and retention requirements.
+
+Canonicalize and digest the entire plan. Confirmation must identify this exact digest. A changed archive, root identity, destination inventory, ownership or permission state invalidates the plan.
+
+A schema/version marker and explicit manifest are required before treating an archive as a long-lived Restore interchange format. The existing tar file alone does not provide the required trusted per-file manifest.
+
+### 6.3 Confirm and revalidate
+
+Confirmation must be interactive and bound to the exact plan digest; global assume-yes flags must not bypass it.
+
+After confirmation and under the Restore/create serialization lock:
+
+- Re-check the opened archive identity and SHA-256.
+- Re-check every root descriptor and expected root pathname identity.
+- Re-check all target types, inode/device/link counts, owners, modes and content fingerprints.
+- Re-check parent directory identities and ensure no symlink traversal or unexpected path overlap.
+- Re-check free-space and staging limits.
+- Refuse stale plans. The operator must obtain and confirm a new plan; no implicit plan mutation is allowed.
+
+A root or target mismatch before the first destination change is a clean fail-closed refusal. A mismatch after an apply step has begun requires journaled recovery analysis, not a generic failure.
+
+### 6.4 Current-state backup
+
+Before any target mutation:
+
+- Build a restore-operation-specific backup of every resource that can be changed, including resources that currently do not exist (record absence explicitly).
+- Capture the same target identities/fingerprints as the approved plan.
+- Write the snapshot into a private, operation-specific, non-overwriting location.
+- Fsync files and directories; calculate the snapshot digest; read the snapshot back and verify it.
+- Record operation ID, exact resource inventory, before fingerprints, and backup identity/digest in the journal.
+- Keep this material after every ambiguous result and until commit/rollback terminal state is durably verified.
+
+Do not simply call the public `create_backup()` function as the rollback snapshot. That function backs up the configured broad source set, owns its own lock lifecycle and create-oriented journal semantics, and is not yet bound to the Restore operation's exact destination manifest. Reuse only extracted low-level code whose contract can be independently verified without weakening create behavior.
+
+### 6.5 Stage extraction
+
+Never extract directly into production destinations and do not use `tarfile.extractall()`.
+
+- Create a private operation staging area with mode 0700, unique operation identity, strict owner/type/link-count checks and no-follow descriptor-relative traversal.
+- Validate every member and all path components before creating any staged object.
+- Create only regular files and directories using descriptor-relative operations (`openat`/equivalent, `O_NOFOLLOW`, `O_EXCL`, `O_DIRECTORY` as applicable).
+- Apply bounded writes, enforce total/per-file/member count limits again, fsync each file and required directories, and read every staged file back.
+- Verify staged manifest, sizes and content digests against the approved plan.
+- Ensure publication material is on the same filesystem as its corresponding destination resource, or perform a separately verified same-filesystem staging copy before apply. A staging directory under `STATE_DIR` alone does not prove same-filesystem rename safety.
+- Do not trust archive UID/GID/mode. Apply only the policy-approved staged metadata.
+
+Staging must remain available until commit or rollback is terminal and verified. Failed cleanup must not erase the only recovery copy.
+
+### 6.6 Apply and verify
+
+- Use deterministic ordering of exact manifest resources.
+- Never overwrite an unplanned or foreign resource.
+- Use descriptor-relative operations only after root and parent descriptors are pinned.
+- Re-check the expected old state immediately at the publication boundary. A pathname check followed by an ordinary rename is not sufficient against a concurrent target replacement.
+- Journal the intent and result for each resource, including the before/after fingerprints and the durable last completed step.
+- Fsync staged files and containing directories before publication, and fsync destination directories after publication.
+- Read destinations back through pinned descriptors and verify exact expected content/type/metadata after each publication.
+- Track resources that were absent before the operation separately from resources that existed. Do not delete unplanned files or files that appeared concurrently.
+- Do not claim multi-file atomicity. A series of atomic single-file renames is still a multi-step operation with possible intermediate states.
+
+The publication primitive must explicitly handle concurrent target replacement. If the implementation cannot prove that the displaced object is the exact object described by the plan, it must stop and enter recovery handling without overwriting the unknown object.
+
+### 6.7 Journal and recovery
+
+The existing journal is append-only, private and durable for Backup creation, but its current schema/events only describe archive creation. It must not be treated as a completed Restore transaction journal.
+
+Before extending it, define a backward-compatible record contract that distinguishes create operations from restore operations. Old create records must remain readable and create reconciliation must never misinterpret restore events. A separate duplicate journal should not be introduced unless compatibility analysis shows the existing format cannot be safely extended.
+
+Minimum Restore phases:
+
+- `PREPARED`: archive/plan/current-state backup/staging validated; no destination changes.
+- `APPLYING`: at least one resource may have changed; journal records per-resource progress.
+- `COMMITTED`: all destinations read back and verified; terminal record durably published.
+- `ROLLED_BACK`: all changed resources restored to before state and read back.
+- `RECOVERY_REQUIRED`: state is ambiguous or rollback/read-back/fsync failed; preserve journal, current-state backup and staging.
+
+Recovery must inspect actual destination state and compare it with recorded before/after fingerprints. It must tolerate the crash window after a rename but before the matching journal append. It must never blindly replay an apply step or overwrite a state that matches neither the expected before nor after fingerprint.
+
+Rollback order is the reverse of apply order. Each rollback step is journaled and read back. If a target is already at its before fingerprint, the step is complete; if it is at its after fingerprint, restore from the verified current-state backup; if it matches neither, keep `RECOVERY_REQUIRED` and preserve evidence. Re-running recovery must be idempotent.
+
+A failed fsync or failed journal append is an uncertain durability boundary. Re-open and inspect through pinned descriptors; never assume that the preceding rename did or did not persist. Preserve recovery material until a terminal state is proven.
+
+### 6.8 Report
+
+Return a result that distinguishes at least:
+
+- validation/plan refusal before mutation;
+- committed and verified Restore;
+- rolled back and verified Restore;
+- recovery required with operation ID and retained evidence locations.
+
+Never translate `RECOVERY_REQUIRED` into an ordinary failed status. No service restart/reload or runtime health operation belongs in this Restore task.
+
+## 7. Fault-injection and regression matrix
+
+Legend: **EXISTING** = a related existing regression exists; **MISSING** = required Restore coverage does not exist; **NOT RUN** = not executed during this audit.
+
+| Area | Required scenario | Current evidence/status |
+|---|---|---|
+| Archive | traversal, absolute, out-of-root | EXISTING |
+| Archive | symlink and hard-link entries | EXISTING |
+| Archive | FIFO and special entry rejection | FIFO EXISTING; device/socket coverage MISSING |
+| Archive | special permission bits | setuid EXISTING; full mode-bit matrix MISSING |
+| Archive | duplicate names and file/parent collision | exact duplicate and file ancestor EXISTING; normalized-name variants MISSING |
+| Archive | compressed/per-file/total/count/path ceilings | EXISTING |
+| Archive | malformed archive | malformed input EXISTING; valid-archive truncation offsets MISSING |
+| Archive | changed archive after preview | MISSING — no Restore preview exists |
+| Plan | destination root replacement/symlink substitution | MISSING |
+| Plan | target content/owner/mode change after preview | MISSING |
+| Plan | archive digest change after preview | MISSING |
+| Plan | stale confirmation rejection | MISSING |
+| Plan | unapproved target outside allowlist | validator checks allowlist; plan-level test MISSING |
+| Staging | stage write failure / ENOSPC | MISSING |
+| Staging | stage fsync failure | MISSING |
+| Staging | stage path/parent substitution | MISSING |
+| Staging | staged manifest/read-back mismatch | MISSING |
+| Publication | destination type/link-count/ownership revalidation | MISSING |
+| Publication | failure before first publication | MISSING |
+| Publication | failure after first publication | MISSING |
+| Publication | failure between publication and journal update | MISSING |
+| Publication | fsync uncertainty after rename | MISSING |
+| Publication | preservation of unplanned/foreign files | disabled-restore test protects current fixture; apply behavior MISSING |
+| Recovery | interruption before apply | MISSING |
+| Recovery | interruption between resource changes | MISSING |
+| Recovery | partial rollback and read-back failure | MISSING |
+| Recovery | malformed/truncated Restore journal | Restore journal does not exist |
+| Recovery | repeated recovery from RECOVERY_REQUIRED | MISSING |
+| Recovery | cleanup only of confirmed owned orphan resources | MISSING for Restore |
+| Current-state backup | backup creation failure or digest mismatch | MISSING for Restore-specific snapshot |
+| VM acceptance | end-to-end multi-resource rollback on disposable VM | NOT RUN / required gate |
+
+Existing Backup-create fault injections remain valuable and must not be deleted. They do not prove Restore safety.
+
+## 8. Existing test runners and exact integration handoff
+
+The integration branch currently runs:
+
+- Fast/static: `python3 tests/backup-archive-validation.py` (also retains the compatibility shim).
+- Integration/filesystem: `bash tests/backup-dry-run.sh`, `timeout 120s bash tests/backup-restore-safety.sh`, `python3 tests/backup-operation-journal.py`, and `bash tests/backup-create-fault-injection.sh`.
+
+Current `tests/test-manifest.json` includes the archive validator, backup dry-run and backup-restore-safety entries. It does **not** currently have separate manifest entries for `tests/backup-operation-journal.py` and `tests/backup-create-fault-injection.sh`, although the integration runner already invokes both.
+
+Do not edit shared runners or the manifest in this branch. When integrating the Restore implementation, the integrator should register these existing tests using unique IDs:
+
+- `backup-operation-journal` → `tests/backup-operation-journal.py`, area `backup`, suite `integration`, evidence level `local_filesystem`, requires `python3`.
+- `backup-create-fault-injection` → `tests/backup-create-fault-injection.sh`, area `backup`, suite `integration`, evidence level `local_filesystem`, requires `bash` and `sudo` (the test runs as root when already root, otherwise uses non-interactive sudo).
+
+Add dedicated Restore tests for archive descriptor binding, plan/revalidation, stage extraction, publication, journal recovery and rollback. Register new tests in the common manifest/runners only in the integration branch after ownership coordination. Keep all existing tests.
+
+Required commands after the code slice exists:
+
+```bash
+python3 tests/backup-archive-validation.py
+bash tests/backup-dry-run.sh
+timeout 120s bash tests/backup-restore-safety.sh
+python3 tests/backup-operation-journal.py
+bash tests/backup-create-fault-injection.sh
+python3 -m py_compile lib/backup_archive.py lib/backup_operation_journal.py <new restore modules> <new restore tests>
+bash -n modules/07-backup.sh
+bash tests/ci-fast.sh
+bash tests/ci-integration.sh
+git diff --check
+```
+
+These commands were **not run by this audit**. The runtime environment used for this work could not clone/fetch the repository through the container network; this is not represented as a successful local test execution.
+
+## 9. Current CI evidence
+
+The GitHub Actions runs already associated with the exact integration HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb` were:
+
+- [Push shell checks #49908558217](https://github.com/brusvv/server-deployment/actions/runs/49908558217) — SUCCESS.
+- [PR shell checks #49908572343](https://github.com/brusvv/server-deployment/actions/runs/49908572343) — SUCCESS.
+- [PR migration/API fixtures #49908572361](https://github.com/brusvv/server-deployment/actions/runs/49908572361) — SUCCESS.
+
+These are baseline results for the integration HEAD, not Restore acceptance and not CI for a Restore implementation. No Restore apply/recovery tests were present in that HEAD. No disposable VM acceptance is claimed.
+
+## 10. Blockers and acceptance gates
+
+Restore remains disabled until all of the following are completed and reviewed:
+
+1. Define a versioned archive manifest and a deterministic target mapping. Confirm that the manifest can preserve enough provenance without trusting archive paths or metadata.
+2. Implement archive descriptor binding so the exact object validated is the object planned, confirmed and staged.
+3. Implement pinned destination-root/parent descriptors and identity revalidation; pathname-based `lstat` checks alone are insufficient.
+4. Define a supported ownership/mode policy for every allowed target class. If the Ownership subsystem is required and not accepted, refuse unsupported resources.
+5. Implement a private staging extractor using descriptor-relative no-follow operations, bounded writes, fsync and post-extraction digest verification.
+6. Implement a Restore-specific current-state backup bound to operation ID and exact resource manifest; prove read-back before apply.
+7. Extend the existing journal compatibly (or document why a separate journal is unavoidable), with per-resource before/after state and durable Restore phases.
+8. Implement a publication primitive that can safely detect concurrent target substitution and never overwrite an unplanned object.
+9. Implement per-resource apply, read-back, reverse-order rollback and idempotent recovery from every uncertain boundary.
+10. Add the complete archive/plan/stage/publication/recovery fault-injection matrix. Assert final filesystem contents, inode/type/permissions/ownership, retained backup, journal and staging evidence.
+11. Run all targeted tests, Fast/static and Integration/filesystem CI on the exact final commit.
+12. Complete disposable-VM acceptance covering process termination and recovery at every durable boundary. Until then, do not claim full Restore acceptance or enable Restore in any UI/production path.
+
+### Safe current behavior
+
+- Keep `restore_backup()` fail-closed.
+- Keep Restore out of Management UI and action registry.
+- Do not create a pre-restore backup by calling the existing generic Backup function as a substitute for a Restore transaction.
+- Do not extract production backups or mutate a production VPS as part of testing.
+- Preserve all backup-create code and current fault-injection tests unless a concrete regression requires a separate reviewed change.
+- Do not restart or reload services as part of Restore.
+
+## 11. Roadmap update recommendation for the integration agent
+
+In the common Execution Guide / roadmap (maintained by the integration agent, not this branch):
+
+- Keep Backup creation marked as an existing completed/maintained workflow, subject to its own regression suite.
+- Keep Restore marked **disabled / not accepted**, not "implemented" or "ready".
+- Split Restore into the gates listed in section 10: archive identity+manifest, pinned destination roots, ownership policy, staging, current-state snapshot, journal phases, apply/rollback/recovery, fault injection, disposable-VM acceptance.
+- Add an explicit rule that green Fast/static and Integration/filesystem CI does not replace disposable-VM Restore acceptance.
+- Preserve the instruction not to expose the Restore menu/action until every gate is accepted.
+- Record this checkpoint as the Backup / Restore workstream evidence; do not broaden the general roadmap or edit shared indexes in the agent branch.
+
+## 12. Final status
+
+**Definition of Done is not met.** No restore implementation, extraction, destination publication, rollback or Restore recovery has been delivered. The work completed here is a current-HEAD source audit, branch isolation and a detailed fail-closed design/checkpoint.
+
+No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
