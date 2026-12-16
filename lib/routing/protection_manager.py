@@ -68,7 +68,6 @@ from routing.client_whitelist_plan import (  # noqa: E402
 )
 from management.action_contracts import (  # noqa: E402
     ActionPlan,
-    ActionPlanV3,
     ActionResult,
     ActionStatus,
     ConfigFileState,
