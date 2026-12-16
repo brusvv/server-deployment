@@ -81,7 +81,7 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
-from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget  # noqa: E402
+from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget, ResourceOutcome  # noqa: E402
 from routing import dlc_prepare  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
@@ -1720,6 +1720,97 @@ def preview_whitelist_candidate(
         "panel_changed": False,
         "firewall_changed": False,
     }
+
+
+def _client_whitelist_action_plan(
+    candidate: whitelist_candidate_module.ClientWhitelistCandidate,
+) -> ActionPlan:
+    """Bind the two independently published resources to the existing result contract.
+
+    ActionPlanV3.ResourceObservation is checkout-specific, so Panel templates
+    are represented here as an opaque fingerprinted plan target instead of
+    being misrepresented as a Git checkout.
+    """
+    observations = {item.resource_id: item for item in candidate.observations}
+    required = {"artifact.current", "provenance.current"}
+    if not required.issubset(observations):
+        raise ProtectionManagerError("Client Whitelist candidate lacks local publication observations")
+
+    def digest(value: Any) -> str:
+        raw = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    local_before = {
+        "artifact": observations["artifact.current"].to_dict(),
+        "provenance": observations["provenance.current"].to_dict(),
+    }
+    panel_state = {
+        key: candidate.context.get(key, _CANDIDATE_NONE)
+        for key in (
+            "panel.active",
+            "panel.lifecycle_status",
+            "panel.delivery_fingerprint",
+            "panel.plan_sha256",
+            "panel.formats",
+            "panel.changed_templates",
+            "panel.targets",
+        )
+    }
+    return ActionPlan.build(
+        "routing.clientwhitelist.apply",
+        targets=(
+            PlanTarget(
+                "client_whitelist.artifact_pair",
+                "managed",
+                digest(local_before),
+            ),
+            PlanTarget(
+                "remnawave.subscription_templates",
+                "managed",
+                digest(panel_state),
+            ),
+        ),
+        preconditions=(
+            "Candidate digest " + candidate.plan_sha256,
+            "The exact local artifact and provenance observations still match",
+            "The reviewed Panel delivery and template plan must remain unchanged",
+        ),
+        expected_effects=(
+            "Publish the exact candidate artifact and provenance bytes",
+            "Synchronize only the reviewed Remnawave Subscription Templates",
+        ),
+        confirmation_required=True,
+        operation_id=candidate.operation_id,
+        created_at=candidate.created_at,
+    )
+
+
+def _client_whitelist_action_result(
+    plan: ActionPlan,
+    status: ActionStatus,
+    *,
+    message_code: str,
+    message: str,
+    changed: bool,
+    resource_outcomes: tuple[ResourceOutcome, ...],
+    verified_checks: tuple[str, ...] = (),
+    recovery_reference: str | None = None,
+) -> dict[str, Any]:
+    return ActionResult.build(
+        plan,
+        status,
+        message_code=message_code,
+        message=message,
+        changed=changed,
+        resource_outcomes=resource_outcomes,
+        verified_checks=verified_checks,
+        recovery_reference=recovery_reference,
+    ).to_dict()
 
 
 def apply_whitelist_candidate(
