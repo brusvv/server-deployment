@@ -137,12 +137,11 @@ def _tx_restore(
             ) from exc
     else:
         backup_name = entry.get("backup_name")
-        expected_name = f".{target_name}.{entry.get('operation_id', '')}.backup"
         # Journal entries do not carry operation_id; validate the strict
         # deterministic basename shape without accepting path components.
         if (
             not isinstance(backup_name, str)
-            or not re.fullmatch(rf"\\.{re.escape(target_name)}\\.[0-9a-f]{{32}}\\.backup", backup_name)
+            or not re.fullmatch(rf"\.{re.escape(target_name)}\.[0-9a-f]{{32}}\.backup", backup_name)
         ):
             raise GeoIPRecoveryRequired(
                 f"GeoIP rollback backup name is invalid: {target_name}"
