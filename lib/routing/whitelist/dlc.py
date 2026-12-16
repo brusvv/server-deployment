@@ -273,7 +273,11 @@ def _load_tracked_rule_file(
     return (
         [rule.token() for rule in rules],
         {
-            **{**file_identity, "path": relative.as_posix()},
+            **{
+                **file_identity,
+                "config_id": f"routing.sources.manual.{expected}",
+                "path": relative.as_posix(),
+            },
             "count": len(rules),
         },
     )
