@@ -58,6 +58,7 @@ python3 -m py_compile \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
+  lib/routing/client_whitelist_plan.py \
   lib/routing/server_guard.py \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
@@ -102,6 +103,7 @@ python3 -m py_compile \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
   tests/geoip-provider.py \
+  tests/client-whitelist-plan.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
@@ -158,6 +160,7 @@ python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
 python3 tests/geoip-provider.py
+python3 tests/client-whitelist-plan.py
 python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
