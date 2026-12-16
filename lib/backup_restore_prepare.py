@@ -163,6 +163,55 @@ def _private_directory_identity(value: Any, label: str) -> dict[str, int]:
     return result
 
 
+def _assert_private_artifact_directory(
+    parent_fd: int,
+    name: str,
+    expected_identity: dict[str, int],
+    label: str,
+) -> None:
+    if (
+        not isinstance(name, str)
+        or not name
+        or name in (".", "..")
+        or "/" in name
+        or chr(92) in name
+        or chr(0) in name
+    ):
+        raise RestorePrepareError(f"{label} artifact name is not a safe basename")
+    try:
+        visible = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError as exc:
+        raise RestorePrepareError(f"cannot inspect visible {label} directory entry: {exc}") from exc
+    if not stat.S_ISDIR(visible.st_mode):
+        raise RestorePrepareError(f"visible {label} artifact is not a real directory")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        artifact_fd = os.open(name, flags, dir_fd=parent_fd)
+    except OSError as exc:
+        raise RestorePrepareError(f"cannot safely open {label} artifact directory: {exc}") from exc
+    try:
+        opened = os.fstat(artifact_fd)
+        visible_identity = _parent_identity(visible)
+        opened_identity = _parent_identity(opened)
+        if (
+            not stat.S_ISDIR(opened.st_mode)
+            or opened.st_uid != os.geteuid()
+            or stat.S_IMODE(opened.st_mode) != 0o700
+            or visible_identity != expected_identity
+            or opened_identity != expected_identity
+        ):
+            raise RestorePrepareError(
+                f"{label} artifact directory was replaced or no longer matches its journaled identity"
+            )
+    finally:
+        os.close(artifact_fd)
+
+
 def _journal(
     state_dir: str | os.PathLike[str],
     plan: dict[str, Any],
@@ -311,6 +360,10 @@ def prepare_restore_operation(
             snapshot_root_identity = _private_directory_identity(
                 snapshot.get("snapshot_root"), "snapshot operation root"
             )
+            _assert_private_artifact_directory(
+                snapshot_parent_fd, snapshot_name, snapshot_root_identity,
+                "snapshot",
+            )
             _journal(
                 state_dir, plan, "restore_snapshot",
                 snapshot_name, staging_name, root_identities_sha256,
@@ -348,6 +401,10 @@ def prepare_restore_operation(
             )
             staging_root_identity = _private_directory_identity(
                 staged.get("root"), "staging operation root"
+            )
+            _assert_private_artifact_directory(
+                staging_parent_fd, staging_name, staging_root_identity,
+                "staging",
             )
             if (
                 staged.get("verified") is not True
@@ -387,6 +444,14 @@ def prepare_restore_operation(
             _assert_private_parent(
                 staging_parent_fd, "staging parent", staging_parent_path,
                 staging_parent_identity,
+            )
+            _assert_private_artifact_directory(
+                snapshot_parent_fd, snapshot_name, snapshot_root_identity,
+                "snapshot",
+            )
+            _assert_private_artifact_directory(
+                staging_parent_fd, staging_name, staging_root_identity,
+                "staging",
             )
         except RestorePrepareError as exc:
             reason = f"Restore artifact parent changed during preparation: {exc}"
