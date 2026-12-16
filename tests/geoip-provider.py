@@ -479,6 +479,48 @@ with tempfile.TemporaryDirectory() as temp:
     assert not journal.exists()
 
 
+# A COMMITTED journal rename followed by directory-fsync failure is still a commit
+# when the visible journal and both published targets verify through the pinned context.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"committed-journal-fsync-original-cache")
+    os.chmod(artifact_path, 0o600)
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    tx_fsyncs = {"count": 0}
+    injected = {"done": False}
+
+    def fail_committed_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
+            tx_fsyncs["count"] += 1
+            if tx_fsyncs["count"] == 10 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected COMMITTED journal directory fsync failure")
+        return real_fsync_dir(fs, directory)
+
+    with patch.object(
+        GeoIPTransactionFS, "fsync_directory",
+        new=fail_committed_journal_directory_fsync,
+    ):
+        result = apply_geoip_preview_plan(
+            plan, discovered, downloaded, transaction_dir=transaction_dir,
+        )
+
+    assert injected["done"], "COMMITTED journal durability fault was not reached"
+    assert result["committed"] is True
+    assert artifact_path.read_bytes() == downloaded
+    committed_config, _ = load_provider_config(config_path)
+    assert committed_config["tags"] == ["ru"]
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
