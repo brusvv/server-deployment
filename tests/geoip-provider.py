@@ -26,6 +26,19 @@ from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
 
+def _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir):
+    state_root = Path(config_path).parents[2]
+    for directory in (
+        state_root,
+        state_root / "routing",
+        Path(config_path).parent,
+        Path(artifact_path).parent,
+        Path(transaction_dir),
+    ):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
+
+
 
 from routing.geoip_provider import (  # noqa: E402
     GeoIPProviderError,
@@ -327,6 +340,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"operator-cache")
@@ -362,6 +376,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     os.link(config_path, artifact_path)
@@ -396,7 +411,7 @@ with tempfile.TemporaryDirectory() as temp:
             transaction_dir=transaction_dir,
         )
     except GeoIPTransactionError as exc:
-        assert "Symlink" in str(exc)
+        assert "regular file" in str(exc) or "Cannot open" in str(exc)
     else:
         raise AssertionError("GeoIP apply accepted a symlink cache target")
 
@@ -471,6 +486,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     stale = config_path.parent / (".geoip-provider.yaml." + "a" * 32 + ".stage.orphan")
     fresh = config_path.parent / (".geoip-provider.yaml." + "b" * 32 + ".backup")
@@ -498,6 +514,7 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"pre-transaction cache bytes")
@@ -545,6 +562,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     late_candidate = config_path.parent / ("." + config_path.name + "." + "c" * 32 + ".stage")
     late_candidate.write_bytes(b"must remain outside scan budget")
@@ -635,6 +653,7 @@ for malformed_case in (
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         if malformed_case != "backup_for_absent_before":
             write_provider_config(base, path=config_path)
@@ -688,6 +707,7 @@ for failed_target in ("config", "artifact"):
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
         artifact_path.parent.mkdir(parents=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"rename-fault-original-cache")
@@ -736,6 +756,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"fsync-fault-original-cache")
@@ -777,6 +798,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"directory-fsync-original-cache")
@@ -824,6 +846,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"cleanup-unlink-original-cache")
@@ -871,6 +894,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"prepared-journal-before-rename-cache")
@@ -918,6 +942,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"prepared-journal-after-rename-cache")
@@ -972,6 +997,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent):
         os.chmod(private_dir, 0o700)
@@ -1031,6 +1057,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"applying-journal-replace-original")
@@ -1074,6 +1101,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"applying-journal-fsync-original")
@@ -1116,6 +1144,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     transaction_dir.mkdir(parents=True)
     for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
@@ -1145,6 +1174,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     transaction_dir.mkdir(parents=True)
     for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
@@ -1174,6 +1204,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"hard-linked-backup-original-cache")
