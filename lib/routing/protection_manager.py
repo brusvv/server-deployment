@@ -1742,6 +1742,29 @@ def apply_whitelist_candidate(
     ):
         raise ProtectionManagerError("Client Whitelist confirmation does not match the persisted candidate digest")
 
+    action_plan = _client_whitelist_action_plan(candidate)
+
+    def action_result(
+        status: ActionStatus,
+        message_code: str,
+        message: str,
+        changed: bool,
+        outcomes: tuple[ResourceOutcome, ...],
+        *,
+        checks: tuple[str, ...] = (),
+        recovery_reference: str | None = None,
+    ) -> dict[str, Any]:
+        return _client_whitelist_action_result(
+            action_plan,
+            status,
+            message_code=message_code,
+            message=message,
+            changed=changed,
+            resource_outcomes=outcomes,
+            verified_checks=checks,
+            recovery_reference=recovery_reference,
+        )
+
     context = dict(candidate.context)
     output_path = Path(context["artifact.path"]).expanduser().absolute()
     artifact_path = output_path
