@@ -181,6 +181,30 @@ def _validate_restore_parent(
         raise JournalError(f"restore journal record {record_number} has an unsafe {label} identity")
 
 
+RESTORE_DIR_IDENTITY_FIELDS = ("device", "inode", "mode", "uid", "gid")
+
+
+def _validate_restore_directory_identity(
+    identity: Any,
+    label: str,
+    record_number: int | str,
+) -> None:
+    if not isinstance(identity, dict) or set(identity) != set(RESTORE_DIR_IDENTITY_FIELDS):
+        raise JournalError(f"restore journal record {record_number} has an invalid {label} identity")
+    for field in RESTORE_DIR_IDENTITY_FIELDS:
+        value = identity.get(field)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise JournalError(
+                f"restore journal record {record_number} has an invalid {label} identity field {field}"
+            )
+    if (
+        identity["inode"] == 0
+        or identity["mode"] != 0o700
+        or identity["uid"] != os.geteuid()
+    ):
+        raise JournalError(f"restore journal record {record_number} has an unsafe {label} identity")
+
+
 def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     op = item.get("operation_id")
     if item.get("operation_type") != "restore":
@@ -213,6 +237,7 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     if event == "restore_started":
         return
     if event == "restore_stage":
+        _validate_restore_directory_identity(item.get("staging_root_identity"), "staging root", number)
         if not isinstance(item.get("staged_manifest_sha256"), str) or not SHA_RE.fullmatch(item["staged_manifest_sha256"]):
             raise JournalError(f"restore stage record {number} has an invalid staged_manifest_sha256")
         for key in ("file_count", "total_file_bytes"):
@@ -221,6 +246,7 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
                 raise JournalError(f"restore stage record {number} has invalid {key}")
         return
     if event == "restore_snapshot":
+        _validate_restore_directory_identity(item.get("snapshot_root_identity"), "snapshot root", number)
         for key in ("snapshot_sha256", "snapshot_manifest_file_sha256"):
             if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
                 raise JournalError(f"restore snapshot record {number} has invalid {key}")
@@ -295,6 +321,8 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
         identity = {key: events[0].get(key) for key in identity_keys}
         snapshot_seen = False
         stage_seen = False
+        snapshot_root_identity: dict[str, Any] | None = None
+        staging_root_identity: dict[str, Any] | None = None
         phase: str | None = None
         terminal = False
         resource_steps: dict[int, str] = {}
@@ -318,6 +346,7 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                 if snapshot_seen or phase is not None:
                     raise JournalError(f"Restore operation {operation_id} has an out-of-order snapshot record")
                 snapshot_seen = True
+                snapshot_root_identity = item["snapshot_root_identity"]
                 continue
             if event == "restore_stage":
                 if not snapshot_seen or stage_seen or phase is not None:
@@ -325,6 +354,7 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                 if item["staged_manifest_sha256"] != identity["member_manifest_sha256"]:
                     raise JournalError(f"Restore operation {operation_id} staged manifest differs from the approved archive manifest")
                 stage_seen = True
+                staging_root_identity = item["staging_root_identity"]
                 continue
             if event == "restore_phase":
                 next_phase = item["phase"]
@@ -397,6 +427,9 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
             "events": events,
             "phase": phase,
             "snapshot_verified": snapshot_seen,
+            "snapshot_root_identity": snapshot_root_identity,
+            "stage_verified": stage_seen,
+            "staging_root_identity": staging_root_identity,
             "terminal": terminal,
             "resource_steps": resource_steps,
         }
@@ -526,11 +559,11 @@ def append_restore_event(
     allowed_details = {
         "restore_started": set(),
         "restore_snapshot": {
-            "snapshot_sha256", "snapshot_manifest_file_sha256",
+            "snapshot_sha256", "snapshot_manifest_file_sha256", "snapshot_root_identity",
             "resource_count", "total_file_bytes",
         },
         "restore_stage": {
-            "staged_manifest_sha256", "file_count", "total_file_bytes",
+            "staged_manifest_sha256", "staging_root_identity", "file_count", "total_file_bytes",
         },
         "restore_phase": {"phase"},
         "restore_resource": {
