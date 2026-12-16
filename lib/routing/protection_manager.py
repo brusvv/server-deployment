@@ -1035,7 +1035,11 @@ def _client_whitelist_file_identity(
         raise ProtectionManagerError("Client Whitelist input observation has no path")
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
-        path = repository_root / path
+        path = (
+            repository_root / path
+            if config_id.startswith("routing.sources.manual.")
+            else Path.cwd() / path
+        )
     normalized = Path(os.path.abspath(path))
     file_type = observation.get("file_type")
     config_id = observation.get("config_id", "routing.sources.input")
@@ -1142,7 +1146,17 @@ def preview_whitelist_plan(
         for item in input_observations
     ]
     output_path = Path(output).expanduser().absolute()
+    try:
+        output_path.relative_to(_ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ProtectionManagerError(
+            "generated Client Whitelist output must be outside the tracked repository"
+        )
     sidecar_path = Path(str(output_path) + ".manifest.json")
+    _reject_symlink_components(output_path, "Client Whitelist artifact output")
+    _reject_symlink_components(sidecar_path, "Client Whitelist sidecar output")
     input_files.extend((
         _client_whitelist_optional_file_observation(
             output_path, config_id="routing.client_whitelist.artifact",
