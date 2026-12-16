@@ -25,6 +25,7 @@ sys.modules[spec.name] = pm
 spec.loader.exec_module(pm)
 
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
+from routing.whitelist import dlc as dlc_module  # noqa: E402
 
 MANIFEST = {
     "dlc": {
@@ -217,6 +218,7 @@ with tempfile.TemporaryDirectory() as temp:
          patch.object(pm, "_client_whitelist_candidate_context", return_value=context), \
          patch.object(pm, "_client_whitelist_lock_paths", return_value=(lock_path,)) as lock_plan, \
          patch.object(pm.whitelist_candidate_module, "ordered_lock_lease", side_effect=lambda _paths: contextlib.nullcontext()) as lease, \
+         patch.object(pm.client_whitelist_lifecycle, "status", return_value={"status": "OFF"}), \
          patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
          patch.object(pm, "_active_dlc_repo_dir", return_value=repo_dir), \
          patch.object(pm, "_client_whitelist_git_context", return_value={
@@ -256,6 +258,91 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["sha256"] == "b" * 64
     assert result["panel_changed"] is False
     assert result["firewall_changed"] is False
+
+
+# Build-only publication is refused while the managed Panel lifecycle is ACTIVE.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+    manifest_path = root / "repo" / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    lifecycle_path = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    context = {
+        "generation.config_path": "<none>",
+        "generation.snapshot_path": "<none>",
+        "generation.repository_root": str(root / "repo"),
+        "generation.selection_root": str(root / "repo"),
+        "source.provider_path": str(root / "state" / "sources" / "provider.yaml"),
+        "source.override_path": str(root / "state" / "sources" / "overrides.yaml"),
+        "dlc.checkout_path": str(repo_dir),
+        "artifact.path": str(root / "generated" / "client-whitelist.txt"),
+        "lifecycle.state_path": str(lifecycle_path),
+        "ru_zone.path": str(root / "ru.zone"),
+        "ru_zone.lock_path": str(root / "state" / "routing" / "locks" / ".ru-zone.lock"),
+        "ru_zone.ipv6.path": str(root / "state" / "ru6.zone"),
+        "ru_zone.ipv6_lock_path": str(root / "state" / "routing" / "locks" / ".ru6-zone.lock"),
+    }
+    generation_context = {
+        "source": "local", "label": "Local",
+        "repository_root": str(root / "repo"),
+        "manifest_path": str(manifest_path),
+        "snapshot_path": None, "branch": None, "commit": None,
+    }
+    lock_path = root / "locks" / ".candidate.lock"
+    with patch.object(pm.generation_source_module, "read_source_config", return_value={"schema_version": 1, "source": "local"}), \
+         patch.object(pm, "_load_generation_manifest", return_value=(MANIFEST, generation_context)), \
+         patch.object(pm, "_client_whitelist_candidate_context", return_value=context), \
+         patch.object(pm, "_client_whitelist_lock_paths", return_value=(lock_path,)), \
+         patch.object(pm.whitelist_candidate_module, "ordered_lock_lease", side_effect=lambda _paths: contextlib.nullcontext()), \
+         patch.object(pm.client_whitelist_lifecycle, "status", return_value={"status": "ACTIVE"}), \
+         patch.object(pm.whitelist_dlc_module, "publish_expansion_candidate") as publish:
+        try:
+            pm.build_whitelist_artifact(
+                repo_dir=repo_dir,
+                ru_zone=root / "ru.zone",
+                output=root / "generated" / "client-whitelist.txt",
+            )
+        except pm.ProtectionManagerError as exc:
+            assert "use client-update" in str(exc)
+        else:
+            raise AssertionError("build-only path was allowed while Client Whitelist lifecycle was ACTIVE")
+        publish.assert_not_called()
+
+
+# The standalone --apply entrypoint delegates to the shared lock-aware builder.
+with patch.dict(sys.modules, {
+    "routing.protection_manager": SimpleNamespace(
+        build_whitelist_artifact=lambda **kwargs: {
+            "sha256": "a" * 64,
+            "sidecar_sha256": "b" * 64,
+            "dlc_repository": MANIFEST["dlc"]["repository"],
+            "dlc_release": MANIFEST["dlc"]["release"],
+            "dlc_commit": MANIFEST["dlc"]["commit"],
+            "suffix_domains": 2,
+            "exact_domains": 1,
+            "ipv4_cidrs": 1,
+            "ru_zone": {"overlap_check": "passed"},
+            "output": kwargs["output"],
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    )
+}):
+    output = io.StringIO()
+    with patch.object(dlc_module.sys, "stdout", output):
+        exit_code = dlc_module.main([
+            "--repo-dir", "/tmp/dlc",
+            "--output", "/tmp/generated/client-whitelist.txt",
+            "--manifest", "/tmp/client-whitelist.yaml",
+            "--ru-zone", "/tmp/ru.zone",
+            "--apply",
+        ])
+    assert exit_code == 0
+    applied = json.loads(output.getvalue())
+    assert applied["mode"] == "applied"
+    assert applied["sha256"] == "a" * 64
+    assert applied["sidecar_sha256"] == "b" * 64
+    assert applied["panel_changed"] is False
 
 
 # DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
