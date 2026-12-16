@@ -79,6 +79,112 @@ def _tx_write_stage(
     return stage_name
 
 
+def _tx_write_backup(
+    fs: GeoIPTransactionFS, directory: str, target_name: str,
+    raw: bytes, operation_id: str, *, expected_digest: str,
+) -> str:
+    """Publish and verify a deterministic rollback backup through pinned FDs."""
+    if not re.fullmatch(r"[0-9a-f]{32}", operation_id):
+        raise GeoIPTransactionError("Invalid GeoIP transaction operation ID")
+    if _digest(raw) != expected_digest or expected_digest == _ABSENT:
+        raise GeoIPTransactionError("GeoIP rollback backup source digest is invalid")
+    backup_name = f".{target_name}.{operation_id}.backup"
+    try:
+        fs.stat(directory, backup_name)
+    except FileNotFoundError:
+        pass
+    else:
+        raise GeoIPRecoveryRequired(f"GeoIP rollback backup already exists: {backup_name}")
+    stage_name = _tx_write_stage(
+        fs, directory, target_name, raw, operation_id, "stage",
+    )
+    try:
+        fs.replace(directory, stage_name, directory, backup_name)
+        fs.fsync_directory(directory)
+        saved = fs.read_regular(
+            directory, backup_name, limit=max(len(raw), 1),
+            label="GeoIP rollback backup", require_private=True,
+        )
+        if saved is None or _digest(saved) != expected_digest:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP rollback backup verification failed: {backup_name}"
+            )
+    except Exception:
+        # Preserve a backup if publication may have happened. Only the
+        # unreferenced random stage is safe to remove here.
+        try:
+            fs.unlink(directory, stage_name, missing_ok=True)
+            fs.fsync_directory(directory)
+        except OSError:
+            pass
+        raise
+    return backup_name
+
+
+def _tx_restore(
+    fs: GeoIPTransactionFS, directory: str, target_name: str,
+    entry: dict[str, Any], *, limit: int,
+) -> None:
+    """Restore one target from a verified backup, or restore its absent state."""
+    before = entry.get("before_sha256")
+    if before == _ABSENT:
+        try:
+            fs.unlink(directory, target_name, missing_ok=True)
+            fs.fsync_directory(directory)
+        except OSError as exc:
+            raise GeoIPRecoveryRequired(
+                f"Cannot remove GeoIP target during rollback: {target_name}"
+            ) from exc
+    else:
+        backup_name = entry.get("backup_name")
+        expected_name = f".{target_name}.{entry.get('operation_id', '')}.backup"
+        # Journal entries do not carry operation_id; validate the strict
+        # deterministic basename shape without accepting path components.
+        if (
+            not isinstance(backup_name, str)
+            or not re.fullmatch(rf"\\.{re.escape(target_name)}\\.[0-9a-f]{{32}}\\.backup", backup_name)
+        ):
+            raise GeoIPRecoveryRequired(
+                f"GeoIP rollback backup name is invalid: {target_name}"
+            )
+        raw = fs.read_regular(
+            directory, backup_name, limit=limit,
+            label="GeoIP rollback backup", require_private=True,
+        )
+        if raw is None or _digest(raw) != before:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP rollback backup verification failed: {backup_name}"
+            )
+        operation_id = backup_name.split(".")[-2]
+        stage_name = _tx_write_stage(
+            fs, directory, target_name, raw, operation_id, "restore",
+        )
+        try:
+            fs.replace(directory, stage_name, directory, target_name)
+            fs.fsync_file(directory, target_name)
+            fs.fsync_directory(directory)
+        except Exception:
+            # Keep the stage as recovery evidence if publication is uncertain.
+            raise
+        restored = fs.read_regular(
+            directory, target_name, limit=limit,
+            label="GeoIP restored target",
+        )
+        if restored is None or _digest(restored) != before:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP rollback read-back failed: {target_name}"
+            )
+    if before == _ABSENT:
+        remaining = fs.read_regular(
+            directory, target_name, limit=limit,
+            label="GeoIP rollback target",
+        )
+        if remaining is not None:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP rollback read-back failed: {target_name}"
+            )
+
+
 def _tx_write_journal(fs: GeoIPTransactionFS, document: dict[str, Any]) -> None:
     """Atomically publish a journal using only the pinned transaction directory."""
     raw = json.dumps(
