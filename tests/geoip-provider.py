@@ -3236,6 +3236,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-dirfd-") as temp:
     for directory in (sources, cache, tx_dir):
         directory.mkdir(parents=True, mode=0o700)
         os.chmod(directory, 0o700)
+    os.chmod(state / "routing", 0o700)
     os.chmod(state, 0o700)
 
     config_path = sources / "geoip-provider.yaml"
@@ -3287,6 +3288,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-symlink-") as tem
     for directory in (sources, cache, tx_dir):
         directory.mkdir(parents=True, mode=0o700)
         os.chmod(directory, 0o700)
+    os.chmod(state / "routing", 0o700)
     os.chmod(state, 0o700)
     outside = root / "operator-file"
     outside.write_bytes(b"operator data")
