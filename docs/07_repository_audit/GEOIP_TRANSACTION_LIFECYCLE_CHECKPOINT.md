@@ -34,7 +34,9 @@ The descriptor-relative lifecycle is accepted by the configured repository CI on
 - Descriptor-only lifecycle PR run [49917012188](https://github.com/brusvv/server-deployment/actions/runs/49917012188): Fast/static SUCCESS; Integration/filesystem SUCCESS, same exact code/test HEAD.
 - Bounded FD-relative directory enumeration push run [49917789754](https://github.com/brusvv/server-deployment/actions/runs/49917789754): Fast/static SUCCESS; Integration/filesystem SUCCESS, exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`.
 - Bounded FD-relative directory enumeration PR run [49917804615](https://github.com/brusvv/server-deployment/actions/runs/49917804615): Fast/static SUCCESS; Integration/filesystem SUCCESS, same exact code/test HEAD.
-- Migration/API fixtures were confirmed on main workstream HEAD `35019f3c7c8357c6a4f9125b8e070811296accb1` in run [49722414986](https://github.com/brusvv/server-deployment/actions/runs/49722414986). This is not a migration-fixture run for this GeoIP implementation branch.
+- Final documentation push run [49918201491](https://github.com/brusvv/server-deployment/actions/runs/49918201491): Fast/static SUCCESS; Integration/filesystem SUCCESS, docs-only HEAD `60c0ba0d8fd5e84eea722291e947c02a5b106466`.
+- Final documentation PR run [49918209128](https://github.com/brusvv/server-deployment/actions/runs/49918209128): Fast/static SUCCESS; Integration/filesystem SUCCESS, same docs-only HEAD.
+- The exact-HEAD Fast/static suite includes `tests/remnawave-user-migration-api.py`; its `Remnawave user-migration API fixture tests passed` output is present in run [49917789754](https://github.com/brusvv/server-deployment/actions/runs/49917789754). The same fixture also passed on the docs-only PR HEAD in run [49918209128](https://github.com/brusvv/server-deployment/actions/runs/49918209128).
 - Main PR #18 baseline: [#18](https://github.com/brusvv/server-deployment/pull/18), OPEN, Draft, mergeable; HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb`.
 - PR #30: [#30](https://github.com/brusvv/server-deployment/pull/30), OPEN, Draft, mergeable at last read; HEAD `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`. Its body was not changed in this checkpoint.
 
@@ -64,4 +66,4 @@ CI above proves configured repository tests only. No live VPS/runtime acceptance
 - Never mix pathname and descriptor-relative I/O after pinned context setup.
 - A failed/uncertain publication or rollback must preserve journal/backups/stages and report recovery required.
 - COMMITTED cleanup failure must not roll back a verified commit.
-- Run targeted GeoIP test, full Fast/static and Integration/filesystem CI, and migration fixtures on the exact final implementation SHA before claiming acceptance.
+- [x] Run targeted GeoIP tests, full Fast/static, Integration/filesystem and Remnawave migration/API fixtures on exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`.
