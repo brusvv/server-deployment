@@ -72,6 +72,16 @@ def append_restore(
         "device": 1, "inode": 3, "mode": 0o700,
         "uid": os.geteuid(), "gid": os.getegid(),
     }
+    if event == "restore_snapshot":
+        details.setdefault("snapshot_root_identity", {
+            "device": 1, "inode": 10, "mode": 0o700,
+            "uid": os.geteuid(), "gid": os.getegid(),
+        })
+    elif event == "restore_stage":
+        details.setdefault("staging_root_identity", {
+            "device": 1, "inode": 11, "mode": 0o700,
+            "uid": os.geteuid(), "gid": os.getegid(),
+        })
     append_restore_event(
         state,
         op,
@@ -220,6 +230,28 @@ def main() -> None:
         append_restore(state, parent_identity_op, "restore_phase", phase="COMMITTED")
         assert inspect_restore_operations(state)[parent_identity_op]["terminal"] is True
 
+        invalid_artifact_root_op = "b" * 32
+        append_restore(state, invalid_artifact_root_op, "restore_started")
+        try:
+            append_restore(
+                state,
+                invalid_artifact_root_op,
+                "restore_snapshot",
+                snapshot_root_identity={
+                    "device": 1, "inode": 0, "mode": 0o700,
+                    "uid": os.geteuid(), "gid": os.getegid(),
+                },
+                snapshot_sha256="b" * 64,
+                snapshot_manifest_file_sha256="c" * 64,
+                resource_count=0,
+                total_file_bytes=0,
+            )
+        except JournalError:
+            pass
+        else:
+            raise AssertionError("Restore journal accepted an invalid snapshot root identity")
+        assert inspect_restore_operations(state)[invalid_artifact_root_op]["phase"] is None
+
         malformed_parent_op = "a" * 32
         try:
             append_restore(
@@ -263,6 +295,8 @@ def main() -> None:
         append_restore(state, terminal_op, "restore_phase", phase="COMMITTED")
         terminal_states = inspect_restore_operations(state)
         assert terminal_states[terminal_op]["terminal"] is True
+        assert terminal_states[terminal_op]["snapshot_root_identity"]["inode"] == 10
+        assert terminal_states[terminal_op]["staging_root_identity"]["inode"] == 11
 
         # RECOVERY_REQUIRED cannot bypass verified snapshot/staging prerequisites.
         invalid_op = "7" * 32
