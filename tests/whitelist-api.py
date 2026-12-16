@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import hashlib
 import os
 from pathlib import Path
 import stat
