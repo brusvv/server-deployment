@@ -1109,7 +1109,12 @@ def preview_whitelist_plan(
     lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
     generated_at: str | None = None,
 ) -> ClientWhitelistPreviewPlan:
-    """Build one immutable candidate/Panel preview without publishing local or remote state."""
+    """Build one immutable candidate/Panel preview without publishing artifacts or mutating Panel state.
+
+    The existing generation-source resolver may synchronize its isolated GitHub
+    snapshot before observations are collected; that behavior is deliberately
+    preserved and the selected snapshot identity is bound into this plan.
+    """
     input_observations: list[dict[str, Any]] = []
     manifest, generation_context = _load_generation_manifest(
         manifest_path=manifest_path,
@@ -1170,6 +1175,16 @@ def preview_whitelist_plan(
             config_id="routing.client_whitelist.host_inspector",
             label="Client Whitelist host-inspector state",
         ),
+        _client_whitelist_optional_file_observation(
+            client_protection.DEFAULT_SIDECAR_FILE,
+            config_id="routing.client_whitelist.singbox_sidecar",
+            label="Client Whitelist sing-box ownership sidecar",
+        ),
+        _client_whitelist_optional_file_observation(
+            client_protection.DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
+            config_id="routing.client_whitelist.subscription_settings_state",
+            label="Subscription Settings API state",
+        ),
     ))
     if len({item.config_id for item in input_files}) != len(input_files):
         raise ProtectionManagerError("Client Whitelist preview contains duplicate input identities")
@@ -1211,6 +1226,29 @@ def preview_whitelist_plan(
             observed_origin=generation_origin,
             worktree_clean=generation_clean,
         ))
+    elif isinstance(generation_context.get("commit"), str) and len(generation_context["commit"]) == 40:
+        generation_root = Path(generation_context["repository_root"]).resolve(strict=True)
+        try:
+            generation_origin = _git(generation_root, "remote", "get-url", "origin")
+            generation_head = _git(generation_root, "rev-parse", "--verify", "HEAD")
+        except ProtectionManagerError:
+            generation_origin = generation_head = None
+        if generation_origin and generation_head:
+            generation_clean = not bool(
+                _git(generation_root, "status", "--porcelain", "--untracked-files=all")
+            )
+            resources.append(ResourceObservation(
+                resource_id="routing.generation_source.local_checkout",
+                resource_kind="git_checkout",
+                target_path=str(generation_root),
+                repository=generation_origin,
+                requested_ref=str(generation_context.get("branch") or "detached"),
+                desired_commit=str(generation_context["commit"]),
+                observed_state=ObservedResourceState.PRESENT,
+                observed_head=generation_head,
+                observed_origin=generation_origin,
+                worktree_clean=generation_clean,
+            ))
 
     stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="microseconds")
     artifact_raw, sidecar_raw = render_expansion(
