@@ -1375,7 +1375,7 @@ def _client_whitelist_candidate_observations(
         ("implementation.whitelist_api", whitelist_api_module),
         ("implementation.client_protection", client_protection),
         ("implementation.client_lifecycle", client_whitelist_lifecycle),
-        ("implementation.subscription_settings", subscription_settings),
+        ("implementation.subscription_settings", client_protection.subscription_settings),
         ("implementation.generation_source", generation_source_module),
         ("implementation.domain_sources", domain_sources_module),
         ("implementation.source_provider", source_provider_module),
