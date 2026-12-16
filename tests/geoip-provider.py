@@ -1762,12 +1762,11 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-fsync-fault-") as tem
     os.chmod(state, 0o700)
     with GeoIPTransactionFS(state) as fs:
         real_fsync_directory = fs.fsync_directory
-        calls = 0
+        calls = [0]
 
         def fail_second_directory_fsync(directory: str) -> None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
+            calls[0] += 1
+            if calls[0] == 2:
                 raise OSError("injected post-rename directory fsync failure")
             real_fsync_directory(directory)
 
@@ -1806,12 +1805,11 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-fsync-fault-") as te
         finally:
             os.close(target_fd)
         real_fsync_directory = fs.fsync_directory
-        calls = 0
+        calls = [0]
 
         def fail_second_restore_fsync(directory: str) -> None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
+            calls[0] += 1
+            if calls[0] == 2:
                 raise OSError("injected restore directory fsync failure")
             real_fsync_directory(directory)
 
