@@ -1301,6 +1301,11 @@ with tempfile.TemporaryDirectory() as temp:
 
     journal = transaction_dir / "geoip-cache.transaction.json"
     document = json.loads(journal.read_text(encoding="utf-8"))
+    # PREPARED means no target publication may have begun. Advance the fixture
+    # to APPLYING so recovery must consult the rollback backup after mutation.
+    document["phase"] = "APPLYING"
+    with GeoIPTransactionFS(root / "state") as fs:
+        _tx_write_journal(fs, document)
     backup = config_path.parent / document["config"]["backup_name"]
     external_backup_alias = root / "state" / "operator-backup-copy"
     os.link(backup, external_backup_alias)
