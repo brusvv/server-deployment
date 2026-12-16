@@ -18,7 +18,7 @@ import yaml
 
 import remnawave_api
 from routing import subscription_settings
-from routing.client_whitelist_candidate import ordered_lock_lease
+from routing.client_whitelist_candidate import observe_file, ordered_lock_lease
 from routing.whitelist import api as whitelist_api
 from routing.whitelist import renderers as whitelist_renderers
 
@@ -748,11 +748,25 @@ def enable_or_update(
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    expected_lifecycle_state_sha256: str | None = None,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Enable or update Client Whitelist while retaining the first pre-enable state."""
     if confirmed is not True:
         raise ClientWhitelistLifecycleError("enabling Client Whitelist requires explicit confirmation")
+    if expected_lifecycle_state_sha256 is not None:
+        current_lifecycle, _raw_lifecycle = observe_file(
+            "lifecycle.state",
+            state_file,
+        )
+        if (
+            current_lifecycle.state != "present"
+            or current_lifecycle.sha256 != expected_lifecycle_state_sha256
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist lifecycle state changed after the confirmed candidate; "
+                "no Panel template mutation was attempted"
+            )
     client_protection = None
     if formats_override is not None:
         formats = list(formats_override)
