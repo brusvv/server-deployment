@@ -112,6 +112,14 @@ def test_resource_limits(folder: pathlib.Path) -> None:
     with mock.patch.object(backup_archive, "MAX_MEMBER_PATH_BYTES", 8):
         expect_rejected(long_path, ["/opt/remnawave"])
 
+    deep_path = folder / "resource-depth.tar.gz"
+    deep_name = "opt/remnawave/" + "/".join(["nested"] * 12) + "/payload"
+    make_archive(deep_path, [(deep_name, b"x", "file")])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_DEPTH", 8):
+        expect_rejected(deep_path, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_TOTAL_PATH_COMPONENTS", 2):
+        expect_rejected(small, ["/opt/remnawave"])
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="backup-archive-test-") as tmp:
