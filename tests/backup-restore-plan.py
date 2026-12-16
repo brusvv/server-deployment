@@ -86,7 +86,7 @@ def main() -> None:
             assert plan["schema"] == 1
             assert plan["operation_id"] == "1" * 32
             assert plan["apply_ready"] is False
-            assert "restore-current-state-backup-not-implemented" in plan["blockers"]
+            assert "destination-publication-apply-and-recovery-not-implemented" in plan["blockers"]
             assert len(plan["manifest_sha256"]) == 64
             assert len(plan["plan_sha256"]) == 64
 
