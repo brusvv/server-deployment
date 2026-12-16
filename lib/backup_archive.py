@@ -444,7 +444,7 @@ def validate_archive(
     try:
         archive_fd = os.open(
             Path(archive),
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
         )
     except OSError as exc:
         raise ArchiveValidationError(_operator_text(
