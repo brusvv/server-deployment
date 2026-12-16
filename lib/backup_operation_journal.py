@@ -402,7 +402,7 @@ def _append_restore_record(state: Path, record: dict[str, Any]) -> None:
         candidate = existing + [record]
         _restore_operation_states(candidate)
 
-        payload = (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\\n").encode()
+        payload = (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode()
         view = memoryview(payload)
         while view:
             written = os.write(fd, view)
