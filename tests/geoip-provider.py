@@ -965,6 +965,8 @@ with tempfile.TemporaryDirectory() as temp:
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
     artifact_path.parent.mkdir(parents=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent):
+        os.chmod(private_dir, 0o700)
     held_lock_fd = geoip_cache_module._lock(transaction_dir)
     lock_attempted = threading.Event()
     recovery_finished = threading.Event()
@@ -1108,6 +1110,8 @@ with tempfile.TemporaryDirectory() as temp:
     config_path.parent.mkdir(parents=True)
     artifact_path.parent.mkdir(parents=True)
     transaction_dir.mkdir(parents=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
+        os.chmod(private_dir, 0o700)
     external_file = root / "state" / "operator-owned-file"
     external_file.write_bytes(b"must-not-be-chmodded-through-lock-alias")
     os.chmod(external_file, 0o640)
@@ -1135,6 +1139,8 @@ with tempfile.TemporaryDirectory() as temp:
     config_path.parent.mkdir(parents=True)
     artifact_path.parent.mkdir(parents=True)
     transaction_dir.mkdir(parents=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
+        os.chmod(private_dir, 0o700)
     external_file = root / "state" / "operator-journal-copy"
     external_file.write_bytes(b'{"operator":"data"}')
     os.chmod(external_file, 0o600)
