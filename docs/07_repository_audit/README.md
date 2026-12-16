@@ -59,3 +59,19 @@ Later documentation-only commits are not covered by those CI runs.
 ## Suggested reading order
 
 Start with the repository audit, then architecture review, optimization plan and roadmap. Do not implement the menu redesign or Remnawave update workflow before the foundational lifecycle/state/ownership design is accepted.
+
+
+## Latest verified branch status — 2026-12-16
+
+The original baseline and initial checkpoint text above are historical. The latest full source review is recorded in [the 2026-12-16 branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md#current-branch-checkpoint--exact-codetest-head-2ca41cc3addb35bbd9dc5502fbb79154839df163-2026-12-16), bound to code/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`. PR #18 is open, Draft and mergeable. Push shell checks, PR shell checks and Remnawave migration fixtures all passed on that exact source/test HEAD (runs [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881)).
+
+For current continuation, use these documents together:
+
+- [Refactoring roadmap](REFACTORING_ROADMAP.md) — current weighted estimate, ordered priorities and dependency gates.
+- [Mutating action inventory](MUTATING_ACTION_INVENTORY.md) — exact registered/menu/dispatcher/CLI mutation boundaries.
+- [Management UI inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — current action coverage and navigation/CLI limitations.
+- [GeoIP transaction design](GEOIP_CACHE_TRANSACTION_DESIGN.md) — current transaction state and descriptor-relative integration gap.
+- [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation-by-operation dirfd migration and acceptance gate.
+- [Routing-control-plane GeoIP hardening](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md) — implementation invariants and required next slice.
+
+The latest estimate is **51% (uncertainty 47–55%)**. Do not treat this as a runtime-readiness percentage: Client Whitelist orchestration, the majority of mutation callsites, GeoIP end-to-end dirfd migration, ownership registration, restore, task-oriented navigation and disposable-VM/live acceptance remain open. No production mutation is authorized by this audit.
