@@ -1,0 +1,96 @@
+# Client Whitelist all-input plan — implementation checkpoint
+
+> Scope: WL-01 only — create a digest-bound preview plan from the exact inputs used to generate Client Whitelist. This checkpoint does not authorize local artifact publication, Panel PATCH, lifecycle changes, registry migration, or CLI/menu changes.
+
+## Baseline
+
+- Repository: `brusvv/server-deployment`
+- Working branch: `feature/client-whitelist-all-input-plan`
+- Branch base: GeoIP lifecycle PR #31, exact parent HEAD `55ae05c459cf087d5adf38e984bf8c54db54c46d`
+- Parent chain: PR #31 → PR #30 → PR #18.
+- PR #18, #30 and #31 remain open Drafts; none is modified or merged by this workstream.
+- Production/VPS/Panel/firewall state is not accessed.
+
+## Why this is next
+
+The execution guide's ordered task table puts WL-01 immediately after accepted GeoIP descriptor-relative lifecycle:
+1. WL-01 — all-input Client Whitelist preview plan;
+2. WL-02 — ordered lock lease and local artifact/provenance transaction;
+3. WL-03 — independent Panel sync outcome, PARTIAL/recovery/retry;
+4. WL-04 — menu/action-dispatcher migration.
+
+Do not combine these four tasks into one change. In particular, do not move the direct menu route or registry entries before WL-01..03 acceptance.
+
+## Confirmed current call path
+
+- Menu: `installer/management/menus/routing-domain-sources.sh`, `manage_routing_update_whitelist`.
+- Manager: `lib/routing/protection_manager.py`.
+  - `_load_generation_manifest()`
+  - `source_preview()`
+  - `build_whitelist_artifact()`
+  - `update_whitelist_and_templates()`
+- Expansion: `lib/routing/whitelist/dlc.py`.
+  - `load_source_manifest()`
+  - `_load_tracked_rule_file()`
+  - `expand_dlc_tags()`
+  - `validate_ru_zone_overlap()`
+  - `expand_client_whitelist()`
+  - `write_expansion()`
+- Source selection/provider: `lib/routing/generation_source.py`, `lib/routing/source_provider.py`, `lib/routing/source_provider_transaction.py`, `lib/routing/domain_sources.py`.
+- Panel preview/apply: `lib/routing/client_protection.py`, `lib/routing/client_whitelist_lifecycle.py`, `lib/routing/whitelist/api.py`.
+
+## Confirmed gaps
+
+1. `build_whitelist_artifact()` loads the source manifest and inputs, verifies the DLC checkout, expands the list, then publishes the artifact/sidecar. There is no single immutable preview object binding all those observations and the generated candidate.
+2. `load_source_manifest()` supports raw bytes for the manifest, provider config and domain overrides, but tracked manual rule files are read internally by `_load_tracked_rule_file()`; their path, digest and parsed count are recorded, but full file identity is not part of an all-input plan.
+3. `expand_dlc_tags()` recursively reads selected DLC files but does not expose per-file digests/identities for every included tag.
+4. `validate_ru_zone_overlap()` reads the RU-zone file and records its SHA-256 and IPv4 parse/overlap counts. The current Client Whitelist source schema and parser accept IPv4 CIDRs only; no IPv6 RU-zone input is consumed by this generator. Do not invent an IPv6 observation or claim IPv6 overlap validation. Reconcile this explicitly if IPv6 becomes part of the actual Client Whitelist policy.
+5. `write_expansion()` creates artifact and provenance sidecar as a recoverable local pair, but its generated timestamp is created during publication and is not currently bound to a prior preview plan.
+6. `whitelist_api.preview_client_whitelist()` reads the already-published artifact from disk. It cannot currently build the Panel template plan from the candidate `ExpandedClientList` held in memory.
+7. `client_protection.preview_active_client_protection()` is likewise path-based. The current manager builds/publishes the local artifact first, then synchronizes an active Panel lifecycle.
+8. `update_whitelist_and_templates()` can report PARTIAL/RECOVERY_REQUIRED, but WL-03 must later return normalized per-resource `ResourceOutcome` values and explicit retry/recovery semantics. Do not solve that in WL-01.
+
+## WL-01 plan requirements
+
+The preview plan must bind, without storing secrets:
+
+- Generation source selector/config, source mode, selected repository/snapshot, branch/ref and commit where available.
+- Exact generation manifest path and SHA-256.
+- Pinned DLC repository/origin, requested release/ref, resolved commit, clean/dirty state and every recursively consumed tag file's path, size and SHA-256.
+- Provider config and provider manifest identity/digest.
+- Domain source overrides exact path, existence, mode, size and SHA-256.
+- Every tracked manual source file's path, regular-file identity, mode, size, digest and parsed count.
+- RU-zone IPv4 input path, regular-file identity, bounded size, SHA-256, raw/unique/collapsed record counts and overlap result. Current IPv6 input is not applicable because the existing Client Whitelist parser does not consume one.
+- Renderer/schema version, selected renderer formats and Xray proxy/direct tags.
+- Existing artifact and provenance-sidecar state/digests.
+- If lifecycle is OFF: record that Panel sync is skipped and no template targets are planned.
+- If lifecycle is ACTIVE: bind current lifecycle state, Subscription Settings/Response Rules delivery fingerprint, template target identities, before/after fingerprints, Sing-box sidecar/selector/host-inspector state and template plan digest.
+- Candidate artifact digest, candidate sidecar digest and expansion counts.
+
+Use `ActionPlanV3` where its typed checkout and config observations fit. The outer preview digest must cover candidate output and Panel preview fields as well as the typed ActionPlanV3. No API token, password, credential, or raw secret may appear in plan text or serialized output.
+
+Preview and apply must use the same bytes or verify the same content digest. WL-02 will add ordered local lock acquisition and apply-time revalidation; do not claim a lock lease exists in WL-01.
+
+## Implementation sequence
+
+1. Add exact per-file observations for recursively consumed DLC tags and tracked manual source files; preserve existing expansion semantics.
+2. Add a pure artifact/sidecar renderer that accepts a fixed `generated_at`, so preview can calculate exact candidate digests without publishing files.
+3. Allow the Panel preview path to accept an in-memory `ExpandedClientList`; retain existing path-based behavior for current callers.
+4. Add an immutable Client Whitelist preview-plan builder using `ActionPlanV3` plus a domain-specific outer digest for candidate and Panel observations.
+5. Add focused regressions for every input changing after preview, missing/unsafe files, tag include recursion, same-bytes parsing/generation, candidate digest stability and active/OFF/recovery lifecycle branches.
+6. Register the new test in `tests/test-manifest.json` and the appropriate CI runner.
+7. Run targeted tests, Fast/static and Integration/filesystem on the exact HEAD; update this checkpoint with SHA and run links.
+
+## Explicit non-goals
+
+- No local artifact publication from the new plan builder.
+- No Panel PATCH or template mutation.
+- No enable/disable/reconcile lifecycle change.
+- No action registry, shared dispatcher, CLI or menu changes.
+- No source auto-update promotion changes.
+- No GeoIP code changes.
+- No production/VPS operations.
+
+## Acceptance
+
+WL-01 is complete only when the plan digest changes for every material input/output/Panel-plan change, preview does not publish managed files or PATCH Panel, exact candidate bytes are reproducible from the bound input snapshot, all relevant regressions are in CI, and exact-HEAD Fast/static plus Integration/filesystem pass.
