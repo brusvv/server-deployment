@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: isolated descriptor-relative journal, matching, backup, restore, cleanup and recovery helpers are implemented with focused regression coverage. The public GeoIP cache transaction lifecycle is **not yet migrated**; locking, layout validation, apply, orphan cleanup and public recovery remain pathname-based. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
+> Status: descriptor-relative recovery is now connected to the public recovery entry point, including pinned layout, lock, target validation and bounded orphan cleanup. The public apply path remains pathname-based and is not yet migrated; therefore the complete GeoIP transaction lifecycle is **not yet descriptor-safe**.
 
 ## Scope
 
@@ -23,7 +23,7 @@ At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
 - The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
 - The branch now contains isolated descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation. They are intentionally not called by the public transaction entry points.
-- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout public apply/recovery. The new helpers have not yet been integrated into the transaction lifecycle, and locking migration remains pending.
+- **Current gap:** `recover_geoip_cache_transaction()` now uses one pinned `GeoIPTransactionFS` and its descriptor-relative lock/recovery/orphan-cleanup path. `apply_geoip_preview_plan()` still uses pathname-based layout setup, lock, staging, backup, journal publication, target replacement, rollback and cleanup. The apply migration and removal of the legacy lifecycle remain pending.
 
 ## Non-negotiable transaction invariants
 
@@ -83,9 +83,10 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Exercise full recovery decisions after uncertain PREPARED and APPLYING journal publication where rename succeeded but the writer reported failure: PREPARED discards uncommitted resources; APPLYING restores both original targets from backups.
 - [x] Extend uncertain PREPARED/APPLYING publication coverage to journal file-fsync and transaction-directory fsync failures; reopen `GeoIPTransactionFS` before recovery to model process restart and verify both targets plus journal cleanup.
 - [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
-- [ ] Integrate the recovery path only after the remaining crash matrix is green.
+- [x] Integrate the descriptor-relative recovery path into `recover_geoip_cache_transaction()` with one pinned context and lock; migrate orphan cleanup to the same context.
+- [ ] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle.
 
-The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
+`recover_geoip_cache_transaction()` now calls `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under one descriptor-relative lock. `apply_geoip_preview_plan()` remains on the pathname-based lifecycle; do not treat recovery migration as full transaction acceptance.
 
 ### 4. Migrate apply
 
