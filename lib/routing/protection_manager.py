@@ -35,7 +35,6 @@ from routing import (  # noqa: E402
     client_protection,
     client_whitelist_lifecycle,
     client_whitelist_candidate as whitelist_candidate_module,
-    common_models as common_models_module,
     domain_sources as domain_sources_module,
     generation_source as generation_source_module,
     server_guard as server_guard_module,
@@ -46,6 +45,7 @@ from management import action_contracts as action_contracts_module  # noqa: E402
 from routing.whitelist import api as whitelist_api_module  # noqa: E402
 from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
 from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
+from routing.common import models as common_models_module  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
