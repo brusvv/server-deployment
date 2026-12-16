@@ -36,13 +36,17 @@ Current branch source blob identifiers:
 
 | File | Blob SHA | Observed responsibility |
 |---|---|---|
-| `modules/07-backup.sh` | `ceb0f78ee388a1316603808435f5a99536ee2989` | Create/list/validate/restore command entry points |
-| `lib/backup_operation_journal.py` | `89ba757b56a05c1176a448faabf1b52003b8aaae` | Private append-only backup-create journal and create reconciliation |
-| `lib/backup_archive.py` | `0305a50d5dc0bc55474a9800a53ac2be111bd143` | Structural archive validation against configured target roots |
+| `modules/07-backup.sh` | `ceb0f78ee388a1316603808435f5a99536ee2989` | Create/list/validate/restore command entry points; unchanged by this work |
+| `lib/backup_operation_journal.py` | `89ba757b56a05c1176a448faabf1b52003b8aaae` | Private append-only backup-create journal and create reconciliation; unchanged |
+| `lib/backup_archive.py` | `081d385373fa9b79fffe5dcfcfcdf9d7e9f03016` | Descriptor-bound archive validation, canonical member manifest, archive/member digests and limits |
+| `lib/backup_restore.py` | `67e8e49bb95e90e7fe8eb0353f5214919e14d07f` | Private descriptor-relative stage extraction only; no destination publication |
+| `lib/backup_restore_plan.py` | `93975cb580e486bc5c25e3e15dee019a276bc1e1` | Read-only Observe/Plan/Revalidate with target fingerprints and plan digest |
 | `tests/backup-restore-safety.sh` | `f5fbd052a466b5f3e588f4ecb86103136b411a7a` | Backup create/list regressions and explicit disabled-restore assertion |
 | `tests/backup-operation-journal.py` | `9e9fe936d8d9ca307d07e39853e40b3a5e99b87d` | Backup-create journal and crash reconciliation tests |
 | `tests/backup-create-fault-injection.sh` | `ce628d8e2fc78b43abb1d28f6e394e416d292022` | Backup-create failure, publication and concurrency tests |
-| `tests/backup-archive-validation.py` | `ba899d368059f91f585c8230a96af15d11223fc6` | Unified archive security regression suite |
+| `tests/backup-archive-validation.py` | `8ed3445d10fdb1b00870072e30ffcfda31aea02c` | Unified archive security suite; invokes restore staging and plan fixture suites |
+| `tests/backup-restore-staging.py` | `24758cc08591b5e8658da651b174a691b8251fa3` | Descriptor-relative staging and injected write/fsync failures |
+| `tests/backup-restore-plan.py` | `da2ae8c943a3ff65841fe7fe57b2915b2e65f2fa` | Read-only plan, target drift, root replacement, hard-link and archive mutation tests |
 
 The configured restore allowlist is built from:
 
@@ -348,9 +352,9 @@ Legend: **EXISTING** = a related existing regression exists; **MISSING** = requi
 | Archive | compressed/per-file/total/count/path ceilings | EXISTING |
 | Archive | malformed archive | malformed input EXISTING; valid-archive truncation offsets MISSING |
 | Archive | changed archive after preview | MISSING — no Restore preview exists |
-| Plan | destination root replacement/symlink substitution | Symlink rejection tested; distinct inode replacement revalidation still MISSING |
+| Plan | destination root replacement/symlink substitution | Symlink rejection and replacement by a distinct directory inode at the same path are tested |
 | Plan | target content/owner/mode change after preview | Content and mode drift tested; UID/GID/parent-chain fault matrix incomplete |
-| Plan | archive digest change after preview | Descriptor-bound archive reinspection is implemented; in-place mutation fault injection MISSING |
+| Plan | archive digest change after preview | In-place mutation of the already-open archive object is tested and fails revalidation |
 | Plan | stale confirmation rejection | Read-only plan revalidation rejects stale digests; interactive confirmation flow MISSING |
 | Plan | unapproved target outside allowlist | Validator allowlist plus plan-level file-root-descendant rejection |
 | Staging | stage write failure / ENOSPC | MISSING |
@@ -409,13 +413,24 @@ These commands were **not run locally**. The runtime container could not resolve
 
 ## 9. Current CI evidence
 
-The GitHub Actions runs already associated with the exact integration HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb` were:
+### Baseline integration HEAD
+
+The GitHub Actions runs associated with the source/base integration HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb` were:
 
 - [Push shell checks #49908558217](https://github.com/brusvv/server-deployment/actions/runs/49908558217) — SUCCESS.
 - [PR shell checks #49908572343](https://github.com/brusvv/server-deployment/actions/runs/49908572343) — SUCCESS.
 - [PR migration/API fixtures #49908572361](https://github.com/brusvv/server-deployment/actions/runs/49908572361) — SUCCESS.
 
-These are baseline results for the integration HEAD, not Restore acceptance and not CI for a Restore implementation. No Restore apply/recovery tests were present in that HEAD. No disposable VM acceptance is claimed.
+### Work branch exact HEAD
+
+Current work branch HEAD at this checkpoint update: `0401f689a1ae491bcedf77f47913607b16c178be`.
+
+- [Push shell checks #49918687793](https://github.com/brusvv/server-deployment/actions/runs/49918687793) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- [PR shell checks #49918703019](https://github.com/brusvv/server-deployment/actions/runs/49918703019) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
+
+The existing Fast/static run invokes `tests/backup-archive-validation.py`, which in turn invokes both new fixture suites `tests/backup-restore-staging.py` and `tests/backup-restore-plan.py`. Integration/filesystem also passed the unchanged existing Backup create/disabled Restore regressions.
+
+These CI results prove only the currently registered local/fixture/filesystem regressions. They do not prove Restore apply, rollback, crash recovery or disposable-VM acceptance. No disposable VM acceptance is claimed.
 
 ## 10. Blockers and acceptance gates
 
