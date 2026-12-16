@@ -201,6 +201,25 @@ def main() -> None:
         else:
             raise AssertionError("Restore journal accepted a changed artifact parent inode")
         assert inspect_restore_operations(state)[parent_identity_op]["phase"] is None
+        # The rejected mutation did not append an event. Complete this valid
+        # operation so it does not inflate restore_pending in later assertions.
+        append_restore(
+            state, parent_identity_op, "restore_snapshot",
+            snapshot_sha256="a" * 64,
+            snapshot_manifest_file_sha256="b" * 64,
+            resource_count=0,
+            total_file_bytes=0,
+        )
+        append_restore(
+            state, parent_identity_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=0,
+            total_file_bytes=0,
+        )
+        append_restore(state, parent_identity_op, "restore_phase", phase="PREPARED")
+        append_restore(state, parent_identity_op, "restore_phase", phase="APPLYING")
+        append_restore(state, parent_identity_op, "restore_phase", phase="COMMITTED")
+        assert inspect_restore_operations(state)[parent_identity_op]["terminal"] is True
 
         malformed_parent_op = "a" * 32
         try:
