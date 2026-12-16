@@ -96,7 +96,7 @@ The existing `tests/backup-restore-safety.sh` asserts that a restore attempt fai
 
 `lib/backup_archive.py` currently:
 
-- Opens the archive with `O_NOFOLLOW` (and `O_CLOEXEC` where available), transfers the descriptor to a file object, and requires a regular file.
+- Opens the archive with `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC` where available, and requires a regular file. `O_NONBLOCK` ensures an attacker-supplied FIFO archive path is rejected promptly rather than blocking on open.
 - Limits compressed archive size to 1 GiB.
 - Parses gzip-compressed tar only (`r:gz`); unsupported formats fail validation.
 - Limits member count to 20,000.
@@ -137,7 +137,7 @@ Current ceilings are constants in the validator:
 
 The suite is a strong structural baseline, but it does not prove a safe extraction implementation. In particular, it does not provide complete coverage for valid-archive truncation at multiple offsets, every special tar node kind, all normalized-name collision forms, a changed archive after preview, destination-root replacement races, destination hard-link targets, or staged extraction under injected filesystem failures.
 
-The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, and character-device/unknown tar entry rejection. It also invokes the new `tests/backup-restore-staging.py` fixture suite, which covers nested descriptor-relative stage creation, fixed private modes, no-overwrite operation IDs, stale manifest rejection, partial writes, write failure evidence and fsync failure evidence. The existing Fast/static runner already invokes this archive test file; no shared runner or manifest change was made.
+The work branch extends this suite to cover a generated per-member content manifest, SHA-256 bound to an already-open archive descriptor, preservation of descriptor offset, pathname replacement while retaining the original descriptor, truncated gzip trailer detection, non-canonical slash/dot/backslash paths, character-device/unknown tar entry rejection, and prompt rejection of a FIFO used as the archive path. It also invokes the new `tests/backup-restore-staging.py` fixture suite, which covers nested descriptor-relative stage creation, fixed private modes, no-overwrite operation IDs, stale manifest rejection, partial writes, write failure evidence and fsync failure evidence. The existing Fast/static runner already invokes this archive test file; no shared runner or manifest change was made.
 
 ### 5.3 Important boundary: validation is not destination pinning
 
