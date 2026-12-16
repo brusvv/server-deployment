@@ -28,6 +28,7 @@ from routing.whitelist.dlc import (  # noqa: E402
     render_expansion,
     _read_regular_file_snapshot,
 )
+from routing.whitelist import api as whitelist_api  # noqa: E402
 
 H = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
 COMMIT = "a" * 40
@@ -229,5 +230,32 @@ assert artifact_a == artifact_b == artifact_c
 assert sidecar_a == sidecar_b
 assert sidecar_a != sidecar_c
 assert json.loads(sidecar_a)["output_sha256"] == hashlib.sha256(artifact_a).hexdigest()
+
+
+# Panel preview can consume the exact in-memory candidate without re-reading a published artifact.
+with (
+    patch.object(whitelist_api, "_load_panel_credentials", return_value={"token": "test"}),
+    patch.object(whitelist_api, "load_template_selectors", return_value={fmt: None for fmt in whitelist_api.FORMATS}),
+    patch.object(whitelist_api, "discover_templates", return_value={}),
+    patch.object(whitelist_api, "build_plan") as build_panel_plan,
+    patch.object(whitelist_api, "load_xray_proxy_tag", return_value=None),
+    patch.object(whitelist_api, "load_generated_expansion", side_effect=AssertionError("candidate was re-read from disk")),
+):
+    class _Summary:
+        def summary(self):
+            return {"plan_sha256": H("panel-plan")}
+
+    build_panel_plan.return_value = _Summary()
+    preview = whitelist_api.preview_client_whitelist(expanded_data=expanded_fixture)
+    assert preview["plan_sha256"] == H("panel-plan")
+    assert build_panel_plan.call_args.args[1] is expanded_fixture
+
+for kwargs in ({}, {"expanded_list_path": "published.txt", "expanded_data": expanded_fixture}):
+    try:
+        whitelist_api.preview_client_whitelist(**kwargs)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("Panel preview accepted an ambiguous candidate source")
 
 print("Client Whitelist preview-plan contract tests passed.")
