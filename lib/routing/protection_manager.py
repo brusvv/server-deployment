@@ -31,7 +31,17 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import remnawave_api  # noqa: E402
-from routing import client_protection, client_whitelist_lifecycle  # noqa: E402
+from routing import (  # noqa: E402
+    client_protection,
+    client_whitelist_lifecycle,
+    client_whitelist_candidate as whitelist_candidate_module,
+    domain_sources as domain_sources_module,
+    generation_source as generation_source_module,
+    source_provider as source_provider_module,
+    source_provider_transaction as source_provider_transaction_module,
+)
+from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
+from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
