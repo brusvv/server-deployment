@@ -1276,6 +1276,33 @@ def _current_client_whitelist_candidate_context(expected: dict[str, str]) -> dic
     return current
 
 
+def _repository_input_path(repository_root: Path, relative: str, label: str) -> Path:
+    relative_path = Path(relative)
+    if (
+        not isinstance(relative, str)
+        or not relative.strip()
+        or relative_path.is_absolute()
+        or any(part in {"", ".", ".."} for part in relative_path.parts)
+    ):
+        raise ProtectionManagerError(f"Client Whitelist {label} path must be a normalized repository-relative path")
+    try:
+        root = repository_root.expanduser().resolve(strict=True)
+        candidate = root / relative_path
+        for component in (candidate, *candidate.parents):
+            if component.is_symlink():
+                raise ProtectionManagerError(f"symlink in Client Whitelist {label} path: {component}")
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root)
+        info = resolved.stat(follow_symlinks=False)
+    except ProtectionManagerError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise ProtectionManagerError(f"Client Whitelist {label} path is missing or outside its source repository: {exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ProtectionManagerError(f"Client Whitelist {label} must be a regular file")
+    return resolved
+
+
 def _client_whitelist_candidate_observations(
     manifest: dict[str, Any],
     expanded: Any,
@@ -1313,17 +1340,17 @@ def _client_whitelist_candidate_observations(
         ("ipv4_cidrs", "source.manual_ipv4_cidrs"),
     ):
         item = manual_sources[key]
-        source_path = repository_root / item["path"]
+        source_path = _repository_input_path(repository_root, item["path"], resource_id)
         _add_client_whitelist_observation(
             observations, resource_id, source_path, expected_sha256=item["sha256"]
         )
 
-    guide_path = repository_root / manifest["guide"]["file"]
+    guide_path = _repository_input_path(repository_root, manifest["guide"]["file"], "guide")
     _add_client_whitelist_observation(
         observations, "source.guide", guide_path, expected_sha256=manifest["guide"]["sha256"]
     )
 
-    archive_path = repository_root / manifest["source"]["archive"]
+    archive_path = _repository_input_path(repository_root, manifest["source"]["archive"], "source archive")
     archive_fingerprint = whitelist_candidate_module.observe_file(
         "source.archive", archive_path
     )[0]
@@ -1349,12 +1376,22 @@ def _client_whitelist_candidate_observations(
     else:
         _add_client_whitelist_observation(observations, "ru_zone.ipv4", ru_zone)
 
-    _add_client_whitelist_observation(
-        observations, "renderer.dlc_module", whitelist_dlc_module.__file__
+    implementation_modules = (
+        ("implementation.dlc", whitelist_dlc_module),
+        ("implementation.template_renderers", whitelist_renderers_module),
+        ("implementation.whitelist_api", whitelist_api_module),
+        ("implementation.client_protection", client_protection),
+        ("implementation.client_lifecycle", client_whitelist_lifecycle),
+        ("implementation.subscription_settings", subscription_settings),
+        ("implementation.generation_source", generation_source_module),
+        ("implementation.domain_sources", domain_sources_module),
+        ("implementation.source_provider", source_provider_module),
+        ("implementation.provider_transaction", source_provider_transaction_module),
     )
-    _add_client_whitelist_observation(
-        observations, "renderer.subscription_templates", whitelist_renderers_module.__file__
-    )
+    for resource_id, module in implementation_modules:
+        _add_client_whitelist_observation(
+            observations, resource_id, module.__file__
+        )
 
     sidecar_path = Path(str(output) + ".manifest.json")
     _add_client_whitelist_observation(observations, "artifact.current", output)
