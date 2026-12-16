@@ -115,6 +115,13 @@ def main() -> None:
             state_item = states["1" * 32]
             assert state_item["phase"] == "PREPARED"
             assert state_item["snapshot_verified"] is True
+            assert state_item["stage_verified"] is True
+            snapshot_dir = snapshot_parent / (".sd-restore-before-" + "1" * 32)
+            staging_dir = staging_parent / (".sd-restore-" + "1" * 32)
+            assert state_item["snapshot_root_identity"]["device"] == snapshot_dir.stat().st_dev
+            assert state_item["snapshot_root_identity"]["inode"] == snapshot_dir.stat().st_ino
+            assert state_item["staging_root_identity"]["device"] == staging_dir.stat().st_dev
+            assert state_item["staging_root_identity"]["inode"] == staging_dir.stat().st_ino
             events = [item["event"] for item in state_item["events"]]
             assert events == [
                 "restore_started",
@@ -226,6 +233,82 @@ def main() -> None:
             assert not (stage_swap / (".sd-restore-" + "7" * 32)).exists()
         finally:
             close_fixture(afd_swap, sfd_swap, tfd_swap)
+
+        # Replacing the snapshot operation directory after the snapshot
+        # primitive returns must be detected before restore_snapshot is journaled.
+        snapshot_child_swap = base / "snapshot-child-swap"
+        _, state_snap_swap, snap_parent_ss, stage_parent_ss, afd_ss, sfd_ss, tfd_ss, plan_ss = fixture(
+            snapshot_child_swap, "8" * 32
+        )
+        snapshot_name_ss = ".sd-restore-before-" + "8" * 32
+        retained_snapshot = snap_parent_ss / "snapshot-original"
+        real_snapshot = backup_restore_prepare.create_current_state_snapshot
+
+        def snapshot_then_replace_child(*args, **kwargs):
+            result = real_snapshot(*args, **kwargs)
+            (snap_parent_ss / snapshot_name_ss).rename(retained_snapshot)
+            (snap_parent_ss / snapshot_name_ss).mkdir(mode=0o700)
+            os.chmod(snap_parent_ss / snapshot_name_ss, 0o700)
+            return result
+
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "create_current_state_snapshot",
+                side_effect=snapshot_then_replace_child,
+            ):
+                error = expect_prepare_failure(
+                    afd_ss, root_specs(), plan_ss, state_snap_swap, sfd_ss, tfd_ss,
+                    str(snap_parent_ss), str(stage_parent_ss)
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state_snap_swap)["8" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["snapshot_verified"] is False
+            assert state_item["snapshot_root_identity"] is None
+            assert (retained_snapshot / "manifest.json").is_file()
+            assert (snap_parent_ss / snapshot_name_ss).is_dir()
+            assert not (stage_parent_ss / (".sd-restore-" + "8" * 32)).exists()
+        finally:
+            close_fixture(afd_ss, sfd_ss, tfd_ss)
+
+        # Replacing the staging operation directory after stage creation is
+        # detected before restore_stage is journaled; the original stage remains.
+        stage_child_swap = base / "stage-child-swap"
+        _, state_stage_swap, snap_parent_cs, stage_parent_cs, afd_cs, sfd_cs, tfd_cs, plan_cs = fixture(
+            stage_child_swap, "9" * 32
+        )
+        stage_name_cs = ".sd-restore-" + "9" * 32
+        retained_stage_child = stage_parent_cs / "stage-original"
+        real_stage_child = backup_restore_prepare.stage_archive_fd
+
+        def stage_then_replace_child(*args, **kwargs):
+            result = real_stage_child(*args, **kwargs)
+            (stage_parent_cs / stage_name_cs).rename(retained_stage_child)
+            (stage_parent_cs / stage_name_cs).mkdir(mode=0o700)
+            os.chmod(stage_parent_cs / stage_name_cs, 0o700)
+            return result
+
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "stage_archive_fd",
+                side_effect=stage_then_replace_child,
+            ):
+                error = expect_prepare_failure(
+                    afd_cs, root_specs(), plan_cs, state_stage_swap, sfd_cs, tfd_cs,
+                    str(snap_parent_cs), str(stage_parent_cs)
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state_stage_swap)["9" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["snapshot_verified"] is True
+            assert state_item["stage_verified"] is False
+            assert state_item["staging_root_identity"] is None
+            assert (retained_stage_child / "opt" / "app" / "settings.yml").is_file()
+            assert (stage_parent_cs / stage_name_cs).is_dir()
+        finally:
+            close_fixture(afd_cs, sfd_cs, tfd_cs)
 
         # Snapshot failure is durably marked RECOVERY_REQUIRED before any stage.
         snap_fail = base / "snapshot-failure"
