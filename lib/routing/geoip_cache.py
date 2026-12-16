@@ -1113,11 +1113,25 @@ def apply_geoip_preview_plan(
                     raise
                 except Exception as exc:
                     try:
+                        visible_journal = _journal_read(journal, config, artifact, fs=fs)
                         _tx_recover_locked(fs, config, artifact)
                     except Exception as recovery_exc:
                         raise GeoIPRecoveryRequired(
-                            f"GeoIP pair could not be restored; preserve journal and backups at {journal}"
+                            f"GeoIP pair could not be reconciled; preserve journal and backups at {journal}"
                         ) from recovery_exc
+                    if visible_journal is not None and visible_journal.get("phase") == "COMMITTED":
+                        # COMMITTED may have been atomically replaced before a
+                        # later file/directory fsync reported failure. Recovery
+                        # verifies the published pair and completes cleanup;
+                        # that outcome is a commit, not a rollback.
+                        return {
+                            "committed": True,
+                            "provider_config": str(config),
+                            "cache_artifact": str(artifact),
+                            "sha256": inspection["sha256"],
+                            "selected_tags": selected,
+                            "runtime_active": False,
+                        }
                     raise GeoIPTransactionError(
                         f"GeoIP cache publication failed; original config/cache restored: {exc}"
                     ) from exc
