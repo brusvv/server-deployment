@@ -41,6 +41,15 @@ jobs:
       - name: Run Routing Protection manager integration regressions
         run: python3 tests/routing-protection-manager.py
 
+      - name: Run source provider transaction regressions
+        run: python3 tests/source-provider.py
+
+      - name: Run domain source and override regressions
+        run: python3 tests/domain-sources.py
+
+      - name: Run Whitelist API publication and lifecycle regressions
+        run: python3 tests/whitelist-api.py
+
       - name: Check branch diff formatting
         run: |
           git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
