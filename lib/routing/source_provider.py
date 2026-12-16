@@ -253,14 +253,23 @@ def write_provider_config(
 
 
 def clear_provider_config(path: str | Path = DEFAULT_PROVIDER_FILE) -> bool:
-    target = Path(path)
+    target = Path(path).expanduser().absolute()
     _private_path(target)
-    if not target.exists():
-        return False
-    if not target.is_file() or stat.S_IMODE(target.stat().st_mode) != 0o600:
-        raise SourceProviderError("Refusing to remove a non-regular or non-private provider file")
-    target.unlink()
-    return True
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(target.parent, 0o700)
+    lock_path = target.parent / ("." + target.name + ".lock")
+    with ordered_lock_lease((lock_path,)):
+        if not target.exists():
+            return False
+        if not target.is_file() or stat.S_IMODE(target.stat().st_mode) != 0o600:
+            raise SourceProviderError("Refusing to remove a non-regular or non-private provider file")
+        target.unlink()
+        directory_fd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        return True
 
 
 def checkout_path(
