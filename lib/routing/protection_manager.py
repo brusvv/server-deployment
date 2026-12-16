@@ -1388,14 +1388,16 @@ def _client_whitelist_candidate_observations(
         ("implementation.domain_sources", domain_sources_module),
         ("implementation.source_provider", source_provider_module),
         ("implementation.provider_transaction", source_provider_transaction_module),
-        ("implementation.source_auto_update", type("_ModulePath", (), {
-            "__file__": str(Path(__file__).with_name("source_auto_update.py"))
-        })()),
     )
     for resource_id, module in implementation_modules:
         _add_client_whitelist_observation(
             observations, resource_id, module.__file__
         )
+    _add_client_whitelist_observation(
+        observations,
+        "implementation.source_auto_update",
+        Path(__file__).with_name("source_auto_update.py"),
+    )
 
     sidecar_path = Path(str(output) + ".manifest.json")
     _add_client_whitelist_observation(observations, "artifact.current", output)
