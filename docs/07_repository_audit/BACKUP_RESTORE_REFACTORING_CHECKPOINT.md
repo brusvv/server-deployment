@@ -104,7 +104,7 @@ The existing `tests/backup-restore-safety.sh` asserts that a restore attempt fai
 - Limits each member path to 4096 UTF-8 bytes.
 - Rejects empty names, absolute names, NUL names, empty path components, `.` and `..` components. A final slash is tolerated only for a directory entry and is removed before duplicate checks.
 - Requires every normalized member path to be equal to or below one of the configured allowlisted roots.
-- Rejects symbolic links, hard links, and all member types other than regular files and directories (including FIFO and device/special entries).
+- Rejects symbolic links, hard links, FIFO, devices, unknown member types, GNU sparse entries and PAX `GNU.sparse.*` metadata; only regular files and directories are accepted.
 - Rejects mode bits in `0o7000` (setuid, setgid and sticky).
 - Rejects duplicate normalized names.
 - Rejects a regular file that is an ancestor of another archive member.
