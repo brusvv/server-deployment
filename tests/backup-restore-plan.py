@@ -192,6 +192,37 @@ def main() -> None:
         finally:
             os.close(archive_fd)
 
+        alias.unlink()
+
+        # Replacing a directory with a different inode at the same pathname
+        # invalidates the plan even when the new tree has identical contents.
+        archive_fd = open_archive(archive)
+        try:
+            root_plan = observe_restore_plan(
+                archive_fd, roots(), str(fsroot), operation_id="3" * 32
+            )
+            saved_app = app.with_name("app-saved")
+            app.rename(saved_app)
+            app.mkdir()
+            replacement_nested = app / "nested"
+            replacement_nested.mkdir()
+            replacement_settings = replacement_nested / "settings.yml"
+            replacement_settings.write_bytes(b"current-settings\\n")
+            os.chmod(replacement_settings, 0o600)
+            try:
+                revalidate_restore_plan(archive_fd, roots(), root_plan, str(fsroot))
+            except RestorePlanError as exc:
+                assert "stale" in str(exc)
+            else:
+                raise AssertionError("replacement directory inode did not invalidate the plan")
+            finally:
+                replacement_settings.unlink()
+                replacement_nested.rmdir()
+                app.rmdir()
+                saved_app.rename(app)
+        finally:
+            os.close(archive_fd)
+
         # A file configured as a root cannot be treated as a parent directory.
         bad_archive = base / "file-root-child.tar.gz"
         with tarfile.open(bad_archive, "w:gz") as archive_writer:
@@ -209,6 +240,24 @@ def main() -> None:
             assert "nested below a configured file root" in error
         finally:
             os.close(bad_fd)
+
+        # In-place mutation of the already-open archive object invalidates the plan.
+        mutable_archive = base / "mutable-archive.tar.gz"
+        mutable_archive.write_bytes(archive.read_bytes())
+        mutable_fd = os.open(mutable_archive, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            mutable_plan = observe_restore_plan(
+                mutable_fd, roots(), str(fsroot), operation_id="4" * 32
+            )
+            assert os.pwrite(mutable_fd, b"X", 0) == 1
+            try:
+                revalidate_restore_plan(mutable_fd, roots(), mutable_plan, str(fsroot))
+            except RestorePlanError as exc:
+                assert "archive validation failed" in str(exc) or "stale" in str(exc)
+            else:
+                raise AssertionError("archive mutation did not invalidate the plan")
+        finally:
+            os.close(mutable_fd)
 
     print("Restore Observe/Plan/Revalidate tests passed.")
 
