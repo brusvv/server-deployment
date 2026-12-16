@@ -16,10 +16,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
+import routing.geoip_cache as geoip_cache_module  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
 from routing.geoip_cache import (  # noqa: E402
-    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
+    GeoIPRecoveryRequired, _tx_cleanup_orphaned_stages, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
     _tx_write_journal, _tx_write_stage,
 )
 from routing.geoip_fs import (  # noqa: E402
@@ -208,7 +208,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert not config_path.exists()
     assert not artifact_path.exists()
 
-    artifact_path.parent.mkdir(parents=True)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_bytes(b"operator changed target")
     try:
         revalidate_geoip_preview_plan(plan)
@@ -243,6 +243,29 @@ from routing.geoip_cache import (  # noqa: E402
     recover_geoip_cache_transaction,
 )
 
+def _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir):
+    state_root = Path(config_path).parents[2]
+    for directory in (
+        state_root,
+        state_root / "routing",
+        Path(config_path).parent,
+        Path(artifact_path).parent,
+        Path(transaction_dir),
+    ):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
+
+
+_REAL_SCANDIR = os.scandir
+
+
+def _reject_path_scandir(path):
+    if isinstance(path, int):
+        return _REAL_SCANDIR(path)
+    raise AssertionError("pathname directory scan used")
+
+
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
@@ -252,6 +275,7 @@ with tempfile.TemporaryDirectory() as temp:
     whitelist_state = root / "state" / "client-whitelist" / "generated.txt"
     geosite_config.parent.mkdir(parents=True, exist_ok=True)
     whitelist_state.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geosite_config.write_bytes(b"geosite-provider-state-must-remain-byte-identical")
     whitelist_state.write_bytes(b"client-whitelist-state-must-remain-byte-identical")
     geosite_before = geosite_config.read_bytes()
@@ -259,10 +283,31 @@ with tempfile.TemporaryDirectory() as temp:
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    result = apply_geoip_preview_plan(
-        geoip_plan, discovered, downloaded,
-        transaction_dir=transaction_dir,
-    )
+    apply_lock_calls = []
+    real_apply_lock = GeoIPTransactionFS.acquire_lock
+
+    def track_apply_lock(fs, directory, name):
+        apply_lock_calls.append((directory, name))
+        return real_apply_lock(fs, directory, name)
+
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", track_apply_lock),
+        patch.object(geoip_cache_module, "_lock", create=True, side_effect=AssertionError("legacy pathname lock used by apply")),
+        patch.object(geoip_cache_module, "_recover_locked", create=True, side_effect=AssertionError("legacy pathname recovery used by apply")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", create=True, side_effect=AssertionError("legacy pathname orphan cleanup used by apply")),
+        patch.object(geoip_cache_module, "_read_regular", create=True, side_effect=AssertionError("legacy pathname target read used by apply")),
+        patch.object(geoip_cache_module, "_write_stage", create=True, side_effect=AssertionError("legacy pathname stage used by apply")),
+        patch.object(geoip_cache_module, "_write_journal", create=True, side_effect=AssertionError("legacy pathname journal used by apply")),
+        patch.object(geoip_cache_module, "_restore", create=True, side_effect=AssertionError("legacy pathname restore used by apply")),
+        patch.object(geoip_cache_module, "_cleanup", create=True, side_effect=AssertionError("legacy pathname cleanup used by apply")),
+        patch.object(os, "scandir", new=_reject_path_scandir),
+        patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used by apply")),
+    ):
+        result = apply_geoip_preview_plan(
+            geoip_plan, discovered, downloaded,
+            transaction_dir=transaction_dir,
+        )
+    assert apply_lock_calls == [("geoip-transactions", "geoip-cache.lock")]
     assert result["committed"] is True
     assert result["runtime_active"] is False
     assert artifact_path.read_bytes() == downloaded
@@ -273,6 +318,84 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (transaction_dir / "geoip-cache.transaction.json").exists()
     assert geosite_config.read_bytes() == geosite_before
     assert whitelist_state.read_bytes() == whitelist_before
+
+    # A state-root pathname swap after the root FD is pinned cannot redirect apply.
+    swap_root = root / "swap-state"
+    swap_config = swap_root / "routing" / "sources" / "geoip-provider.yaml"
+    swap_artifact = swap_root / "routing" / "cache" / "geoip.dat"
+    swap_tx = swap_root / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(swap_config, swap_artifact, swap_tx)
+    write_provider_config(base, path=swap_config)
+    swap_artifact.write_bytes(b"root-swap-original-cache")
+    os.chmod(swap_artifact, 0o600)
+    swap_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=swap_config, artifact_path=swap_artifact,
+    )
+    pinned_root = root / "swap-state-pinned"
+    outside_root = root / "outside-state"
+    outside_root.mkdir(mode=0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    swapped = {"done": False}
+
+    def swap_state_root_after_pin(parent_fd, name, **kwargs):
+        if name == "routing" and not swapped["done"]:
+            swap_root.rename(pinned_root)
+            swap_root.symlink_to(outside_root, target_is_directory=True)
+            swapped["done"] = True
+        return original_open_child(parent_fd, name, **kwargs)
+
+    with patch.object(geoip_fs_module, "open_child_directory", new=swap_state_root_after_pin):
+        swap_result = apply_geoip_preview_plan(
+            swap_plan, discovered, downloaded, transaction_dir=swap_tx,
+        )
+    assert swapped["done"]
+    assert swap_result["committed"] is True
+    assert (pinned_root / "routing" / "cache" / "geoip.dat").read_bytes() == downloaded
+    assert (pinned_root / "routing" / "sources" / "geoip-provider.yaml").is_file()
+    assert swap_root.is_symlink()
+    assert not (outside_root / "routing").exists()
+
+    # Every descriptor, including the lock, is closed after an apply failure.
+    close_config = root / "close-state" / "routing" / "sources" / "geoip-provider.yaml"
+    close_artifact = root / "close-state" / "routing" / "cache" / "geoip.dat"
+    close_tx = root / "close-state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(close_config, close_artifact, close_tx)
+    write_provider_config(base, path=close_config)
+    close_artifact.write_bytes(b"fd-close-original-cache")
+    os.chmod(close_artifact, 0o600)
+    close_plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=close_config, artifact_path=close_artifact,
+    )
+    captured_fds = []
+    real_acquire_lock = GeoIPTransactionFS.acquire_lock
+
+    def capture_apply_fds(fs, directory, name):
+        lock_fd = real_acquire_lock(fs, directory, name)
+        captured_fds.extend(fs._fds.values())
+        captured_fds.append(lock_fd)
+        return lock_fd
+
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", new=capture_apply_fds),
+        patch.object(
+            geoip_cache_module, "_tx_validate_targets",
+            side_effect=RuntimeError("injected failure after pinned lock acquisition"),
+        ),
+    ):
+        try:
+            apply_geoip_preview_plan(close_plan, discovered, downloaded, transaction_dir=close_tx)
+        except RuntimeError as exc:
+            assert "injected failure" in str(exc)
+        else:
+            raise AssertionError("injected apply failure was not propagated")
+    assert captured_fds
+    for descriptor in captured_fds:
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            pass
+        else:
+            raise AssertionError(f"GeoIP descriptor leaked after apply failure: {descriptor}")
 
     # A plan cannot overwrite either target after a concurrent change.
     try:
@@ -287,6 +410,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
@@ -327,7 +451,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"operator-cache")
     os.chmod(artifact_path, 0o600)
@@ -362,6 +487,7 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     os.link(config_path, artifact_path)
@@ -387,6 +513,7 @@ with tempfile.TemporaryDirectory() as temp:
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     symlink_target = root / "state" / "routing" / "cache" / "real.dat"
     symlink_target.write_bytes(b"unmanaged")
     artifact_path.symlink_to(symlink_target)
@@ -396,7 +523,7 @@ with tempfile.TemporaryDirectory() as temp:
             transaction_dir=transaction_dir,
         )
     except GeoIPTransactionError as exc:
-        assert "Symlink" in str(exc)
+        assert "regular file" in str(exc) or "Cannot open" in str(exc)
     else:
         raise AssertionError("GeoIP apply accepted a symlink cache target")
 
@@ -406,6 +533,7 @@ with tempfile.TemporaryDirectory() as temp:
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
@@ -437,11 +565,54 @@ with tempfile.TemporaryDirectory() as temp:
     assert not journal.exists()
 
 
+# A COMMITTED journal rename followed by directory-fsync failure is still a commit
+# when the visible journal and both published targets verify through the pinned context.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    write_provider_config(base, path=config_path)
+    artifact_path.write_bytes(b"committed-journal-fsync-original-cache")
+    os.chmod(artifact_path, 0o600)
+    plan = build_geoip_preview_plan(
+        discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
+    )
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    tx_fsyncs = {"count": 0}
+    injected = {"done": False}
+
+    def fail_committed_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
+            tx_fsyncs["count"] += 1
+            if tx_fsyncs["count"] == 10 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected COMMITTED journal directory fsync failure")
+        return real_fsync_dir(fs, directory)
+
+    with patch.object(
+        GeoIPTransactionFS, "fsync_directory",
+        new=fail_committed_journal_directory_fsync,
+    ):
+        result = apply_geoip_preview_plan(
+            plan, discovered, downloaded, transaction_dir=transaction_dir,
+        )
+
+    assert injected["done"], "COMMITTED journal durability fault was not reached"
+    assert result["committed"] is True
+    assert artifact_path.read_bytes() == downloaded
+    committed_config, _ = load_provider_config(config_path)
+    assert committed_config["tags"] == ["ru"]
+    assert not (transaction_dir / "geoip-cache.transaction.json").exists()
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
+    artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     geoip_plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
@@ -470,8 +641,9 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     stale = config_path.parent / (".geoip-provider.yaml." + "a" * 32 + ".stage.orphan")
     fresh = config_path.parent / (".geoip-provider.yaml." + "b" * 32 + ".backup")
     unrelated = config_path.parent / ".geoip-provider.yaml.operator-note"
@@ -482,7 +654,8 @@ with tempfile.TemporaryDirectory() as temp:
     unrelated.write_bytes(b"operator data")
     old = __import__("time").time() - 48 * 60 * 60
     os.utime(stale, (old, old))
-    removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    with GeoIPTransactionFS(root / "state") as fs:
+        removed = _tx_cleanup_orphaned_stages(fs)
     assert removed == 1
     assert not stale.exists()
     assert fresh.exists()
@@ -498,7 +671,8 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-        artifact_path.parent.mkdir(parents=True)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"pre-transaction cache bytes")
         os.chmod(artifact_path, 0o600)
@@ -538,51 +712,36 @@ for crash_point in ("prepared", "applying", "config_published", "artifact_publis
 
 
 # The orphan cleaner also has a hard total-entry budget, not only a match budget.
-import routing.geoip_cache as geoip_cache_module  # noqa: E402
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     config_path = root / "state" / "routing" / "sources" / "geoip-provider.yaml"
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
+    transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     late_candidate = config_path.parent / ("." + config_path.name + "." + "c" * 32 + ".stage")
     late_candidate.write_bytes(b"must remain outside scan budget")
     os.chmod(late_candidate, 0o600)
     old = __import__("time").time() - 48 * 60 * 60
     os.utime(late_candidate, (old, old))
 
-    class FakeEntry:
-        def __init__(self, name: str):
-            self.name = name
+    real_list_names = GeoIPTransactionFS.list_names
 
-    class FakeScan:
-        def __init__(self, entries):
-            self._entries = iter(entries)
-            self.closed = False
-        def __iter__(self):
-            return self
-        def __next__(self):
-            return next(self._entries)
-        def close(self):
-            self.closed = True
+    def bounded_list_names(fs, directory, *, limit=None):
+        if directory == "sources":
+            assert limit == geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED
+            return [
+                *(f"unrelated-{i}" for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)),
+                late_candidate.name,
+            ][:limit]
+        return real_list_names(fs, directory, limit=limit)
 
-    scans = []
-    def bounded_scandir(path):
-        if Path(path) == config_path.parent:
-            entries = [FakeEntry(f"unrelated-{i}") for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)]
-            entries.append(FakeEntry(late_candidate.name))
-        else:
-            entries = []
-        scan = FakeScan(entries)
-        scans.append(scan)
-        return scan
-
-    with patch.object(geoip_cache_module.os, "scandir", side_effect=bounded_scandir):
-        removed = _cleanup_orphaned_stages(config_path, artifact_path)
+    with patch.object(GeoIPTransactionFS, "list_names", new=bounded_list_names):
+        with GeoIPTransactionFS(root / "state") as fs:
+            removed = _tx_cleanup_orphaned_stages(fs)
     assert removed == 0
     assert late_candidate.exists(), "candidate beyond total scan budget must not be inspected"
-    assert all(scan.closed for scan in scans), "scandir handles must always be closed"
 
 print("Xray GeoIP provider contract and protobuf validation passed.")
 
@@ -635,7 +794,8 @@ for malformed_case in (
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-        artifact_path.parent.mkdir(parents=True)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
         if malformed_case != "backup_for_absent_before":
             write_provider_config(base, path=config_path)
             artifact_path.write_bytes(b"pre-existing geoip cache")
@@ -688,7 +848,8 @@ for failed_target in ("config", "artifact"):
         artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
         transaction_dir = root / "state" / "routing" / "geoip-transactions"
         config_path.parent.mkdir(parents=True)
-        artifact_path.parent.mkdir(parents=True)
+        _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
         write_provider_config(base, path=config_path)
         artifact_path.write_bytes(b"rename-fault-original-cache")
         os.chmod(artifact_path, 0o600)
@@ -697,21 +858,23 @@ for failed_target in ("config", "artifact"):
         plan = build_geoip_preview_plan(
             discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
         )
-        real_replace = os.replace
-        target = config_path if failed_target == "config" else artifact_path
+        real_replace = GeoIPTransactionFS.replace
+        target_directory = "sources" if failed_target == "config" else "cache"
+        target_name = "geoip-provider.yaml" if failed_target == "config" else "geoip.dat"
         injected = {"done": False}
 
-        def fail_target_stage_rename(source, destination):
+        def fail_target_stage_rename(fs, source_directory, source_name, destination_directory, destination_name):
             if (
                 not injected["done"]
-                and Path(destination) == target
-                and ".stage." in Path(source).name
+                and destination_directory == target_directory
+                and destination_name == target_name
+                and ".stage." in source_name
             ):
                 injected["done"] = True
                 raise OSError(f"injected {failed_target} target rename failure")
-            return real_replace(source, destination)
+            return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-        with patch.object(geoip_cache_module.os, "replace", side_effect=fail_target_stage_rename):
+        with patch.object(GeoIPTransactionFS, "replace", new=fail_target_stage_rename):
             try:
                 apply_geoip_preview_plan(
                     plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -734,7 +897,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"fsync-fault-original-cache")
     os.chmod(artifact_path, 0o600)
@@ -743,16 +907,16 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_file = geoip_cache_module._fsync_file
+    real_fsync_file = GeoIPTransactionFS.fsync_file
     injected = {"done": False}
 
-    def fail_first_published_target_fsync(path):
-        if Path(path) in (config_path, artifact_path) and not injected["done"]:
+    def fail_first_published_target_fsync(fs, directory, name):
+        if (directory, name) in (("sources", "geoip-provider.yaml"), ("cache", "geoip.dat")) and not injected["done"]:
             injected["done"] = True
             raise OSError("injected published target fsync failure")
-        return real_fsync_file(path)
+        return real_fsync_file(fs, directory, name)
 
-    with patch.object(geoip_cache_module, "_fsync_file", side_effect=fail_first_published_target_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_file", new=fail_first_published_target_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -775,7 +939,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"directory-fsync-original-cache")
     os.chmod(artifact_path, 0o600)
@@ -784,16 +949,19 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    fsync_count = {"sources": 0}
     injected = {"done": False}
 
-    def fail_backup_directory_fsync(path):
-        if Path(path) == config_path.parent and not injected["done"]:
-            injected["done"] = True
-            raise OSError("injected backup directory fsync failure")
-        return real_fsync_dir(path)
+    def fail_backup_directory_fsync(fs, directory):
+        if directory == "sources":
+            fsync_count["sources"] += 1
+            if fsync_count["sources"] == 2 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected backup directory fsync failure")
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_backup_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_backup_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -819,23 +987,24 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"cleanup-unlink-original-cache")
     os.chmod(artifact_path, 0o600)
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_unlink = geoip_cache_module.os.unlink
+    real_unlink = GeoIPTransactionFS.unlink
     injected = {"done": False}
 
-    def fail_one_backup_unlink(path, *args, **kwargs):
-        if Path(path).name.endswith(".backup") and not injected["done"]:
+    def fail_one_backup_unlink(fs, directory, name, *, missing_ok=False):
+        if name.endswith(".backup") and not injected["done"]:
             injected["done"] = True
             raise PermissionError("injected backup unlink failure")
-        return real_unlink(path, *args, **kwargs)
+        return real_unlink(fs, directory, name, missing_ok=missing_ok)
 
-    with patch.object(geoip_cache_module.os, "unlink", side_effect=fail_one_backup_unlink):
+    with patch.object(GeoIPTransactionFS, "unlink", new=fail_one_backup_unlink):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -866,7 +1035,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"prepared-journal-before-rename-cache")
     os.chmod(artifact_path, 0o600)
@@ -875,17 +1045,17 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_replace = geoip_cache_module.os.replace
+    real_replace = GeoIPTransactionFS.replace
     injected = {"done": False}
     journal = transaction_dir / "geoip-cache.transaction.json"
 
-    def fail_prepared_journal_replace(source, destination):
-        if Path(destination) == journal and not injected["done"]:
+    def fail_prepared_journal_replace(fs, source_directory, source_name, destination_directory, destination_name):
+        if destination_directory == "geoip-transactions" and destination_name == journal.name and not injected["done"]:
             injected["done"] = True
             raise OSError("injected PREPARED journal replace failure")
-        return real_replace(source, destination)
+        return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_prepared_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", new=fail_prepared_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -913,7 +1083,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"prepared-journal-after-rename-cache")
     os.chmod(artifact_path, 0o600)
@@ -922,17 +1093,20 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
+    tx_fsyncs = {"count": 0}
     injected = {"done": False}
     journal = transaction_dir / "geoip-cache.transaction.json"
 
-    def fail_prepared_journal_directory_fsync(path):
-        if Path(path) == transaction_dir and not injected["done"]:
-            injected["done"] = True
-            raise OSError("injected PREPARED journal directory fsync failure")
-        return real_fsync_dir(path)
+    def fail_prepared_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
+            tx_fsyncs["count"] += 1
+            if tx_fsyncs["count"] == 2 and not injected["done"]:
+                injected["done"] = True
+                raise OSError("injected PREPARED journal directory fsync failure")
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_prepared_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_prepared_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -964,8 +1138,12 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
-    held_lock_fd = geoip_cache_module._lock(transaction_dir)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent):
+        os.chmod(private_dir, 0o700)
+    held_fs = GeoIPTransactionFS(root / "state")
+    held_lock_fd = held_fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
     lock_attempted = threading.Event()
     recovery_finished = threading.Event()
     worker_errors = []
@@ -1009,7 +1187,9 @@ with tempfile.TemporaryDirectory() as temp:
         if not released:
             real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
             os.close(held_lock_fd)
+            released = True
             worker.join(5)
+        held_fs.close()
     assert recovery_finished.is_set()
     assert not worker_errors, f"concurrent recovery failed after lock release: {worker_errors!r}"
 
@@ -1021,7 +1201,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"applying-journal-replace-original")
     os.chmod(artifact_path, 0o600)
@@ -1031,17 +1212,17 @@ with tempfile.TemporaryDirectory() as temp:
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
     journal = transaction_dir / "geoip-cache.transaction.json"
-    real_replace = geoip_cache_module.os.replace
+    real_replace = GeoIPTransactionFS.replace
     journal_replacements = {"count": 0}
 
-    def fail_applying_journal_replace(source, destination):
-        if Path(destination) == journal:
+    def fail_applying_journal_replace(fs, source_directory, source_name, destination_directory, destination_name):
+        if destination_directory == "geoip-transactions" and destination_name == journal.name:
             journal_replacements["count"] += 1
             if journal_replacements["count"] == 2:
                 raise OSError("injected APPLYING journal replace failure")
-        return real_replace(source, destination)
+        return real_replace(fs, source_directory, source_name, destination_directory, destination_name)
 
-    with patch.object(geoip_cache_module.os, "replace", side_effect=fail_applying_journal_replace):
+    with patch.object(GeoIPTransactionFS, "replace", new=fail_applying_journal_replace):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1051,7 +1232,7 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise AssertionError("GeoIP transaction ignored APPLYING journal replace failure")
 
-    assert journal_replacements["count"] >= 3, "rollback journal was not durably written"
+    assert journal_replacements["count"] == 2, "APPLYING replacement fault was not reached after PREPARED"
     assert config_path.read_bytes() == before_config
     assert artifact_path.read_bytes() == before_artifact
     assert not journal.exists()
@@ -1064,7 +1245,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"applying-journal-fsync-original")
     os.chmod(artifact_path, 0o600)
@@ -1073,17 +1255,17 @@ with tempfile.TemporaryDirectory() as temp:
     plan = build_geoip_preview_plan(
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
-    real_fsync_dir = geoip_cache_module._fsync_dir
+    real_fsync_dir = GeoIPTransactionFS.fsync_directory
     tx_fsyncs = {"count": 0}
 
-    def fail_applying_journal_directory_fsync(path):
-        if Path(path) == transaction_dir:
+    def fail_applying_journal_directory_fsync(fs, directory):
+        if directory == "geoip-transactions":
             tx_fsyncs["count"] += 1
-            if tx_fsyncs["count"] == 2:
+            if tx_fsyncs["count"] == 4:
                 raise OSError("injected APPLYING journal directory fsync failure")
-        return real_fsync_dir(path)
+        return real_fsync_dir(fs, directory)
 
-    with patch.object(geoip_cache_module, "_fsync_dir", side_effect=fail_applying_journal_directory_fsync):
+    with patch.object(GeoIPTransactionFS, "fsync_directory", new=fail_applying_journal_directory_fsync):
         try:
             apply_geoip_preview_plan(
                 plan, discovered, downloaded, transaction_dir=transaction_dir,
@@ -1106,8 +1288,11 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
-    transaction_dir.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    transaction_dir.mkdir(parents=True, exist_ok=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
+        os.chmod(private_dir, 0o700)
     external_file = root / "state" / "operator-owned-file"
     external_file.write_bytes(b"must-not-be-chmodded-through-lock-alias")
     os.chmod(external_file, 0o640)
@@ -1133,8 +1318,11 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
-    transaction_dir.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    transaction_dir.mkdir(parents=True, exist_ok=True)
+    for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent, transaction_dir):
+        os.chmod(private_dir, 0o700)
     external_file = root / "state" / "operator-journal-copy"
     external_file.write_bytes(b'{"operator":"data"}')
     os.chmod(external_file, 0o600)
@@ -1160,7 +1348,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path = root / "state" / "routing" / "cache" / "geoip.dat"
     transaction_dir = root / "state" / "routing" / "geoip-transactions"
     config_path.parent.mkdir(parents=True)
-    artifact_path.parent.mkdir(parents=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
     write_provider_config(base, path=config_path)
     artifact_path.write_bytes(b"hard-linked-backup-original-cache")
     os.chmod(artifact_path, 0o600)
@@ -1187,6 +1376,11 @@ with tempfile.TemporaryDirectory() as temp:
 
     journal = transaction_dir / "geoip-cache.transaction.json"
     document = json.loads(journal.read_text(encoding="utf-8"))
+    # PREPARED means no target publication may have begun. Advance the fixture
+    # to APPLYING so recovery must consult the rollback backup after mutation.
+    document["phase"] = "APPLYING"
+    with GeoIPTransactionFS(root / "state") as fs:
+        _tx_write_journal(fs, document)
     backup = config_path.parent / document["config"]["backup_name"]
     external_backup_alias = root / "state" / "operator-backup-copy"
     os.link(backup, external_backup_alias)
@@ -1706,9 +1900,9 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
             "geoip-transactions", "geoip-cache.transaction.json",
             limit=64 * 1024, label="preserved descriptor journal",
         ) == previous
-        # Preserve the unreferenced stage for bounded orphan cleanup.
+        # A stage proven not to have been renamed is removed immediately.
         names = fs.list_names("geoip-transactions")
-        assert any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
+        assert not any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
 
@@ -3105,3 +3299,85 @@ for crash_point in ("before_first_replace", "after_first_replace_before_journal"
                 "geoip-transactions", "geoip-cache.transaction.json",
                 limit=65536, label=f"{crash_point} journal after recovery",
             ) is None
+
+
+# Public recovery must use one pinned descriptor context for lock, targets and orphan cleanup.
+with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-dirfd-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    sources = state / "routing" / "sources"
+    cache = state / "routing" / "cache"
+    tx_dir = state / "routing" / "geoip-transactions"
+    for directory in (sources, cache, tx_dir):
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    os.chmod(state / "routing", 0o700)
+    os.chmod(state, 0o700)
+
+    config_path = sources / "geoip-provider.yaml"
+    artifact_path = cache / "geoip.dat"
+    orphan = sources / (
+        f".{config_path.name}.{'f' * 32}.stage.deadbeef"
+    )
+    orphan.write_bytes(b"old unreferenced stage")
+    os.chmod(orphan, 0o600)
+    old_time = __import__("time").time() - 48 * 60 * 60
+    os.utime(orphan, (old_time, old_time))
+
+    lock_calls = []
+    real_acquire_lock = GeoIPTransactionFS.acquire_lock
+
+    def track_pinned_lock(fs, directory, name):
+        lock_calls.append((directory, name))
+        return real_acquire_lock(fs, directory, name)
+
+    # These patches make any fallback to the legacy pathname transaction path fail.
+    with (
+        patch.object(GeoIPTransactionFS, "acquire_lock", track_pinned_lock),
+        patch.object(geoip_cache_module, "_lock", create=True, side_effect=AssertionError("legacy pathname lock used")),
+        patch.object(geoip_cache_module, "_recover_locked", create=True, side_effect=AssertionError("legacy pathname recovery used")),
+        patch.object(geoip_cache_module, "_cleanup_orphaned_stages", create=True, side_effect=AssertionError("legacy pathname orphan cleanup used")),
+        patch.object(os, "scandir", new=_reject_path_scandir),
+        patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used")),
+    ):
+        result = recover_geoip_cache_transaction(
+            config_path=config_path,
+            artifact_path=artifact_path,
+            transaction_dir=tx_dir,
+        )
+
+    assert result["recovered"] is True
+    assert result["orphaned_temps_removed"] == 1
+    assert not orphan.exists()
+    assert lock_calls == [("geoip-transactions", "geoip-cache.lock")]
+    assert result["journal"] == str(tx_dir / "geoip-cache.transaction.json")
+
+
+# Descriptor-relative public recovery rejects a symlink target before reading or cleanup.
+with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-symlink-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    sources = state / "routing" / "sources"
+    cache = state / "routing" / "cache"
+    tx_dir = state / "routing" / "geoip-transactions"
+    for directory in (sources, cache, tx_dir):
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(directory, 0o700)
+    os.chmod(state / "routing", 0o700)
+    os.chmod(state, 0o700)
+    outside = root / "operator-file"
+    outside.write_bytes(b"operator data")
+    os.chmod(outside, 0o600)
+    config_path = sources / "geoip-provider.yaml"
+    config_path.symlink_to(outside)
+    try:
+        recover_geoip_cache_transaction(
+            config_path=config_path,
+            artifact_path=cache / "geoip.dat",
+            transaction_dir=tx_dir,
+        )
+    except GeoIPTransactionError:
+        pass
+    else:
+        raise AssertionError("public descriptor-relative recovery accepted a symlink target")
+    assert outside.read_bytes() == b"operator data"

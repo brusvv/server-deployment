@@ -344,8 +344,24 @@ class GeoIPTransactionFS:
     def fsync_directory(self, directory: str) -> None:
         os.fsync(self.directory_fd(directory))
 
-    def list_names(self, directory: str) -> list[str]:
-        return os.listdir(self.directory_fd(directory))
+    def list_names(self, directory: str, *, limit: int | None = None) -> list[str]:
+        fd = self.directory_fd(directory)
+        if limit is None:
+            return os.listdir(fd)
+        if type(limit) is not int or limit < 0:
+            raise GeoIPFilesystemError("GeoIP directory listing limit must be a non-negative integer")
+        names: list[str] = []
+        if limit == 0:
+            return names
+        # scandir on a pinned directory FD avoids pathname resolution and
+        # stops enumeration at the caller's budget instead of materializing
+        # an arbitrarily large directory with listdir().
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                names.append(entry.name)
+                if len(names) >= limit:
+                    break
+        return names
 
 
 __all__ = [
