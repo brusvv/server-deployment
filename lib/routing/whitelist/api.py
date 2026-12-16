@@ -1234,8 +1234,9 @@ def _apply_plan(
 
 
 def preview_client_whitelist(
-    expanded_list_path: str | Path,
+    expanded_list_path: str | Path | None = None,
     *,
+    expanded_data: ExpandedClientList | None = None,
     formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
@@ -1245,7 +1246,15 @@ def preview_client_whitelist(
 ) -> dict[str, Any]:
     """Read-only discovery and local render for all or selected formats."""
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
+    if (expanded_list_path is None) == (expanded_data is None):
+        raise WhitelistAPIError(
+            "supply exactly one of expanded_list_path or expanded_data"
+        )
+    data = (
+        expanded_data
+        if expanded_data is not None
+        else load_generated_expansion(expanded_list_path)
+    )
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
     discovered = discover_templates(
