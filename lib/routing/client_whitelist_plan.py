@@ -255,7 +255,7 @@ class ClientWhitelistPreviewPlan:
         )
         preconditions.extend(source_preconditions)
         action_plan = ActionPlanV3.build(
-            "routing.client_whitelist.update",
+            "routing.clientwhitelist.update",
             resources=resource_tuple,
             config_files=config_files,
             ownership="managed",
