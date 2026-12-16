@@ -435,8 +435,9 @@ def stage_archive_fd(
             "root": {
                 "device": root_after.st_dev,
                 "inode": root_after.st_ino,
-                "uid": root_after.st_uid,
                 "mode": stat.S_IMODE(root_after.st_mode),
+                "uid": root_after.st_uid,
+                "gid": root_after.st_gid,
             },
             "files": file_count,
             "total_bytes": total_bytes,
