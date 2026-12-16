@@ -81,7 +81,7 @@ def open_directory(
 
     current = os.open("/", _DIRECTORY_FLAGS)
     try:
-        _check_directory(current, "/", private=False)
+        _check_directory(current, "/", private=private and len(parts) == 1)
         walked = "/"
         for index, part in enumerate(parts[1:]):
             walked = os.path.join(walked, part)
