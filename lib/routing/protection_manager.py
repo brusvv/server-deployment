@@ -1077,6 +1077,7 @@ def build_whitelist_artifact(
     lock_paths = _client_whitelist_lock_paths(preliminary_context)
 
     with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+        _verify_generation_snapshot_identity(generation_context)
         lifecycle_status = client_whitelist_lifecycle.status(lifecycle_path).get("status")
         if require_lifecycle_off and lifecycle_status != "OFF":
             raise ProtectionManagerError(
@@ -1201,6 +1202,38 @@ def _ensure_private_candidate_directory(path: str | Path) -> Path:
     if not stat.S_ISDIR(final.st_mode) or final.st_uid != os.geteuid() or stat.S_IMODE(final.st_mode) != 0o700:
         raise ProtectionManagerError(f"Client Whitelist directory is not private: {target}")
     return target
+
+
+def _verify_generation_snapshot_identity(generation_context: dict[str, Any]) -> None:
+    """Reject a GitHub snapshot that no longer matches the source-selection result."""
+    if generation_context.get("source") != "github":
+        return
+    root = Path(generation_context["repository_root"]).expanduser().absolute()
+    snapshot = Path(generation_context.get("snapshot_path") or "").expanduser().absolute()
+    if root != snapshot:
+        raise ProtectionManagerError(
+            "Generation source repository root no longer matches the prepared GitHub snapshot path"
+        )
+    probe = _client_whitelist_git_context(root)
+    expected_repository = str(generation_context.get("repository") or "")
+    try:
+        actual_remote = generation_source_module._canonical_remote(probe["origin"])
+        expected_remote = generation_source_module._canonical_remote(expected_repository)
+    except Exception as exc:
+        raise ProtectionManagerError(
+            f"cannot validate Generation snapshot origin: {exc}"
+        ) from exc
+    expected_commit = generation_context.get("commit")
+    if (
+        not expected_repository
+        or actual_remote != expected_remote
+        or not isinstance(expected_commit, str)
+        or probe["head"] != expected_commit
+        or probe["worktree"] != "clean"
+    ):
+        raise ProtectionManagerError(
+            "Generation GitHub snapshot changed after preparation; re-run candidate preview"
+        )
 
 
 def _client_whitelist_git_context(path: str | Path) -> dict[str, str]:
@@ -1764,6 +1797,7 @@ def preview_whitelist_candidate(
     with whitelist_candidate_module.ordered_lock_lease(lock_paths):
         if default_manifest and generation_source_module.read_source_config(config_path) != config_before:
             raise ProtectionManagerError("Generation source selection changed while the candidate lock set was prepared")
+        _verify_generation_snapshot_identity(generation_context)
         manifest = load_source_manifest(
             selected_manifest,
             overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
