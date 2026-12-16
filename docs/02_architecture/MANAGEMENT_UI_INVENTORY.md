@@ -674,3 +674,63 @@ The registry comparison is now explicit: earlier checkpoint **27 actions (25 rea
 The `manage_run()` recovery-status fix and regression passed Fast/static and Integration/filesystem in both Push ([49689710866](https://github.com/brusvv/server-deployment/actions/runs/49689710866)) and PR ([49689722510](https://github.com/brusvv/server-deployment/actions/runs/49689722510)); Migration/API fixtures passed ([49689722616](https://github.com/brusvv/server-deployment/actions/runs/49689722616)). The final test executes the real wrapper function with a stub backend and checks that unrelated exit-2 results remain ordinary failures.
 
 This validates the source/test checkpoint only. It does not complete the entire UI redesign, migrate the remaining 27 mutating legacy-direct callsites or establish live VPS acceptance.
+
+
+## Current audit refresh — exact source HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+This section supersedes the older current-state metrics above. The previous `8511c2a` source/test checkpoint remains historical evidence.
+
+### Exact action and callsite counts
+
+| Measure | Current |
+|---|---:|
+| Registered action IDs | 30 |
+| Registered read-only actions | 25 |
+| Registered mutating actions | 5 |
+| Bash dispatcher action cases | 30 |
+| Catalogued menu rows / unique menu keys | 60 / 60 |
+| Distinct action IDs referenced by the menu catalog | 56 |
+| Catalogued shared-dispatcher rows | 32 |
+| Catalogued legacy-direct rows | 28 |
+| Read-only menu rows | 24 |
+| Mutating menu rows | 35 |
+| Destructive menu rows | 1 |
+| Read-only rows routed through shared dispatcher | 24 / 24 |
+| Mutating rows routed through shared dispatcher | 8 / 35 |
+| Mutating rows still legacy-direct | 27 / 35 |
+| Destructive rows still legacy-direct | 1 / 1 |
+| Unique action IDs routed through the read-only CLI | 25 |
+| Mutating CLI action IDs | 0 |
+
+The 30 registered IDs match 30 unique allow-listed action cases in `installer/management-actions.sh`. The 25 unique action IDs invoked by `installer/management-cli.sh` are read-only; the five registered mutating IDs remain unavailable through the public management CLI. The eight migrated mutating menu rows represent five IDs because Generation source selection has four menu entries.
+
+The catalog and the source files should not be confused with a complete call-graph inventory. A source scan finds repeated `manage_run` expressions for mutually exclusive rollback branches and repeated use of the `manage_routing_sources_show` label in separate menu screens. The menu-catalog regression verifies that catalogued labels exist and that their declared safety/implementation metadata is consistent; it does not model every navigation edge, state probe, subprocess, external-tool handoff or one-to-one physical invocation. Keep the 60-row figure as the catalog's logical inventory, not as proof that the full runtime graph has 60 nodes.
+
+### Shared-dispatcher and legacy boundaries
+
+The shared dispatcher currently has five mutating IDs:
+
+- `backup.create` — invokes the dedicated journaled backup-creation workflow.
+- `routing.generation.source.select` — typed configuration plan and compare-and-swap apply.
+- `routing.sources.edit` — typed confirmed override publication with backup and recovery reporting.
+- `routing.dlc.prepare` — plan-bound Generation/DLC checkout workflow with per-resource locking and `PARTIAL` / `RECOVERY_REQUIRED` outcomes.
+- `routing.sources.provider.select` — journaled two-file provider/override transaction.
+
+The dispatcher is a handwritten Bash `case` allow-list. The action registry is JSON metadata, not the executable source of truth. The CLI parser is another handwritten router. Do not infer registry-derived dispatch, generated CLI routes or full TUI/CLI convergence from the matching IDs and contract tests.
+
+The 27 legacy-direct mutating rows still include Client Whitelist update/enable/disable/reconcile and API setup; Response Rules; Xray Server Guard and nftables apply/update/rollback; routing source-update schedule/run/approve/rollback; Remnawave API/user migration; HAProxy bootstrap enable/disable and Xray inbound configuration; WARP and Bridge. The single destructive menu row, component uninstall, remains fail-closed. No bulk migration is authorized until each resource has a complete plan/confirm/revalidate/apply/verify/recovery contract.
+
+### TUI result semantics and target navigation
+
+The common `manage_run()` wrapper now reports `RECOVERY_REQUIRED` for the four plan-driven configuration/routing actions that can publish state before an error: Generation source selection, source override editing, DLC preparation and provider selection. Other actions returning exit code 2 are not globally mislabeled as recovery. The regression invokes the real wrapper with a stub backend; the exact current branch HEAD passes the configured Fast/static and Integration/filesystem suites.
+
+The home menu remains the legacy nine-choice arrangement (Backups, Diagnostics, Routing, Network services, Data transfer, Remnawave API, External panels, Uninstall and Overview). The proposed task-oriented seven-area navigation is still target architecture, not implemented behavior. Screen handlers continue to calculate some visibility/state themselves. The catalog does not establish a complete visibility/state-probe policy or the subprocess/external-tool graph.
+
+### Acceptance boundary
+
+- Read-only action coverage is mature relative to the rest of the refactor: all 24 read-only menu rows route through the shared dispatcher, and the CLI exposes the 25 read-only registry IDs.
+- Mutating migration is deliberately partial: eight catalogued mutating rows use five workflow-specific dispatcher actions; 27 remain direct.
+- Mutating CLI exposure remains disabled.
+- GeoIP provider/cache is not an action, menu row or dispatcher route. It remains a separate backend with `runtime_active: false`; its descriptor-relative filesystem helpers are not yet integrated into the active GeoIP apply/recovery lifecycle.
+
+Exact-HEAD CI: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS** for source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`. This remains repository CI evidence, not live VPS acceptance.
