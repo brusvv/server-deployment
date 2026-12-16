@@ -53,11 +53,28 @@ from routing.whitelist.api import (  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
     DEFAULT_MANIFEST,
     DLCExpansionError,
+    _read_regular_file_snapshot,
     expand_client_whitelist,
     load_generated_expansion,
     load_source_manifest,
+    render_expansion,
     verify_dlc_checkout,
     write_expansion,
+)
+from routing.client_whitelist_plan import (  # noqa: E402
+    ClientWhitelistPreviewPlan,
+    InputFileIdentity,
+    TemplateTargetObservation,
+)
+from management.action_contracts import (  # noqa: E402
+    ActionPlan,
+    ActionPlanV3,
+    ActionResult,
+    ActionStatus,
+    ConfigFileState,
+    ObservedResourceState,
+    PlanTarget,
+    ResourceObservation,
 )
 from routing.domain_sources import (  # noqa: E402
     DEFAULT_OVERRIDE_FILE as DEFAULT_DOMAIN_SOURCE_FILE,
@@ -70,7 +87,6 @@ from routing.domain_sources import (  # noqa: E402
     write_source_override,
 )
 from routing.whitelist.dlc import expand_dlc_tags  # noqa: E402
-from management.action_contracts import ActionPlan, ActionResult, ActionStatus, PlanTarget  # noqa: E402
 from routing import dlc_prepare  # noqa: E402
 
 from routing.generation_source import (  # noqa: E402
