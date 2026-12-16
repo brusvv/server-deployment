@@ -1132,7 +1132,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     for private_dir in (root / "state", root / "state" / "routing", config_path.parent, artifact_path.parent):
         os.chmod(private_dir, 0o700)
-    held_lock_fd = geoip_cache_module._lock(transaction_dir)
+    held_fs = GeoIPTransactionFS(root / "state")
+    held_lock_fd = held_fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
     lock_attempted = threading.Event()
     recovery_finished = threading.Event()
     worker_errors = []
@@ -1176,7 +1177,9 @@ with tempfile.TemporaryDirectory() as temp:
         if not released:
             real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)
             os.close(held_lock_fd)
+            released = True
             worker.join(5)
+        held_fs.close()
     assert recovery_finished.is_set()
     assert not worker_errors, f"concurrent recovery failed after lock release: {worker_errors!r}"
 
