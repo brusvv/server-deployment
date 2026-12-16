@@ -23,9 +23,9 @@ RESTORE_TERMINAL_PHASES = {"COMMITTED", "ROLLED_BACK"}
 TERMINAL = {"verified", "failed", "interrupted", "ambiguous"}
 OP_RE = re.compile(r"^[0-9a-f]{32}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-RESTORE_SNAPSHOT_RE = re.compile(r"^\\.sd-restore-before-([0-9a-f]{32})$")
-RESTORE_STAGE_RE = re.compile(r"^\\.sd-restore-([0-9a-f]{32})$")
-RESTORE_BLOB_RE = re.compile(r"^resource-[0-9]{6}\\.blob$")
+RESTORE_SNAPSHOT_RE = re.compile(r"^\.sd-restore-before-([0-9a-f]{32})$")
+RESTORE_STAGE_RE = re.compile(r"^\.sd-restore-([0-9a-f]{32})$")
+RESTORE_BLOB_RE = re.compile(r"^resource-[0-9]{6}\.blob$")
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
 
