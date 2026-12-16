@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -134,6 +135,9 @@ def main() -> None:
             assert os.lseek(archive_fd, 0, os.SEEK_CUR) == 7, "descriptor inspection changed the caller's file offset"
             assert manifest["schema"] == 1
             assert manifest["archive"]["sha256"] == hashlib.sha256(valid.read_bytes()).hexdigest()
+            unsigned_manifest = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+            canonical_manifest = json.dumps(unsigned_manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+            assert manifest["manifest_sha256"] == hashlib.sha256(canonical_manifest).hexdigest()
             files = {item["path"]: item for item in manifest["members"] if item["type"] == "file"}
             assert files["opt/remnawave/docker-compose.yml"]["content_sha256"] == hashlib.sha256(b"services: {}").hexdigest()
             assert files["opt/server-deployment/config/ports.env"]["size"] == len(b"PORT=443")
