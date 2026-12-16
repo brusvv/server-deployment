@@ -283,18 +283,30 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                 elif next_phase == "APPLYING":
                     if phase not in ("PREPARED", "RECOVERY_REQUIRED"):
                         raise JournalError(f"Restore operation {operation_id} cannot enter APPLYING from {phase}")
+                    if not snapshot_seen or not stage_seen:
+                        raise JournalError(
+                            f"Restore operation {operation_id} cannot enter APPLYING before verified snapshot and staging"
+                        )
                 elif next_phase == "RECOVERY_REQUIRED":
                     if phase not in (None, "PREPARED", "APPLYING", "RECOVERY_REQUIRED"):
                         raise JournalError(f"Restore operation {operation_id} cannot require recovery from {phase}")
                 elif next_phase in ("COMMITTED", "ROLLED_BACK"):
                     if phase not in ("APPLYING", "RECOVERY_REQUIRED"):
                         raise JournalError(f"Restore operation {operation_id} cannot enter terminal phase from {phase}")
+                    if not snapshot_seen or not stage_seen:
+                        raise JournalError(
+                            f"Restore operation {operation_id} cannot enter a terminal phase before verified snapshot and staging"
+                        )
                     terminal = True
                 phase = next_phase
                 continue
             if event == "restore_resource":
                 if phase not in ("APPLYING", "RECOVERY_REQUIRED"):
                     raise JournalError(f"Restore operation {operation_id} recorded a resource outside APPLYING/RECOVERY_REQUIRED")
+                if not snapshot_seen or not stage_seen:
+                    raise JournalError(
+                        f"Restore operation {operation_id} recorded a resource before verified snapshot and staging"
+                    )
                 resource_index = item["resource_index"]
                 immutable = (
                     item["resource_path"], item["resource_type"],
