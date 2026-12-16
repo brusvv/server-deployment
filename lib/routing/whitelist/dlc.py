@@ -185,6 +185,53 @@ def _selected_dlc_tags_sha256(tags: list[str]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _read_regular_file_snapshot(path: Path, *, max_size: int, label: str) -> tuple[bytes, dict[str, Any]]:
+    """Read one bounded regular file through a no-follow FD and return its identity."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise DLCExpansionError(f"cannot safely open {label}: {exc}") from exc
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise DLCExpansionError(f"{label} must be a regular single-link file")
+        if before.st_size > max_size:
+            raise DLCExpansionError(f"{label} exceeds {max_size} bytes")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(131072, max_size + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > max_size:
+                raise DLCExpansionError(f"{label} exceeds {max_size} bytes")
+        after = os.fstat(fd)
+        identity_fields = ("st_dev", "st_ino", "st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if any(getattr(before, field) != getattr(after, field) for field in identity_fields):
+            raise DLCExpansionError(f"{label} changed while it was being read")
+        try:
+            current = os.stat(path, follow_symlinks=False)
+        except OSError as exc:
+            raise DLCExpansionError(f"{label} path changed while it was being read: {exc}") from exc
+        if (current.st_dev, current.st_ino, current.st_mode) != (after.st_dev, after.st_ino, after.st_mode):
+            raise DLCExpansionError(f"{label} path identity changed while it was being read")
+        raw = b"".join(chunks)
+        return raw, {
+            "path": str(path),
+            "device": after.st_dev,
+            "inode": after.st_ino,
+            "mode": stat.S_IMODE(after.st_mode),
+            "size_bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "file_type": "regular",
+        }
+    finally:
+        os.close(fd)
+
+
 def _load_tracked_rule_file(
     raw_path: Any,
     *,
@@ -206,12 +253,9 @@ def _load_tracked_rule_file(
     try:
         resolved = candidate.resolve(strict=True)
         resolved.relative_to(source_root.resolve(strict=True))
-        info = resolved.stat()
-        if not stat.S_ISREG(info.st_mode):
-            raise DLCExpansionError(f"{label} source must be a regular file")
-        if info.st_size > 1024 * 1024:
-            raise DLCExpansionError(f"{label} source exceeds 1 MiB")
-        raw = resolved.read_bytes()
+        raw, file_identity = _read_regular_file_snapshot(
+            resolved, max_size=1024 * 1024, label=f"{label} source"
+        )
         content = raw.decode("utf-8")
     except DLCExpansionError:
         raise
@@ -229,8 +273,7 @@ def _load_tracked_rule_file(
     return (
         [rule.token() for rule in rules],
         {
-            "path": relative.as_posix(),
-            "sha256": hashlib.sha256(raw).hexdigest(),
+            **{**file_identity, "path": relative.as_posix()},
             "count": len(rules),
         },
     )
@@ -465,6 +508,7 @@ def expand_dlc_tags(
     data_dir: str | Path,
     *,
     reject_unsupported: bool = False,
+    file_observations: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Expand recursive include directives, failing on missing tags and cycles."""
     root = Path(data_dir)
@@ -483,9 +527,14 @@ def expand_dlc_tags(
         active.append(tag)
         try:
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeError) as exc:
-                raise DLCExpansionError(f"cannot read DLC tag {tag}: {exc}") from exc
+                raw, identity = _read_regular_file_snapshot(
+                    path, max_size=8 * 1024 * 1024, label=f"DLC tag {tag}"
+                )
+                lines = raw.decode("utf-8").splitlines()
+            except UnicodeError as exc:
+                raise DLCExpansionError(f"DLC tag {tag} is not valid UTF-8: {exc}") from exc
+            if file_observations is not None:
+                file_observations.append({"tag": tag, **identity})
             for line_number, raw in enumerate(lines, start=1):
                 line = raw.split("#", 1)[0].strip()
                 if not line:
@@ -620,9 +669,11 @@ def expand_client_whitelist(
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
+    dlc_file_observations: list[dict[str, Any]] = []
     suffix, exact = expand_dlc_tags(
         dlc["tags"], data_dir,
         reject_unsupported=manifest.get("_source_provider_id", "v2fly") != "v2fly",
+        file_observations=dlc_file_observations,
     )
     has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
 
@@ -676,6 +727,7 @@ def expand_client_whitelist(
         "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
         "source_repository": manifest["dlc"]["repository"],
         "dlc_tags_sha256": _selected_dlc_tags_sha256(dlc["tags"]),
+        "dlc_tag_files": dlc_file_observations,
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
         "generation_source": manifest.get("_generation_source", {
             "source": "local", "label": "Локальная копия",
