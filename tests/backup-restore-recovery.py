@@ -209,6 +209,23 @@ def main() -> None:
         finally:
             close_fixture(stage_tamper)
 
+        # A FIFO replacing a staged regular file is rejected without blocking.
+        stage_fifo = fixture(base / "stage-fifo", "7" * 32)
+        try:
+            staged = (
+                stage_fifo["staging_parent"] / (".sd-restore-" + "7" * 32)
+                / "opt" / "app" / "settings.yml"
+            )
+            staged.unlink()
+            os.mkfifo(staged, 0o600)
+            error = expect_inspection_failure(
+                stage_fifo["state"], "7" * 32, stage_fifo["archive_fd"],
+                roots(), stage_fifo["plan"],
+            )
+            assert "staging" in error or "regular" in error or "metadata" in error
+        finally:
+            close_fixture(stage_fifo)
+
         # Replacing the journaled snapshot root with a different directory inode fails closed.
         root_swap = fixture(base / "root-swap", "4" * 32)
         try:
