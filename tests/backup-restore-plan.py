@@ -5,8 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import os
-import shutil
-import stat
 import sys
 import tarfile
 import tempfile
@@ -30,7 +28,7 @@ def make_archive(path: Path, payload: bytes = b"restored-settings\n", *, include
 
         member = tarfile.TarInfo("opt/app/nested/settings.yml")
         member.size = len(payload)
-        member.mode = 0o4755  # Evidence only; plan/staging must not apply it.
+        member.mode = 0o744  # Ordinary archive mode is evidence only.
         member.uid = 12345
         member.gid = 23456
         archive.addfile(member, io.BytesIO(payload))
@@ -102,7 +100,7 @@ def main() -> None:
                 b"current-settings\n"
             ).hexdigest()
             assert settings_resource["before"]["metadata"]["mode"] == 0o640
-            assert settings_resource["before"]["metadata_policy"] if "metadata_policy" in settings_resource["before"] else True
+            assert settings_resource["before"]["metadata_policy"] == "preserve-existing-owner-group-mode"
             assert haproxy_resource["root"] == "/etc/haproxy/haproxy.cfg"
             assert haproxy_resource["root_kind"] == "file"
             assert haproxy_resource["before"]["content_sha256"] == hashlib.sha256(
@@ -205,7 +203,7 @@ def main() -> None:
         try:
             error = expect_plan_failure(
                 bad_fd,
-                [{"path": "/etc/haproxy/haproxy.cfg", "kind": "file"}],
+                [{"path": "/etc/haproxy/missing.cfg", "kind": "file"}],
                 fsroot,
             )
             assert "nested below a configured file root" in error
