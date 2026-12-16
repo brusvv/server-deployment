@@ -41,4 +41,4 @@ jobs:
       - name: Check branch diff formatting
         run: |
           git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
-          git diff --check 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb...HEAD
+          git diff --check 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb HEAD
