@@ -1457,3 +1457,90 @@ Source/test HEAD: `8511c2ad966bd4523313a33074e53446bd9d3cee`.
 - Push Fast/static + Integration/filesystem passed (run [49689710866](https://github.com/brusvv/server-deployment/actions/runs/49689710866)); PR Fast/static + Integration/filesystem passed (run [49689722510](https://github.com/brusvv/server-deployment/actions/runs/49689722510)); Migration/API fixtures passed (run [49689722616](https://github.com/brusvv/server-deployment/actions/runs/49689722616)).
 
 The next implementation priority remains the multi-resource Client Whitelist update workflow: separately model local artifact and provenance-sidecar publication from the optional Remnawave template synchronization, and return explicit per-resource outcomes. Do not migrate its TUI entrypoint until partial-commit and recovery behavior are tested.
+
+
+## 45. Current branch audit and weighted completion refresh — exact source HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+This is the current implementation checkpoint and continuation plan. It supersedes earlier current-state metrics and percentages; all earlier sections remain historical evidence. See [the full branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md), [Management UI inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md), [Mutating action inventory](MUTATING_ACTION_INVENTORY.md), [GeoIP transaction design](GEOIP_CACHE_TRANSACTION_DESIGN.md) and [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md).
+
+### Verified branch and CI baseline
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Current source/test HEAD for this checkpoint: `2ca41cc3addb35bbd9dc5502fbb79154839df163`.
+- PR [#18](https://github.com/brusvv/server-deployment/pull/18): open, Draft, mergeable; base `feature/sni-cutover-manager-design`.
+- Exact-HEAD Push shell checks, Fast/static and Integration/filesystem: **PASS**, [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721).
+- Exact-HEAD PR shell checks, Fast/static and Integration/filesystem: **PASS**, [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857).
+- Exact-HEAD Remnawave user migration fixtures: **PASS**, [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881).
+
+These CI runs exercise the repository's configured static, unit, local-filesystem, pseudo-terminal, mocked integration, fault-injection and isolated HAProxy/Xray PROXY wire tests. They do not prove disposable-VM install/upgrade, live Panel API, live production Nginx/WEB cutover, live firewall application, real two-node cascade or real user traffic.
+
+### Current implementation facts
+
+**Management.** The action registry has 30 IDs (25 read-only, five mutating), and the handwritten Bash dispatcher has 30 allow-listed cases. The menu catalog has 60 logical rows / 56 action IDs: 32 shared-dispatcher rows and 28 legacy-direct rows. It contains 24 read-only, 35 mutating and one destructive row. All 24 read-only rows are shared-dispatcher; eight mutating rows (five action IDs, including four Generation-source menu entries) use the dispatcher; 27 mutating and one destructive row remain direct. The public management CLI exposes 25 unique read-only action IDs and no mutating action IDs. The target seven-area task navigation is not implemented; the home screen remains the legacy nine-choice menu. Registry/catalog JSON, the Bash dispatcher, CLI parser and screen handlers are still separately maintained.
+
+**Typed contracts and completed mutating slices.** `ActionPlan` versions and `ActionResult` provide typed targets, resource observations, per-resource ownership, config-file observations, digests and `PARTIAL` / `RECOVERY_REQUIRED` statuses. The accepted workflow pilots are Generation source selection, source override editing, pinned Generation/DLC preparation, GeoSite provider selection and journaled backup creation. They remain workflow-specific: DLC preparation has independent resource locks/results but no cross-resource atomic commit or durable operation journal; provider selection covers provider config plus override but not the generated Client Whitelist artifact or Panel sync.
+
+**Client Whitelist.** The local artifact + provenance pair has its own transaction and fault tests, and source reads have been hardened. The complete input set is not yet bound to one typed preview plan and retained lock lease through expansion/publication. Remnawave template synchronization is a separate side effect and is not yet reflected as a fully integrated per-resource outcome. Its menu update path remains legacy-direct.
+
+**GeoIP.** The typed Xray GeoIP provider validates Xray GeoIPList protobuf data, release assets, checksum metadata, tags and digest-bound preview. The private config/cache transaction has journal, rollback/recovery and substantial phase/fault-injection coverage. The new `GeoIPTransactionFS` now provides pinned no-follow directory FDs, descriptor-relative reads/writes/rename/unlink/lock/fsync, and the GeoIP module has testable descriptor-relative stage/journal writer helpers. However, the active apply/recovery lifecycle still uses path-based `Path` operations; the new helpers are not yet used by `apply_geoip_preview_plan()` or `recover_geoip_cache_transaction()`. Parent-component TOCTOU closure is therefore **not accepted**. GeoIP is not a management action, does not update the live Xray Resource Directory or Panel, and continues to report `runtime_active: false`.
+
+**Ingress.** HAProxy, MTProxyL and Xray have separate provider/inspection, offline-rendering, preflight and runtime-evidence checks. CI includes isolated real HAProxy and Xray PROXY Protocol wire acceptance. This does not establish a complete public :443 SNI cutover, live WEB/ACME/certificate lifecycle, all external-HAProxy modes, full VLESS/REALITY handshake, production Nginx client-IP preservation or actual traffic. WARP/MASQUE and cascade A→B likewise have local tests and design/adapter work, not live acceptance.
+
+**Ownership and backup.** Ownership ledger schema/store supports no-follow opens, identity/permission checks, flock, compare-and-swap and atomic fsync publication. This does not yet create a complete ownership trail from every resource creation/adoption path. Component removal inventories resources and fails closed before destructive side effects. Backup creation is journaled and archive-validated, but is a configured-files backup, not a whole-host image. Restore remains explicitly disabled before extraction until staged no-follow apply, rollback and recovery exist. Keep both gates closed.
+
+### Weighted readiness estimate
+
+Estimated overall architectural refactor readiness: **51% (uncertainty range 47–55%)**. This is a weighted engineering assessment, not a count of files, commits, lines or tests. Weights sum to 100%; each score reflects implementation, tests, integration in a user workflow and unresolved acceptance risk.
+
+| Engineering direction | Weight | Readiness | Weighted contribution | Main reason |
+|---|---:|---:|---:|---|
+| Architecture and layer boundaries | 10% | 55% | 5.50 | Meaningful module boundaries and adapters exist; orchestration, navigation and truth-source convergence remain partial. |
+| Shared contracts and models | 8% | 68% | 5.44 | Versioned plans, typed observations and per-resource outcomes exist; not every resource/action consumes them. |
+| Configuration and state management | 10% | 40% | 4.00 | Typed CAS pilots exist; legacy environment readers/writers and configuration ownership remain. |
+| Management UI/CLI convergence | 10% | 55% | 5.50 | Read-only paths are migrated and five mutation IDs have workflow pilots; catalog is metadata, navigation and parser/dispatcher convergence remain incomplete. |
+| Read-only actions | 6% | 95% | 5.70 | All catalogued read-only menu rows use the dispatcher and all 25 read-only IDs are CLI-routed; full state/visibility graph is not centralized. |
+| Mutating lifecycle | 12% | 43% | 5.16 | Five IDs registered and several safe vertical slices accepted; 27 mutating menu rows remain direct and there is no mutating CLI. |
+| Transactions and recovery | 12% | 55% | 6.60 | Several local transactions have journals, CAS, rollback and fault tests; Client Whitelist, DLC journaling, GeoIP FD integration and restore remain incomplete. |
+| Routing control plane | 10% | 42% | 4.20 | Provider selection, source preparation, Client Whitelist artifacts and typed GeoIP provider exist; one end-to-end compiler/deployer and complete Panel/runtime synchronization do not. |
+| Ingress and integrations | 8% | 45% | 3.60 | Inspectors, preflight/offline render and isolated wire tests exist; actual end-to-end public ingress and lifecycle acceptance remain. |
+| Ownership and security | 5% | 45% | 2.25 | Ledger store and fail-closed remover exist; creation/adoption/deletion are not connected by complete provenance. |
+| Backup and restore | 4% | 55% | 2.20 | Journaled validated create/list path; restore is disabled and backup scope is limited. |
+| Runtime acceptance | 5% | 15% | 0.75 | Repository CI and isolated protocol tests only; no disposable VM, live Panel/API, two-node cascade or real traffic proof. |
+| **Total** | **100%** |  | **50.90% ≈ 51%** | |
+
+The estimate moves from the previous approximate **50%** to **51%**, not by a large amount. The small gain recognizes the TUI recovery-result correction and additional tested descriptor-relative GeoIP primitives. It deliberately does not award full transaction-safety credit for the new GeoIP helpers because the active lifecycle still uses pathnames. The 71-commit distance from the prior source checkpoint is not a progress measure; many commits are documentation, tests and narrow hardening. Approximately **49% remains**; the uncertainty range corresponds to roughly 45–53% remaining.
+
+### Ordered continuation and dependency gates
+
+#### P0 — integrity and fail-closed safety
+
+1. **Finish GeoIP FD lifecycle migration.** Move lock acquisition/retention, journal reads/writes, target observations, backup and stage creation, target publication, rollback, recovery and bounded orphan cleanup into one `GeoIPTransactionFS` context. Keep it cohesive; no mixed pathname/dirfd mutation. Add substitution tests at each operation boundary, durability/read-back checks and FD-close tests for success, failure, contention and recovery-required. Then run all exact-HEAD CI workflows. This is the next code slice.
+2. **Preserve disabled destructive paths.** Do not enable component removal while ownership creation/adoption provenance is incomplete. Do not enable restore before staged no-follow extraction, transaction journal, rollback and recovery pass fault tests.
+3. **Protect ambiguous states.** No cleanup of uncertain stage/backup/journal evidence. Recovery-required must remain operator-visible and retries must re-observe the current resource state.
+
+#### P1 — complete user-visible resource workflows
+
+1. **Client Whitelist full plan.** Define typed observations for every input and source identity, parse and bind exact bytes/digests, acquire a deterministic lock lease through source expansion and local artifact+provenance publication, then verify read-back. Represent Remnawave template synchronization as a separate outcome with explicit `PARTIAL` semantics and recovery/retry. Only after fault/concurrency coverage should the menu action migrate to dispatcher.
+2. **Client protection lifecycle.** Separate enable, disable and reconcile; bind local artifact, subscription template and Panel/API effects to explicit resource outcomes. Do not conflate an artifact publication with successful Panel synchronization.
+3. **Source updates.** Turn schedule/run/approve/rollback into resource-specific plans bound to provider identity, candidate digest and current state, with confirmation, revalidation, transaction and recovery.
+4. **Ingress lifecycle acceptance.** Complete one specific supported path at a time (embedded HAProxy/MTProxyL/Xray/WEB first), preserving port ownership, PROXY sender/receiver compatibility, SNI precedence, certificates, service reload and rollback evidence. Do not claim external HAProxy parity until separately implemented and tested.
+5. **Ownership integration.** Record identities and ownership on resource creation/adoption paths before considering a safe component removal workflow.
+
+#### P2 — convergence after workflow safety
+
+1. Make registry/catalog/dispatcher/CLI contracts converge with generated or mechanically checked route maps; keep the current allow-list fail-closed while this work proceeds.
+2. Extract TUI state/visibility probes and policy from screen handlers, and implement the agreed task-oriented home navigation only after the backend action map is stable.
+3. Migrate remaining mutations individually after their own complete plan/confirm/revalidate/apply/verify/recovery lifecycle passes acceptance. Do not move them merely to improve dispatcher percentages.
+4. Finish configuration/state source-of-truth migration and remove obsolete readers/writers only after migration compatibility checks.
+
+#### P3 — UX, efficiency and technical debt
+
+1. Improve consistent result rendering, progress, help text and recovery instructions without hiding partial outcomes.
+2. Consolidate duplicated route/menu metadata and improve test diagnostics/runner output.
+3. Optimize only after measured evidence; avoid generic transaction engines where a narrow resource-specific implementation is easier to audit.
+
+#### Separate disposable-VM and live acceptance gate
+
+Repository CI must remain separate from deployment acceptance. Before a production rollout, run disposable-VM tests for Standard/Extended install, upgrade/idempotency, backup + restore + interrupted-restore recovery, HAProxy SNI/ACME/WEB service lifecycle, Xray/PROXY Protocol end-to-end and uninstall ownership boundaries. Then run live-but-nonproduction Panel/API tests, WARP/MASQUE egress, Remnawave template synchronization and a two-node Cascade A→B test with real VLESS/REALITY client traffic. Record the exact VM image, component versions, configs, logs and rollback outcome. No production VPS mutation is authorized by this roadmap.
+
+No branch merge is implied by these gates. The PR remains Draft until the relevant repository and runtime acceptance criteria are independently satisfied.
