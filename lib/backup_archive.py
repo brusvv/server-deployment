@@ -2,6 +2,7 @@
 """Validate backup archives and build a digest-bound manifest from an opened FD."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import stat
@@ -19,6 +20,7 @@ MAX_MEMBER_COUNT = 20_000
 MAX_TOTAL_FILE_BYTES = 4 * 1024 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 1024 * 1024 * 1024
 MAX_MEMBER_PATH_BYTES = 4096
+MAX_EXPANDED_ARCHIVE_BYTES = MAX_TOTAL_FILE_BYTES + MAX_MEMBER_COUNT * 8192 + 16 * 1024 * 1024
 READ_CHUNK_BYTES = 1024 * 1024
 MANIFEST_SCHEMA = 1
 
@@ -66,6 +68,35 @@ def _sha256_fd(fd: int, size: int) -> str:
     if os.pread(fd, 1, size):
         raise ArchiveValidationError("backup archive size changed while hashing")
     return digest.hexdigest()
+
+
+def _verify_gzip_stream_fd(fd: int) -> None:
+    """Read the entire gzip stream so CRC/trailer truncation cannot be skipped."""
+    try:
+        duplicate_fd = os.dup(fd)
+        raw = os.fdopen(duplicate_fd, "rb")
+    except OSError as exc:
+        raise ArchiveValidationError(f"Cannot duplicate archive for gzip integrity check: {exc}") from exc
+
+    expanded = 0
+    try:
+        with raw:
+            raw.seek(0)
+            with gzip.GzipFile(fileobj=raw, mode="rb") as stream:
+                while True:
+                    chunk = stream.read(READ_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    expanded += len(chunk)
+                    if expanded > MAX_EXPANDED_ARCHIVE_BYTES:
+                        raise ArchiveValidationError(
+                            "Expanded gzip stream exceeds the archive safety limit "
+                            f"({expanded} > {MAX_EXPANDED_ARCHIVE_BYTES} bytes)"
+                        )
+    except ArchiveValidationError:
+        raise
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+        raise ArchiveValidationError(f"Backup gzip stream is truncated or corrupt: {exc}") from exc
 
 
 def _check_destination_components(filesystem_root: Path, parts: tuple[str, ...]) -> None:
@@ -176,6 +207,7 @@ def inspect_archive_fd(
 
     signature_before = _stat_signature(before)
     archive_sha_before = _sha256_fd(archive_fd, before.st_size)
+    _verify_gzip_stream_fd(archive_fd)
     try:
         original_offset = os.lseek(archive_fd, 0, os.SEEK_CUR)
         duplicate_fd = os.dup(archive_fd)
