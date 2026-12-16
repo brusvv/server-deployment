@@ -103,3 +103,24 @@ Retain and adapt tests for:
 - Every transaction write follows the durability order above.
 - The complete fast/static and integration/filesystem suites pass on the same exact HEAD; migration fixtures also remain green.
 - No production host or runtime resource is modified.
+
+
+## Current implementation check — exact source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
+
+The current source extends the helper layer but does not change the lifecycle integration status:
+
+- `GeoIPTransactionFS` provides pinned state/routing/sources/cache/transaction directory FDs and descriptor-relative lock, bounded read, exclusive write, stat, rename, unlink, listing and fsync operations.
+- `geoip_cache.py` adds `_tx_write_stage(fs, ...)` and `_tx_write_journal(fs, ...)`. They stage private data in a selected pinned directory, fsync staged file and directory entry, publish the journal with descriptor-relative rename and fsync the published file and transaction directory.
+- `tests/geoip-provider.py` tests these helper paths, including read-back and injected rename failure while verifying the prior journal remains unchanged. It also covers path substitution after descriptor pinning, FIFO/nonblocking, lock ownership/link/mode, contention and descriptor-relative I/O.
+
+**The active transaction still does not call these helpers.** `apply_geoip_preview_plan()`, `recover_geoip_cache_transaction()`, `_recover_locked()`, `_lock()`, `_restore()`, stage/backup publication and orphan cleanup still use path-based `Path` and `os.replace` / path-based open, chmod, unlink and fsync. The new `GeoIPTransactionFS` is not yet a cohesive transaction context around those operations. No parent-component TOCTOU closure is accepted.
+
+### Next implementation gate
+
+Migrate the entire apply and recovery lifecycle in a single resource-specific change. Establish one `GeoIPTransactionFS` context before lock acquisition and retain it across journal parsing, target observation, backup/stage creation, PREPARED/APPLYING/COMMITTED publication, verification, rollback, recovery and bounded cleanup. No part of the active transaction may fall back to pathname resolution after the pinned context is established. Preserve all existing journal phase/fault semantics, exact fsync order, digest verification, owner/single-link/private checks, lock lifetime and evidence preservation.
+
+Required acceptance includes deterministic parent-directory replacement at lock/journal/target/backup/rollback/recovery/cleanup boundaries; read-back and fsync faults; concurrent apply/recovery exclusion; recovery idempotence; orphan-scan budget; and FD closure on every exit path. Run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows before designing a GeoIP action contract.
+
+Exact source/test HEAD CI: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS**. The tests validate the helper slice, not live Xray, Panel, Resource Directory or production. Keep `runtime_active: false`, with no GeoIP action, menu, CLI or production activation.
+
+See also the [current branch checkpoint](../../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md), [transaction design](../../07_repository_audit/GEOIP_CACHE_TRANSACTION_DESIGN.md) and [path-race operation audit](../../07_repository_audit/GEOIP_PATH_RACE_AUDIT.md).
