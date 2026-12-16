@@ -1065,6 +1065,60 @@ def recover_expansion_transaction(path: str | Path) -> dict[str, Any]:
     finally: fcntl.flock(fd,fcntl.LOCK_UN); os.close(fd)
 
 
+def render_expansion(
+    expanded: ExpandedClientList,
+    *,
+    generated_at: str | datetime,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    expected_manifest: dict | None = None,
+) -> tuple[bytes, bytes]:
+    """Render the exact artifact/sidecar byte pair without publishing either file."""
+    if isinstance(generated_at, datetime):
+        stamp = generated_at
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            raise DLCExpansionError("generated_at must be timezone-aware")
+        generated_at_text = stamp.isoformat()
+    elif isinstance(generated_at, str):
+        try:
+            stamp = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise DLCExpansionError("generated_at must be an ISO-8601 timestamp") from exc
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            raise DLCExpansionError("generated_at must include an explicit timezone")
+        generated_at_text = generated_at
+    else:
+        raise DLCExpansionError("generated_at must be an ISO-8601 string or datetime")
+
+    counts = {
+        "suffix_domains": len(expanded.suffix_domains),
+        "exact_domains": len(expanded.exact_domains),
+        "cidrs": len(expanded.networks),
+    }
+    _validate_expansion_provenance(
+        expanded.source_metadata,
+        suffix_count=counts["suffix_domains"],
+        exact_count=counts["exact_domains"],
+        cidr_count=counts["cidrs"],
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+        enforce_current_sources=expected_manifest is not None,
+    )
+    artifact_raw = expanded.render().encode("utf-8")
+    artifact_digest = hashlib.sha256(artifact_raw).hexdigest()
+    metadata = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist",
+        "generated_at": generated_at_text,
+        "output_sha256": artifact_digest,
+        "counts": counts,
+        "source": expanded.source_metadata,
+    }
+    sidecar_raw = (
+        json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\\n"
+    ).encode("utf-8")
+    return artifact_raw, sidecar_raw
+
+
 def write_expansion(
     path: str | Path,
     expanded: ExpandedClientList,
@@ -1081,11 +1135,13 @@ def write_expansion(
     for candidate in (output,sidecar):
         for component in (candidate,*candidate.parents):
             if component.is_symlink(): raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
-    counts={"suffix_domains":len(expanded.suffix_domains),"exact_domains":len(expanded.exact_domains),"cidrs":len(expanded.networks)}
-    _validate_expansion_provenance(expanded.source_metadata,suffix_count=counts["suffix_domains"],exact_count=counts["exact_domains"],cidr_count=counts["cidrs"],overrides_path=overrides_path,expected_manifest=expected_manifest,enforce_current_sources=expected_manifest is not None)
-    content=expanded.render().encode("utf-8"); digest=hashlib.sha256(content).hexdigest()
-    metadata={"schema_version":1,"kind":"server-deployment-client-whitelist","generated_at":datetime.now(timezone.utc).isoformat(),"output_sha256":digest,"counts":counts,"source":expanded.source_metadata}
-    sidecar_raw=(json.dumps(metadata,ensure_ascii=False,sort_keys=True,indent=2)+"\n").encode("utf-8")
+    content, sidecar_raw = render_expansion(
+        expanded,
+        generated_at=datetime.now(timezone.utc),
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+    )
+    digest = hashlib.sha256(content).hexdigest()
     output.parent.mkdir(parents=True,exist_ok=True,mode=0o700); os.chmod(output.parent,0o700)
     fd=_tx_lock(output); journal=_tx_journal_path(output)
     try:
