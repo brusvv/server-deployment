@@ -157,8 +157,8 @@ def _validate_restore_parent(
         not isinstance(path, str)
         or not path.startswith("/")
         or path == "/"
-        or "\\x00" in path
-        or "\\\\" in path
+        or chr(0) in path
+        or chr(92) in path
         or os.path.normpath(path) != path
     ):
         raise JournalError(f"restore journal record {record_number} has a non-canonical {label} path")
@@ -173,7 +173,11 @@ def _validate_restore_parent(
             raise JournalError(
                 f"restore journal record {record_number} has an invalid {label} identity field {field}"
             )
-    if identity["inode"] == 0 or identity["mode"] != 0o700:
+    if (
+        identity["inode"] == 0
+        or identity["mode"] != 0o700
+        or identity["uid"] != os.geteuid()
+    ):
         raise JournalError(f"restore journal record {record_number} has an unsafe {label} identity")
 
 
