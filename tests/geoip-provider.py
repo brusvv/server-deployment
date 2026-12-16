@@ -256,6 +256,15 @@ def _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir):
         os.chmod(directory, 0o700)
 
 
+_REAL_SCANDIR = os.scandir
+
+
+def _reject_path_scandir(path):
+    if isinstance(path, int):
+        return _REAL_SCANDIR(path)
+    raise AssertionError("pathname directory scan used")
+
+
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
@@ -291,7 +300,7 @@ with tempfile.TemporaryDirectory() as temp:
         patch.object(geoip_cache_module, "_write_journal", create=True, side_effect=AssertionError("legacy pathname journal used by apply")),
         patch.object(geoip_cache_module, "_restore", create=True, side_effect=AssertionError("legacy pathname restore used by apply")),
         patch.object(geoip_cache_module, "_cleanup", create=True, side_effect=AssertionError("legacy pathname cleanup used by apply")),
-        patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used by apply")),
+        patch.object(os, "scandir", new=_reject_path_scandir),
         patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used by apply")),
     ):
         result = apply_geoip_preview_plan(
@@ -719,13 +728,14 @@ with tempfile.TemporaryDirectory() as temp:
 
     real_list_names = GeoIPTransactionFS.list_names
 
-    def bounded_list_names(fs, directory):
+    def bounded_list_names(fs, directory, *, limit=None):
         if directory == "sources":
+            assert limit == geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED
             return [
                 *(f"unrelated-{i}" for i in range(geoip_cache_module._MAX_DIRECTORY_ENTRIES_SCANNED)),
                 late_candidate.name,
-            ]
-        return real_list_names(fs, directory)
+            ][:limit]
+        return real_list_names(fs, directory, limit=limit)
 
     with patch.object(GeoIPTransactionFS, "list_names", new=bounded_list_names):
         with GeoIPTransactionFS(root / "state") as fs:
@@ -3327,7 +3337,7 @@ with tempfile.TemporaryDirectory(prefix="geoip-public-recovery-dirfd-") as temp:
         patch.object(geoip_cache_module, "_lock", create=True, side_effect=AssertionError("legacy pathname lock used")),
         patch.object(geoip_cache_module, "_recover_locked", create=True, side_effect=AssertionError("legacy pathname recovery used")),
         patch.object(geoip_cache_module, "_cleanup_orphaned_stages", create=True, side_effect=AssertionError("legacy pathname orphan cleanup used")),
-        patch.object(os, "scandir", side_effect=AssertionError("pathname directory scan used")),
+        patch.object(os, "scandir", new=_reject_path_scandir),
         patch.object(Path, "lstat", side_effect=AssertionError("pathname lstat used")),
     ):
         result = recover_geoip_cache_transaction(
