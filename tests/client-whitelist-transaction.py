@@ -123,6 +123,7 @@ def setup_fixture(root: Path, *, panel_active: bool = False):
         "dlc.checkout_path": str(dlc_repo),
         "artifact.path": str(output),
         "lifecycle.state_path": str(lifecycle_state),
+        "ru_zone.lock_path": str(root / "state" / "routing" / "locks" / ".ru-zone.lock"),
         "panel.active": "true" if panel_active else "false",
         "panel.lifecycle_status": "ACTIVE" if panel_active else "OFF",
         "panel.delivery_fingerprint": "EXPLICIT_ALL_FIVE_FORMATS" if panel_active else "<none>",
