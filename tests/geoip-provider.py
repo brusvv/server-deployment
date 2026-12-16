@@ -2772,3 +2772,144 @@ for uncertain_phase in ("PREPARED", "APPLYING"):
                 "geoip-transactions", "geoip-cache.transaction.json",
                 limit=65536, label=f"journal after {uncertain_phase} recovery",
             ) is None
+
+
+# Full recovery after journal file-fsync and transaction-directory fsync uncertainty.
+# Each failure is injected after the new phase has been renamed into place, then
+# recovery is run with a fresh, unpatched filesystem context as after process restart.
+for uncertain_phase in ("PREPARED", "APPLYING"):
+    for failure_kind in ("file_fsync", "directory_fsync"):
+        with tempfile.TemporaryDirectory(
+            prefix=f"geoip-txfs-recover-{uncertain_phase.lower()}-{failure_kind}-",
+        ) as temp:
+            root = Path(temp)
+            state = root / "state"
+            state.mkdir(mode=0o700)
+            os.chmod(state, 0o700)
+            operation_id = (
+                ("1" if uncertain_phase == "PREPARED" else "2")
+                + ("a" if failure_kind == "file_fsync" else "b") * 31
+            )
+            originals = {
+                "config": b"fsync-original-provider-config",
+                "artifact": b"fsync-original-geoip-cache",
+            }
+            candidates = {
+                "config": b"fsync-candidate-provider-config",
+                "artifact": b"fsync-candidate-geoip-cache",
+            }
+            locations = {
+                "config": ("sources", "geoip-provider.yaml"),
+                "artifact": ("cache", "geoip.dat"),
+            }
+
+            with GeoIPTransactionFS(state) as fs:
+                entries = {}
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    old = originals[key]
+                    new = candidates[key]
+                    target_fd = fs.create_exclusive(directory, target_name)
+                    try:
+                        os.write(target_fd, old)
+                        os.fsync(target_fd)
+                    finally:
+                        os.close(target_fd)
+                    backup_name = _tx_write_backup(
+                        fs, directory, target_name, old, operation_id,
+                        expected_digest=hashlib.sha256(old).hexdigest(),
+                    )
+                    stage_name = _tx_write_stage(
+                        fs, directory, target_name, new, operation_id, "stage",
+                    )
+                    entries[key] = {
+                        "before_sha256": hashlib.sha256(old).hexdigest(),
+                        "after_sha256": hashlib.sha256(new).hexdigest(),
+                        "backup_name": backup_name,
+                        "stage_name": stage_name,
+                    }
+
+                document = _tx_test_document(
+                    state, operation_id, uncertain_phase,
+                    entries["config"], entries["artifact"],
+                )
+                if uncertain_phase == "APPLYING":
+                    for key in ("config", "artifact"):
+                        directory, target_name = locations[key]
+                        fs.replace(
+                            directory, entries[key]["stage_name"],
+                            directory, target_name,
+                        )
+                        fs.fsync_file(directory, target_name)
+                        fs.fsync_directory(directory)
+
+                injected = [False]
+                if failure_kind == "file_fsync":
+                    original_fsync = fs.fsync_file
+
+                    def fail_after_journal_rename(directory: str, name: str) -> None:
+                        if (
+                            directory == "geoip-transactions"
+                            and name == "geoip-cache.transaction.json"
+                            and not injected[0]
+                        ):
+                            injected[0] = True
+                            raise OSError("injected post-rename journal file-fsync uncertainty")
+                        original_fsync(directory, name)
+
+                    patcher = patch.object(fs, "fsync_file", side_effect=fail_after_journal_rename)
+                else:
+                    original_fsync_directory = fs.fsync_directory
+                    tx_directory_calls = [0]
+
+                    def fail_after_journal_rename_directory_fsync(directory: str) -> None:
+                        if directory == "geoip-transactions":
+                            tx_directory_calls[0] += 1
+                            # First call makes the journal stage durable. The second
+                            # follows rename and is the journal publication barrier.
+                            if tx_directory_calls[0] == 2 and not injected[0]:
+                                original_fsync_directory(directory)
+                                injected[0] = True
+                                raise OSError("injected post-rename journal directory-fsync uncertainty")
+                        original_fsync_directory(directory)
+
+                    patcher = patch.object(
+                        fs, "fsync_directory",
+                        side_effect=fail_after_journal_rename_directory_fsync,
+                    )
+
+                with patcher:
+                    try:
+                        _tx_write_journal(fs, document)
+                    except OSError:
+                        pass
+                    else:
+                        raise AssertionError(
+                            f"{uncertain_phase}/{failure_kind} journal fsync uncertainty was not surfaced"
+                        )
+
+                assert injected[0], f"{uncertain_phase}/{failure_kind} fault was not reached"
+                visible = fs.read_regular(
+                    "geoip-transactions", "geoip-cache.transaction.json",
+                    limit=65536, label=f"visible {uncertain_phase}/{failure_kind} journal",
+                )
+                assert json.loads(visible)["phase"] == uncertain_phase
+
+            # Reopen the pinned layout to model a fresh recovery process.
+            with GeoIPTransactionFS(state) as recovery_fs:
+                _tx_recover_locked(
+                    recovery_fs,
+                    Path(document["config_path"]),
+                    Path(document["artifact_path"]),
+                )
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    assert recovery_fs.read_regular(
+                        directory, target_name, limit=1024,
+                        label=f"{uncertain_phase}/{failure_kind} recovered {key}",
+                    ) == originals[key]
+                assert recovery_fs.read_regular(
+                    "geoip-transactions", "geoip-cache.transaction.json",
+                    limit=65536,
+                    label=f"{uncertain_phase}/{failure_kind} journal after recovery",
+                ) is None
