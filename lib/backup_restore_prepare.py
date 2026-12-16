@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from typing import Any
 
 from backup_operation_journal import (
@@ -17,10 +18,9 @@ from backup_operation_journal import (
     acquire_operation_lock,
     append_restore_event,
 )
-from backup_restore import RestoreStageError, STAGE_PREFIX, stage_archive_fd
+from backup_restore import STAGE_PREFIX, stage_archive_fd
 from backup_restore_plan import RestorePlanError, revalidate_restore_plan
 from backup_restore_snapshot import (
-    RestoreSnapshotError,
     SNAPSHOT_PREFIX,
     create_current_state_snapshot,
 )
