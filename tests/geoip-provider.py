@@ -1422,4 +1422,23 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-fsync-") as temp:
         else:
             raise AssertionError("GeoIP file fsync followed a symlink")
 
+# Nonblocking descriptor opens reject FIFOs without hanging the transaction.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-fifo-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        fifo_path = state / "routing" / "cache" / "blocked.fifo"
+        os.mkfifo(fifo_path, 0o600)
+        for operation in (
+            lambda: fs.read_regular("cache", "blocked.fifo", limit=64, label="FIFO probe"),
+            lambda: fs.fsync_file("cache", "blocked.fifo"),
+        ):
+            try:
+                operation()
+            except GeoIPFilesystemError:
+                pass
+            else:
+                raise AssertionError("GeoIP descriptor operation accepted a FIFO")
+
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
