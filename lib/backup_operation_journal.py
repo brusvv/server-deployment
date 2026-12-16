@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 EVENTS = {"started", "staging", "staged", "published", "verified", "failed", "interrupted", "ambiguous"}
-RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_phase", "restore_resource"}
+RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_stage", "restore_phase", "restore_resource"}
 RESTORE_PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
 RESTORE_RESOURCE_STEPS = {"apply_intent", "applied", "rollback_intent", "rolled_back", "recovery_required"}
 RESTORE_TERMINAL_PHASES = {"COMMITTED", "ROLLED_BACK"}
@@ -163,6 +163,14 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     event = item.get("event")
     if event == "restore_started":
         return
+    if event == "restore_stage":
+        if not isinstance(item.get("staged_manifest_sha256"), str) or not SHA_RE.fullmatch(item["staged_manifest_sha256"]):
+            raise JournalError(f"restore stage record {number} has an invalid staged_manifest_sha256")
+        for key in ("file_count", "total_file_bytes"):
+            value = item.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise JournalError(f"restore stage record {number} has invalid {key}")
+        return
     if event == "restore_snapshot":
         for key in ("snapshot_sha256", "snapshot_manifest_file_sha256"):
             if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
@@ -235,6 +243,7 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
         )
         identity = {key: events[0].get(key) for key in identity_keys}
         snapshot_seen = False
+        stage_seen = False
         phase: str | None = None
         terminal = False
         resource_steps: dict[int, str] = {}
@@ -259,11 +268,18 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                     raise JournalError(f"Restore operation {operation_id} has an out-of-order snapshot record")
                 snapshot_seen = True
                 continue
+            if event == "restore_stage":
+                if not snapshot_seen or stage_seen or phase is not None:
+                    raise JournalError(f"Restore operation {operation_id} has an out-of-order stage record")
+                if item["staged_manifest_sha256"] != identity["member_manifest_sha256"]:
+                    raise JournalError(f"Restore operation {operation_id} staged manifest differs from the approved archive manifest")
+                stage_seen = True
+                continue
             if event == "restore_phase":
                 next_phase = item["phase"]
                 if next_phase == "PREPARED":
-                    if not snapshot_seen or phase is not None:
-                        raise JournalError(f"Restore operation {operation_id} cannot enter PREPARED before snapshot verification")
+                    if not snapshot_seen or not stage_seen or phase is not None:
+                        raise JournalError(f"Restore operation {operation_id} cannot enter PREPARED before snapshot and staging verification")
                 elif next_phase == "APPLYING":
                     if phase not in ("PREPARED", "RECOVERY_REQUIRED"):
                         raise JournalError(f"Restore operation {operation_id} cannot enter APPLYING from {phase}")
