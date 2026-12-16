@@ -111,30 +111,6 @@ def _open_dir_chain(
         raise
 
 
-def _select_root(member_path: str, roots: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
-    for root in roots:
-        relative = root["relative"]
-        if root["kind"] == "file" and member_path.startswith(relative + "/"):
-            raise RestoreSnapshotError(f"archive member is nested below a configured file root: {member_path}")
-    exact_file = next(
-        (root for root in roots if root["kind"] == "file" and root["relative"] == member_path),
-        None,
-    )
-    if exact_file is not None:
-        return exact_file, []
-    matches = [
-        root for root in roots
-        if root["kind"] == "directory"
-        and (member_path == root["relative"] or member_path.startswith(root["relative"] + "/"))
-    ]
-    if not matches:
-        raise RestoreSnapshotError(f"resource is outside configured roots: {member_path}")
-    root = max(matches, key=lambda item: len(item["relative"]))
-    if member_path == root["relative"]:
-        return root, []
-    return root, member_path[len(root["relative"]) + 1:].split("/")
-
-
 def _same_metadata(actual: os.stat_result, expected: dict[str, Any], path: str) -> None:
     if _metadata(actual) != expected:
         raise RestoreSnapshotError(f"destination metadata/fingerprint changed since preview: {path}")
@@ -554,7 +530,9 @@ def create_current_state_snapshot(
             "verified": True,
             "retained": True,
         }
-    except RestoreSnapshotError:
+    except RestoreSnapshotError as exc:
+        if created and "evidence retained" not in str(exc):
+            raise RestoreSnapshotError(f"{exc} (private snapshot evidence retained)") from exc
         raise
     except (OSError, RestorePlanError, ValueError, TypeError) as exc:
         suffix = " (private snapshot evidence retained)" if created else ""
