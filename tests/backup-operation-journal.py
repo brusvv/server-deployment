@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from backup_operation_journal import append_restore_event, inspect_restore_operations
 HELPER = ROOT / "lib" / "backup_operation_journal.py"
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
 PLAN = "a" * 64
@@ -45,6 +47,25 @@ def append(state: Path, op: str, event: str, archive: Path, staging: Path | None
 
 def read_events(state: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in (state / "backup-operations.jsonl").read_text().splitlines()]
+
+
+def append_restore(state: Path, op: str, event: str, **details: object) -> None:
+    plan_digest = "d" * 64
+    archive_sha = "b" * 64
+    member_sha = "c" * 64
+    roots_sha = "e" * 64
+    append_restore_event(
+        state,
+        op,
+        event,
+        plan_digest,
+        archive_sha,
+        member_sha,
+        f".sd-restore-before-{op}",
+        f".sd-restore-{op}",
+        roots_sha,
+        **details,
+    )
 
 
 def reconcile(state: Path, backup: Path, *roots: Path, ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -105,6 +126,66 @@ def main() -> None:
         result = reconcile(state, backup, source, ok=False)
         assert "ambiguous=1" in result.stdout, result.stdout
         assert archive3.read_bytes() == b"do not delete", "ambiguous published archive was deleted"
+
+        # Restore operations share the JSONL journal but are not Backup
+        # publication records. Backup reconcile must preserve both pending
+        # Restore artifacts and return a non-zero quiescence status.
+        restore_op = "5" * 32
+        restore_snapshot = backup / f".sd-restore-before-{restore_op}"
+        restore_stage = backup / f".sd-restore-{restore_op}"
+        restore_snapshot.mkdir(mode=0o700)
+        restore_stage.mkdir(mode=0o700)
+        append_restore(state, restore_op, "restore_started")
+        append_restore(
+            state, restore_op, "restore_snapshot",
+            snapshot_sha256="f" * 64,
+            snapshot_manifest_file_sha256="1" * 64,
+            resource_count=2,
+            total_file_bytes=128,
+        )
+        append_restore(
+            state, restore_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=2,
+            total_file_bytes=96,
+        )
+        append_restore(state, restore_op, "restore_phase", phase="PREPARED")
+        restore_states = inspect_restore_operations(state)
+        assert restore_states[restore_op]["phase"] == "PREPARED"
+        assert restore_states[restore_op]["terminal"] is False
+        before_restore_reconcile = read_events(state)
+        pending_result = reconcile(state, backup, source, ok=False)
+        assert pending_result.returncode == 2, pending_result.stdout
+        assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
+        assert read_events(state) == before_restore_reconcile, "Backup reconcile modified Restore journal records"
+        assert restore_snapshot.is_dir(), "Backup reconcile deleted the Restore snapshot"
+        assert restore_stage.is_dir(), "Backup reconcile deleted the Restore staging tree"
+
+        # A terminal Restore operation is retained but no longer contributes
+        # to restore_pending.
+        terminal_op = "6" * 32
+        append_restore(state, terminal_op, "restore_started")
+        append_restore(
+            state, terminal_op, "restore_snapshot",
+            snapshot_sha256="2" * 64,
+            snapshot_manifest_file_sha256="3" * 64,
+            resource_count=1,
+            total_file_bytes=32,
+        )
+        append_restore(
+            state, terminal_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=1,
+            total_file_bytes=24,
+        )
+        append_restore(state, terminal_op, "restore_phase", phase="PREPARED")
+        append_restore(state, terminal_op, "restore_phase", phase="APPLYING")
+        append_restore(state, terminal_op, "restore_phase", phase="COMMITTED")
+        terminal_states = inspect_restore_operations(state)
+        assert terminal_states[terminal_op]["terminal"] is True
+        pending_result = reconcile(state, backup, source, ok=False)
+        assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
+        assert restore_snapshot.is_dir() and restore_stage.is_dir()
 
         # Incomplete final JSONL records fail closed; no cleanup or truncation occurs.
         journal = state / "backup-operations.jsonl"
