@@ -215,6 +215,12 @@ def preview_candidate(fixture):
         patch.object(pm, "_client_whitelist_candidate_context", return_value=ctx),
         patch.object(pm, "_current_client_whitelist_candidate_context", side_effect=lambda expected: expected),
         patch.object(pm, "verify_dlc_checkout", return_value=fixture["data_dir"]),
+        patch.object(pm, "_client_whitelist_git_context", return_value={
+            "origin": "https://github.com/v2fly/domain-list-community.git",
+            "head": fixture["manifest"]["dlc"]["commit"],
+            "branch": "<detached>",
+            "worktree": "clean",
+        }),
         patch.object(pm, "expand_client_whitelist", side_effect=fake_expand),
         patch.object(pm.whitelist_dlc_module, "render_expansion_candidate", return_value=(fixture["artifact_bytes"], fixture["sidecar_bytes"])),
         patch.object(pm, "_preview_candidate_panel", return_value={
