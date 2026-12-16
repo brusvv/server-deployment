@@ -74,7 +74,9 @@ Implement helpers that accept the single `fs` context and logical directory keys
 - [x] Add descriptor-relative journal read/write, target matching, backup publication, restore and safe resource cleanup primitives.
 - [x] Add an isolated `_tx_recover_locked(fs, config, artifact)` phase reconciler; it accepts one already-pinned filesystem context and does not acquire another lock.
 - [x] Cover `PREPARED` cleanup, `APPLYING` rollback, `COMMITTED` mismatch preservation and retry after terminal cleanup failure.
-- [ ] Complete fault-injection coverage for partial rollback, journal publication uncertainty and every cleanup boundary.
+- [x] Cover partial rollback where the first target is restored and the second restore publication fails; retry from `RECOVERY_REQUIRED` restores the complete pair while preserving recovery material.
+- [x] Cover journal replace that publishes and then reports failure, journal file-fsync failure after rename, and cleanup unlink followed by directory-fsync failure with idempotent retry.
+- [ ] Complete the remaining cleanup-boundary matrix (journal unlink/fsync, stage/restore cleanup, backup cleanup across both directories) and exercise full recovery decisions after each uncertain journal-publication outcome.
 - [ ] Integrate the recovery path only after the remaining crash matrix is green.
 
 The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
@@ -98,7 +100,9 @@ Retain and adapt tests for:
 - cleanup unlink failure after COMMITTED;
 - concurrent apply/recovery lock exclusion;
 - hard-linked journal and rollback backup rejection;
-- recovery retry after partial rollback;
+- recovery retry after partial rollback, including a failure after the first target has already been restored;
+- journal publication uncertainty when replace reports failure after publishing, and when file fsync fails after rename;
+- cleanup unlink followed by directory-fsync failure (retry must be idempotent);
 - terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
 - process interruption at every durable boundary.
