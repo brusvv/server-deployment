@@ -493,7 +493,18 @@ def inspect_restore_operation(
                 snapshot_identity,
                 "snapshot",
             )
-            os.close(final_snapshot_fd)
+            try:
+                final_snapshot_result = _verify_snapshot(final_snapshot_fd, snapshot_event, plan)
+                if (
+                    final_snapshot_result["snapshot_sha256"] != snapshot_result["snapshot_sha256"]
+                    or final_snapshot_result["manifest_file_sha256"] != snapshot_result["manifest_file_sha256"]
+                    or final_snapshot_result["total_file_bytes"] != snapshot_result["total_file_bytes"]
+                ):
+                    raise RestoreRecoveryInspectionError(
+                        "snapshot evidence changed during recovery inspection"
+                    )
+            finally:
+                os.close(final_snapshot_fd)
 
         if stage_event is not None:
             stage_identity = _validate_identity(
@@ -538,7 +549,25 @@ def inspect_restore_operation(
                 stage_identity,
                 "staging",
             )
-            os.close(final_staging_fd)
+            try:
+                final_file_count, final_total_bytes = _verify_stage_directory(
+                    final_staging_fd,
+                    expected_tree,
+                    device=os.fstat(final_staging_fd).st_dev,
+                )
+                if (
+                    final_file_count != file_count
+                    or final_total_bytes != total_bytes
+                ):
+                    raise RestoreRecoveryInspectionError(
+                        "staging evidence changed during recovery inspection"
+                    )
+            except (OSError, RestoreStageError) as exc:
+                raise RestoreRecoveryInspectionError(
+                    f"staging tree changed or failed second verification: {exc}"
+                ) from exc
+            finally:
+                os.close(final_staging_fd)
 
         # Re-open both absolute parent paths at the end so a parent substitution
         # during this read-only inspection is also detected.
@@ -562,6 +591,18 @@ def inspect_restore_operation(
         )
         if not final_plan.get("revalidated") or final_plan.get("plan_sha256") != plan.get("plan_sha256"):
             raise RestoreRecoveryInspectionError("destination plan changed during artifact inspection")
+
+        try:
+            final_states = inspect_restore_operations(state_dir)
+        except (JournalError, OSError) as exc:
+            raise RestoreRecoveryInspectionError(
+                f"cannot re-read Restore journal after artifact inspection: {exc}"
+            ) from exc
+        final_state = final_states.get(operation_id)
+        if final_state is None or final_state.get("events") != events:
+            raise RestoreRecoveryInspectionError(
+                "Restore journal changed while artifact inspection was in progress"
+            )
 
         snapshot_ok = snapshot_result is not None
         stage_ok = stage_result is not None
