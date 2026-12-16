@@ -84,7 +84,7 @@ class FileFingerprint:
             raise CandidateError("fingerprint path must be absolute and normalized")
         if any(part in {".", ".."} for part in self.path.split("/")):
             raise CandidateError("fingerprint path must not contain dot components")
-        if self.state not in {"present", "absent"}:
+        if not isinstance(self.state, str) or self.state not in {"present", "absent"}:
             raise CandidateError("fingerprint state is invalid")
         values = (
             self.sha256, self.size_bytes, self.mode, self.device, self.inode,
@@ -261,11 +261,11 @@ class ClientWhitelistCandidate:
             context_keys.append(item[0])
         if context_keys != sorted(context_keys) or len(context_keys) != len(set(context_keys)):
             raise CandidateError("candidate context keys must be unique and sorted")
-        if not _SHA256_RE.fullmatch(self.artifact_sha256):
+        if not isinstance(self.artifact_sha256, str) or not _SHA256_RE.fullmatch(self.artifact_sha256):
             raise CandidateError("candidate artifact digest is invalid")
-        if not _SHA256_RE.fullmatch(self.sidecar_sha256):
+        if not isinstance(self.sidecar_sha256, str) or not _SHA256_RE.fullmatch(self.sidecar_sha256):
             raise CandidateError("candidate sidecar digest is invalid")
-        if not _SHA256_RE.fullmatch(self.plan_sha256):
+        if not isinstance(self.plan_sha256, str) or not _SHA256_RE.fullmatch(self.plan_sha256):
             raise CandidateError("candidate plan digest is invalid")
         if not isinstance(self.artifact_b64, str) or not isinstance(self.sidecar_b64, str):
             raise CandidateError("candidate publication bytes must use base64 strings")
@@ -327,9 +327,10 @@ class ClientWhitelistCandidate:
         created_at: str | None = None,
         context: Mapping[str, str] | Iterable[tuple[str, str]] = (),
     ) -> "ClientWhitelistCandidate":
-        items = tuple(sorted(observations, key=lambda item: item.resource_id))
-        if not items or any(not isinstance(item, FileFingerprint) for item in items):
+        raw_items = tuple(observations)
+        if not raw_items or any(not isinstance(item, FileFingerprint) for item in raw_items):
             raise CandidateError("candidate observations must contain file fingerprints")
+        items = tuple(sorted(raw_items, key=lambda item: item.resource_id))
         if len({item.resource_id for item in items}) != len(items):
             raise CandidateError("candidate observations contain duplicate resource IDs")
         if not isinstance(artifact_bytes, bytes) or not artifact_bytes:
@@ -340,7 +341,10 @@ class ClientWhitelistCandidate:
             raise CandidateError("candidate publication bytes exceed the size limit")
         op = operation_id or secrets.token_hex(16)
         timestamp = created_at or datetime.now(timezone.utc).isoformat()
-        context_items = tuple(sorted(context.items() if isinstance(context, Mapping) else context))
+        try:
+            context_items = tuple(sorted(context.items() if isinstance(context, Mapping) else context))
+        except (TypeError, ValueError) as exc:
+            raise CandidateError("candidate context must be a mapping or key/value pairs") from exc
         values = {
             "schema_version": SCHEMA_VERSION,
             "kind": KIND,
@@ -548,6 +552,17 @@ def persist_candidate(path: str | Path, candidate: ClientWhitelistCandidate) -> 
 def load_candidate(path: str | Path) -> ClientWhitelistCandidate:
     """Load and validate a previously persisted, immutable candidate."""
     target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    try:
+        parent_info = target.parent.stat()
+    except OSError as exc:
+        raise CandidateError(f"cannot inspect persisted candidate directory {target.parent}: {exc}") from exc
+    if (
+        not stat.S_ISDIR(parent_info.st_mode)
+        or stat.S_IMODE(parent_info.st_mode) != 0o700
+        or parent_info.st_uid != os.geteuid()
+    ):
+        raise CandidateError("persisted candidate directory must be owned by the current operator with mode 0700")
     raw = _read_private_candidate(target)
     try:
         document = json.loads(raw.decode("utf-8"))
