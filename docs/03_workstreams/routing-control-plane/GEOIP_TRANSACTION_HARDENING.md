@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: descriptor-relative filesystem primitives are implemented and regression-tested; the GeoIP cache transaction lifecycle is **not yet migrated**. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
+> Status: isolated descriptor-relative journal, matching, backup, restore, cleanup and recovery helpers are implemented with focused regression coverage. The public GeoIP cache transaction lifecycle is **not yet migrated**; locking, layout validation, apply, orphan cleanup and public recovery remain pathname-based. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
 
 ## Scope
 
@@ -22,7 +22,8 @@ At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
 - The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
-- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout apply/recovery. The new filesystem abstraction is not yet used by the transaction lifecycle.
+- The branch now contains isolated descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation. They are intentionally not called by the public transaction entry points.
+- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout public apply/recovery. The new helpers have not yet been integrated into the transaction lifecycle, and locking migration remains pending.
 
 ## Non-negotiable transaction invariants
 
@@ -62,15 +63,29 @@ Target layout validation must be split into a pure lexical/plan validation stage
 
 ### 1. Add missing descriptor primitives and focused tests
 
+- [x] Verify constructor traversal remains anchored to the pinned state-root FD if its pathname is replaced before opening `routing`; verify a failed partial `GeoIPTransactionFS` initialization closes every acquired child descriptor.
+- [x] Apply the private-directory owner/mode policy when the requested path is `/` itself; the empty component walk must not bypass final-component validation. Add a regression test for `open_directory('/', private=True)`.
 Only add primitives that the transaction implementation needs (for example safe mode validation or a bounded regular-file metadata helper). Each primitive must have tests for symlink, FIFO, hard-link and pathname replacement behavior where applicable.
 
 ### 2. Introduce descriptor-relative journal/stage helpers
 
 Implement helpers that accept the single `fs` context and logical directory keys. Keep serialization/schema validation separate from I/O. Preserve journal publication uncertainty handling: after a failed PREPARED publication, inspect through the same pinned tx directory; if uncertain, preserve all candidate stages and backups.
 
-### 3. Migrate recovery and cleanup
+### 3. Build and validate an isolated recovery path
 
-Migrate journal reading, target matching, rollback restore, orphan cleanup and cleanup to descriptor-relative operations. Recovery must not instantiate a second filesystem context or reacquire a different lock.
+- [x] Add descriptor-relative journal read/write, target matching, backup publication, restore and safe resource cleanup primitives.
+- [x] Add an isolated `_tx_recover_locked(fs, config, artifact)` phase reconciler; it accepts one already-pinned filesystem context and does not acquire another lock.
+- [x] Cover `PREPARED` cleanup, `APPLYING` rollback, `COMMITTED` mismatch preservation and retry after terminal cleanup failure.
+- [x] Cover partial rollback where the first target is restored and the second restore publication fails; retry from `RECOVERY_REQUIRED` restores the complete pair while preserving recovery material.
+- [x] Cover journal replace that publishes and then reports failure, journal file-fsync failure after rename, and cleanup unlink followed by directory-fsync failure with idempotent retry.
+- [x] Cover the full terminal-recovery path when backup unlink succeeds but directory fsync fails: keep the `ROLLED_BACK` journal and complete cleanup on retry.
+- [x] Complete cleanup-boundary coverage for stage and restore unlink/fsync uncertainty, backup cleanup in both target directories, and final journal unlink/fsync uncertainty. Confirm retries are idempotent and journal removal occurs only after all transaction resources have been processed.
+- [x] Exercise full recovery decisions after uncertain PREPARED and APPLYING journal publication where rename succeeded but the writer reported failure: PREPARED discards uncommitted resources; APPLYING restores both original targets from backups.
+- [x] Extend uncertain PREPARED/APPLYING publication coverage to journal file-fsync and transaction-directory fsync failures; reopen `GeoIPTransactionFS` before recovery to model process restart and verify both targets plus journal cleanup.
+- [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
+- [ ] Integrate the recovery path only after the remaining crash matrix is green.
+
+The helper is not connected to `recover_geoip_cache_transaction()` or `apply_geoip_preview_plan()`. Orphan cleanup and locking are still pathname-based.
 
 ### 4. Migrate apply
 
@@ -91,7 +106,12 @@ Retain and adapt tests for:
 - cleanup unlink failure after COMMITTED;
 - concurrent apply/recovery lock exclusion;
 - hard-linked journal and rollback backup rejection;
-- recovery retry after partial rollback;
+- recovery retry after partial rollback, including a failure after the first target has already been restored;
+- journal publication uncertainty when replace reports failure after publishing, when file fsync fails after rename, and when transaction-directory fsync fails after rename;
+- full PREPARED/APPLYING recovery after post-rename journal file-fsync and directory-fsync uncertainty, using a fresh pinned filesystem context;\n- process-restart recovery after APPLYING publication at each first-target mutation boundary (before replace, after replace/before journal update, after journal update);\n- full descriptor-relative PREPARED/APPLYING recovery after replace-after-publication uncertainty;
+- cleanup unlink followed by directory-fsync failure for stage, restore and backup resources (retry must be idempotent);\n- backup cleanup fsync uncertainty independently in both `sources` and `cache`;\n- final journal unlink followed by transaction-directory fsync failure, proving journal removal is the final cleanup boundary;
+- full `ROLLED_BACK` recovery retry after a backup was unlinked but its directory fsync reported failure;
+- terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
 - process interruption at every durable boundary.
 

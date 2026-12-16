@@ -18,7 +18,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing.geoip_cache import _cleanup_orphaned_stages  # noqa: E402
 import routing.geoip_fs as geoip_fs_module  # noqa: E402
-from routing.geoip_cache import _tx_write_journal, _tx_write_stage  # noqa: E402
+from routing.geoip_cache import (  # noqa: E402
+    GeoIPRecoveryRequired, _tx_cleanup_resource, _tx_matches, _tx_recover_locked, _tx_restore, _tx_write_backup,
+    _tx_write_journal, _tx_write_stage,
+)
 from routing.geoip_fs import (  # noqa: E402
     GeoIPFilesystemError, GeoIPTransactionFS, open_child_directory, open_directory,
 )
@@ -1202,6 +1205,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal.exists()
 
 
+# The filesystem root is also the final component when used as a path.
+# It must not bypass private-directory validation merely because the walk is empty.
+try:
+    open_directory(Path("/"), private=True)
+except GeoIPFilesystemError:
+    pass
+else:
+    raise AssertionError("GeoIP private-directory validation accepted the filesystem root")
+
+
 # Descriptor-relative traversal pins the directory inode across pathname swaps.
 with tempfile.TemporaryDirectory(prefix="geoip-dirfd-") as temp:
     root = Path(temp)
@@ -1260,6 +1273,79 @@ with tempfile.TemporaryDirectory(prefix="geoip-child-dirfd-") as temp:
             os.close(child_fd)
         os.close(parent_fd)
 
+
+
+# Replacing the state-root pathname after its FD is pinned must not redirect
+# constructor traversal into the replacement directory.
+with tempfile.TemporaryDirectory(prefix="geoip-root-swap-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    pinned_state = root / "state-pinned"
+    outside = root / "outside"
+    state.mkdir(mode=0o700)
+    outside.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    os.chmod(outside, 0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    swapped = [False]
+
+    def swap_state_before_routing(parent_fd, name, **kwargs):
+        if name == "routing" and not swapped[0]:
+            state.rename(pinned_state)
+            state.symlink_to(outside, target_is_directory=True)
+            swapped[0] = True
+        return original_open_child(parent_fd, name, **kwargs)
+
+    with patch.object(
+        geoip_fs_module, "open_child_directory",
+        side_effect=swap_state_before_routing,
+    ):
+        with GeoIPTransactionFS(state) as fs:
+            probe_fd = fs.create_exclusive("cache", "root-swap-probe")
+            os.close(probe_fd)
+
+    assert swapped[0]
+    assert (pinned_state / "routing" / "cache" / "root-swap-probe").is_file()
+    assert not (outside / "routing").exists()
+
+
+# A failed constructor must close every descriptor acquired before the failure.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-init-failure-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    acquired_fds = []
+    calls = [0]
+
+    def fail_during_child_open(parent_fd, name, **kwargs):
+        calls[0] += 1
+        if calls[0] == 3:
+            raise GeoIPFilesystemError("injected constructor child-open failure")
+        child_fd = original_open_child(parent_fd, name, **kwargs)
+        acquired_fds.append(child_fd)
+        return child_fd
+
+    try:
+        with patch.object(
+            geoip_fs_module, "open_child_directory",
+            side_effect=fail_during_child_open,
+        ):
+            GeoIPTransactionFS(state)
+    except GeoIPFilesystemError as exc:
+        assert "injected constructor" in str(exc)
+    else:
+        raise AssertionError("GeoIP transaction filesystem accepted injected initialization failure")
+
+    assert len(acquired_fds) == 2
+    for acquired_fd in acquired_fds:
+        try:
+            os.fstat(acquired_fd)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("GeoIP transaction filesystem leaked a descriptor after initialization failure")
 
 
 # One transaction context pins routing and all managed child directories.
@@ -1587,6 +1673,21 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
             "geoip-transactions", "geoip-cache.transaction.json",
             limit=64 * 1024, label="descriptor journal", require_private=True,
         ) == expected
+        # The production journal reader can consume the same pinned directory FD.
+        from routing.geoip_cache import _journal_read
+        full_document = {
+            "schema_version": 1,
+            "kind": "server-deployment-geoip-cache-transaction",
+            "operation_id": operation_id,
+            "phase": "PREPARED",
+            "config_path": str(state / "routing" / "sources" / "geoip-provider.yaml"),
+            "artifact_path": str(state / "routing" / "cache" / "geoip.dat"),
+            "config": {"before_sha256": "absent", "after_sha256": "0" * 64, "backup_name": None, "stage_name": ".geoip-provider.yaml." + operation_id + ".stage.12345678"},
+            "artifact": {"before_sha256": "absent", "after_sha256": "1" * 64, "backup_name": None, "stage_name": ".geoip.dat." + operation_id + ".stage.12345678"},
+        }
+        _tx_write_journal(fs, full_document)
+        journal_path = state / "routing" / "geoip-transactions" / "geoip-cache.transaction.json"
+        assert _journal_read(journal_path, Path(full_document["config_path"]), Path(full_document["artifact_path"]), fs=fs) == full_document
         journal_path = state / "routing" / "geoip-transactions" / "geoip-cache.transaction.json"
         assert journal_path.stat().st_mode & 0o777 == 0o600
 
@@ -1610,3 +1711,1397 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-") as temp:
         assert any(name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.") for name in names)
 
 print("GeoIP descriptor-relative filesystem traversal tests passed.")
+
+
+
+
+# Journal publication can succeed before replace reports an uncertain failure.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-publish-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "d" * 32
+    prepared = {
+        "schema_version": 1, "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id, "phase": "PREPARED",
+    }
+    applying = dict(prepared, phase="APPLYING")
+    with GeoIPTransactionFS(state) as fs:
+        _tx_write_journal(fs, prepared)
+        original_replace = fs.replace
+        injected = [False]
+
+        def replace_then_raise(
+            source_directory: str, source_name: str,
+            target_directory: str, target_name: str,
+        ) -> None:
+            original_replace(source_directory, source_name, target_directory, target_name)
+            if target_name == "geoip-cache.transaction.json" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-publication journal replace uncertainty")
+
+        with patch.object(fs, "replace", side_effect=replace_then_raise):
+            try:
+                _tx_write_journal(fs, applying)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("journal writer ignored post-publication replace failure")
+
+        assert injected[0]
+        published = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after uncertain replace",
+        )
+        assert json.loads(published)["phase"] == "APPLYING"
+        # Publication has happened, so the stage name must no longer exist.
+        assert not any(
+            name.startswith(f".geoip-cache.transaction.json.{operation_id}.journal.")
+            for name in fs.list_names("geoip-transactions")
+        )
+
+
+# A journal file-fsync failure after rename leaves the new journal visible and intact.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-fsync-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "e" * 32
+    prepared = {
+        "schema_version": 1, "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id, "phase": "PREPARED",
+    }
+    applying = dict(prepared, phase="APPLYING")
+    with GeoIPTransactionFS(state) as fs:
+        _tx_write_journal(fs, prepared)
+        original_fsync_file = fs.fsync_file
+        injected = [False]
+
+        def fail_journal_fsync(directory: str, name: str) -> None:
+            if directory == "geoip-transactions" and name == "geoip-cache.transaction.json" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-rename journal file fsync failure")
+            original_fsync_file(directory, name)
+
+        with patch.object(fs, "fsync_file", side_effect=fail_journal_fsync):
+            try:
+                _tx_write_journal(fs, applying)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("journal writer ignored post-rename file-fsync failure")
+        assert injected[0]
+        published = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after file-fsync uncertainty",
+        )
+        assert json.loads(published)["phase"] == "APPLYING"
+
+
+# Cleanup unlink followed by directory-fsync failure is idempotently retryable.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-cleanup-fsync-uncertain-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "f" * 32
+    resource_name = f".geoip.dat.{operation_id}.backup"
+    with GeoIPTransactionFS(state) as fs:
+        fd = fs.create_exclusive("cache", resource_name)
+        try:
+            os.write(fd, b"cleanup material")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_cleanup_dir_fsync(directory: str) -> None:
+            if directory == "cache" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected cleanup directory-fsync failure")
+            original_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_cleanup_dir_fsync):
+            try:
+                _tx_cleanup_resource(fs, "cache", "geoip.dat", resource_name)
+            except OSError:
+                pass
+            else:
+                raise AssertionError("cleanup ignored post-unlink directory-fsync failure")
+        assert injected[0]
+        assert fs.read_regular(
+            "cache", resource_name, limit=1024, label="unlinked cleanup resource",
+        ) is None
+        # The retry sees the resource already absent and safely returns False.
+        assert _tx_cleanup_resource(fs, "cache", "geoip.dat", resource_name) is False
+
+
+# Descriptor-relative backup publication and restore stay on the pinned target directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-restore-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    old_bytes = b"previous-geoip-content"
+    operation_id = "b" * 32
+    with GeoIPTransactionFS(state) as fs:
+        target_dir = state / "routing" / "cache"
+        target_dir.rename(state / "routing" / "cache-pinned")
+        (state / "routing" / "cache").symlink_to(root, target_is_directory=True)
+
+        backup_name = _tx_write_backup(
+            fs, "cache", "geoip.dat", old_bytes, operation_id,
+            expected_digest=hashlib.sha256(old_bytes).hexdigest(),
+        )
+        assert backup_name == f".geoip.dat.{operation_id}.backup"
+        assert (state / "routing" / "cache-pinned" / backup_name).read_bytes() == old_bytes
+        assert not (root / backup_name).exists()
+
+        # Simulate a published candidate, then restore the verified backup.
+        candidate_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(candidate_fd, b"candidate")
+            os.fsync(candidate_fd)
+        finally:
+            os.close(candidate_fd)
+        _tx_restore(
+            fs, "cache", "geoip.dat",
+            {"before_sha256": hashlib.sha256(old_bytes).hexdigest(), "backup_name": backup_name},
+            limit=1024,
+        )
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="restored cache",
+        ) == old_bytes
+        assert fs.read_regular(
+            "cache", backup_name, limit=1024, label="retained backup",
+            require_private=True,
+        ) == old_bytes
+
+        try:
+            _tx_write_backup(
+                fs, "cache", "geoip.dat", old_bytes, operation_id,
+                expected_digest=hashlib.sha256(old_bytes).hexdigest(),
+            )
+        except GeoIPRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("GeoIP backup writer replaced an existing deterministic backup")
+
+# Backup restore rejects symlink and hard-link aliases instead of consuming them.
+for alias_kind in ("symlink", "hardlink"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-backup-{alias_kind}-") as temp:
+        state = Path(temp) / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        with GeoIPTransactionFS(state) as fs:
+            backup_name = ".geoip.dat." + "c" * 32 + ".backup"
+            backup_path = state / "routing" / "cache" / backup_name
+            outside = Path(temp) / "outside-backup"
+            outside.write_bytes(b"trusted-looking-backup")
+            os.chmod(outside, 0o600)
+            if alias_kind == "symlink":
+                backup_path.symlink_to(outside)
+            else:
+                backup_path.write_bytes(outside.read_bytes())
+                os.chmod(backup_path, 0o600)
+                os.link(backup_path, Path(temp) / "backup-hardlink-alias")
+            try:
+                _tx_restore(
+                    fs, "cache", "geoip.dat",
+                    {
+                        "before_sha256": hashlib.sha256(b"trusted-looking-backup").hexdigest(),
+                        "backup_name": backup_name,
+                    },
+                    limit=1024,
+                )
+            except (GeoIPFilesystemError, GeoIPRecoveryRequired, OSError):
+                pass
+            else:
+                raise AssertionError(f"GeoIP restore accepted a {alias_kind} backup alias")
+
+# Restoring a target that was absent before the transaction removes it via the pinned FD.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-absent-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, b"new config")
+        finally:
+            os.close(target_fd)
+        _tx_restore(
+            fs, "sources", "geoip-provider.yaml",
+            {"before_sha256": "absent", "backup_name": None},
+            limit=1024,
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="absent rollback target",
+        ) is None
+
+
+
+# Fault injection: a failed backup rename removes only its private temporary stage.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-rename-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        with patch.object(fs, "replace", side_effect=OSError("injected backup rename failure")):
+            try:
+                _tx_write_backup(
+                    fs, "cache", "geoip.dat", b"old",
+                    "d" * 32, expected_digest=hashlib.sha256(b"old").hexdigest(),
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP backup writer ignored an injected rename failure")
+        names = fs.list_names("cache")
+        assert not any(name.endswith(".backup") for name in names)
+        assert not any(".stage." in name for name in names)
+
+# Fault injection: failure after backup rename preserves the now-published backup.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-backup-fsync-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        real_fsync_directory = fs.fsync_directory
+        calls = [0]
+
+        def fail_second_directory_fsync(directory: str) -> None:
+            calls[0] += 1
+            if calls[0] == 2:
+                raise OSError("injected post-rename directory fsync failure")
+            real_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_second_directory_fsync):
+            try:
+                _tx_write_backup(
+                    fs, "cache", "geoip.dat", b"old",
+                    "e" * 32, expected_digest=hashlib.sha256(b"old").hexdigest(),
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP backup writer ignored an injected fsync failure")
+        backup_name = f".geoip.dat.{'e' * 32}.backup"
+        assert fs.read_regular(
+            "cache", backup_name, limit=16, label="uncertain backup",
+            require_private=True,
+        ) == b"old"
+
+# Fault injection: restore publication that succeeds before directory fsync failure
+# leaves the restored target readable and does not delete the only backup.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-restore-fsync-fault-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        old = b"original"
+        operation_id = "f" * 32
+        backup_name = _tx_write_backup(
+            fs, "cache", "geoip.dat", old, operation_id,
+            expected_digest=hashlib.sha256(old).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(target_fd, b"candidate")
+        finally:
+            os.close(target_fd)
+        real_fsync_directory = fs.fsync_directory
+        calls = [0]
+
+        def fail_second_restore_fsync(directory: str) -> None:
+            calls[0] += 1
+            if calls[0] == 2:
+                raise OSError("injected restore directory fsync failure")
+            real_fsync_directory(directory)
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_second_restore_fsync):
+            try:
+                _tx_restore(
+                    fs, "cache", "geoip.dat",
+                    {"before_sha256": hashlib.sha256(old).hexdigest(), "backup_name": backup_name},
+                    limit=1024,
+                )
+            except OSError:
+                pass
+            else:
+                raise AssertionError("GeoIP restore ignored an injected post-publication fsync failure")
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="uncertain restored target",
+        ) == old
+        assert fs.read_regular(
+            "cache", backup_name, limit=1024, label="retained restore backup",
+            require_private=True,
+        ) == old
+
+
+
+# Descriptor-relative transaction cleanup is idempotent and refuses aliases.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-cleanup-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    with GeoIPTransactionFS(state) as fs:
+        stage_name = _tx_write_stage(
+            fs, "cache", "geoip.dat", b"staged",
+            "9" * 32, "stage",
+        )
+        cache_dir = state / "routing" / "cache"
+        cache_dir.rename(state / "routing" / "cache-pinned")
+        (state / "routing" / "cache").symlink_to(root, target_is_directory=True)
+        assert _tx_cleanup_resource(
+            fs, "cache", "geoip.dat", stage_name,
+        ) is True
+        assert _tx_cleanup_resource(
+            fs, "cache", "geoip.dat", stage_name,
+        ) is False
+        assert not (state / "routing" / "cache-pinned" / stage_name).exists()
+        assert not (root / stage_name).exists()
+
+for alias_kind in ("symlink", "hardlink"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-cleanup-{alias_kind}-") as temp:
+        state = Path(temp) / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        with GeoIPTransactionFS(state) as fs:
+            resource_name = ".geoip.dat." + "8" * 32 + ".backup"
+            resource = state / "routing" / "cache" / resource_name
+            outside = Path(temp) / "outside-cleanup"
+            outside.write_bytes(b"do-not-delete")
+            os.chmod(outside, 0o600)
+            if alias_kind == "symlink":
+                resource.symlink_to(outside)
+            else:
+                resource.write_bytes(outside.read_bytes())
+                os.chmod(resource, 0o600)
+                os.link(resource, Path(temp) / "cleanup-hardlink-alias")
+            try:
+                _tx_cleanup_resource(
+                    fs, "cache", "geoip.dat", resource_name,
+                )
+            except (GeoIPRecoveryRequired, OSError):
+                pass
+            else:
+                raise AssertionError(f"GeoIP cleanup accepted a {alias_kind} resource")
+            assert outside.read_bytes() == b"do-not-delete"
+
+
+
+# Descriptor-relative target matching remains bound to the pinned directory.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-matches-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    original = b"pinned target bytes"
+    with GeoIPTransactionFS(state) as fs:
+        target_fd = fs.create_exclusive("cache", "geoip.dat")
+        try:
+            os.write(target_fd, original)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        digest = hashlib.sha256(original).hexdigest()
+        assert _tx_matches(fs, "cache", "geoip.dat", digest, limit=1024)
+        assert not _tx_matches(fs, "cache", "geoip.dat", "0" * 64, limit=1024)
+        assert _tx_matches(fs, "cache", "missing.dat", "absent", limit=1024)
+
+        pinned_dir = state / "routing" / "cache"
+        pinned_dir.rename(state / "routing" / "cache-pinned")
+        outside = root / "outside"
+        outside.mkdir()
+        (state / "routing" / "cache").symlink_to(outside, target_is_directory=True)
+        assert _tx_matches(fs, "cache", "geoip.dat", digest, limit=1024)
+        assert not (outside / "geoip.dat").exists()
+
+# Descriptor-relative target matching rejects symlink and special-file substitutions.
+for target_kind in ("symlink", "fifo"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-matches-{target_kind}-") as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        outside = root / "outside-target"
+        outside.write_bytes(b"outside")
+        os.chmod(outside, 0o600)
+        with GeoIPTransactionFS(state) as fs:
+            target = state / "routing" / "cache" / "geoip.dat"
+            if target_kind == "symlink":
+                target.symlink_to(outside)
+            else:
+                os.mkfifo(target, 0o600)
+            try:
+                _tx_matches(
+                    fs, "cache", "geoip.dat",
+                    hashlib.sha256(b"outside").hexdigest(), limit=1024,
+                )
+            except GeoIPFilesystemError:
+                pass
+            else:
+                raise AssertionError(f"GeoIP target matcher accepted a {target_kind}")
+            assert outside.read_bytes() == b"outside"
+
+
+# Descriptor-relative recovery handles PREPARED cleanup and APPLYING rollback.
+def _tx_test_document(state: Path, operation_id: str, phase: str, config_entry: dict, artifact_entry: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "kind": "server-deployment-geoip-cache-transaction",
+        "operation_id": operation_id,
+        "phase": phase,
+        "config_path": str(state / "routing" / "sources" / "geoip-provider.yaml"),
+        "artifact_path": str(state / "routing" / "cache" / "geoip.dat"),
+        "config": config_entry,
+        "artifact": artifact_entry,
+    }
+
+
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-prepared-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "1" * 32
+    with GeoIPTransactionFS(state) as fs:
+        config_stage = _tx_write_stage(
+            fs, "sources", "geoip-provider.yaml", b"new-config",
+            operation_id, "stage",
+        )
+        artifact_stage = _tx_write_stage(
+            fs, "cache", "geoip.dat", b"new-artifact",
+            operation_id, "stage",
+        )
+        document = _tx_test_document(
+            state, operation_id, "PREPARED",
+            {"before_sha256": "absent", "after_sha256": hashlib.sha256(b"new-config").hexdigest(),
+             "backup_name": None, "stage_name": config_stage},
+            {"before_sha256": "absent", "after_sha256": hashlib.sha256(b"new-artifact").hexdigest(),
+             "backup_name": None, "stage_name": artifact_stage},
+        )
+        _tx_write_journal(fs, document)
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="recovered journal",
+        ) is None
+        assert config_stage not in fs.list_names("sources")
+        assert artifact_stage not in fs.list_names("cache")
+
+
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-applying-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "2" * 32
+    old_config, new_config = b"old-config", b"new-config"
+    old_artifact, new_artifact = b"old-artifact", b"new-artifact"
+    with GeoIPTransactionFS(state) as fs:
+        entries = {}
+        for key, directory, name, old, new in (
+            ("config", "sources", "geoip-provider.yaml", old_config, new_config),
+            ("artifact", "cache", "geoip.dat", old_artifact, new_artifact),
+        ):
+            target_fd = fs.create_exclusive(directory, name)
+            try:
+                os.write(target_fd, old)
+                os.fsync(target_fd)
+            finally:
+                os.close(target_fd)
+            backup_name = _tx_write_backup(
+                fs, directory, name, old, operation_id,
+                expected_digest=hashlib.sha256(old).hexdigest(),
+            )
+            candidate = _tx_write_stage(
+                fs, directory, name, new, operation_id, "stage",
+            )
+            fs.replace(directory, candidate, directory, name)
+            fs.fsync_file(directory, name)
+            fs.fsync_directory(directory)
+            entries[key] = {
+                "before_sha256": hashlib.sha256(old).hexdigest(),
+                "after_sha256": hashlib.sha256(new).hexdigest(),
+                "backup_name": backup_name,
+                "stage_name": None,
+            }
+        document = _tx_test_document(
+            state, operation_id, "APPLYING", entries["config"], entries["artifact"],
+        )
+        _tx_write_journal(fs, document)
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="restored artifact",
+        ) == old_artifact
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="recovered journal",
+        ) is None
+        assert not any(name.endswith(".backup") for name in fs.list_names("sources"))
+        assert not any(name.endswith(".backup") for name in fs.list_names("cache"))
+
+
+# A COMMITTED journal with mismatched targets is preserved, never rolled back or cleaned.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-committed-mismatch-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "3" * 32
+    with GeoIPTransactionFS(state) as fs:
+        old_config = b"committed-old-config"
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", old_config, operation_id,
+            expected_digest=hashlib.sha256(old_config).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, b"unexpected")
+        finally:
+            os.close(target_fd)
+        entry = {
+            "before_sha256": hashlib.sha256(old_config).hexdigest(),
+            "after_sha256": hashlib.sha256(b"expected").hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        document = _tx_test_document(state, operation_id, "COMMITTED", entry, absent)
+        _tx_write_journal(fs, document)
+        try:
+            _tx_recover_locked(
+                fs, Path(document["config_path"]), Path(document["artifact_path"]),
+            )
+        except GeoIPRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("COMMITTED recovery accepted mismatched targets")
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="preserved journal",
+        ) is not None
+        assert fs.read_regular(
+            "sources", backup_name, limit=1024,
+            label="preserved rollback backup", require_private=True,
+        ) == old_config
+
+
+
+
+
+# Partial descriptor-relative rollback is recoverable after the second target fails.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-partial-rollback-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "5" * 32
+    old_config, new_config = b"partial-old-config", b"partial-new-config"
+    old_artifact, new_artifact = b"partial-old-artifact", b"partial-new-artifact"
+    with GeoIPTransactionFS(state) as fs:
+        entries = {}
+        for key, directory, name, old, new in (
+            ("config", "sources", "geoip-provider.yaml", old_config, new_config),
+            ("artifact", "cache", "geoip.dat", old_artifact, new_artifact),
+        ):
+            target_fd = fs.create_exclusive(directory, name)
+            try:
+                os.write(target_fd, old)
+                os.fsync(target_fd)
+            finally:
+                os.close(target_fd)
+            backup_name = _tx_write_backup(
+                fs, directory, name, old, operation_id,
+                expected_digest=hashlib.sha256(old).hexdigest(),
+            )
+            stage_name = _tx_write_stage(fs, directory, name, new, operation_id, "stage")
+            fs.replace(directory, stage_name, directory, name)
+            fs.fsync_file(directory, name)
+            fs.fsync_directory(directory)
+            entries[key] = {
+                "before_sha256": hashlib.sha256(old).hexdigest(),
+                "after_sha256": hashlib.sha256(new).hexdigest(),
+                "backup_name": backup_name,
+                "stage_name": None,
+            }
+        document = _tx_test_document(
+            state, operation_id, "APPLYING", entries["config"], entries["artifact"],
+        )
+        _tx_write_journal(fs, document)
+        original_replace = fs.replace
+        injected = [False]
+
+        def fail_second_restore(
+            source_directory: str, source_name: str,
+            destination_directory: str, destination_name: str,
+        ) -> None:
+            if (
+                source_directory == "cache"
+                and destination_directory == "cache"
+                and source_name.endswith(".restore." + source_name.rsplit(".", 1)[-1])
+                and not injected[0]
+            ):
+                injected[0] = True
+                raise OSError("injected second-target restore publication failure")
+            original_replace(
+                source_directory, source_name, destination_directory, destination_name,
+            )
+
+        with patch.object(fs, "replace", side_effect=fail_second_restore):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("partial rollback failure was not surfaced")
+
+        assert injected[0], "second-target restore fault was not reached"
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="partially restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="not-yet-restored artifact",
+        ) == new_artifact
+        journal_raw = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="partial rollback journal",
+        )
+        assert json.loads(journal_raw)["phase"] == "RECOVERY_REQUIRED"
+        for directory, name in (
+            ("sources", entries["config"]["backup_name"]),
+            ("cache", entries["artifact"]["backup_name"]),
+        ):
+            assert fs.read_regular(
+                directory, name, limit=1024, label="retained partial rollback backup",
+                require_private=True,
+            ) is not None
+
+        # A retry starts from the durable recovery-required journal and restores
+        # both targets, including the target already restored by the first attempt.
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="retried config",
+        ) == old_config
+        assert fs.read_regular(
+            "cache", "geoip.dat", limit=1024, label="retried artifact",
+        ) == old_artifact
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after partial rollback retry",
+        ) is None
+
+
+
+
+# Full recovery keeps the terminal journal when backup unlink succeeds but dir fsync fails.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-cleanup-fsync-retry-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "7" * 32
+    old_config = b"durably-restored-config"
+    with GeoIPTransactionFS(state) as fs:
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", old_config, operation_id,
+            expected_digest=hashlib.sha256(old_config).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, old_config)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        config_entry = {
+            "before_sha256": hashlib.sha256(old_config).hexdigest(),
+            "after_sha256": hashlib.sha256(b"new-config").hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        document = _tx_test_document(
+            state, operation_id, "ROLLED_BACK", config_entry, absent,
+        )
+        _tx_write_journal(fs, document)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_after_backup_unlink(directory: str) -> None:
+            original_fsync_directory(directory)
+            if directory == "sources" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-unlink backup directory-fsync uncertainty")
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_after_backup_unlink):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("recovery ignored post-unlink cleanup fsync failure")
+
+        assert injected[0]
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="terminal restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "sources", backup_name, limit=1024, label="backup after unlink",
+        ) is None
+        journal_raw = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="terminal journal after cleanup fsync failure",
+        )
+        assert json.loads(journal_raw)["phase"] == "ROLLED_BACK"
+
+        # Since the backup unlink may already have reached disk, retry must only
+        # verify the terminal pair and finish idempotent cleanup.
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after cleanup fsync retry",
+        ) is None
+
+
+# Terminal cleanup is retryable and must not downgrade ROLLED_BACK after partial cleanup.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-cleanup-retry-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "4" * 32
+    old_config = b"restored-config"
+    with GeoIPTransactionFS(state) as fs:
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", old_config, operation_id,
+            expected_digest=hashlib.sha256(old_config).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, old_config)
+        finally:
+            os.close(target_fd)
+        config_entry = {
+            "before_sha256": hashlib.sha256(old_config).hexdigest(),
+            "after_sha256": hashlib.sha256(b"candidate").hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        document = _tx_test_document(
+            state, operation_id, "ROLLED_BACK", config_entry, absent,
+        )
+        _tx_write_journal(fs, document)
+        original_unlink = fs.unlink
+
+        def fail_backup_unlink(directory: str, name: str, *, missing_ok: bool = False) -> None:
+            if directory == "sources" and name == backup_name:
+                raise OSError("injected cleanup unlink failure")
+            original_unlink(directory, name, missing_ok=missing_ok)
+
+        with patch.object(fs, "unlink", side_effect=fail_backup_unlink):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("recovery ignored a cleanup unlink failure")
+        preserved = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="preserved terminal journal",
+        )
+        assert json.loads(preserved)["phase"] == "ROLLED_BACK"
+        assert fs.read_regular(
+            "sources", backup_name, limit=1024,
+            label="backup retained after cleanup failure", require_private=True,
+        ) == old_config
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="cleaned terminal journal",
+        ) is None
+
+
+
+# Cleanup boundary: stage and restore unlinks remain idempotent when directory fsync fails.
+for cleanup_kind in ("stage", "restore"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-{cleanup_kind}-cleanup-fsync-") as temp:
+        state = Path(temp) / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        operation_id = "a" * 32
+        with GeoIPTransactionFS(state) as fs:
+            resource_name = _tx_write_stage(
+                fs, "cache", "geoip.dat", b"temporary",
+                operation_id, cleanup_kind,
+            )
+            real_fsync_directory = fs.fsync_directory
+            calls = [0]
+
+            def fail_cleanup_fsync(directory: str) -> None:
+                calls[0] += 1
+                if directory == "cache" and calls[0] == 1:
+                    real_fsync_directory(directory)
+                    raise OSError("injected post-unlink stage/restore directory-fsync failure")
+                real_fsync_directory(directory)
+
+            with patch.object(fs, "fsync_directory", side_effect=fail_cleanup_fsync):
+                try:
+                    _tx_cleanup_resource(
+                        fs, "cache", "geoip.dat", resource_name,
+                        kinds=(cleanup_kind,),
+                    )
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError(f"{cleanup_kind} cleanup fsync failure was not surfaced")
+
+            assert fs.read_regular(
+                "cache", resource_name, limit=1024, label=f"unlinked {cleanup_kind}",
+            ) is None
+            assert _tx_cleanup_resource(
+                fs, "cache", "geoip.dat", resource_name,
+                kinds=(cleanup_kind,),
+            ) is False
+
+
+# Full cleanup retries across both target directories after cache unlink/fsync uncertainty.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-cleanup-cache-fsync-retry-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "b" * 32
+    config_raw = b"terminal-config"
+    artifact_raw = b"terminal-artifact"
+    with GeoIPTransactionFS(state) as fs:
+        entries = {}
+        for key, directory, name, raw in (
+            ("config", "sources", "geoip-provider.yaml", config_raw),
+            ("artifact", "cache", "geoip.dat", artifact_raw),
+        ):
+            backup_name = _tx_write_backup(
+                fs, directory, name, raw, operation_id,
+                expected_digest=hashlib.sha256(raw).hexdigest(),
+            )
+            target_fd = fs.create_exclusive(directory, name)
+            try:
+                os.write(target_fd, raw)
+                os.fsync(target_fd)
+            finally:
+                os.close(target_fd)
+            entries[key] = {
+                "before_sha256": hashlib.sha256(raw).hexdigest(),
+                "after_sha256": hashlib.sha256(b"candidate-" + key.encode()).hexdigest(),
+                "backup_name": backup_name,
+                "stage_name": None,
+            }
+        document = _tx_test_document(
+            state, operation_id, "ROLLED_BACK", entries["config"], entries["artifact"],
+        )
+        _tx_write_journal(fs, document)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_cache_cleanup_fsync(directory: str) -> None:
+            original_fsync_directory(directory)
+            if directory == "cache" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected cache backup cleanup fsync uncertainty")
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_cache_cleanup_fsync):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("cache cleanup fsync failure was not surfaced")
+
+        assert injected[0]
+        assert fs.read_regular(
+            "sources", entries["config"]["backup_name"], limit=1024,
+            label="config backup after first cleanup pass",
+        ) is None
+        assert fs.read_regular(
+            "cache", entries["artifact"]["backup_name"], limit=1024,
+            label="artifact backup after uncertain unlink",
+        ) is None
+        journal_raw = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after cross-directory cleanup failure",
+        )
+        assert json.loads(journal_raw)["phase"] == "ROLLED_BACK"
+
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after cross-directory cleanup retry",
+        ) is None
+
+
+# Journal unlink is deliberately last: a post-unlink fsync error may report uncertainty,
+# but all transaction resources have already been removed and the missing journal is terminal.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-journal-unlink-fsync-") as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "c" * 32
+    raw = b"terminal-config"
+    with GeoIPTransactionFS(state) as fs:
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, raw)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", raw, operation_id,
+            expected_digest=hashlib.sha256(raw).hexdigest(),
+        )
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        config_entry = {
+            "before_sha256": hashlib.sha256(raw).hexdigest(),
+            "after_sha256": hashlib.sha256(b"candidate").hexdigest(),
+            "backup_name": backup_name, "stage_name": None,
+        }
+        document = _tx_test_document(
+            state, operation_id, "ROLLED_BACK", config_entry, absent,
+        )
+        _tx_write_journal(fs, document)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_journal_unlink_fsync(directory: str) -> None:
+            original_fsync_directory(directory)
+            if directory == "geoip-transactions" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-journal-unlink directory-fsync uncertainty")
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_journal_unlink_fsync):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("journal unlink fsync failure was not surfaced")
+
+        assert injected[0]
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after final unlink",
+        ) is None
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024,
+            label="terminal target after journal removal",
+        ) == raw
+
+        # No journal means cleanup had already crossed its final boundary; retry is a no-op.
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after no-op retry",
+        ) is None
+
+
+# Recovery decisions after uncertain PREPARED/APPLYING journal publication.
+# The rename is performed before the injected error, so recovery must trust the
+# journal visible through the same pinned directory and reconcile its phase.
+for uncertain_phase in ("PREPARED", "APPLYING"):
+    with tempfile.TemporaryDirectory(prefix=f"geoip-txfs-recover-uncertain-{uncertain_phase.lower()}-") as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        operation_id = "d" * 32 if uncertain_phase == "PREPARED" else "e" * 32
+        originals = {
+            "config": b"original-provider-config",
+            "artifact": b"original-geoip-cache",
+        }
+        candidates = {
+            "config": b"candidate-provider-config",
+            "artifact": b"candidate-geoip-cache",
+        }
+        locations = {
+            "config": ("sources", "geoip-provider.yaml"),
+            "artifact": ("cache", "geoip.dat"),
+        }
+
+        with GeoIPTransactionFS(state) as fs:
+            entries = {}
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                old = originals[key]
+                new = candidates[key]
+                target_fd = fs.create_exclusive(directory, target_name)
+                try:
+                    os.write(target_fd, old)
+                    os.fsync(target_fd)
+                finally:
+                    os.close(target_fd)
+                backup_name = _tx_write_backup(
+                    fs, directory, target_name, old, operation_id,
+                    expected_digest=hashlib.sha256(old).hexdigest(),
+                )
+                stage_name = _tx_write_stage(
+                    fs, directory, target_name, new, operation_id, "stage",
+                )
+                entries[key] = {
+                    "before_sha256": hashlib.sha256(old).hexdigest(),
+                    "after_sha256": hashlib.sha256(new).hexdigest(),
+                    "backup_name": backup_name,
+                    "stage_name": stage_name,
+                }
+
+            document = _tx_test_document(
+                state, operation_id, uncertain_phase,
+                entries["config"], entries["artifact"],
+            )
+            if uncertain_phase == "APPLYING":
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    fs.replace(directory, entries[key]["stage_name"], directory, target_name)
+                    fs.fsync_file(directory, target_name)
+                    fs.fsync_directory(directory)
+
+            original_replace = fs.replace
+            injected = [False]
+
+            def publish_then_report_failure(
+                source_directory: str, source_name: str,
+                destination_directory: str, destination_name: str,
+            ) -> None:
+                original_replace(
+                    source_directory, source_name, destination_directory, destination_name,
+                )
+                if (
+                    destination_directory == "geoip-transactions"
+                    and destination_name == "geoip-cache.transaction.json"
+                    and not injected[0]
+                ):
+                    injected[0] = True
+                    raise OSError(f"injected uncertain {uncertain_phase} journal publication")
+
+            with patch.object(fs, "replace", side_effect=publish_then_report_failure):
+                try:
+                    _tx_write_journal(fs, document)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError(
+                        f"{uncertain_phase} journal publication uncertainty was not surfaced"
+                    )
+
+            assert injected[0]
+            visible = fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"visible uncertain {uncertain_phase} journal",
+            )
+            assert json.loads(visible)["phase"] == uncertain_phase
+
+            # PREPARED leaves both targets untouched and only discards staged
+            # resources. APPLYING restores both original targets from backups.
+            _tx_recover_locked(
+                fs, Path(document["config_path"]), Path(document["artifact_path"]),
+            )
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{uncertain_phase} recovery {key}",
+                ) == originals[key]
+            assert fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"journal after {uncertain_phase} recovery",
+            ) is None
+
+
+# Full recovery after journal file-fsync and transaction-directory fsync uncertainty.
+# Each failure is injected after the new phase has been renamed into place, then
+# recovery is run with a fresh, unpatched filesystem context as after process restart.
+for uncertain_phase in ("PREPARED", "APPLYING"):
+    for failure_kind in ("file_fsync", "directory_fsync"):
+        with tempfile.TemporaryDirectory(
+            prefix=f"geoip-txfs-recover-{uncertain_phase.lower()}-{failure_kind}-",
+        ) as temp:
+            root = Path(temp)
+            state = root / "state"
+            state.mkdir(mode=0o700)
+            os.chmod(state, 0o700)
+            operation_id = (
+                ("1" if uncertain_phase == "PREPARED" else "2")
+                + ("a" if failure_kind == "file_fsync" else "b") * 31
+            )
+            originals = {
+                "config": b"fsync-original-provider-config",
+                "artifact": b"fsync-original-geoip-cache",
+            }
+            candidates = {
+                "config": b"fsync-candidate-provider-config",
+                "artifact": b"fsync-candidate-geoip-cache",
+            }
+            locations = {
+                "config": ("sources", "geoip-provider.yaml"),
+                "artifact": ("cache", "geoip.dat"),
+            }
+
+            with GeoIPTransactionFS(state) as fs:
+                entries = {}
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    old = originals[key]
+                    new = candidates[key]
+                    target_fd = fs.create_exclusive(directory, target_name)
+                    try:
+                        os.write(target_fd, old)
+                        os.fsync(target_fd)
+                    finally:
+                        os.close(target_fd)
+                    backup_name = _tx_write_backup(
+                        fs, directory, target_name, old, operation_id,
+                        expected_digest=hashlib.sha256(old).hexdigest(),
+                    )
+                    stage_name = _tx_write_stage(
+                        fs, directory, target_name, new, operation_id, "stage",
+                    )
+                    entries[key] = {
+                        "before_sha256": hashlib.sha256(old).hexdigest(),
+                        "after_sha256": hashlib.sha256(new).hexdigest(),
+                        "backup_name": backup_name,
+                        "stage_name": stage_name,
+                    }
+
+                document = _tx_test_document(
+                    state, operation_id, uncertain_phase,
+                    entries["config"], entries["artifact"],
+                )
+                if uncertain_phase == "APPLYING":
+                    for key in ("config", "artifact"):
+                        directory, target_name = locations[key]
+                        fs.replace(
+                            directory, entries[key]["stage_name"],
+                            directory, target_name,
+                        )
+                        fs.fsync_file(directory, target_name)
+                        fs.fsync_directory(directory)
+
+                injected = [False]
+                if failure_kind == "file_fsync":
+                    original_fsync = fs.fsync_file
+
+                    def fail_after_journal_rename(directory: str, name: str) -> None:
+                        if (
+                            directory == "geoip-transactions"
+                            and name == "geoip-cache.transaction.json"
+                            and not injected[0]
+                        ):
+                            injected[0] = True
+                            raise OSError("injected post-rename journal file-fsync uncertainty")
+                        original_fsync(directory, name)
+
+                    patcher = patch.object(fs, "fsync_file", side_effect=fail_after_journal_rename)
+                else:
+                    original_fsync_directory = fs.fsync_directory
+                    tx_directory_calls = [0]
+
+                    def fail_after_journal_rename_directory_fsync(directory: str) -> None:
+                        if directory == "geoip-transactions":
+                            tx_directory_calls[0] += 1
+                            # First call makes the journal stage durable. The second
+                            # follows rename and is the journal publication barrier.
+                            if tx_directory_calls[0] == 2 and not injected[0]:
+                                original_fsync_directory(directory)
+                                injected[0] = True
+                                raise OSError("injected post-rename journal directory-fsync uncertainty")
+                        original_fsync_directory(directory)
+
+                    patcher = patch.object(
+                        fs, "fsync_directory",
+                        side_effect=fail_after_journal_rename_directory_fsync,
+                    )
+
+                with patcher:
+                    try:
+                        _tx_write_journal(fs, document)
+                    except OSError:
+                        pass
+                    else:
+                        raise AssertionError(
+                            f"{uncertain_phase}/{failure_kind} journal fsync uncertainty was not surfaced"
+                        )
+
+                assert injected[0], f"{uncertain_phase}/{failure_kind} fault was not reached"
+                visible = fs.read_regular(
+                    "geoip-transactions", "geoip-cache.transaction.json",
+                    limit=65536, label=f"visible {uncertain_phase}/{failure_kind} journal",
+                )
+                assert json.loads(visible)["phase"] == uncertain_phase
+
+            # Reopen the pinned layout to model a fresh recovery process.
+            with GeoIPTransactionFS(state) as recovery_fs:
+                _tx_recover_locked(
+                    recovery_fs,
+                    Path(document["config_path"]),
+                    Path(document["artifact_path"]),
+                )
+                for key in ("config", "artifact"):
+                    directory, target_name = locations[key]
+                    assert recovery_fs.read_regular(
+                        directory, target_name, limit=1024,
+                        label=f"{uncertain_phase}/{failure_kind} recovered {key}",
+                    ) == originals[key]
+                assert recovery_fs.read_regular(
+                    "geoip-transactions", "geoip-cache.transaction.json",
+                    limit=65536,
+                    label=f"{uncertain_phase}/{failure_kind} journal after recovery",
+                ) is None
+
+
+# Crash matrix for APPLYING after durable phase publication and between target mutations.
+# Model restart before any replace, after the first replace but before its journal
+# update, and after the first target's cleared stage reference has been journaled.
+for crash_point in ("before_first_replace", "after_first_replace_before_journal", "after_first_target_journal"):
+    with tempfile.TemporaryDirectory(
+        prefix=f"geoip-txfs-applying-crash-{crash_point}-",
+    ) as temp:
+        root = Path(temp)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        operation_id = (
+            "3" if crash_point == "before_first_replace"
+            else "4" if crash_point == "after_first_replace_before_journal"
+            else "5"
+        ) + "c" * 31
+        originals = {
+            "config": b"crash-original-provider-config",
+            "artifact": b"crash-original-geoip-cache",
+        }
+        candidates = {
+            "config": b"crash-candidate-provider-config",
+            "artifact": b"crash-candidate-geoip-cache",
+        }
+        locations = {
+            "config": ("sources", "geoip-provider.yaml"),
+            "artifact": ("cache", "geoip.dat"),
+        }
+
+        with GeoIPTransactionFS(state) as fs:
+            entries = {}
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                old = originals[key]
+                new = candidates[key]
+                target_fd = fs.create_exclusive(directory, target_name)
+                try:
+                    os.write(target_fd, old)
+                    os.fsync(target_fd)
+                finally:
+                    os.close(target_fd)
+                backup_name = _tx_write_backup(
+                    fs, directory, target_name, old, operation_id,
+                    expected_digest=hashlib.sha256(old).hexdigest(),
+                )
+                stage_name = _tx_write_stage(
+                    fs, directory, target_name, new, operation_id, "stage",
+                )
+                entries[key] = {
+                    "before_sha256": hashlib.sha256(old).hexdigest(),
+                    "after_sha256": hashlib.sha256(new).hexdigest(),
+                    "backup_name": backup_name,
+                    "stage_name": stage_name,
+                }
+
+            document = _tx_test_document(
+                state, operation_id, "APPLYING",
+                entries["config"], entries["artifact"],
+            )
+            _tx_write_journal(fs, document)
+
+            if crash_point != "before_first_replace":
+                directory, target_name = locations["config"]
+                fs.replace(
+                    directory, entries["config"]["stage_name"],
+                    directory, target_name,
+                )
+                fs.fsync_file(directory, target_name)
+                fs.fsync_directory(directory)
+
+                if crash_point == "after_first_target_journal":
+                    document["config"]["stage_name"] = None
+                    _tx_write_journal(fs, document)
+
+            expected_before_recovery = {
+                "config": (
+                    candidates["config"]
+                    if crash_point != "before_first_replace"
+                    else originals["config"]
+                ),
+                "artifact": originals["artifact"],
+            }
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{crash_point} pre-recovery {key}",
+                ) == expected_before_recovery[key]
+
+        # A new FS context represents the restarted process. Recovery must
+        # restore the original pair regardless of the precise interruption point.
+        with GeoIPTransactionFS(state) as recovery_fs:
+            _tx_recover_locked(
+                recovery_fs,
+                Path(document["config_path"]),
+                Path(document["artifact_path"]),
+            )
+            for key in ("config", "artifact"):
+                directory, target_name = locations[key]
+                assert recovery_fs.read_regular(
+                    directory, target_name, limit=1024,
+                    label=f"{crash_point} post-recovery {key}",
+                ) == originals[key]
+            assert recovery_fs.read_regular(
+                "geoip-transactions", "geoip-cache.transaction.json",
+                limit=65536, label=f"{crash_point} journal after recovery",
+            ) is None
