@@ -178,57 +178,65 @@ def _open_root_records(
 ) -> tuple[list[dict[str, Any]], list[int]]:
     opened: list[int] = []
     records: list[dict[str, Any]] = []
-    for spec in roots:
-        parts = spec["parts"]
-        if spec["kind"] == "directory":
-            root_fd, chain = _open_directory_chain(filesystem_root_fd, parts)
-            opened.append(root_fd)
-            root_st = os.fstat(root_fd)
-            if stat.S_IMODE(root_st.st_mode) & 0o022:
-                raise RestorePlanError(f"configured destination root is group/world-writable: {spec['path']}")
+    try:
+        for spec in roots:
+            parts = spec["parts"]
+            if spec["kind"] == "directory":
+                root_fd, chain = _open_directory_chain(filesystem_root_fd, parts)
+                opened.append(root_fd)
+                root_st = os.fstat(root_fd)
+                if stat.S_IMODE(root_st.st_mode) & 0o022:
+                    raise RestorePlanError(f"configured destination root is group/world-writable: {spec['path']}")
+                records.append({
+                    "spec": spec,
+                    "fd": root_fd,
+                    "parent_fd": None,
+                    "basename": None,
+                    "identity": _metadata(root_st),
+                    "parent_identity": None,
+                    "exists": True,
+                    "chain": chain,
+                })
+                continue
+
+            parent_fd, chain = _open_directory_chain(filesystem_root_fd, parts[:-1])
+            opened.append(parent_fd)
+            parent_st = os.fstat(parent_fd)
+            if stat.S_IMODE(parent_st.st_mode) & 0o022:
+                raise RestorePlanError(f"configured file-root parent is group/world-writable: {spec['path']}")
+            basename = parts[-1]
+            try:
+                root_st = os.stat(basename, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                root_st = None
+            except OSError as exc:
+                raise RestorePlanError(f"cannot inspect configured file root {spec['path']}: {exc}") from exc
+
+            if root_st is not None:
+                if not stat.S_ISREG(root_st.st_mode) or root_st.st_nlink != 1:
+                    raise RestorePlanError(
+                        f"configured file root must be a regular single-link file: {spec['path']}"
+                    )
+                if root_st.st_dev != parent_st.st_dev:
+                    raise RestorePlanError(f"configured file root crosses a filesystem boundary: {spec['path']}")
             records.append({
                 "spec": spec,
-                "fd": root_fd,
-                "parent_fd": None,
-                "basename": None,
-                "identity": _metadata(root_st),
-                "parent_identity": None,
-                "exists": True,
+                "fd": None,
+                "parent_fd": parent_fd,
+                "basename": basename,
+                "identity": _metadata(root_st) if root_st is not None else None,
+                "parent_identity": _metadata(parent_st),
+                "exists": root_st is not None,
                 "chain": chain,
             })
-            continue
-
-        parent_fd, chain = _open_directory_chain(filesystem_root_fd, parts[:-1])
-        opened.append(parent_fd)
-        parent_st = os.fstat(parent_fd)
-        if stat.S_IMODE(parent_st.st_mode) & 0o022:
-            raise RestorePlanError(f"configured file-root parent is group/world-writable: {spec['path']}")
-        basename = parts[-1]
-        try:
-            root_st = os.stat(basename, dir_fd=parent_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            root_st = None
-        except OSError as exc:
-            raise RestorePlanError(f"cannot inspect configured file root {spec['path']}: {exc}") from exc
-
-        if root_st is not None:
-            if not stat.S_ISREG(root_st.st_mode) or root_st.st_nlink != 1:
-                raise RestorePlanError(
-                    f"configured file root must be a regular single-link file: {spec['path']}"
-                )
-            if root_st.st_dev != parent_st.st_dev:
-                raise RestorePlanError(f"configured file root crosses a filesystem boundary: {spec['path']}")
-        records.append({
-            "spec": spec,
-            "fd": None,
-            "parent_fd": parent_fd,
-            "basename": basename,
-            "identity": _metadata(root_st) if root_st is not None else None,
-            "parent_identity": _metadata(parent_st),
-            "exists": root_st is not None,
-            "chain": chain,
-        })
-    return records, opened
+        return records, opened
+    except Exception:
+        for fd in opened:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        raise
 
 
 def _target_signature(st: os.stat_result) -> tuple[int, ...]:
