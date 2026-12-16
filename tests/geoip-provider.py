@@ -2326,6 +2326,84 @@ with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-partial-rollback-") 
         ) is None
 
 
+
+
+# Full recovery keeps the terminal journal when backup unlink succeeds but dir fsync fails.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-cleanup-fsync-retry-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    operation_id = "7" * 32
+    old_config = b"durably-restored-config"
+    with GeoIPTransactionFS(state) as fs:
+        backup_name = _tx_write_backup(
+            fs, "sources", "geoip-provider.yaml", old_config, operation_id,
+            expected_digest=hashlib.sha256(old_config).hexdigest(),
+        )
+        target_fd = fs.create_exclusive("sources", "geoip-provider.yaml")
+        try:
+            os.write(target_fd, old_config)
+            os.fsync(target_fd)
+        finally:
+            os.close(target_fd)
+        config_entry = {
+            "before_sha256": hashlib.sha256(old_config).hexdigest(),
+            "after_sha256": hashlib.sha256(b"new-config").hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+        absent = {
+            "before_sha256": "absent", "after_sha256": "absent",
+            "backup_name": None, "stage_name": None,
+        }
+        document = _tx_test_document(
+            state, operation_id, "ROLLED_BACK", config_entry, absent,
+        )
+        _tx_write_journal(fs, document)
+        original_fsync_directory = fs.fsync_directory
+        injected = [False]
+
+        def fail_after_backup_unlink(directory: str) -> None:
+            original_fsync_directory(directory)
+            if directory == "sources" and not injected[0]:
+                injected[0] = True
+                raise OSError("injected post-unlink backup directory-fsync uncertainty")
+
+        with patch.object(fs, "fsync_directory", side_effect=fail_after_backup_unlink):
+            try:
+                _tx_recover_locked(
+                    fs, Path(document["config_path"]), Path(document["artifact_path"]),
+                )
+            except GeoIPRecoveryRequired:
+                pass
+            else:
+                raise AssertionError("recovery ignored post-unlink cleanup fsync failure")
+
+        assert injected[0]
+        assert fs.read_regular(
+            "sources", "geoip-provider.yaml", limit=1024, label="terminal restored config",
+        ) == old_config
+        assert fs.read_regular(
+            "sources", backup_name, limit=1024, label="backup after unlink",
+        ) is None
+        journal_raw = fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="terminal journal after cleanup fsync failure",
+        )
+        assert json.loads(journal_raw)["phase"] == "ROLLED_BACK"
+
+        # Since the backup unlink may already have reached disk, retry must only
+        # verify the terminal pair and finish idempotent cleanup.
+        _tx_recover_locked(
+            fs, Path(document["config_path"]), Path(document["artifact_path"]),
+        )
+        assert fs.read_regular(
+            "geoip-transactions", "geoip-cache.transaction.json",
+            limit=65536, label="journal after cleanup fsync retry",
+        ) is None
+
+
 # Terminal cleanup is retryable and must not downgrade ROLLED_BACK after partial cleanup.
 with tempfile.TemporaryDirectory(prefix="geoip-txfs-recover-cleanup-retry-") as temp:
     root = Path(temp)
