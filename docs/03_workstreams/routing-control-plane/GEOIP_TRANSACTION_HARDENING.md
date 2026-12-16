@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: both public entry points use one pinned `GeoIPTransactionFS` and descriptor-relative lock. The pathname-based transaction implementations have been removed. Exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926` passed both push and PR Fast/static + Integration/filesystem workflows (`49916994236`, `49917012188`). Fast/static includes the GeoIP fault matrix and Remnawave migration/API fixtures. No live VPS/runtime acceptance is claimed.
+> Status: both public entry points use one pinned `GeoIPTransactionFS` and descriptor-relative lock. The pathname-based transaction implementations have been removed. Exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba` passed both push and PR Fast/static + Integration/filesystem workflows (`49917789754`, `49917804615`). Fast/static includes the GeoIP fault matrix and Remnawave migration/API fixtures. Directory enumeration is bounded through `os.scandir()` on pinned FDs. No live VPS/runtime acceptance is claimed.
 
 ## Scope
 
@@ -14,19 +14,20 @@ Do not activate GeoIP in Xray, change GeoSite or Client Whitelist, mutate Remnaw
 
 ## Current implementation state
 
-At code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`:
+At code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`:
 
 - `GeoIPTransactionFS` pins the state, routing, sources, cache and geoip-transactions directory FDs.
 - Its resource operations use descriptor-relative opens, stats, renames, unlinks, directory listing and fsync.
 - File opens use no-follow and nonblocking flags; regular-file checks reject FIFOs and other special files.
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
-- The exact code/test HEAD passed push and PR shell-check workflows: push run `49916994236` and PR run `49917012188`, both with Fast/static SUCCESS and Integration/filesystem SUCCESS. The Fast/static suite includes `tests/remnawave-user-migration-api.py`.
+- The exact code/test HEAD passed push and PR shell-check workflows: push run `49917789754` and PR run `49917804615`, both with Fast/static SUCCESS and Integration/filesystem SUCCESS. The Fast/static suite includes `tests/remnawave-user-migration-api.py`.
 - The branch contains descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation.
 - `recover_geoip_cache_transaction()` uses one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
 - `apply_geoip_preview_plan()` now uses the same pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, PREPARED/APPLYING/COMMITTED journal publication, target replacement/read-back, rollback and terminal cleanup.
 - The legacy pathname transaction helpers have been removed from `geoip_cache.py`. Both public entry points, orphan cleanup and lock-contention tests use the descriptor-relative API; `create=True` legacy-path tripwires remain in the public-entrypoint regressions to detect accidental reintroduction.
 - Public apply tests cover root-path substitution after the root FD is pinned and verify all directory/lock FDs close after a failure.
+- `GeoIPTransactionFS.list_names()` supports bounded enumeration through a pinned directory FD; transaction cleanup fails closed if a cleanup directory exceeds the scan budget, while orphan cleanup stops at its configured budget without loading all names.
 
 ## Non-negotiable transaction invariants
 
