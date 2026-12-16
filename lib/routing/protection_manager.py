@@ -1842,8 +1842,36 @@ def apply_whitelist_candidate(
         "sidecar_sha256": candidate.sidecar_sha256,
     }
 
+    observation_map = {
+        item.resource_id: item for item in candidate.observations
+    }
+    lifecycle_observation = observation_map.get("lifecycle.state")
+    expected_lifecycle_state_sha256 = (
+        lifecycle_observation.sha256
+        if lifecycle_observation is not None and lifecycle_observation.state == "present"
+        else None
+    )
+
     panel_outcome: dict[str, Any]
     panel_active = context.get("panel.active") == "true"
+    if panel_active and expected_lifecycle_state_sha256 is None:
+        return {
+            "mode": "RECOVERY_REQUIRED",
+            "status": "RECOVERY_REQUIRED",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "artifact": local_outcome,
+            "panel": {
+                "resource": "remnawave_subscription_templates",
+                "status": "recovery_required",
+                "changed": False,
+                "recovery_reference": str(lifecycle_state_file),
+                "error": "The confirmed ACTIVE lifecycle had no persisted state fingerprint.",
+            },
+            "recovery_reference": str(lifecycle_state_file),
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
     if not panel_active:
         try:
             latest_status = client_whitelist_lifecycle.status(lifecycle_state_file).get("status")
@@ -1892,6 +1920,7 @@ def apply_whitelist_candidate(
             expected_delivery_fingerprint=context["panel.delivery_fingerprint"],
             expected_candidate_artifact_sha256=candidate.artifact_sha256,
             expected_candidate_sidecar_sha256=candidate.sidecar_sha256,
+            expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
             enforce_current_sources=False,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
