@@ -427,6 +427,7 @@ with tempfile.TemporaryDirectory() as temp:
         discovered, downloaded, ["ru"], config_path=config_path, artifact_path=artifact_path,
     )
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_private_geoip_layout(config_path, artifact_path, transaction_dir)
     symlink_target = root / "state" / "routing" / "cache" / "real.dat"
     symlink_target.write_bytes(b"unmanaged")
     artifact_path.symlink_to(symlink_target)
