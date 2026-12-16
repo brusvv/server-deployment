@@ -165,6 +165,7 @@ The new inspection path:
 - Reads the full gzip stream to validate the compressed stream/trailer and enforces a separate expanded-stream ceiling (`MAX_EXPANDED_ARCHIVE_BYTES`) against trailing or metadata expansion.
 - Parses only regular-file and directory entries. Symlinks, hard links, FIFO, devices, unknown types and sparse/special entry types are rejected.
 - Returns a generated schema-1 manifest with normalized member paths, type, size and per-file SHA-256.
+- Computes `manifest_sha256` over canonical JSON (sorted keys, compact separators, ASCII escaping), so a future Restore plan can bind to the exact archive/member inventory.
 - Records archive owner/group/mode only as untrusted evidence. It does not apply metadata.
 - Rechecks the opened descriptor identity and SHA-256 after inspection; a changed object/content is rejected.
 - Preserves the caller's descriptor offset.
