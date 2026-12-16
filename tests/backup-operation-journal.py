@@ -206,6 +206,7 @@ def main() -> None:
             "step": "apply_intent",
             "before_state": "present",
             "before_sha256": "b" * 64,
+            "after_sha256": None,
             "snapshot_blob": "resource-000001.blob",
         }
         try:
@@ -237,6 +238,15 @@ def main() -> None:
         )
         append_restore(state, recovery_op, "restore_phase", phase="PREPARED")
         append_restore(state, recovery_op, "restore_phase", phase="RECOVERY_REQUIRED")
+        for forbidden_phase in ("COMMITTED", "ROLLED_BACK"):
+            try:
+                append_restore(state, recovery_op, "restore_phase", phase=forbidden_phase)
+            except JournalError:
+                pass
+            else:
+                raise AssertionError(
+                    f"Restore recovery bypassed APPLYING before {forbidden_phase}"
+                )
         append_restore(state, recovery_op, "restore_phase", phase="APPLYING")
         append_restore(state, recovery_op, "restore_resource", **resource_details)
         append_restore(
