@@ -39,6 +39,33 @@ Do not combine these four tasks into one change. In particular, do not move the 
 - Source selection/provider: `lib/routing/generation_source.py`, `lib/routing/source_provider.py`, `lib/routing/source_provider_transaction.py`, `lib/routing/domain_sources.py`.
 - Panel preview/apply: `lib/routing/client_protection.py`, `lib/routing/client_whitelist_lifecycle.py`, `lib/routing/whitelist/api.py`.
 
+## Implementation progress — current branch
+
+Latest pushed implementation HEAD: `e718da26b47623209f771157e2f891c8c8ab8bd4`.
+
+Implemented in `lib/routing/whitelist/dlc.py`:
+
+- Added a bounded regular-file snapshot reader using `O_NOFOLLOW`, `O_NONBLOCK`, `fstat`, before/after metadata comparison and a final no-follow path identity check.
+- The reader rejects non-regular files and hard links, enforces per-input size limits, and returns device, inode, mode, size and SHA-256 for the exact bytes read.
+- Tracked manual domain/CIDR files now use the snapshot reader; their metadata includes identity, digest and parsed count.
+- Recursive DLC expansion can optionally return an observation for each actually consumed tag file, including recursively included files. Existing two-value return behavior is preserved.
+- Manifest, provider config and domain overrides can optionally append snapshot observations through `load_source_manifest(input_observations=...)`. Existing raw-content call contracts remain supported.
+- RU-zone overlap validation now parses the bytes returned by the bounded snapshot reader and returns that file identity alongside record/overlap counts.
+
+Implemented in `lib/routing/protection_manager.py`:
+
+- `_load_generation_manifest()` forwards an optional observation collector.
+- `source_preview()` now exposes observations for manifest/provider/overrides, tracked manual files, recursive DLC tags and RU-zone input.
+
+Tests:
+
+- `tests/client-whitelist-plan.py` covers recursive include observations and the common snapshot reader.
+- The first CI run at `1583c473` failed because the new test fixture encoded literal backslash-n sequences instead of newline characters. The fixture was corrected in commit `8857780`.
+- Integration/filesystem passed on the earlier run, while Fast/static failed only at the new fixture assertion.
+- Subsequent commits `caf54d5`, `f580c08`, `5e186cc` and `e718da2` extended the input snapshot work. CI for the latest HEAD must be treated as pending until exact-head jobs finish.
+
+Important limitation: the snapshot helper is a bounded no-follow file-descriptor reader with identity checks; it is not yet a directory-FD-relative transaction layer. Do not describe this WL-01 helper as providing the descriptor-pinning guarantees implemented separately in GeoIP.
+
 ## Confirmed gaps
 
 1. `build_whitelist_artifact()` loads the source manifest and inputs, verifies the DLC checkout, expands the list, then publishes the artifact/sidecar. There is no single immutable preview object binding all those observations and the generated candidate.
