@@ -1275,6 +1275,79 @@ with tempfile.TemporaryDirectory(prefix="geoip-child-dirfd-") as temp:
 
 
 
+# Replacing the state-root pathname after its FD is pinned must not redirect
+# constructor traversal into the replacement directory.
+with tempfile.TemporaryDirectory(prefix="geoip-root-swap-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    pinned_state = root / "state-pinned"
+    outside = root / "outside"
+    state.mkdir(mode=0o700)
+    outside.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    os.chmod(outside, 0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    swapped = [False]
+
+    def swap_state_before_routing(parent_fd, name, **kwargs):
+        if name == "routing" and not swapped[0]:
+            state.rename(pinned_state)
+            state.symlink_to(outside, target_is_directory=True)
+            swapped[0] = True
+        return original_open_child(parent_fd, name, **kwargs)
+
+    with patch.object(
+        geoip_fs_module, "open_child_directory",
+        side_effect=swap_state_before_routing,
+    ):
+        with GeoIPTransactionFS(state) as fs:
+            probe_fd = fs.create_exclusive("cache", "root-swap-probe")
+            os.close(probe_fd)
+
+    assert swapped[0]
+    assert (pinned_state / "routing" / "cache" / "root-swap-probe").is_file()
+    assert not (outside / "routing").exists()
+
+
+# A failed constructor must close every descriptor acquired before the failure.
+with tempfile.TemporaryDirectory(prefix="geoip-txfs-init-failure-") as temp:
+    root = Path(temp)
+    state = root / "state"
+    state.mkdir(mode=0o700)
+    os.chmod(state, 0o700)
+    original_open_child = geoip_fs_module.open_child_directory
+    acquired_fds = []
+    calls = [0]
+
+    def fail_during_child_open(parent_fd, name, **kwargs):
+        calls[0] += 1
+        if calls[0] == 3:
+            raise GeoIPFilesystemError("injected constructor child-open failure")
+        child_fd = original_open_child(parent_fd, name, **kwargs)
+        acquired_fds.append(child_fd)
+        return child_fd
+
+    try:
+        with patch.object(
+            geoip_fs_module, "open_child_directory",
+            side_effect=fail_during_child_open,
+        ):
+            GeoIPTransactionFS(state)
+    except GeoIPFilesystemError as exc:
+        assert "injected constructor" in str(exc)
+    else:
+        raise AssertionError("GeoIP transaction filesystem accepted injected initialization failure")
+
+    assert len(acquired_fds) == 2
+    for acquired_fd in acquired_fds:
+        try:
+            os.fstat(acquired_fd)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("GeoIP transaction filesystem leaked a descriptor after initialization failure")
+
+
 # One transaction context pins routing and all managed child directories.
 with tempfile.TemporaryDirectory(prefix="geoip-txfs-") as temp:
     root = Path(temp)
