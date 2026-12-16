@@ -1205,6 +1205,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal.exists()
 
 
+# The filesystem root is also the final component when used as a path.
+# It must not bypass private-directory validation merely because the walk is empty.
+try:
+    open_directory(Path("/"), private=True)
+except GeoIPFilesystemError:
+    pass
+else:
+    raise AssertionError("GeoIP private-directory validation accepted the filesystem root")
+
+
 # Descriptor-relative traversal pins the directory inode across pathname swaps.
 with tempfile.TemporaryDirectory(prefix="geoip-dirfd-") as temp:
     root = Path(temp)
