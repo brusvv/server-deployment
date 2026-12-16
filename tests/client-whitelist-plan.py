@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import sys
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from management.action_contracts import ResourceObservation  # noqa: E402
+from management.action_contracts import (  # noqa: E402
+    ConfigFileState,
+    ObservedResourceState,
+    ResourceObservation,
+)
 from routing.client_whitelist_plan import (  # noqa: E402
     ClientWhitelistPlanError,
     ClientWhitelistPreviewPlan,
     InputFileIdentity,
     TemplateTargetObservation,
 )
-from management.action_contracts import ConfigFileState  # noqa: E402
 
 H = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
 COMMIT = "a" * 40
@@ -31,7 +32,7 @@ def resource():
         repository="https://github.com/v2fly/domain-list-community.git",
         requested_ref="20261201000000",
         desired_commit=COMMIT,
-        observed_state=__import__("management.action_contracts", fromlist=["ObservedResourceState"]).ObservedResourceState.PRESENT,
+        observed_state=ObservedResourceState.PRESENT,
         observed_head=COMMIT,
         observed_origin="https://github.com/v2fly/domain-list-community.git",
         worktree_clean=True,
