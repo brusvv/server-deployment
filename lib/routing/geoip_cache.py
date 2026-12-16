@@ -374,7 +374,7 @@ def _tx_recover_locked(
         except Exception:
             pass
         raise GeoIPRecoveryRequired(
-            f"GeoIP descriptor-relative recovery is incomplete; preserve journal and backups at {journal}"
+            f"GeoIP descriptor-relative recovery is incomplete ({exc}); preserve journal and backups at {journal}"
         ) from exc
 
     # Once ROLLED_BACK is durable, cleanup failure must not downgrade the phase:
@@ -503,7 +503,7 @@ def _journal_read(
             )
         except GeoIPFilesystemError as exc:
             raise GeoIPRecoveryRequired(
-                f"GeoIP transaction journal is not a safe private regular file: {path}"
+                f"GeoIP transaction journal is not safe: {exc}: {path}"
             ) from exc
     if raw is None:
         return None
