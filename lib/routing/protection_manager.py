@@ -1069,6 +1069,862 @@ def build_whitelist_artifact(
 
 
 
+
+_CANDIDATE_INPUT_ANY = object()
+_CANDIDATE_NONE = "<none>"
+
+
+def _ensure_private_candidate_directory(path: str | Path) -> Path:
+    target = Path(path).expanduser().absolute()
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise ProtectionManagerError(f"symlink in Client Whitelist private state path: {component}")
+    try:
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        info = target.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise ProtectionManagerError(f"cannot prepare private Client Whitelist directory {target}: {exc}") from exc
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise ProtectionManagerError(f"Client Whitelist directory must be owned by the current operator: {target}")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        try:
+            os.chmod(target, 0o700)
+        except OSError as exc:
+            raise ProtectionManagerError(f"cannot restrict Client Whitelist directory permissions: {target}: {exc}") from exc
+    final = target.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(final.st_mode) or final.st_uid != os.geteuid() or stat.S_IMODE(final.st_mode) != 0o700:
+        raise ProtectionManagerError(f"Client Whitelist directory is not private: {target}")
+    return target
+
+
+def _client_whitelist_git_context(path: str | Path) -> dict[str, str]:
+    root = Path(path).expanduser().absolute()
+
+    def git(*args: str) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), *args],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ProtectionManagerError(f"cannot inspect source checkout {root}: {exc}") from exc
+        return result.stdout.strip() if result.returncode == 0 else _CANDIDATE_NONE
+
+    origin = git("remote", "get-url", "origin")
+    if "://" in origin:
+        authority = origin.split("://", 1)[1].split("/", 1)[0]
+        if "@" in authority:
+            raise ProtectionManagerError("source checkout origin contains embedded credentials")
+    head = git("rev-parse", "--verify", "HEAD")
+    branch = git("branch", "--show-current") or "<detached>"
+    status = git("status", "--porcelain", "--untracked-files=all")
+    worktree = "unknown" if status == _CANDIDATE_NONE else ("dirty" if status else "clean")
+    return {
+        "origin": origin or _CANDIDATE_NONE,
+        "head": head or _CANDIDATE_NONE,
+        "branch": branch,
+        "worktree": worktree,
+    }
+
+
+def _client_whitelist_lock_paths(context: dict[str, str]) -> tuple[Path, ...]:
+    paths: list[Path] = []
+
+    config_value = context.get("generation.config_path", _CANDIDATE_NONE)
+    if config_value != _CANDIDATE_NONE:
+        config_path = Path(config_value)
+        paths.append(config_path.parent / ("." + config_path.name + ".lock"))
+
+    snapshot_value = context.get("generation.snapshot_path", _CANDIDATE_NONE)
+    if snapshot_value != _CANDIDATE_NONE:
+        snapshot = Path(snapshot_value)
+        paths.append(snapshot.parent / ("." + snapshot.name + ".lock"))
+
+    provider = Path(context["source.provider_path"])
+    override = Path(context["source.override_path"])
+    if provider.parent != override.parent:
+        raise ProtectionManagerError("Client Whitelist provider config and overrides must share one state directory")
+    provider_override_locks = (
+        provider.parent / ("." + provider.name + ".lock"),
+        provider.parent / ".client-whitelist-overrides.lock",
+    )
+    paths.extend(sorted(provider_override_locks, key=lambda item: str(item)))
+
+    checkout = Path(context["dlc.checkout_path"])
+    paths.append(checkout.parent / ("." + checkout.name + ".lock"))
+
+    output = Path(context["artifact.path"])
+    paths.append(output.parent / ("." + output.name + ".lock"))
+
+    unique = tuple(sorted(set(paths), key=lambda item: str(item)))
+    for lock_path in unique:
+        _ensure_private_candidate_directory(lock_path.parent)
+    return unique
+
+
+def _add_client_whitelist_observation(
+    observations: list[Any],
+    resource_id: str,
+    path: str | Path,
+    *,
+    expected_sha256: str | None | object = _CANDIDATE_INPUT_ANY,
+) -> Any:
+    fingerprint, _raw = whitelist_candidate_module.observe_file(resource_id, path)
+    if expected_sha256 is None and fingerprint.state != "absent":
+        raise ProtectionManagerError(
+            f"Client Whitelist input {resource_id} appeared after it was read for generation"
+        )
+    if isinstance(expected_sha256, str) and (
+        fingerprint.state != "present" or fingerprint.sha256 != expected_sha256
+    ):
+        raise ProtectionManagerError(
+            f"Client Whitelist input {resource_id} changed while the candidate was being prepared"
+        )
+    observations.append(fingerprint)
+    return fingerprint
+
+
+def _client_whitelist_candidate_context(
+    generation_context: dict[str, Any],
+    manifest: dict[str, Any],
+    selected_repo: Path,
+    output: Path,
+    ru_zone: Path,
+) -> dict[str, str]:
+    repository_root = Path(generation_context["repository_root"]).expanduser().absolute()
+    manifest_path = Path(generation_context["manifest_path"]).expanduser().absolute()
+    source_probe = _client_whitelist_git_context(repository_root)
+    selection_root = Path(generation_source_module.ROOT).expanduser().absolute()
+    selection_probe = _client_whitelist_git_context(selection_root)
+    dlc_probe = _client_whitelist_git_context(selected_repo)
+
+    context = {
+        "generation.source_kind": str(generation_context.get("source") or "local"),
+        "generation.config_path": str(Path(generation_source_module.CONFIG_FILE).expanduser().absolute())
+            if Path(manifest_path) == Path(DEFAULT_MANIFEST).expanduser().absolute()
+            else _CANDIDATE_NONE,
+        "generation.branch_selector": os.environ.get("SD_GENERATION_GITHUB_BRANCH", "").strip() or _CANDIDATE_NONE,
+        "generation.repository_root": str(repository_root),
+        "generation.manifest_path": str(manifest_path),
+        "generation.snapshot_path": str(Path(generation_context["snapshot_path"]).expanduser().absolute())
+            if generation_context.get("snapshot_path") else _CANDIDATE_NONE,
+        "generation.branch": str(generation_context.get("branch") or _CANDIDATE_NONE),
+        "generation.repository": str(generation_context.get("repository") or _CANDIDATE_NONE),
+        "generation.commit": str(generation_context.get("commit") or _CANDIDATE_NONE),
+        "generation.repo_origin": source_probe["origin"],
+        "generation.repo_head": source_probe["head"],
+        "generation.repo_branch": source_probe["branch"],
+        "generation.repo_worktree": source_probe["worktree"],
+        "generation.selection_root": str(selection_root),
+        "generation.selection_origin": selection_probe["origin"],
+        "generation.selection_head": selection_probe["head"],
+        "generation.selection_branch": selection_probe["branch"],
+        "generation.selection_worktree": selection_probe["worktree"],
+        "source.provider_path": str(Path(manifest["_source_provider_config_path"]).expanduser().absolute()),
+        "source.override_path": str(Path(manifest["_source_override_path"]).expanduser().absolute())
+            if manifest.get("_source_override_path") else str(Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()),
+        "dlc.checkout_path": str(selected_repo.expanduser().absolute()),
+        "dlc.repository": str(manifest["dlc"]["repository"]),
+        "dlc.release": str(manifest["dlc"]["release"]),
+        "dlc.commit": str(manifest["dlc"]["commit"]),
+        "dlc.origin": dlc_probe["origin"],
+        "dlc.head": dlc_probe["head"],
+        "dlc.branch": dlc_probe["branch"],
+        "dlc.worktree": dlc_probe["worktree"],
+        "artifact.path": str(output.expanduser().absolute()),
+        "ru_zone.path": str(ru_zone.expanduser().absolute()),
+        "ru_zone.policy": "IPv4-only in current Client Whitelist validator",
+    }
+    for key, value in context.items():
+        if not isinstance(value, str) or not value:
+            raise ProtectionManagerError(f"Client Whitelist candidate context {key} is invalid")
+    return context
+
+
+def _current_client_whitelist_candidate_context(expected: dict[str, str]) -> dict[str, str]:
+    current = dict(expected)
+    config_path = expected.get("generation.config_path", _CANDIDATE_NONE)
+    if config_path != _CANDIDATE_NONE:
+        config = generation_source_module.read_source_config(config_path)
+        current["generation.source_kind"] = str(config.get("source") or "local")
+        current["generation.branch_selector"] = (
+            os.environ.get("SD_GENERATION_GITHUB_BRANCH", "").strip() or _CANDIDATE_NONE
+        )
+
+    for path_key, prefix in (
+        ("generation.repository_root", "generation.repo"),
+        ("generation.selection_root", "generation.selection"),
+        ("dlc.checkout_path", "dlc"),
+    ):
+        info = _client_whitelist_git_context(expected[path_key])
+        current[prefix + "_origin" if prefix != "dlc" else "dlc.origin"] = info["origin"]
+        current[prefix + "_head" if prefix != "dlc" else "dlc.head"] = info["head"]
+        if prefix == "dlc":
+            current["dlc.branch"] = info["branch"]
+            current["dlc.worktree"] = info["worktree"]
+        else:
+            current[prefix + "_branch"] = info["branch"]
+            current[prefix + "_worktree"] = info["worktree"]
+    return current
+
+
+def _client_whitelist_candidate_observations(
+    manifest: dict[str, Any],
+    expanded: Any,
+    *,
+    output: Path,
+    ru_zone: Path,
+    whitelist_api_state: Path,
+    lifecycle_state_file: Path,
+) -> list[Any]:
+    observations: list[Any] = []
+    config_path = Path(generation_source_module.CONFIG_FILE).expanduser().absolute()
+    _add_client_whitelist_observation(observations, "generation.config", config_path)
+    _add_client_whitelist_observation(
+        observations, "generation.manifest", manifest["_source_manifest_path"],
+        expected_sha256=manifest["_source_manifest_sha256"],
+    )
+
+    _add_client_whitelist_observation(
+        observations, "source.provider_config", manifest["_source_provider_config_path"],
+        expected_sha256=manifest.get("_source_provider_raw_sha256"),
+    )
+    if manifest.get("_source_override_path"):
+        _add_client_whitelist_observation(
+            observations, "source.domain_overrides", manifest["_source_override_path"],
+            expected_sha256=manifest.get("_source_override_raw_sha256"),
+        )
+
+    repository_root = Path(manifest["_source_repository_root"]).expanduser().absolute()
+    manual_sources = manifest["client_whitelist"]["_manual_sources"]
+    for key, resource_id in (
+        ("suffix_domains", "source.manual_suffix_domains"),
+        ("exact_domains", "source.manual_exact_domains"),
+        ("ipv4_cidrs", "source.manual_ipv4_cidrs"),
+    ):
+        item = manual_sources[key]
+        source_path = repository_root / item["path"]
+        _add_client_whitelist_observation(
+            observations, resource_id, source_path, expected_sha256=item["sha256"]
+        )
+
+    guide_path = repository_root / manifest["guide"]["file"]
+    _add_client_whitelist_observation(
+        observations, "source.guide", guide_path, expected_sha256=manifest["guide"]["sha256"]
+    )
+
+    archive_path = repository_root / manifest["source"]["archive"]
+    archive_fingerprint = whitelist_candidate_module.observe_file(
+        "source.archive", archive_path
+    )[0]
+    archive_expected = manifest["source"]["archive_sha256"]
+    if archive_fingerprint.state == "present" and archive_fingerprint.sha256 != archive_expected:
+        raise ProtectionManagerError("Client Whitelist source archive changed after manifest validation")
+    observations.append(archive_fingerprint)
+
+    tag_files = expanded.source_metadata.get("dlc_tag_files")
+    if not isinstance(tag_files, dict) or not tag_files:
+        raise ProtectionManagerError("Client Whitelist expansion did not report the exact DLC tag files it read")
+    for tag in sorted(tag_files):
+        item = tag_files[tag]
+        _add_client_whitelist_observation(
+            observations, "dlc.tag." + tag, item["path"], expected_sha256=item["sha256"]
+        )
+
+    ru_metadata = expanded.source_metadata.get("ru_zone")
+    if isinstance(ru_metadata, dict):
+        _add_client_whitelist_observation(
+            observations, "ru_zone.ipv4", ru_metadata["path"], expected_sha256=ru_metadata["sha256"]
+        )
+    else:
+        _add_client_whitelist_observation(observations, "ru_zone.ipv4", ru_zone)
+
+    _add_client_whitelist_observation(
+        observations, "renderer.dlc_module", whitelist_dlc_module.__file__
+    )
+    _add_client_whitelist_observation(
+        observations, "renderer.subscription_templates", whitelist_renderers_module.__file__
+    )
+
+    sidecar_path = Path(str(output) + ".manifest.json")
+    _add_client_whitelist_observation(observations, "artifact.current", output)
+    _add_client_whitelist_observation(observations, "provenance.current", sidecar_path)
+    journal_path = whitelist_dlc_module._tx_journal_path(output)
+    journal_fingerprint = whitelist_candidate_module.observe_file(
+        "artifact.transaction_journal", journal_path
+    )[0]
+    if journal_fingerprint.state != "absent":
+        raise whitelist_dlc_module.WhitelistArtifactRecoveryRequired(
+            f"Client Whitelist artifact transaction journal already exists; inspect {journal_path}"
+        )
+    observations.append(journal_fingerprint)
+
+    _add_client_whitelist_observation(
+        observations, "lifecycle.state", lifecycle_state_file
+    )
+    _add_client_whitelist_observation(
+        observations, "panel.subscription_settings_state",
+        client_protection.DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
+    )
+    _add_client_whitelist_observation(
+        observations, "panel.whitelist_api_state", whitelist_api_state
+    )
+    _add_client_whitelist_observation(
+        observations, "panel.host_inspector_state", client_protection.DEFAULT_HOST_INSPECTOR_STATE
+    )
+    _add_client_whitelist_observation(
+        observations, "panel.template_selectors", client_protection.DEFAULT_SELECTORS_FILE
+    )
+    _add_client_whitelist_observation(
+        observations, "panel.singbox_sidecar", client_protection.DEFAULT_SIDECAR_FILE
+    )
+    return observations
+
+
+def _write_candidate_preview_file(path: Path, raw: bytes) -> None:
+    descriptor = os.open(
+        path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+        0o600,
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        view = memoryview(raw)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise ProtectionManagerError("short write while preparing read-only Panel preview candidate")
+            view = view[written:]
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _preview_candidate_panel(
+    artifact_bytes: bytes,
+    sidecar_bytes: bytes,
+    *,
+    candidate_dir: Path,
+    whitelist_api_state: Path,
+    lifecycle_state_file: Path,
+    subscription_api_call_fn: Any = None,
+    template_api_call_fn: Any = None,
+) -> dict[str, Any]:
+    lifecycle = client_whitelist_lifecycle.status(lifecycle_state_file)
+    status = lifecycle.get("status")
+    if status == "OFF":
+        return {
+            "active": False,
+            "lifecycle_status": "OFF",
+            "delivery_fingerprint": _CANDIDATE_NONE,
+            "plan_sha256": _CANDIDATE_NONE,
+            "formats": [],
+            "changed_templates": 0,
+            "targets": [],
+        }
+    if status != "ACTIVE":
+        raise ProtectionManagerError(
+            f"Client Whitelist candidate preview is blocked while lifecycle state is {status!r}"
+        )
+
+    preview_root = Path(tempfile.mkdtemp(prefix=".panel-preview-", dir=str(candidate_dir)))
+    os.chmod(preview_root, 0o700)
+    try:
+        preview_artifact = preview_root / "client-whitelist.txt"
+        preview_sidecar = Path(str(preview_artifact) + ".manifest.json")
+        _write_candidate_preview_file(preview_artifact, artifact_bytes)
+        _write_candidate_preview_file(preview_sidecar, sidecar_bytes)
+
+        explicit_all_formats = lifecycle.get("scope_mode") in {
+            "EXPLICIT_ALL_FIVE_FORMATS",
+            "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+        }
+        if explicit_all_formats:
+            formats = lifecycle.get("formats")
+            if (
+                not isinstance(formats, list)
+                or set(formats) != set(whitelist_api_module.FORMATS)
+                or len(formats) != len(whitelist_api_module.FORMATS)
+            ):
+                raise ProtectionManagerError("active explicit Client Whitelist lifecycle has an invalid format scope")
+            plan = whitelist_api_module.preview_client_whitelist(
+                preview_artifact,
+                formats=formats,
+                state_file=whitelist_api_state,
+                host_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+                selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+                sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
+                api_call_fn=template_api_call_fn,
+            )
+            delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
+        else:
+            report = client_protection.preview_active_client_protection(
+                preview_artifact,
+                subscription_settings_state_file=client_protection.DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
+                client_whitelist_state_file=whitelist_api_state,
+                host_inspector_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+                selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+                sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
+                subscription_api_call_fn=subscription_api_call_fn,
+                template_api_call_fn=template_api_call_fn,
+            )
+            if report.get("status") != "READY":
+                reasons = report.get("protection_scope", {}).get("manual_review_reasons", [])
+                raise ProtectionManagerError(
+                    "active Client Whitelist Panel preview is not ready: "
+                    + ("; ".join(str(item) for item in reasons) or str(report.get("status")))
+                )
+            plan = report.get("client_whitelist_preview")
+            delivery_fingerprint = report.get("delivery_fingerprint")
+
+        if (
+            not isinstance(plan, dict)
+            or not isinstance(plan.get("plan_sha256"), str)
+            or len(plan["plan_sha256"]) != 64
+            or type(plan.get("total_templates")) is not int
+            or type(plan.get("changed_templates")) is not int
+        ):
+            raise ProtectionManagerError("Panel did not return a digest-bound Client Whitelist template plan")
+        if plan["total_templates"] != len(formats if explicit_all_formats else report["protection_scope"]["formats_to_protect"]):
+            raise ProtectionManagerError("Panel template preview is incomplete for the confirmed protection scope")
+        targets = [
+            {
+                "format": item.get("format"),
+                "uuid": item.get("uuid"),
+                "before_sha256": item.get("before_sha256"),
+                "after_sha256": item.get("after_sha256"),
+            }
+            for item in plan.get("templates", [])
+            if isinstance(item, dict)
+        ]
+        return {
+            "active": True,
+            "lifecycle_status": "ACTIVE",
+            "delivery_fingerprint": str(delivery_fingerprint),
+            "plan_sha256": plan["plan_sha256"],
+            "formats": list(formats if explicit_all_formats else report["protection_scope"]["formats_to_protect"]),
+            "changed_templates": plan["changed_templates"],
+            "targets": targets,
+        }
+    finally:
+        shutil.rmtree(preview_root, ignore_errors=False)
+
+
+def preview_whitelist_candidate(
+    *,
+    repo_dir: str | Path | None = None,
+    ru_zone: str | Path = DEFAULT_RU_ZONE,
+    output: str | Path = DEFAULT_WHITELIST_OUTPUT,
+    manifest_path: str | Path = DEFAULT_MANIFEST,
+    whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    subscription_api_call_fn: Any = None,
+    template_api_call_fn: Any = None,
+) -> dict[str, Any]:
+    """Capture a digest-bound candidate; no generated artifact or Panel resource is mutated."""
+    output_path = Path(output).expanduser().absolute()
+    ru_zone_path = Path(ru_zone).expanduser().absolute()
+    whitelist_state_path = Path(whitelist_api_state).expanduser().absolute()
+    lifecycle_path = Path(lifecycle_state_file).expanduser().absolute()
+    _ensure_private_candidate_directory(output_path.parent)
+    candidate_dir = _ensure_private_candidate_directory(output_path.parent / ".client-whitelist-candidates")
+
+    default_manifest = Path(manifest_path).expanduser().absolute() == Path(DEFAULT_MANIFEST).expanduser().absolute()
+    config_path = Path(generation_source_module.CONFIG_FILE).expanduser().absolute()
+    config_before = generation_source_module.read_source_config(config_path)
+    if default_manifest:
+        generation_context = prepare_generation_source()
+        selected_manifest = Path(generation_context["manifest_path"]).expanduser().absolute()
+        repository_root = Path(generation_context["repository_root"]).expanduser().absolute()
+    else:
+        selected_manifest = Path(manifest_path).expanduser().absolute()
+        repository_root = selected_manifest.parent.parent.parent.parent
+        generation_context = {
+            "source": "local",
+            "label": "Локальная копия",
+            "repository_root": str(repository_root),
+            "manifest_path": str(selected_manifest),
+            "branch": None,
+            "commit": None,
+            "snapshot_path": None,
+        }
+
+    # This first load determines the checkout lock path. The source/provider
+    # locks are then acquired and the manifest is loaded again under those locks.
+    preliminary_manifest = load_source_manifest(
+        selected_manifest,
+        overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
+        provider_config_path=DEFAULT_DOMAIN_PROVIDER_FILE,
+        repository_root=repository_root,
+    )
+    preliminary_repo = Path(
+        repo_dir or _active_dlc_repo_dir(preliminary_manifest)
+    ).expanduser().absolute()
+    preliminary_context = _client_whitelist_candidate_context(
+        generation_context, preliminary_manifest, preliminary_repo, output_path, ru_zone_path
+    )
+    lock_paths = _client_whitelist_lock_paths(preliminary_context)
+
+    with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+        if default_manifest and generation_source_module.read_source_config(config_path) != config_before:
+            raise ProtectionManagerError("Generation source selection changed while the candidate lock set was prepared")
+        manifest = load_source_manifest(
+            selected_manifest,
+            overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
+            provider_config_path=DEFAULT_DOMAIN_PROVIDER_FILE,
+            repository_root=repository_root,
+        )
+        selected_repo = Path(
+            repo_dir or _active_dlc_repo_dir(manifest)
+        ).expanduser().absolute()
+        if selected_repo != preliminary_repo:
+            raise ProtectionManagerError("DLC provider selection changed while the candidate lock set was prepared")
+        data_dir = verify_dlc_checkout(selected_repo, manifest)
+        dlc_probe = _client_whitelist_git_context(selected_repo)
+        if (
+            dlc_probe["head"] != manifest["dlc"]["commit"]
+            or dlc_probe["worktree"] != "clean"
+        ):
+            raise ProtectionManagerError("DLC checkout identity changed or is dirty; candidate preview was refused")
+
+        observed_dlc_files: dict[str, dict[str, Any]] = {}
+        expanded = expand_client_whitelist(
+            manifest,
+            data_dir,
+            ru_zone_path=ru_zone_path,
+            pinned_checkout_verified=True,
+            observed_dlc_files=observed_dlc_files,
+        )
+        artifact_bytes, sidecar_bytes = whitelist_dlc_module.render_expansion_candidate(
+            expanded,
+            overrides_path=DEFAULT_DOMAIN_SOURCE_FILE,
+            expected_manifest=manifest,
+        )
+        context = _client_whitelist_candidate_context(
+            generation_context, manifest, selected_repo, output_path, ru_zone_path
+        )
+        observations = _client_whitelist_candidate_observations(
+            manifest,
+            expanded,
+            output=output_path,
+            ru_zone=ru_zone_path,
+            whitelist_api_state=whitelist_state_path,
+            lifecycle_state_file=lifecycle_path,
+        )
+
+    # Do Panel GETs outside local file locks. The exact local candidate bytes
+    # are used for the read-only Panel render; after the GETs, all local
+    # observations are reacquired and revalidated before the candidate is saved.
+    panel_preview = _preview_candidate_panel(
+        artifact_bytes,
+        sidecar_bytes,
+        candidate_dir=candidate_dir,
+        whitelist_api_state=whitelist_state_path,
+        lifecycle_state_file=lifecycle_path,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+    )
+    context.update({
+        "panel.active": "true" if panel_preview["active"] else "false",
+        "panel.lifecycle_status": panel_preview["lifecycle_status"],
+        "panel.delivery_fingerprint": panel_preview["delivery_fingerprint"],
+        "panel.plan_sha256": panel_preview["plan_sha256"],
+        "panel.formats": json.dumps(panel_preview["formats"], ensure_ascii=False, separators=(",", ":")),
+        "panel.changed_templates": str(panel_preview["changed_templates"]),
+        "panel.targets": json.dumps(panel_preview["targets"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+    })
+    candidate = whitelist_candidate_module.ClientWhitelistCandidate.build(
+        observations,
+        artifact_bytes,
+        sidecar_bytes,
+        context=context,
+    )
+
+    with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+        current_context = _current_client_whitelist_candidate_context(context)
+        whitelist_candidate_module.revalidate_observations(
+            candidate,
+            current_context=current_context,
+        )
+        candidate_path = candidate_dir / (candidate.operation_id + ".json")
+        whitelist_candidate_module.persist_candidate(candidate_path, candidate)
+
+    return {
+        "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
+        "status": "READY",
+        "operation_id": candidate.operation_id,
+        "plan_sha256": candidate.plan_sha256,
+        "artifact_sha256": candidate.artifact_sha256,
+        "sidecar_sha256": candidate.sidecar_sha256,
+        "candidate_file": str(candidate_path),
+        "output": str(output_path),
+        "suffix_domains": len(expanded.suffix_domains),
+        "exact_domains": len(expanded.exact_domains),
+        "total_domains": expanded.domain_count,
+        "ipv4_cidrs": expanded.cidr_count,
+        "ru_zone": expanded.source_metadata.get("ru_zone"),
+        "generation_source": _generation_source_details(generation_context),
+        "dlc_repository": manifest["dlc"]["repository"],
+        "dlc_release": manifest["dlc"]["release"],
+        "dlc_commit": manifest["dlc"]["commit"],
+        "input_count": len(observations),
+        "panel_preview": panel_preview,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def apply_whitelist_candidate(
+    candidate_file: str | Path,
+    *,
+    confirmed: bool = False,
+    expected_plan_sha256: str | None = None,
+    whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    subscription_api_call_fn: Any = None,
+    template_api_call_fn: Any = None,
+) -> dict[str, Any]:
+    """Revalidate and publish the exact confirmed bytes, then independently sync Panel."""
+    if confirmed is not True:
+        raise ProtectionManagerError("Client Whitelist candidate apply requires explicit confirmation")
+    candidate = whitelist_candidate_module.load_candidate(candidate_file)
+    if (
+        not isinstance(expected_plan_sha256, str)
+        or expected_plan_sha256 != candidate.plan_sha256
+    ):
+        raise ProtectionManagerError("Client Whitelist confirmation does not match the persisted candidate digest")
+
+    context = dict(candidate.context)
+    output_path = Path(context["artifact.path"]).expanduser().absolute()
+    artifact_path = output_path
+    provenance_path = Path(str(output_path) + ".manifest.json")
+    journal_path = whitelist_dlc_module._tx_journal_path(output_path)
+    lock_paths = _client_whitelist_lock_paths(context)
+
+    try:
+        with whitelist_candidate_module.ordered_lock_lease(lock_paths):
+            journal_fingerprint = whitelist_candidate_module.observe_file(
+                "artifact.transaction_journal", journal_path
+            )[0]
+            if journal_fingerprint.state != "absent":
+                return {
+                    "mode": "RECOVERY_REQUIRED",
+                    "status": "RECOVERY_REQUIRED",
+                    "operation_id": candidate.operation_id,
+                    "plan_sha256": candidate.plan_sha256,
+                    "recovery_reference": str(journal_path),
+                    "message": "A prior Client Whitelist artifact transaction journal exists; inspect/recover it before retry.",
+                    "panel_changed": False,
+                }
+
+            current_artifact = whitelist_candidate_module.observe_file(
+                "artifact.current", artifact_path
+            )[0]
+            current_sidecar = whitelist_candidate_module.observe_file(
+                "provenance.current", provenance_path
+            )[0]
+            already_published = (
+                current_artifact.state == "present"
+                and current_artifact.sha256 == candidate.artifact_sha256
+                and current_sidecar.state == "present"
+                and current_sidecar.sha256 == candidate.sidecar_sha256
+            )
+
+            if already_published:
+                local_changed = False
+                local_digest = candidate.artifact_sha256
+            else:
+                current_context = _current_client_whitelist_candidate_context(context)
+                whitelist_candidate_module.revalidate_observations(
+                    candidate,
+                    current_context=current_context,
+                )
+                observation_map = {
+                    item.resource_id: item for item in candidate.observations
+                }
+                before_artifact = observation_map["artifact.current"]
+                before_sidecar = observation_map["provenance.current"]
+                expected_before = {
+                    "artifact": (
+                        whitelist_dlc_module._TX_ABSENT
+                        if before_artifact.state == "absent"
+                        else str(before_artifact.sha256)
+                    ),
+                    "sidecar": (
+                        whitelist_dlc_module._TX_ABSENT
+                        if before_sidecar.state == "absent"
+                        else str(before_sidecar.sha256)
+                    ),
+                }
+                local_digest = whitelist_dlc_module.publish_expansion_candidate(
+                    output_path,
+                    candidate.artifact_bytes,
+                    candidate.sidecar_bytes,
+                    expected_before=expected_before,
+                    operation_id=candidate.operation_id,
+                    lock_held=True,
+                )
+                local_changed = True
+    except whitelist_dlc_module.WhitelistArtifactRecoveryRequired as exc:
+        return {
+            "mode": "RECOVERY_REQUIRED",
+            "status": "RECOVERY_REQUIRED",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "recovery_reference": str(journal_path),
+            "message": str(exc),
+            "panel_changed": False,
+        }
+    except (whitelist_candidate_module.CandidateError, DLCExpansionError, OSError) as exc:
+        return {
+            "mode": "FAILED",
+            "status": "FAILED",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "error": str(exc),
+            "changed": False,
+            "panel_changed": False,
+        }
+
+    local_outcome = {
+        "resource": "client_whitelist_artifact_pair",
+        "status": "succeeded",
+        "changed": local_changed,
+        "artifact_sha256": local_digest,
+        "sidecar_sha256": candidate.sidecar_sha256,
+    }
+
+    panel_outcome: dict[str, Any]
+    panel_active = context.get("panel.active") == "true"
+    if not panel_active:
+        try:
+            latest_status = client_whitelist_lifecycle.status(lifecycle_state_file).get("status")
+        except Exception:
+            latest_status = "UNKNOWN"
+        if latest_status != "OFF":
+            panel_outcome = {
+                "resource": "remnawave_subscription_templates",
+                "status": "failed",
+                "changed": False,
+                "error": "Lifecycle state changed after a candidate without a Panel plan was confirmed.",
+            }
+            return {
+                "mode": "PARTIAL",
+                "status": "PARTIAL",
+                "operation_id": candidate.operation_id,
+                "plan_sha256": candidate.plan_sha256,
+                "artifact": local_outcome,
+                "panel": panel_outcome,
+                "panel_changed": False,
+                "firewall_changed": False,
+            }
+        panel_outcome = {
+            "resource": "remnawave_subscription_templates",
+            "status": "skipped",
+            "changed": False,
+            "reason": "Client Whitelist lifecycle was OFF in the confirmed candidate.",
+        }
+        return {
+            "mode": "CLIENT_WHITELIST_ARTIFACT_PUBLISHED",
+            "status": "SUCCEEDED",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "artifact": local_outcome,
+            "panel": panel_outcome,
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+
+    try:
+        panel_sync = client_protection.sync_active_client_whitelist(
+            output_path,
+            client_whitelist_state_file=whitelist_api_state,
+            lifecycle_state_file=lifecycle_state_file,
+            expected_plan_fingerprint=context["panel.plan_sha256"],
+            expected_delivery_fingerprint=context["panel.delivery_fingerprint"],
+            subscription_api_call_fn=subscription_api_call_fn,
+            template_api_call_fn=template_api_call_fn,
+        )
+        if panel_sync.get("mode") != "SYNCHRONIZED":
+            panel_outcome = {
+                "resource": "remnawave_subscription_templates",
+                "status": "failed",
+                "changed": bool(panel_sync.get("panel_changed")),
+                "error": str(panel_sync.get("mode") or "Panel sync was not completed"),
+            }
+            return {
+                "mode": "PARTIAL",
+                "status": "PARTIAL",
+                "operation_id": candidate.operation_id,
+                "plan_sha256": candidate.plan_sha256,
+                "artifact": local_outcome,
+                "panel": panel_outcome,
+                "panel_changed": panel_sync.get("panel_changed"),
+                "firewall_changed": False,
+            }
+        panel_outcome = {
+            "resource": "remnawave_subscription_templates",
+            "status": "succeeded",
+            "changed": bool(panel_sync.get("panel_changed")),
+            "plan_sha256": context["panel.plan_sha256"],
+            "delivery_fingerprint": context["panel.delivery_fingerprint"],
+            "changed_templates": panel_sync.get("changed_templates", 0),
+        }
+        return {
+            "mode": "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED",
+            "status": "VERIFIED",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "artifact": local_outcome,
+            "panel": panel_outcome,
+            "panel_changed": panel_sync.get("panel_changed"),
+            "firewall_changed": False,
+        }
+    except Exception as exc:
+        try:
+            lifecycle_report = client_whitelist_lifecycle.status(lifecycle_state_file)
+            lifecycle_status = lifecycle_report.get("status", "UNKNOWN")
+        except Exception:
+            lifecycle_status = "UNKNOWN"
+        if lifecycle_status == "RECOVERY_REQUIRED":
+            return {
+                "mode": "RECOVERY_REQUIRED",
+                "status": "RECOVERY_REQUIRED",
+                "operation_id": candidate.operation_id,
+                "plan_sha256": candidate.plan_sha256,
+                "artifact": local_outcome,
+                "panel": {
+                    "resource": "remnawave_subscription_templates",
+                    "status": "recovery_required",
+                    "changed": None,
+                    "recovery_reference": str(lifecycle_state_file),
+                    "error": str(exc),
+                },
+                "recovery_reference": str(lifecycle_state_file),
+                "panel_changed": None,
+                "firewall_changed": False,
+            }
+        return {
+            "mode": "PARTIAL",
+            "status": "PARTIAL",
+            "operation_id": candidate.operation_id,
+            "plan_sha256": candidate.plan_sha256,
+            "artifact": local_outcome,
+            "panel": {
+                "resource": "remnawave_subscription_templates",
+                "status": "failed",
+                "changed": False,
+                "error": str(exc),
+            },
+            "panel_changed": False,
+            "firewall_changed": False,
+            "follow_up": "The local artifact is verified and retained. Re-preview the Panel plan before retrying synchronization.",
+        }
+
 def update_whitelist_and_templates(
     *,
     repo_dir: str | Path | None = None,
