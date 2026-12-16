@@ -23,13 +23,15 @@ In `lib/routing/geoip_cache.py`:
 - Apply fault-injection tests are retargeted from pathname operations (`os.replace`, `_fsync_file`, `_fsync_dir`, `os.unlink`) to the descriptor-relative `GeoIPTransactionFS` methods.
 - Orphan-cleanup and lock-contention tests now exercise pinned `GeoIPTransactionFS` contexts; public apply also has root-path substitution and FD-closure regressions.
 
-The implementation is a substantial migration, but it is **not yet accepted on the current HEAD**: the latest code removal of pathname helpers still needs complete Fast/static, Integration/filesystem and migration/API CI validation. The immediately preceding HEAD `3b582632099e48a0603b1f0e36f0fe19e57fa863` passed both push and PR Fast/static + Integration/filesystem workflows. No live VPS/runtime acceptance is claimed.
+The descriptor-relative lifecycle is accepted by the configured repository CI on exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`: push run `49916994236` and PR run `49917012188` both passed Fast/static and Integration/filesystem. Fast/static includes `tests/geoip-provider.py`, `tests/remnawave-user-migration-api.py`, compilation and ShellCheck. No live VPS/runtime acceptance is claimed.
 
 ## CI evidence observed
 
 - GeoIP feature branch push run [49896511226](https://github.com/brusvv/server-deployment/actions/runs/49896511226): Fast/static SUCCESS; Integration/filesystem SUCCESS, on code/test commit `50a6d31d271e3c2e9b27ca112a18fd40bef86639`.
 - GeoIP feature branch push run [49896528427](https://github.com/brusvv/server-deployment/actions/runs/49896528427): Fast/static SUCCESS; Integration/filesystem SUCCESS, on documentation commit `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`.
 - GeoIP feature branch PR run [49896537132](https://github.com/brusvv/server-deployment/actions/runs/49896537132): Fast/static SUCCESS; Integration/filesystem SUCCESS, on documentation commit `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`.
+- Descriptor-only lifecycle push run [49916994236](https://github.com/brusvv/server-deployment/actions/runs/49916994236): Fast/static SUCCESS; Integration/filesystem SUCCESS, exact code/test HEAD `529eb564680dd9a02c006ccb081ceea3469c5926`.
+- Descriptor-only lifecycle PR run [49917012188](https://github.com/brusvv/server-deployment/actions/runs/49917012188): Fast/static SUCCESS; Integration/filesystem SUCCESS, same exact code/test HEAD.
 - Migration/API fixtures were confirmed on main workstream HEAD `35019f3c7c8357c6a4f9125b8e070811296accb1` in run [49722414986](https://github.com/brusvv/server-deployment/actions/runs/49722414986). This is not a migration-fixture run for this GeoIP implementation branch.
 - Main PR #18 baseline: [#18](https://github.com/brusvv/server-deployment/pull/18), OPEN, Draft, mergeable; HEAD `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb`.
 - PR #30: [#30](https://github.com/brusvv/server-deployment/pull/30), OPEN, Draft, mergeable at last read; HEAD `9e3d8e8bb87858fe0a3b344a934d84735954ecd8`. Its body was not changed in this checkpoint.
@@ -43,14 +45,14 @@ CI above proves configured repository tests only. No live VPS/runtime acceptance
 - Migrated public apply to one pinned context and lock for plan validation, target CAS reads, backup/stage publication, PREPARED/APPLYING/COMMITTED journaling, target replacement, read-back verification, rollback and cleanup.
 - Removed the apply path's pathname-based plan revalidation; existing provider config parsing and digest checks now operate on bytes read through pinned FDs.
 - Retargeted the existing apply fault-injection tests from pathname operations to `GeoIPTransactionFS.replace`, `fsync_file`, `fsync_directory` and `unlink`.
-- Added a public apply regression that makes legacy pathname transaction helpers, `Path.lstat` and `os.scandir` fail if the public apply path attempts to use them.
+- Added public apply regressions for root-path substitution after the root FD is pinned and closure of every directory/lock FD after an injected failure.
+- Removed all pathname-based transaction helper implementations and migrated orphan-cleanup/lock-contention tests to pinned filesystem contexts; legacy-path tripwires use `create=True`.
 - Updated fixture directory modes to explicitly satisfy the private state-directory policy.
 
 ## Next implementation order
 
-1. Run Fast/static, Integration/filesystem and migration/API fixtures on the exact HEAD after pathname-helper removal.
-2. Review the final call graph for any remaining pathname I/O in public apply/recovery and verify all lock/FD lifetimes.
-3. Update the workstream report with the accepted state and remaining non-transaction work, without merging PRs.
+1. Keep the exact code/test HEAD and its CI evidence attached to the workstream report; any subsequent code change must rerun both workflows.
+2. Continue the broader server-deployment refactor outside the GeoIP transaction lifecycle, keeping this branch isolated and unmerged until its parent/base decision is made.
 
 ## Safety constraints
 
