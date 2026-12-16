@@ -105,7 +105,8 @@ def main() -> None:
         )
         try:
             result = backup_restore_prepare.prepare_restore_operation(
-                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd
+                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd,
+                str(snapshot_parent), str(staging_parent)
             )
             assert result["prepared"] is True
             assert result["phase"] == "PREPARED"
@@ -135,7 +136,8 @@ def main() -> None:
 
             # Reusing an operation ID cannot append a second restore_started or overwrite artifacts.
             error = expect_prepare_failure(
-                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd
+                archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd,
+                str(snapshot_parent), str(staging_parent)
             )
             assert "duplicate" in error or "collides" in error or "journal" in error
         finally:
@@ -149,7 +151,8 @@ def main() -> None:
         try:
             (fsroot2 / "opt" / "app" / "settings.yml").write_bytes(b"changed after preview\n")
             error = expect_prepare_failure(
-                afd2, root_specs(), plan2, state2, sfd2, tfd2
+                afd2, root_specs(), plan2, state2, sfd2, tfd2,
+                str(snap2), str(stage2)
             )
             assert "stale" in error or "revalidation" in error
             assert inspect_restore_operations(state2) == {}
@@ -170,7 +173,8 @@ def main() -> None:
                 side_effect=OSError("injected snapshot failure"),
             ):
                 error = expect_prepare_failure(
-                    afd3, root_specs(), plan3, state3, sfd3, tfd3
+                    afd3, root_specs(), plan3, state3, sfd3, tfd3,
+                    str(snap3), str(stage3)
                 )
             assert "RECOVERY_REQUIRED" in error
             state_item = inspect_restore_operations(state3)["3" * 32]
@@ -193,7 +197,8 @@ def main() -> None:
                 side_effect=OSError("injected staging failure"),
             ):
                 error = expect_prepare_failure(
-                    afd4, root_specs(), plan4, state4, sfd4, tfd4
+                    afd4, root_specs(), plan4, state4, sfd4, tfd4,
+                    str(snap4), str(stage4)
                 )
             assert "RECOVERY_REQUIRED" in error
             state_item = inspect_restore_operations(state4)["4" * 32]
@@ -214,7 +219,8 @@ def main() -> None:
         lock_fd = acquire_operation_lock(state5)
         try:
             error = expect_prepare_failure(
-                afd5, root_specs(), plan5, state5, sfd5, tfd5
+                afd5, root_specs(), plan5, state5, sfd5, tfd5,
+                str(snap5), str(stage5)
             )
             assert "operation lock" in error
             assert inspect_restore_operations(state5) == {}
