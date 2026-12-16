@@ -116,6 +116,8 @@ def main() -> None:
             assert state_item["phase"] == "PREPARED"
             assert state_item["snapshot_verified"] is True
             assert state_item["stage_verified"] is True
+            assert state_item["snapshot_root_identity"]["mode"] == 0o700
+            assert state_item["staging_root_identity"]["mode"] == 0o700
             snapshot_dir = snapshot_parent / (".sd-restore-before-" + "1" * 32)
             staging_dir = staging_parent / (".sd-restore-" + "1" * 32)
             assert state_item["snapshot_root_identity"]["device"] == snapshot_dir.stat().st_dev
@@ -225,6 +227,10 @@ def main() -> None:
             assert "RECOVERY_REQUIRED" in error
             state_item = inspect_restore_operations(state_swap)["7" * 32]
             assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["stage_verified"] is True
+            assert state_item["staging_root_identity"]["inode"] == (
+                moved_stage_parent / (".sd-restore-" + "7" * 32)
+            ).stat().st_ino
             started_event = state_item["events"][0]
             assert started_event["staging_parent_path"] == str(stage_swap)
             assert started_event["staging_parent_identity"]["inode"] == moved_stage_parent.stat().st_ino
@@ -264,8 +270,8 @@ def main() -> None:
             assert "RECOVERY_REQUIRED" in error
             state_item = inspect_restore_operations(state_snap_swap)["8" * 32]
             assert state_item["phase"] == "RECOVERY_REQUIRED"
-            assert state_item["snapshot_verified"] is False
-            assert state_item["snapshot_root_identity"] is None
+            assert state_item["snapshot_verified"] is True
+            assert state_item["snapshot_root_identity"]["inode"] == retained_snapshot.stat().st_ino
             assert (retained_snapshot / "manifest.json").is_file()
             assert (snap_parent_ss / snapshot_name_ss).is_dir()
             assert not (stage_parent_ss / (".sd-restore-" + "8" * 32)).exists()
@@ -303,8 +309,8 @@ def main() -> None:
             state_item = inspect_restore_operations(state_stage_swap)["9" * 32]
             assert state_item["phase"] == "RECOVERY_REQUIRED"
             assert state_item["snapshot_verified"] is True
-            assert state_item["stage_verified"] is False
-            assert state_item["staging_root_identity"] is None
+            assert state_item["stage_verified"] is True
+            assert state_item["staging_root_identity"]["inode"] == retained_stage_child.stat().st_ino
             assert (retained_stage_child / "opt" / "app" / "settings.yml").is_file()
             assert (stage_parent_cs / stage_name_cs).is_dir()
         finally:
