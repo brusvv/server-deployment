@@ -18,7 +18,7 @@ import tempfile
 import time
 from typing import Any, Callable
 
-from routing.geoip_fs import GeoIPTransactionFS
+from routing.geoip_fs import GeoIPFilesystemError, GeoIPTransactionFS
 
 from routing.geoip_provider import (
     DEFAULT_PROVIDER_FILE,
@@ -496,10 +496,15 @@ def _journal_read(
     if fs is None:
         raw = _read_regular(path, limit=_MAX_JOURNAL_BYTES, label="GeoIP transaction journal", require_private=True)
     else:
-        raw = fs.read_regular(
-            "geoip-transactions", path.name, limit=_MAX_JOURNAL_BYTES,
-            label="GeoIP transaction journal", require_private=True,
-        )
+        try:
+            raw = fs.read_regular(
+                "geoip-transactions", path.name, limit=_MAX_JOURNAL_BYTES,
+                label="GeoIP transaction journal", require_private=True,
+            )
+        except GeoIPFilesystemError as exc:
+            raise GeoIPRecoveryRequired(
+                f"GeoIP transaction journal is not a safe private regular file: {path}"
+            ) from exc
     if raw is None:
         return None
     try:
@@ -1128,23 +1133,33 @@ def recover_geoip_cache_transaction(
         config_path, artifact_path, transaction_dir,
     )
     journal = tx_dir / "geoip-cache.transaction.json"
-    with GeoIPTransactionFS(state_root, create=True) as fs:
-        lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
-        try:
-            _tx_validate_targets(fs)
-            _tx_recover_locked(fs, config, artifact)
-            removed_orphans = _tx_cleanup_orphaned_stages(fs)
-            return {
-                "recovered": True,
-                "orphaned_temps_removed": removed_orphans,
-                "journal": str(journal),
-                "runtime_active": False,
-            }
-        finally:
+    try:
+        with GeoIPTransactionFS(state_root, create=True) as fs:
             try:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                lock_fd = fs.acquire_lock("geoip-transactions", "geoip-cache.lock")
+            except GeoIPFilesystemError as exc:
+                raise GeoIPTransactionError(
+                    f"Cannot safely acquire GeoIP transaction lock: {exc}"
+                ) from exc
+            try:
+                _tx_validate_targets(fs)
+                _tx_recover_locked(fs, config, artifact)
+                removed_orphans = _tx_cleanup_orphaned_stages(fs)
+                return {
+                    "recovered": True,
+                    "orphaned_temps_removed": removed_orphans,
+                    "journal": str(journal),
+                    "runtime_active": False,
+                }
             finally:
-                os.close(lock_fd)
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lock_fd)
+    except GeoIPFilesystemError as exc:
+        raise GeoIPTransactionError(
+            f"Cannot safely open GeoIP transaction layout: {exc}"
+        ) from exc
 
 
 __all__ = [
