@@ -27,7 +27,7 @@ WL-01–WL-03 must be interpreted as guarantees of the **current public writer g
 
 The branch initially merged the integration baseline `0d428205b37b871e3d1f9123e79a1e9f105a2596` by ordinary two-parent merge; no force update was used.
 
-During this task, integration subsequently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` while PR #35 remained open. That movement is **not** the merge of PR #35. PR #35 is still OPEN, head `fc01c112150f7485756a7a2b69ecd47b835d996d`, base ref `feature/mtproxyl-haproxy-nginx-inspector` (its recorded base SHA is still `762ad4eff77e848574586807f0e0071542355ddf`).
+During this task, integration subsequently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` while PR #35 remained open. That movement is **not** the merge of PR #35. PR #35 is still OPEN, head `52ccd975e24166009dce8f95e82be334ae028ad2`, base ref `feature/mtproxyl-haproxy-nginx-inspector` (its recorded base SHA is still `762ad4eff77e848574586807f0e0071542355ddf`).
 
 The current branch was deliberately **not** synchronized to the new live integration HEAD because the requested sequence is to integrate PR #35 first, then merge the resulting integration baseline. The current comparison is diverged: working branch ahead by 4 and behind by 192 commits from the common merge base `0d428205...`; the visible changed paths in that comparison are integration audit documents and `tests/test-manifest.json`. PR #36 remains open against the integration branch; do not merge this stale-baseline PR before the post-PR-#35 synchronization.
 
@@ -143,13 +143,13 @@ It runs, in order:
 - The integration manifest SHA is `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`; its GeoIP entry now uses `local_fixture_and_fault_injection`, which is already supported by the current integration validator.
 - The WL branch manifest remains SHA `468a937f886c9c3c5b7a49668a524ae20455a2a2` and uses `local_filesystem_and_fault_injection`. Neither the manifest nor shared validator/CI scripts were changed in this branch.
 
-PR #35 latest head `fc01c112150f7485756a7a2b69ecd47b835d996d` also adds support for `local_filesystem_and_fault_injection`. It remains OPEN and unmerged. Do not locally alter the WL manifest or validator. After PR #35 merges and this branch merges the new integration baseline, rerun both shell workflows and candidate regressions on that new exact HEAD.
+PR #35 latest head `52ccd975e24166009dce8f95e82be334ae028ad2` also adds support for `local_filesystem_and_fault_injection`. It remains OPEN and unmerged. Do not locally alter the WL manifest or validator. After PR #35 merges and this branch merges the new integration baseline, rerun both shell workflows and candidate regressions on that new exact HEAD.
 
 The source/test tree is verified by candidate runs listed above. Integration/filesystem was green on code/test HEAD; the fast/static blocker is the known stale manifest difference pending the scheduled post-PR-#35 synchronization.
 
 ## 8. Ownership integration status
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `fc01c112150f7485756a7a2b69ecd47b835d996d`. The live integration branch is `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`; this branch has **not** yet performed the post-PR-#35 synchronization or merged the Ownership lifecycle into the source updater.
+PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `52ccd975e24166009dce8f95e82be334ae028ad2`. The live integration branch is `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`; this branch has **not** yet performed the post-PR-#35 synchronization or merged the Ownership lifecycle into the source updater.
 
 The two overlapping files are:
 - `lib/routing/source_auto_update.py`;
