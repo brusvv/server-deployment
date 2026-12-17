@@ -316,16 +316,32 @@ class SystemdUnitLifecycle:
             )
             if spec["name"].endswith(".timer") and timer_active and properties.get("UnitFileState") != "enabled":
                 raise SystemdLifecycleError("routing source timer is not enabled")
-            observations.append({
-                "identity": fragment["identity"],
-                "evidence": [
-                    fragment["evidence"],
-                    {"kind": "systemd_load_state", "value": properties["LoadState"], "observed_at": utc_now()},
-                    {"kind": "systemd_fragment_path", "value": properties["FragmentPath"], "observed_at": utc_now()},
-                    {"kind": "systemd_active_state", "value": properties.get("ActiveState", "unknown"), "observed_at": utc_now()},
-                    {"kind": "systemd_unit_file_state", "value": properties.get("UnitFileState", "unknown"), "observed_at": utc_now()},
-                ],
-            })
+            info = fragment["stat"]
+            evidence = [
+                fragment["evidence"],
+                {"kind": "unit_file_owner_uid", "value": str(info.st_uid), "observed_at": utc_now()},
+                {"kind": "unit_file_mode", "value": format(stat.S_IMODE(info.st_mode), "04o"), "observed_at": utc_now()},
+                {"kind": "unit_file_link_count", "value": str(info.st_nlink), "observed_at": utc_now()},
+                {"kind": "unit_file_device", "value": str(info.st_dev), "observed_at": utc_now()},
+                {"kind": "unit_file_inode", "value": str(info.st_ino), "observed_at": utc_now()},
+                {"kind": "systemd_load_state", "value": properties["LoadState"], "observed_at": utc_now()},
+                {"kind": "systemd_fragment_path", "value": properties["FragmentPath"], "observed_at": utc_now()},
+                {"kind": "systemd_dropins", "value": properties.get("DropInPaths", ""), "observed_at": utc_now()},
+                {"kind": "systemd_active_state", "value": properties.get("ActiveState", "unknown"), "observed_at": utc_now()},
+                {"kind": "systemd_unit_file_state", "value": properties.get("UnitFileState", "unknown"), "observed_at": utc_now()},
+            ]
+            if "ExecStartIdentity" in properties:
+                evidence.append({
+                    "kind": "systemd_exec_start_identity_sha256",
+                    "value": sha256(properties["ExecStartIdentity"].encode("utf-8")),
+                    "observed_at": utc_now(),
+                })
+            if "CalendarIdentity" in properties:
+                evidence.extend([
+                    {"kind": "systemd_calendar_expression", "value": properties["CalendarIdentity"], "observed_at": utc_now()},
+                    {"kind": "systemd_unit_binding", "value": properties["UnitIdentity"], "observed_at": utc_now()},
+                ])
+            observations.append({"identity": fragment["identity"], "evidence": evidence})
         return observations
 
     def _publish_create_only(self, spec: dict[str, Any]) -> None:
