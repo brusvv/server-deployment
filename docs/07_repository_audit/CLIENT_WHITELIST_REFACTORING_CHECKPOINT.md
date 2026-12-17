@@ -3,8 +3,9 @@
 **Repository:** `brusvv/server-deployment`
 **Working branch:** `feature/client-whitelist-transaction-lifecycle`
 **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
-**Implementation verification HEAD:** `1fcd69aa882b0a68d3863c77c769a011a04ca933`
-**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
+**Implementation verification HEAD:** `64fccbd8f9473a9302a512b96699fa26b32a97a4`
+**Initial integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
+**Live integration HEAD (not yet merged into this branch):** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
 > This checkpoint describes the architecture and code state at the recorded HEAD. Final CI evidence is recorded only for an exact matching commit. A later source/test/documentation change invalidates that evidence until CI is rerun.
@@ -24,9 +25,16 @@ WL-01–WL-03 must be interpreted as guarantees of the **current public writer g
 
 ## 2. Synchronization
 
-The branch was synchronized by ordinary two-parent merge commits; no force update was used. The latest integration baseline incorporated by the working branch is `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
+The branch initially merged the integration baseline `0d428205b37b871e3d1f9123e79a1e9f105a2596` by ordinary two-parent merge; no force update was used.
 
-The branch comparison against the integration branch reports `ahead`, `behind_by = 0`; merge base equals the integration HEAD. The current PR diff does not include unrelated integration changes. `tests/test-manifest.json` is byte-identical to the integration branch (`content_sha = 468a937f886c9c3c5b7a49668a524ae20455a2a2)); it was not locally redesigned or edited.
+During this task, integration subsequently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` while PR #35 remained open. That movement is **not** the merge of PR #35. PR #35 is still OPEN, head `fc01c112150f7485756a7a2b69ecd47b835d996d`, base ref `feature/mtproxyl-haproxy-nginx-inspector` (its recorded base SHA is still `762ad4eff77e848574586807f0e0071542355ddf`).
+
+The current branch was deliberately **not** synchronized to the new live integration HEAD because the requested sequence is to integrate PR #35 first, then merge the resulting integration baseline. The current comparison is diverged: working branch ahead by 4 and behind by 192 commits from the common merge base `0d428205...`; the visible changed paths in that comparison are integration audit documents and `tests/test-manifest.json`. PR #36 remains open against the integration branch; do not merge this stale-baseline PR before the post-PR-#35 synchronization.
+
+Manifest state:
+- Working branch `tests/test-manifest.json`: `468a937f886c9c3c5b7a49668a524ae20455a2a2`, evidence level `local_filesystem_and_fault_injection`.
+- Current integration `tests/test-manifest.json`: `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`, the GeoIP test entry now uses `local_fixture_and_fault_injection`, which is accepted by the current validator.
+- Both manifest files were left untouched in this WL branch; the upstream content difference is not copied before the scheduled PR #35 integration.
 
 The obsolete `feature/client-whitelist-all-input-plan` branch and PR #33 were not used or revived.
 
@@ -120,25 +128,28 @@ It runs, in order:
 6. Whitelist API publication and Lifecycle regressions;
 7. branch diff formatting check.
 
-**Final dedicated Client Whitelist candidate workflow on code verification HEAD `1fcd69aa882b0a68d3863c77c769a011a04ca933`:**
-- Push run `49965743094` — `SUCCESS`.
-- PR run `49965748879` — `SUCCESS`.
-- All six suites and `git diff --check` passed. This includes the new unified enable registry, stale artifact/Panel preview rejection, managed sidecar PRESENT/ABSENT binding, public Whitelist API compatibility, and source auto-update Panel binding regressions.
+**Final dedicated Client Whitelist workflow on implementation verification HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`:**
+- Push run `49966809663` — `SUCCESS`.
+- PR run `49966818208` — `SUCCESS`.
+- All six suites and `git diff --check` passed. Source-provider coverage includes concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and later same-bundle reconciliation → `COMMITTED`.
 
-**General shell checks on the same code verification HEAD:**
-- Push run `49965743059`; PR run `49965748834`.
-- `Fast and static regressions` fails during test manifest integrity after 33 static checks pass. Error: `routing-geoip-provider: unknown evidence_level 'local_filesystem_and_fault_injection'`.
-- `Integration and filesystem regressions` was still running when this checkpoint was refreshed; its final conclusion must be read from the exact run before merging.
+**General shell checks on the same WL HEAD:**
+- Push run `49966809769`; PR run `49966818142`.
+- Fast/static fails at the manifest integrity check because this branch still has the old manifest value `local_filesystem_and_fault_injection`, which the old integration validator does not recognize.
+- Integration/filesystem was still running when this checkpoint was refreshed; do not infer its final status from the run on the earlier HEAD.
 
-The fast/static failure is inherited from integration baseline HEAD `0d428205b37b871e3d1f9123e79a1e9f105a2596`, where run `49952378851` fails with the same validator error; the integration/filesystem job on that baseline passed. The synchronized `tests/test-manifest.json` is byte-identical to integration (`content_sha = 468a937f886c9c3c5b7a49668a524ae20455a2a2`). It has not been locally modified. The shared validator and common CI scripts were not changed because they are outside this task's allowed scope. PR #35 contains the validator vocabulary update that should resolve this baseline blocker after it is merged.
+**Current integration baseline `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`:**
+- Push shell run `49966658429` — both Fast/static and Integration/filesystem **SUCCESS**.
+- PR shell run `49966670309` — both Fast/static and Integration/filesystem **SUCCESS**.
+- The integration manifest now uses the validator-supported `local_fixture_and_fault_injection` evidence level. This clears the current integration branch's fast/static issue without changing the validator locally in this WL branch.
 
-A documentation-only refresh after the above code verification HEAD requires the workflows to rerun on the resulting final branch HEAD. Do not treat a run on an earlier HEAD as exact-HEAD evidence.
+PR #35's latest head `fc01c112150f7485756a7a2b69ecd47b835d996d` also contains the validator addition for `local_filesystem_and_fault_injection`. PR #35 remains OPEN. After it merges and the branch is synchronized to the resulting integration HEAD, rerun both shell workflows and candidate regressions on that new exact HEAD.
 
-**Review blocker:** fast/static cannot be claimed green until PR #35's manifest evidence-level validator support is in the integration baseline and the workflow reruns cleanly.
+No common CI scripts, test validator or manifest have been edited in this WL branch.
 
 ## 8. Ownership integration status
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged. The integration branch remains at `0d428205b37b871e3d1f9123e79a1e9f105a2596`. Therefore this branch has **not** yet performed the post-PR-#35 synchronization or merged the Ownership lifecycle into the source updater.
+PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `fc01c112150f7485756a7a2b69ecd47b835d996d`. The live integration branch is `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`; this branch has **not** yet performed the post-PR-#35 synchronization or merged the Ownership lifecycle into the source updater.
 
 The two overlapping files are:
 - `lib/routing/source_auto_update.py`;
