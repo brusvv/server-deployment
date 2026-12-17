@@ -68,7 +68,7 @@ BUNDLE_PAYLOAD_FILES = (
     "client-whitelist.txt",
     "client-whitelist.txt.manifest.json",
 )
-BUNDLE_MAX_FILE_BYTES = 128 * 1024 * 1024
+BUNDLE_MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
 def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
@@ -909,12 +909,17 @@ def synchronize_active_client_templates(
             or active_sidecar_sha256 != expected_sidecar_sha256
         ):
             raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
-        return client_protection.sync_active_client_whitelist(
+        sync_result = client_protection.sync_active_client_whitelist(
             GENERATED,
             expected_candidate_artifact_sha256=expected_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_sidecar_sha256,
             enforce_current_sources=False,
         )
+        if not isinstance(sync_result, dict):
+            raise UpdateError("Client Whitelist lifecycle returned an invalid synchronization result")
+        sync_result["candidate_artifact_sha256"] = expected_artifact_sha256
+        sync_result["candidate_sidecar_sha256"] = expected_sidecar_sha256
+        return sync_result
     except Exception as exc:
         try:
             lifecycle_state = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
@@ -930,6 +935,8 @@ def synchronize_active_client_templates(
 
 def attach_template_sync(result: dict) -> dict:
     """Bind the Panel lifecycle operation to the exact source-bundle artifact bytes."""
+    from routing import client_whitelist_lifecycle
+
     source_mode = result.get("mode")
     bundle_sha256 = result.get("candidate_bundle_sha256")
     artifact_sha256 = result.get("candidate_artifact_sha256")
@@ -1056,6 +1063,14 @@ def run_update(scheduled: bool = False) -> dict:
             ):
                 copy_private(source, candidate / name)
             shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            bundle = _seal_candidate_bundle(
+                candidate,
+                checked_at=checked,
+                provider_id=pin["provider_id"],
+                repository=pin["repository"],
+                ref=ref,
+                commit=commit,
+            )
             result = {
                 "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
                 "checked_at": checked, "provider_id": pin["provider_id"],
@@ -1067,6 +1082,9 @@ def run_update(scheduled: bool = False) -> dict:
                 "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
                 "generated_sha256": digest, "ru_zone": zone_info,
                 "ru6_zone": ipv6_zone_info, "diff": diff,
+                "candidate_bundle_sha256": bundle["bundle_sha256"],
+                "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+                "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
                 "panel_changed": False, "firewall_changed": False,
             }
             atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
@@ -1081,6 +1099,9 @@ def run_update(scheduled: bool = False) -> dict:
         result["mode"] = "PREPARED"
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
+        result["candidate_bundle_sha256"] = promoted["candidate_bundle_sha256"]
+        result["candidate_artifact_sha256"] = promoted["candidate_artifact_sha256"]
+        result["candidate_sidecar_sha256"] = promoted["candidate_sidecar_sha256"]
         shutil.rmtree(PENDING)
         result = attach_template_sync(result)
         persist(result)
