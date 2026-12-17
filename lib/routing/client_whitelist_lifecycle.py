@@ -750,6 +750,8 @@ def enable_or_update(
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    expected_managed_sidecar_sha256: str | None = None,
+    expected_managed_sidecar_absent: bool = False,
     expected_lifecycle_state_sha256: str | None = None,
     expected_lifecycle_state_absent: bool = False,
     before_apply_check: Callable[[], None] | None = None,
@@ -779,6 +781,28 @@ def enable_or_update(
                 "Client Whitelist lifecycle state changed after the confirmed plan; "
                 "no Panel template mutation was attempted"
             )
+    if type(expected_managed_sidecar_absent) is not bool:
+        raise ClientWhitelistLifecycleError("expected_managed_sidecar_absent must be a boolean")
+    if expected_managed_sidecar_absent or expected_managed_sidecar_sha256 is not None:
+        current_managed_sidecar, _raw_managed_sidecar = observe_file(
+            "client_whitelist_managed_sidecar",
+            sidecar_file,
+            max_bytes=4 * 1024 * 1024,
+        )
+        sidecar_matches = (
+            current_managed_sidecar.state == "absent"
+            if expected_managed_sidecar_absent
+            else (
+                current_managed_sidecar.state == "present"
+                and current_managed_sidecar.sha256 == expected_managed_sidecar_sha256
+            )
+        )
+        if not sidecar_matches:
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist managed sidecar changed after the confirmed plan; "
+                "no Panel template mutation was attempted"
+            )
+
     client_protection = None
     if formats_override is not None:
         formats = list(formats_override)
