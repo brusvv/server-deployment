@@ -824,18 +824,25 @@ def enable_or_update(
         )
     active_state = previous_state if previous_state and previous_state["status"] == "ACTIVE" else None
 
-    panel, plan = _panel_and_plan(
-        expanded_list_path,
-        formats,
-        client_whitelist_state_file=client_whitelist_state_file,
-        host_inspector_state_file=host_inspector_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        template_api_call_fn=template_api_call_fn,
-        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-        enforce_current_sources=enforce_current_sources,
-    )
+    try:
+        panel, plan = _panel_and_plan(
+            expanded_list_path,
+            formats,
+            client_whitelist_state_file=client_whitelist_state_file,
+            host_inspector_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            template_api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+    except Exception as exc:
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist template plan could not be rebuilt after preview; "
+            "template content changed or became invalid, so no Panel mutation was attempted. "
+            + str(exc)
+        ) from exc
     if (
         not isinstance(expected_plan_fingerprint, str)
         or len(expected_plan_fingerprint) != 64
