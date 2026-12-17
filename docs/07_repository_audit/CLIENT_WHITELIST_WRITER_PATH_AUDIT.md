@@ -4,7 +4,8 @@
 **Working branch:** `feature/client-whitelist-transaction-lifecycle`
 **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
 **Audit branch:** `feature/client-whitelist-transaction-lifecycle`
-**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
+**Initial integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
+**Live integration HEAD (not yet merged into this branch):** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
 ## 1. Executive conclusion
@@ -214,17 +215,19 @@ Client Whitelist-specific coverage is in the dedicated `.github/workflows/client
 - Whitelist API publication and lifecycle regressions;
 - branch diff formatting check.
 
-The added source auto-update tests cover sealed bundle verification and tamper rejection, pre-promotion Panel-plan binding, exact Panel sync arguments, stale artifact-pair rejection, an injected failure between artifact and sidecar publication, durable journal outcome and restoration of the previous local bytes.
+The source auto-update tests cover sealed bundle verification and tamper rejection, pre-promotion Panel-plan binding, exact Panel sync arguments, stale artifact-pair rejection, an injected failure between artifact and sidecar publication, durable journal outcome and restoration of the previous local bytes. They also cover concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and a later same-bundle retry → `COMMITTED`.
 
 The exact run IDs and conclusions for the final HEAD are recorded in `CLIENT_WHITELIST_REFACTORING_CHECKPOINT.md`. A run on an earlier HEAD is not treated as evidence for later code.
 
 ## 9. Ownership integration boundary
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN and not merged into the integration branch. Its implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
+PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN, head `fc01c112150f7485756a7a2b69ecd47b835d996d`, and not merged into the integration branch. The live integration branch has independently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. PR #35's implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
 
-The Ownership branch contributes systemd service/timer ownership identity, verify/adopt/recovery and scheduled execution gating. The Client Whitelist source updater contributes immutable source snapshots, Panel plan binding, promotion journal, read-back/CAS rollback and source-update recovery. Both sets must be retained when PR #35 merges. No Ownership schema/lifecycle file has been changed in this branch.
+The Ownership branch contributes systemd service/timer ownership identity, verify/adopt/recovery and scheduled execution gating. Its current scheduled-run path calls `SystemdUnitLifecycle.verify_active(specs)` before source update. The Client Whitelist source updater contributes immutable source snapshots, Panel plan binding, promotion journal, read-back/CAS rollback and source-update recovery. Both sets must be retained when PR #35 merges. No Ownership schema/lifecycle file has been changed in this branch.
 
-After PR #35 lands in integration, perform an ordinary merge and resolve those two overlapping files semantically. Do not select either complete file as the winner. Append the Ownership systemd/adoption/recovery tests to the existing comprehensive source-provider tests and add tests for scheduler verification plus source-update lock/recovery interaction. Until then, cross-system ownership/auto-update acceptance is pending, not passed.
+The Ownership PR's current `tests/source-provider.py` is only 219 lines, compared with the expanded WL suite in this branch. Do not select the shorter file as a merge winner: preserve the entire WL bundle/Panel/restart-recovery suite and append the Ownership service/timer ownership tests.
+
+After PR #35 lands in integration, perform an ordinary merge and resolve those two overlapping files semantically. Do not select either complete file as the winner. Append the Ownership systemd/adoption/recovery tests to the existing comprehensive source-provider tests and add tests for scheduler verification plus source-update lock/recovery interaction. Until then, cross-system ownership/auto-update acceptance is pending, not passed. The current WL branch was intentionally not merged with the live integration drift because the requested order is to wait for PR #35 first.
 
 ## 10. Remaining risks and out-of-scope work
 
