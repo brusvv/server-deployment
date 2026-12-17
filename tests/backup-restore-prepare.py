@@ -177,6 +177,42 @@ def main() -> None:
         finally:
             close_fixture(afd2, sfd2, tfd2)
 
+        # Final destination revalidation is a separate transaction boundary:
+        # a late target change must not leave the operation marked PREPARED.
+        final_revalidation_root = base / "final-revalidation"
+        _, state_final, snap_final, stage_final, afd_final, sfd_final, tfd_final, plan_final = fixture(
+            final_revalidation_root, "d" * 32
+        )
+        real_revalidate = backup_restore_prepare.revalidate_restore_plan
+        revalidation_calls = 0
+
+        def fail_final_revalidation(*args, **kwargs):
+            nonlocal revalidation_calls
+            revalidation_calls += 1
+            if revalidation_calls == 2:
+                raise backup_restore_prepare.RestorePlanError("injected late target drift")
+            return real_revalidate(*args, **kwargs)
+
+        try:
+            with mock.patch.object(
+                backup_restore_prepare,
+                "revalidate_restore_plan",
+                side_effect=fail_final_revalidation,
+            ):
+                error = expect_prepare_failure(
+                    afd_final, root_specs(), plan_final, state_final, sfd_final, tfd_final,
+                    str(snap_final), str(stage_final)
+                )
+            assert "RECOVERY_REQUIRED" in error
+            state_item = inspect_restore_operations(state_final)["d" * 32]
+            assert state_item["phase"] == "RECOVERY_REQUIRED"
+            assert state_item["snapshot_verified"] is True
+            assert state_item["stage_verified"] is True
+            assert state_item["input_bundle"] is not None
+            assert state_item["events"][-1]["phase"] == "RECOVERY_REQUIRED"
+        finally:
+            close_fixture(afd_final, sfd_final, tfd_final)
+
         # A symlink alias is not accepted as a parent path even when it
         # ultimately resolves to the same pinned directory descriptor.
         alias_root = base / "parent-alias"

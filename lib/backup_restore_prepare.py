@@ -509,8 +509,8 @@ def prepare_restore_operation(
                 staging_parent_fd, staging_name, staging_root_identity,
                 "staging",
             )
-        except RestorePrepareError as exc:
-            reason = f"Restore artifact parent changed during preparation: {exc}"
+        except (RestorePrepareError, RestoreInputsError, RestorePlanError, OSError) as exc:
+            reason = f"Restore final preparation revalidation failed: {exc}"
             _mark_recovery_required(
                 state_dir, plan, snapshot_name, staging_name,
                 root_identities_sha256,
