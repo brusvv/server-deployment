@@ -753,6 +753,13 @@ def save_domain_source_overrides(
         raise ProtectionManagerError(_operator_text("Selected DLC tags produced no domains.", "Выбранные DLC-теги не содержат доменов."))
 
     target = Path(override_file).expanduser().absolute()
+    if (
+        target == Path(DEFAULT_DOMAIN_SOURCE_FILE).expanduser().absolute()
+        and action_plan is None
+    ):
+        raise ProtectionManagerError(
+            "active source override writes require the reviewed routing.sources.edit ActionPlan"
+        )
     _reject_symlink_components(target, "domain source override")
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
