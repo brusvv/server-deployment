@@ -120,21 +120,7 @@ def dispatch(
             raise ClientWhitelistDispatchError(
                 "Client Whitelist apply handler returned an invalid result"
             )
-        if result.get("operation_id") and result.get("operation_id") != PathOperationId(arguments["candidate_file"]):
-            # Candidate paths are content-independent opaque handles; the
-            # authoritative operation/digest validation happens in the manager.
-            pass
         return result
-
-    raise ClientWhitelistDispatchError(
-        f"unsupported Client Whitelist action phase: {phase}"
-    )
-
-
-def PathOperationId(_candidate_file: Any) -> str | None:
-    """Compatibility placeholder; operation identity is validated by apply."""
-    return None
-
 
 __all__ = [
     "ClientWhitelistDispatchError",
