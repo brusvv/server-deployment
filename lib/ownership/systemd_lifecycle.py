@@ -30,6 +30,13 @@ OWNER_UID = 0
 COMPONENT = "routing_source_auto_update"
 PROVIDER = "SERVER_DEPLOYMENT_SYSTEMD"
 MAX_UNIT_BYTES = 256 * 1024
+STABLE_EVIDENCE_KINDS = frozenset({
+    "unit_fragment_sha256", "unit_file_owner_uid", "unit_file_mode",
+    "unit_file_link_count", "unit_file_device", "unit_file_inode",
+    "systemd_load_state", "systemd_fragment_path", "systemd_dropins",
+    "systemd_exec_start_identity_sha256", "systemd_calendar_expression",
+    "systemd_unit_binding",
+})
 
 
 class SystemdLifecycleError(OwnershipError):
