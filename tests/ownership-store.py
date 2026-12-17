@@ -324,21 +324,21 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 if not path.is_file():
                     return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
                 content = path.read_text(encoding="utf-8")
-                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\nDropInPaths=\\n"
+                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\nDropInPaths={state.get('dropins', '')}\\n"
                 if unit.endswith(".timer"):
                     return subprocess.CompletedProcess(
                         args, 0,
                         common
                         + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
                         + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
-                        + f"TimersCalendar={{ OnCalendar={self.CALENDAR} ; next_elapse=not-available }}\\nUnit={self.SERVICE}\\n",
+                        + f"TimersCalendar={state.get('calendar', '{ OnCalendar=' + self.CALENDAR + ' ; next_elapse=not-available }')}\\nUnit={self.SERVICE}\\n",
                         "",
                     )
                 return subprocess.CompletedProcess(
                     args, 0,
                     common
                     + "ActiveState=inactive\\nUnitFileState=static\\n"
-                    + f"ExecStart={{ path=/usr/bin/python3 ; argv[]={self.EXEC} ; ignore_errors=no ; }}\\n",
+                    + f"ExecStart={{ path=/usr/bin/python3 ; argv[]={state.get('exec_start', self.EXEC)} ; ignore_errors=no ; }}\\n",
                     "",
                 )
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -386,6 +386,19 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 lifecycle.verify_active(specs)
             self.assertEqual(
                 {r["lifecycle"] for r in _store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+
+    def test_systemd_dropins_and_extra_calendar_entries_are_rejected(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            state["dropins"] = "/etc/systemd/system/server-deployment-routing-sources.timer.d/override.conf"
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.verify_active(specs)
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
                 {"RECOVERY_REQUIRED"},
             )
 
