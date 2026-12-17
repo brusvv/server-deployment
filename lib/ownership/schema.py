@@ -231,8 +231,10 @@ def validate_ledger(document: Any) -> dict[str, Any]:
         evidence = record["evidence"]
         if not isinstance(evidence, list):
             raise OwnershipError(f"{path}.evidence must be an array")
-        if lifecycle != "PLANNED" and not evidence:
-            raise OwnershipError(f"{path}.evidence must not be empty for non-PLANNED resources")
+        if lifecycle == "ACTIVE" and not evidence:
+            raise OwnershipError(f"{path}.evidence must not be empty for ACTIVE resources")
+        # RECOVERY_REQUIRED may be recorded before the first read-back after
+        # an interrupted create or a process crash. ACTIVE may never omit it.
         for evidence_index, item in enumerate(evidence):
             evidence_path = f"{path}.evidence[{evidence_index}]"
             if not isinstance(item, dict):
