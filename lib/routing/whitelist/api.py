@@ -1278,6 +1278,7 @@ def apply_client_whitelist(
     confirmed: bool = False,
     formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    lifecycle_state_file: str | Path | None = None,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
@@ -1288,45 +1289,79 @@ def apply_client_whitelist(
     expected_candidate_sidecar_sha256: str | None = None,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
-    """Backup, PATCH, read back and compensate every attempted template."""
+    """Apply Client Whitelist only through the serialized lifecycle manager.
+
+    The public compatibility API retains its argument shape, but it no longer
+    calls the low-level Panel PATCH primitive directly. It first captures the
+    template plan and then hands that exact plan fingerprint to Lifecycle.
+    """
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(
+    plan = preview_client_whitelist(
         expanded_list_path,
-        expected_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+        formats=requested_formats,
+        state_file=state_file,
+        host_state_file=host_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        api_call_fn=api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
         enforce_current_sources=enforce_current_sources,
     )
-    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
-    selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(
-        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
-    )
-    sidecar_path = Path(sidecar_file)
-    sidecar_existed = sidecar_path.exists()
-    plan = build_plan(
-        panel,
-        data,
-        discovered,
-        formats=requested_formats,
-        sidecar_file=sidecar_path,
-        host_state_file=host_state_file,
-        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
-        api_call_fn=api_call_fn,
-    )
-    return _apply_plan(
-        panel,
-        plan,
-        sidecar_file=sidecar_path,
-        sidecar_existed=sidecar_existed,
-        backup_dir=backup_dir,
-        api_call_fn=api_call_fn,
-        before_apply_check=before_apply_check,
-    )
+    if not isinstance(plan.get("plan_sha256"), str):
+        raise WhitelistAPIError("Client Whitelist preview did not return a valid plan fingerprint")
 
+    from routing import client_whitelist_lifecycle
+
+    if lifecycle_state_file is None:
+        if (
+            Path(state_file).expanduser().absolute()
+            == Path(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE).expanduser().absolute()
+        ):
+            lifecycle_state_file = client_whitelist_lifecycle.DEFAULT_STATE_FILE
+        else:
+            lifecycle_state_file = (
+                Path(state_file).expanduser().absolute().parent
+                / "client-whitelist-lifecycle.json"
+            )
+
+    try:
+        lifecycle_result = client_whitelist_lifecycle.enable_or_update(
+            expanded_list_path,
+            confirmed=True,
+            expected_plan_fingerprint=plan["plan_sha256"],
+            formats_override=list(requested_formats),
+            scope_mode_override="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            backup_dir=backup_dir,
+            state_file=lifecycle_state_file,
+            template_api_call_fn=api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            before_apply_check=before_apply_check,
+            enforce_current_sources=enforce_current_sources,
+        )
+    except client_whitelist_lifecycle.ClientWhitelistLifecycleError as exc:
+        raise WhitelistAPIError(str(exc)) from exc
+
+    template_result = lifecycle_result.get("template_apply", {})
+    return {
+        **template_result,
+        "applied": bool(template_result.get("applied")),
+        "changed_templates": plan.get("changed_templates", 0),
+        "lifecycle": {
+            "status": lifecycle_result.get("status"),
+            "scope_mode": lifecycle_result.get("scope_mode"),
+            "state_file": lifecycle_result.get("state_file"),
+        },
+    }
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=_operator_text(
