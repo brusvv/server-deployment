@@ -530,3 +530,55 @@ The initial AUD-001/AUD-002 uninstall findings describe the historical implement
 The weighted repository refactor estimate is **51% (uncertainty 47–55%)**, approximately 49% remaining. The prior current estimate was about 50%; this checkpoint adds only a one-point increase for the TUI recovery-result correction and tested descriptor-relative GeoIP primitives. No broad runtime workflow was newly accepted. The full direction-by-direction scoring and prioritized dependencies are in [Refactoring Roadmap](REFACTORING_ROADMAP.md).
 
 No production VPS, Remnawave Panel, node, service, firewall or runtime configuration was accessed or changed for this audit. PR #18 was not merged.
+
+
+## Current audit refresh — exact implementation HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+This refresh supersedes the prior current audit at 2ca41cc3addb35bbd9dc5502fbb79154839df163.
+
+### GitHub and CI state
+
+- Branch: feature/mtproxyl-haproxy-nginx-inspector.
+- Exact HEAD: 762ad4eff77e848574586807f0e0071542355ddf.
+- PR #18: open, Draft, mergeable; base feature/sni-cutover-manager-design.
+- PR #30 GeoIP transaction lifecycle: closed/merged into the working branch on 2026-12-16.
+- Push Fast/static + Integration/filesystem: PASS, run [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104).
+- PR Fast/static + Integration/filesystem: PASS, run [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529).
+- Migration/API fixtures: PASS, run [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+### Current action and menu counts
+
+- 30 registered actions: 25 read-only and five mutating.
+- 30 allow-listed Bash dispatcher cases.
+- 60 menu rows / 56 distinct action IDs.
+- 32 shared-dispatcher and 28 legacy-direct rows.
+- 24 read-only rows, all dispatched; 35 mutating rows (eight dispatched, 27 direct); one destructive direct row.
+- CLI: 25 unique read-only action IDs; zero mutating IDs.
+- All five registered mutations remain TUI-only. GeoIP is not registered and does not change these counts.
+
+### GeoIP finding — previous critical gap closed
+
+At 2ca41cc, helper primitives existed but public apply/recovery remained pathname-based. That finding is superseded.
+
+At current HEAD, apply_geoip_preview_plan() and recover_geoip_cache_transaction() use one pinned GeoIPTransactionFS context and descriptor-relative lock for the complete transaction. Active operations include plan-state reads, target validation, backup/stage, journal, publication, fsync, read-back, rollback/recovery and bounded orphan cleanup. Old pathname transaction helpers have been removed. Tests cover root/child directory substitution, FD closure, lock contention, bounded directory enumeration and crash/fault recovery across journal and target publication boundaries.
+
+The current bound is explicit: this protects against pathname/parent-directory substitution after descriptor pinning, not a hostile same-effective-UID process. GeoIP remains a private cache transaction and reports runtime_active=false; no action/menu/CLI, Xray Resource Directory update, Config Profile mutation or service reload exists.
+
+### Other architecture status
+
+- Client Whitelist artifact + sidecar local transaction is present, but the complete all-input source plan and retained lock lease are not implemented; Panel template sync needs separate resource outcomes and PARTIAL/retry handling.
+- 27 mutating menu rows and one destructive row remain legacy-direct.
+- Registry/dispatcher/CLI convergence and the task-oriented navigation target are unfinished.
+- Configuration source-of-truth migration and ownership registration/adoption remain incomplete.
+- Backup restore and component uninstall remain fail-closed.
+- Ingress runtime, external HAProxy lifecycle, WEB/ACME/public :443, WARP egress, live Panel and two-node/client traffic acceptance remain outstanding.
+
+### Test boundary
+
+tests/test-manifest.json contains 80 entries (50 fast, 30 integration). tests/geoip-provider.py is executed from the Fast/static runner and now covers the full local descriptor-relative transaction lifecycle and injected recovery failures. The manifest evidence label is updated in this refresh to reflect local filesystem/fault-injection evidence. CI still does not prove disposable VM, live Panel/API, active Xray resource delivery, restore on a real VM, production ingress or two-node cascade.
+
+### Updated weighted readiness
+
+Estimated repository refactor readiness: 52% (48–56% uncertainty range), around 48% remaining. The increase from 51% recognizes completion of the active GeoIP descriptor-relative apply/recovery lifecycle. It does not count GeoIP as a user-facing action or runtime-ready feature.
+
+No production VPS, Panel, node, service, firewall, Xray/HAProxy runtime or production configuration was accessed or changed.
