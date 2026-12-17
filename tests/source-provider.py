@@ -1027,7 +1027,7 @@ with tempfile.TemporaryDirectory() as temp:
                 return_value={
                     "status": "ACTIVE",
                     "scope_mode": "RESPONSE_RULES",
-                    "formats": ["sing-box", "xray"],
+                    "formats": ["singbox", "xray"],
                 },
             ),
             patch.object(
@@ -1109,7 +1109,7 @@ with tempfile.TemporaryDirectory() as temp:
             "lifecycle_state_sha256": None,
             "delivery_fingerprint": "1" * 64,
             "plan_sha256": "2" * 64,
-            "formats": ["sing-box"],
+            "formats": ["singbox"],
         }
         synced = auto.synchronize_active_client_templates(
             expected_artifact_sha256=artifact_sha,
