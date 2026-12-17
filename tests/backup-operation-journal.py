@@ -102,6 +102,155 @@ def append_restore(
     assert journal.read_bytes().endswith(bytes([10])), "Restore journal event was not newline-terminated"
 
 
+
+def resource_identity(st: os.stat_result) -> dict[str, int]:
+    import stat
+    return {
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "mode": stat.S_IMODE(st.st_mode),
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "nlink": st.st_nlink,
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "ctime_ns": st.st_ctime_ns,
+    }
+
+
+def write_resource_file(path: Path, payload: bytes, mode: int) -> dict[str, int]:
+    import stat
+    fd = os.open(
+        path,
+        os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        mode,
+    )
+    try:
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise AssertionError(f"short write while creating resource fixture: {path}")
+            view = view[written:]
+        os.fchmod(fd, mode)
+        os.fsync(fd)
+        st = os.fstat(fd)
+        assert stat.S_ISREG(st.st_mode)
+        return resource_identity(st)
+    finally:
+        os.close(fd)
+
+
+def make_resource_fixture(
+    base: Path,
+    operation_id: str,
+    *,
+    create_temporary: bool = True,
+) -> dict[str, object]:
+    parent = base / f"restore-resource-{operation_id}"
+    snapshot = base / f"restore-resource-snapshot-{operation_id}"
+    parent.mkdir(mode=0o700)
+    snapshot.mkdir(mode=0o700)
+    os.chmod(parent, 0o700)
+    os.chmod(snapshot, 0o700)
+
+    target = parent / "settings.yml"
+    before_payload = b"before-state fixture\\n"
+    after_payload = b"restored-state fixture\\n"
+    before_identity = write_resource_file(target, before_payload, 0o640)
+
+    snapshot_blob = "resource-000000.blob"
+    snapshot_blob_path = snapshot / snapshot_blob
+    write_resource_file(snapshot_blob_path, before_payload, 0o600)
+    assert hashlib.sha256(snapshot_blob_path.read_bytes()).hexdigest() == hashlib.sha256(before_payload).hexdigest()
+
+    temporary_name = f".sd-restore-{operation_id}-r000000.swap"
+    temporary_path = parent / temporary_name
+    expected_identity = (
+        write_resource_file(temporary_path, after_payload, 0o640)
+        if create_temporary else None
+    )
+    parent_identity = resource_identity(os.stat(parent, follow_symlinks=False))
+    return {
+        "operation_id": operation_id,
+        "parent": parent,
+        "parent_identity": parent_identity,
+        "target": target,
+        "temporary": temporary_path,
+        "temporary_name": temporary_name,
+        "before_payload": before_payload,
+        "after_payload": after_payload,
+        "before_identity": before_identity,
+        "expected_identity": expected_identity,
+        "before_sha256": hashlib.sha256(before_payload).hexdigest(),
+        "after_sha256": hashlib.sha256(after_payload).hexdigest(),
+        "expected_size": len(after_payload),
+        "snapshot_blob": snapshot_blob,
+        "snapshot_blob_path": snapshot_blob_path,
+    }
+
+
+def resource_event_details(
+    fixture: dict[str, object],
+    *,
+    step: str,
+    action: str,
+    classification: str,
+    expected_identity: dict[str, int] | None = None,
+    observed_identity: dict[str, int] | None = None,
+    counterpart_identity: dict[str, int] | None = None,
+) -> dict[str, object]:
+    return {
+        "resource_index": 0,
+        "resource_path": "opt/app/settings.yml",
+        "resource_type": "file",
+        "step": step,
+        "action": action,
+        "before_state": "present",
+        "before_sha256": fixture["before_sha256"],
+        "after_sha256": fixture["after_sha256"],
+        "snapshot_blob": fixture["snapshot_blob"],
+        "before_identity": fixture["before_identity"],
+        "parent_identity": fixture["parent_identity"],
+        "expected_identity": expected_identity,
+        "observed_identity": observed_identity,
+        "counterpart_identity": counterpart_identity,
+        "expected_size": fixture["expected_size"],
+        "temporary_name": fixture["temporary_name"],
+        "classification": classification,
+    }
+
+
+def exchange_resource_fixture(fixture: dict[str, object]) -> tuple[dict[str, int], dict[str, int]]:
+    """Simulate a completed name exchange and return actual post-exchange identities."""
+    parent = fixture["parent"]
+    target = fixture["target"]
+    temporary = fixture["temporary"]
+    hold = parent / f".fixture-hold-{fixture['operation_id']}"
+    os.rename(target, hold)
+    os.rename(temporary, target)
+    os.rename(hold, temporary)
+    return (
+        resource_identity(os.stat(target, follow_symlinks=False)),
+        resource_identity(os.stat(temporary, follow_symlinks=False)),
+    )
+
+
+def rollback_resource_fixture(fixture: dict[str, object]) -> tuple[dict[str, int], dict[str, int]]:
+    """Simulate the inverse exchange and return actual post-rollback identities."""
+    parent = fixture["parent"]
+    target = fixture["target"]
+    temporary = fixture["temporary"]
+    hold = parent / f".fixture-rollback-{fixture['operation_id']}"
+    os.rename(temporary, hold)
+    os.rename(target, temporary)
+    os.rename(hold, target)
+    return (
+        resource_identity(os.stat(target, follow_symlinks=False)),
+        resource_identity(os.stat(temporary, follow_symlinks=False)),
+    )
+
+
 def reconcile(state: Path, backup: Path, *roots: Path, ok: bool = True) -> subprocess.CompletedProcess[str]:
     args = [
         "reconcile", "--state-dir", str(state), "--backup-dir", str(backup),
@@ -423,7 +572,7 @@ def main() -> None:
         before_restore_reconcile = read_events(state)
         pending_result = reconcile(state, backup, source, ok=False)
         assert pending_result.returncode == 2, pending_result.stdout
-        assert "restore_pending=1" in pending_result.stdout, pending_result.stdout
+        assert "restore_pending=2" in pending_result.stdout, pending_result.stdout
         assert read_events(state) == before_restore_reconcile, "Backup reconcile modified Restore journal records"
         assert restore_snapshot.is_dir(), "Backup reconcile deleted the Restore snapshot"
         assert restore_stage.is_dir(), "Backup reconcile deleted the Restore staging tree"
@@ -453,7 +602,59 @@ def main() -> None:
         assert terminal_states[terminal_op]["snapshot_root_identity"]["inode"] == 10
         assert terminal_states[terminal_op]["staging_root_identity"]["inode"] == 11
 
+        # Every mandatory resource field is independently required by the
+        # writer. These failures happen before append and do not weaken the
+        # schema or alter the durable operation history.
+        schema_op = "e" * 32
+        append_restore(state, schema_op, "restore_started")
+        append_restore(
+            state, schema_op, "restore_snapshot",
+            snapshot_sha256="6" * 64,
+            snapshot_manifest_file_sha256="7" * 64,
+            resource_count=1,
+            total_file_bytes=32,
+        )
+        append_restore(
+            state, schema_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=1,
+            total_file_bytes=24,
+        )
+        append_restore(state, schema_op, "restore_phase", phase="PREPARED")
+        append_restore(state, schema_op, "restore_phase", phase="APPLYING")
+        schema_fixture = make_resource_fixture(base, schema_op, create_temporary=False)
+        valid_schema_intent = resource_event_details(
+            schema_fixture,
+            step="apply_intent",
+            action="apply",
+            classification="intent",
+        )
+        mandatory_fields = (
+            "resource_index", "resource_path", "resource_type", "step",
+            "before_state", "before_sha256", "after_sha256", "snapshot_blob",
+            "action", "before_identity", "parent_identity", "expected_identity",
+            "observed_identity", "counterpart_identity", "expected_size",
+            "temporary_name", "classification",
+        )
+        for field in mandatory_fields:
+            incomplete = dict(valid_schema_intent)
+            incomplete.pop(field)
+            try:
+                append_restore(state, schema_op, "restore_resource", **incomplete)
+            except JournalError as exc:
+                assert field in str(exc), (field, str(exc))
+            else:
+                raise AssertionError(f"Restore journal accepted resource event without {field}")
+        assert inspect_restore_operations(state)[schema_op]["resource_steps"] == {}
+        # No publication intent was appended; close this schema-only fixture
+        # as a no-op rollback without changing any destination fixture object.
+        append_restore(state, schema_op, "restore_phase", phase="ROLLED_BACK")
+        assert inspect_restore_operations(state)[schema_op]["terminal"] is True
+
         # RECOVERY_REQUIRED cannot bypass verified snapshot/staging prerequisites.
+        # This is a fully valid apply_intent schema, constructed from actual
+        # stat/fstat data; rejection must be caused by missing verified
+        # snapshot/stage artifacts, not by a malformed test event.
         invalid_op = "7" * 32
         append_restore(state, invalid_op, "restore_started")
         append_restore(state, invalid_op, "restore_phase", phase="RECOVERY_REQUIRED")
@@ -466,42 +667,42 @@ def main() -> None:
                 raise AssertionError(
                     f"Restore without snapshot/stage entered forbidden phase {forbidden_phase}"
                 )
-        resource_details = {
-            "resource_index": 0,
-            "resource_path": "opt/app/settings.yml",
-            "resource_type": "file",
-            "step": "apply_intent",
-            "before_state": "present",
-            "before_sha256": "b" * 64,
-            "after_sha256": None,
-            "snapshot_blob": "resource-000001.blob",
-        }
+        invalid_fixture = make_resource_fixture(base, invalid_op, create_temporary=False)
+        valid_invalid_intent = resource_event_details(
+            invalid_fixture,
+            step="apply_intent",
+            action="apply",
+            classification="intent",
+        )
         try:
-            append_restore(state, invalid_op, "restore_resource", **resource_details)
-        except JournalError:
-            pass
+            append_restore(state, invalid_op, "restore_resource", **valid_invalid_intent)
+        except JournalError as exc:
+            assert "before verified snapshot and staging" in str(exc), str(exc)
         else:
             raise AssertionError("Restore without snapshot/stage recorded resource progress")
         invalid_state = inspect_restore_operations(state)[invalid_op]
         assert invalid_state["phase"] == "RECOVERY_REQUIRED"
         assert invalid_state["terminal"] is False
+        assert invalid_state["resource_steps"] == {}
 
         # A reviewed recovery may resume APPLYING only when both artifacts
-        # were already verified and journaled before RECOVERY_REQUIRED.
+        # were already verified and journaled before RECOVERY_REQUIRED. The
+        # recovery fixture carries complete, real before/after identities.
         recovery_op = "8" * 32
+        recovery_fixture = make_resource_fixture(base, recovery_op)
         append_restore(state, recovery_op, "restore_started")
         append_restore(
             state, recovery_op, "restore_snapshot",
             snapshot_sha256="4" * 64,
             snapshot_manifest_file_sha256="5" * 64,
             resource_count=1,
-            total_file_bytes=32,
+            total_file_bytes=len(recovery_fixture["before_payload"]),
         )
         append_restore(
             state, recovery_op, "restore_stage",
             staged_manifest_sha256="c" * 64,
             file_count=1,
-            total_file_bytes=24,
+            total_file_bytes=len(recovery_fixture["after_payload"]),
         )
         append_restore(state, recovery_op, "restore_phase", phase="PREPARED")
         append_restore(state, recovery_op, "restore_phase", phase="RECOVERY_REQUIRED")
@@ -515,11 +716,41 @@ def main() -> None:
                     f"Restore recovery bypassed APPLYING before {forbidden_phase}"
                 )
         append_restore(state, recovery_op, "restore_phase", phase="APPLYING")
-        append_restore(state, recovery_op, "restore_resource", **resource_details)
         append_restore(
             state, recovery_op, "restore_resource",
-            **{**resource_details, "step": "applied", "after_sha256": "f" * 64},
+            **resource_event_details(
+                recovery_fixture,
+                step="apply_intent",
+                action="apply",
+                classification="intent",
+            ),
         )
+        append_restore(
+            state, recovery_op, "restore_resource",
+            **resource_event_details(
+                recovery_fixture,
+                step="apply_ready",
+                action="apply",
+                classification="ready",
+                expected_identity=recovery_fixture["expected_identity"],
+            ),
+        )
+        recovery_observed, recovery_counterpart = exchange_resource_fixture(recovery_fixture)
+        append_restore(
+            state, recovery_op, "restore_resource",
+            **resource_event_details(
+                recovery_fixture,
+                step="applied",
+                action="apply",
+                classification="applied",
+                expected_identity=recovery_fixture["expected_identity"],
+                observed_identity=recovery_observed,
+                counterpart_identity=recovery_counterpart,
+            ),
+        )
+        recovery_state = inspect_restore_operations(state)[recovery_op]
+        assert recovery_state["resource_steps"][0] == "applied"
+        assert recovery_state["resource_progress"][0]["observed_identity"] == recovery_observed
         append_restore(state, recovery_op, "restore_phase", phase="COMMITTED")
         assert inspect_restore_operations(state)[recovery_op]["terminal"] is True
 
