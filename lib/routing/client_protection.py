@@ -23,6 +23,7 @@ if str(_LIB) not in sys.path:
 import remnawave_api  # noqa: E402
 from routing import subscription_settings  # noqa: E402
 from routing import client_whitelist_lifecycle  # noqa: E402
+from routing import client_whitelist_actions as client_whitelist_actions_module  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
 
 DEFAULT_EXPANDED_LIST = (
