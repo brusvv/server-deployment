@@ -50,7 +50,14 @@ jobs:
           python3 -m pip install --disable-pip-version-check PyYAML
 
       - name: Run fast/static suite
-        run: bash tests/ci-fast.sh
+        run: |
+          ownership_root="$RUNNER_TEMP/ownership-test-root"
+          sudo install -d -o root -g root -m 0700 "$ownership_root"
+          cleanup() {
+            sudo rm -rf -- "$ownership_root"
+          }
+          trap cleanup EXIT
+          sudo -E OWNERSHIP_TEST_ROOT="$ownership_root" bash tests/ci-fast.sh
 
   integration-regression:
     name: Integration and filesystem regressions
