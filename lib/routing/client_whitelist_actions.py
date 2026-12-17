@@ -104,7 +104,7 @@ def dispatch(
             raise ClientWhitelistDispatchError(
                 "Client Whitelist apply requires explicit confirmation"
             )
-        if not isinstance(arguments.get("candidate_file"), (str, bytes)) and not hasattr(
+        if not isinstance(arguments.get("candidate_file"), str) and not hasattr(
             arguments.get("candidate_file"), "__fspath__"
         ):
             raise ClientWhitelistDispatchError(
