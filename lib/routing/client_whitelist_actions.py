@@ -460,6 +460,7 @@ def _apply_enable(
                 None if lifecycle_state_sha == "ABSENT" else lifecycle_state_sha
             ),
             expected_lifecycle_state_absent=(lifecycle_state_sha == "ABSENT"),
+            before_apply_check=before_apply_check,
             enforce_current_sources=enforce_current_sources,
         )
     except Exception as exc:
