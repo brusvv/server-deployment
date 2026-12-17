@@ -1541,4 +1541,4 @@ with tempfile.TemporaryDirectory() as temp:
         auto.BACKUPS = old_backups
 
 
-print("Source auto-update concurrent lock and restart recovery regressions passed.")\n
+print("Source auto-update concurrent lock and restart recovery regressions passed.")
