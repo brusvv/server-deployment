@@ -856,7 +856,7 @@ with tempfile.TemporaryDirectory() as temp:
         "status": "READY",
         "delivery_fingerprint": "b" * 64,
         "protection_scope": {
-            "scope_mode": "RESPONSE_RULES",
+            "mode": "RESPONSE_RULES",
             "formats_to_protect": ["singbox"],
             "apply_allowed": True,
             "manual_review_reasons": [],
