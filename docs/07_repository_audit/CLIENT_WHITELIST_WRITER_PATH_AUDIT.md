@@ -206,28 +206,31 @@ Source auto-update is a programmatic Lifecycle workflow, not a human menu action
 
 ## 8. Test coverage and CI
 
-Client Whitelist-specific coverage is in the dedicated `.github/workflows/client-whitelist-candidate.yml` workflow. It runs:
-- immutable candidate primitive tests;
-- preview/apply transaction tests;
-- routing protection manager/registry tests;
-- source provider and auto-update regressions;
-- domain source/override regressions;
-- Whitelist API publication and lifecycle regressions;
-- branch diff formatting check.
+The exact code/test HEAD `c6a9bf33d7f67ba4a83fa59dd67f6085ed0cb4eb` passed:
 
-The source auto-update tests cover sealed bundle verification and tamper rejection, pre-promotion Panel-plan binding, exact Panel sync arguments, stale artifact-pair rejection, an injected failure between artifact and sidecar publication, durable journal outcome and restoration of the previous local bytes. They also cover concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and a later same-bundle retry → `COMMITTED`.
+- Candidate Push `50074707017` / job `154379170845`;
+- Candidate PR `50074727177` / job `154379240864`;
+- Shell Push `50074706784`: Fast/static `154380022641`, Integration/filesystem `154380022058`;
+- Shell PR `50074726741`: Fast/static `154379498668`, Integration/filesystem `154379499411`.
 
-The exact run IDs and conclusions for the final HEAD are recorded in `CLIENT_WHITELIST_REFACTORING_CHECKPOINT.md`. A run on an earlier HEAD is not treated as evidence for later code.
+Both shell workflows and both candidate workflows concluded SUCCESS. The candidate workflow ran the immutable candidate, transaction, routing-protection-manager, source-provider, domain-sources and whitelist-api suites plus `git diff --check`. The shell Fast/static suite includes the full `tests/client-protection.py` regression, while Integration/filesystem runs independently.
+
+The active Client Whitelist Protection regression reaches the real typed dispatcher with a temporary dedicated Subscription Settings token and mock Panel transport. It asserts preview READY, the same template-plan SHA and delivery fingerprint, the identical confirmed ActionPlan and plan SHA on apply, and a verified ActionResult. Missing dedicated token remains fail-closed. Extended+ still binds all five explicit formats and the `EXPLICIT_ALL_FIVE_FORMATS` delivery marker.
+
+These results are for the code/test HEAD above; a documentation-only follow-up is separately checked on its resulting HEAD.
 
 ## 9. Ownership integration boundary
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN, head `52ccd975e24166009dce8f95e82be334ae028ad2`, and not merged into the integration branch. The live integration branch has independently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. PR #35's implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
+PR #35 (`feature/ownership-provenance-lifecycle`) remains OPEN and unmerged at head `918ad0cc0c8995576deb1b4308a0a8855171005c`; it is based on `762ad4eff77e848574586807f0e0071542355ddf`. PR #36 targets integration SHA `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
 
-The Ownership branch contributes systemd service/timer ownership identity, verify/adopt/recovery and scheduled execution gating. Its current scheduled-run path calls `SystemdUnitLifecycle.verify_active(specs)` before source update. The Client Whitelist source updater contributes immutable source snapshots, Panel plan binding, promotion journal, read-back/CAS rollback and source-update recovery. Both sets must be retained when PR #35 merges. No Ownership schema/lifecycle file has been changed in this branch.
+The overlap remains exactly:
 
-The Ownership PR's current `tests/source-provider.py` is only 219 lines, compared with the expanded WL suite in this branch. Do not select the shorter file as a merge winner: preserve the entire WL bundle/Panel/restart-recovery suite and append the Ownership service/timer ownership tests.
+- `lib/routing/source_auto_update.py`;
+- `tests/source-provider.py`.
 
-After PR #35 lands in integration, perform an ordinary merge and resolve those two overlapping files semantically. Do not select either complete file as the winner. Append the Ownership systemd/adoption/recovery tests to the existing comprehensive source-provider tests and add tests for scheduler verification plus source-update lock/recovery interaction. Until then, cross-system ownership/auto-update acceptance is pending, not passed. The current WL branch was intentionally not merged with the live integration drift because the requested order is to wait for PR #35 first.
+The WL branch contributes immutable source candidate sealing, artifact/provenance publication, pre-promotion Panel-plan binding, journaled promotion, CAS rollback, Panel-result persistence and restart recovery. Ownership contributes the managed systemd service/timer creation/read-back, adoption/recovery and scheduled-run verification. Both must survive the eventual semantic merge.
+
+No synchronization with the unmerged Ownership PR was attempted and neither shared file received an additional edit in this correction batch. After PR #35 merges, update the integration baseline with an ordinary merge, compare both shared files semantically, and combine rather than replace their test suites. Joint tests must prove ACTIVE ownership gating, drift rejection, timer-disable/in-flight transaction behavior, verification/recovery race exclusion, deterministic lock order, uncertain Panel outcome retention and same-bundle retry. Do not select either complete version of a shared file as the winner.
 
 ## 10. Remaining risks and out-of-scope work
 
@@ -240,3 +243,10 @@ After PR #35 lands in integration, perform an ordinary merge and resolve those t
 ## 11. Production boundary
 
 No production Panel, production VPS, live API token, live subscription template, server firewall or production Client Whitelist lifecycle state was changed. All Panel interactions in this task are mock-backed CI/test invocations or read-only code inspection; no live API synchronization was executed.
+
+
+## 12. Active Protection scope binding correction
+
+The Subscription Settings compatibility report exposes its resolved Response Rules scope as `protection_scope.mode`. The dispatcher preview now reads that canonical field, validates it as a non-empty string, includes it in the immutable input snapshot and checks the same value again at apply. Reading a nonexistent `scope_mode` key previously serialized the Python value `None` into the plan precondition and caused the fresh READY plan to be rejected even when every input fingerprint was unchanged.
+
+The correction preserves fail-closed behavior: an absent scope mode is rejected; it is not normalized to a default. Artifact bytes, provenance bytes, managed-sidecar PRESENT/ABSENT, lifecycle state PRESENT/ABSENT, template-plan SHA and delivery fingerprint remain bound and rechecked. The dedicated Subscription Settings API token is still required on the active Response Rules path.

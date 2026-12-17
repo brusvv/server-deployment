@@ -117,49 +117,55 @@ The auto-update workflow is a programmatic Lifecycle orchestration, not a human 
 
 ## 7. CI and test evidence
 
-Dedicated workflow: `.github/workflows/client-whitelist-candidate.yml`.
+The evidence-level manifest and validator are aligned with the live integration contract:
 
-It runs, in order:
-1. immutable candidate primitive tests;
-2. preview/apply transaction tests;
-3. routing protection manager / action registry regressions;
-4. source provider + source auto-update regressions;
-5. domain source and override regressions;
-6. Whitelist API publication and Lifecycle regressions;
-7. branch diff formatting check.
+- `tests/test-manifest.json` uses `local_fixture_and_fault_injection` for `routing-geoip-provider`.
+- `tests/validate-test-manifest.py` retains a finite, closed `EVIDENCE_LEVELS` allowlist. The obsolete `local_filesystem_and_fault_injection` alias is not accepted.
+- No manifest entries, validator conditions, shell-suite checks or tests were removed or weakened for this correction.
 
-**Client Whitelist candidate regressions:**
-- Code/test HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`: push run `49966809663` — `SUCCESS`; PR run `49966818208` — `SUCCESS`.
-- After checkpoint/writer-audit refresh (HEAD `75a1a3d9299c56e77163a4d40f827ea2d2dcec1c`): push run `49967260501` — `SUCCESS`; all six suites and `git diff --check` passed. PR-event candidate run `49967265852` was still running when this checkpoint was written.
-- Source-provider coverage on the code/test HEAD includes concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and later same-bundle reconciliation → `COMMITTED`.
+**Exact code/test HEAD:** `c6a9bf33d7f67ba4a83fa59dd67f6085ed0cb4eb`.
 
-**General shell checks on code/test HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`:**
-- Push run `49966809769`; PR run `49966818142`.
-- In both, Integration/filesystem is `SUCCESS`; Fast/static is `FAILURE` at manifest integrity because this branch still contains the previous manifest value `local_filesystem_and_fault_injection`, unsupported by this branch's older validator.
+| Workflow | Run | Jobs | Result |
+|---|---:|---|---|
+| Candidate Push | `50074707017` | `154379170845` | SUCCESS |
+| Candidate PR | `50074727177` | `154379240864` | SUCCESS |
+| Shell Push | `50074706784` | Fast/static `154380022641`; Integration/filesystem `154380022058` | Both SUCCESS |
+| Shell PR | `50074726741` | Fast/static `154379498668`; Integration/filesystem `154379499411` | Both SUCCESS |
 
-**Current live integration baseline `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`:**
-- Push shell run `49966658429` — Fast/static and Integration/filesystem both `SUCCESS`.
-- PR shell run `49966670309` — Fast/static and Integration/filesystem both `SUCCESS`.
-- The integration manifest SHA is `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`; its GeoIP entry now uses `local_fixture_and_fault_injection`, which is already supported by the current integration validator.
-- The WL branch manifest remains SHA `468a937f886c9c3c5b7a49668a524ae20455a2a2` and uses `local_filesystem_and_fault_injection`. Neither the manifest nor shared validator/CI scripts were changed in this branch.
+The dedicated candidate workflow exercised the immutable candidate and transaction tests, routing protection manager, source-provider, domain-source and Whitelist API regressions, followed by `git diff --check`. The Fast/static suite includes `tests/client-protection.py`; the Integration/filesystem suite completed independently on the same HEAD.
 
-PR #35 latest head `52ccd975e24166009dce8f95e82be334ae028ad2` also adds support for `local_filesystem_and_fault_injection`. It remains OPEN and unmerged. Do not locally alter the WL manifest or validator. After PR #35 merges and this branch merges the new integration baseline, rerun both shell workflows and candidate regressions on that new exact HEAD.
+The active Response Rules test uses a temporary dedicated Subscription Settings API token and a mock Panel transport. It exercises the real `routing.clientwhitelist.enable` dispatcher for preview and apply, checks READY, the exact template-plan and delivery fingerprints, identical ActionPlan/plan SHA across the dispatch boundary, and a verified ActionResult. A separate missing-token assertion confirms that the dedicated token requirement still fails closed.
 
-The source/test tree is verified by candidate runs listed above. Integration/filesystem was green on code/test HEAD; the fast/static blocker is the known stale manifest difference pending the scheduled post-PR-#35 synchronization.
+A discovered contract mismatch is corrected in `lib/routing/client_whitelist_actions.py`: `preview_active_client_protection()` publishes the effective scope under `protection_scope.mode`; the action planner now reads that exact field and rejects an absent/empty scope. The manager fixture models the same field. The Extended+ explicit five-format path retains its explicit scope and delivery binding.
+
+These workflow results apply to the exact code/test HEAD above. The subsequent documentation-only checkpoint commit is validated separately by its own final-HEAD workflows; no source or test behavior is changed by that documentation batch.
 
 ## 8. Ownership integration status
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `52ccd975e24166009dce8f95e82be334ae028ad2`. The live integration branch is `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`; this branch has **not** yet performed the post-PR-#35 synchronization or merged the Ownership lifecycle into the source updater.
+PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `918ad0cc0c8995576deb1b4308a0a8855171005c`. Its recorded base SHA is `762ad4eff77e848574586807f0e0071542355ddf`. PR #36 remains Draft and targets the current integration branch at `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
 
-The two overlapping files are:
+The exact overlap between PR #35 and PR #36 is two files:
+
 - `lib/routing/source_auto_update.py`;
 - `tests/source-provider.py`.
 
-The Ownership branch adds systemd service/timer ownership identity, verify/adopt/recovery and scheduled-execution gating. This branch adds the immutable source bundle, pre-promotion Panel plan binding, promotion journal, rollback and source-update recovery. Neither side should replace the other. The intended resolution after PR #35 merges is an ordinary merge from the newly advanced integration branch, followed by a semantic merge of both feature sets in those two files and joint tests. No `lib/ownership/**` files or ownership schema have been modified here.
+PR #36 contains the Client Whitelist immutable candidate, Panel-plan binding, promotion journal, rollback and recovery behavior in its source updater. PR #35 contributes the systemd Ownership lifecycle, including creation/read-back, adoption/recovery and scheduled-run verification. Neither complete file is an acceptable merge winner. The full WL regression suite and all Ownership-specific tests must be retained.
 
-Until that merge and joint CI, Ownership + Client Whitelist scheduled-update coexistence, service/timer adoption/recovery and concurrent ownership/source-update interaction remain **not yet verified**. Do not claim the cross-subsystem criterion complete based only on the current two separate branches.
+No post-PR-#35 synchronization or semantic merge was attempted because PR #35 is not merged. No rebase, force push, PR merge, Ownership schema change or extra edit to either shared file was made in this correction batch.
 
-## 8. Scope, risks and production boundary
+After PR #35 is merged into integration, the required sequence is an ordinary merge of the newly advanced integration branch into PR #36, semantic conflict resolution in both overlapping files, then joint tests for:
+
+1. ACTIVE Ownership is mandatory before scheduled source update.
+2. Ownership drift blocks update before any promotion or Panel mutation.
+3. Disabling the timer does not interrupt an already-started transaction.
+4. Source update cannot race Ownership verification or recovery.
+5. The combined lock order is deterministic and deadlock-free.
+6. An uncertain Panel response remains `PANEL_RECOVERY_REQUIRED`.
+7. The same sealed immutable bundle can be safely retried after recovery.
+
+Until those joint tests run on one final HEAD, Ownership + WL scheduled-update compatibility remains PENDING. It is not counted as complete by separate branch-level test success.
+
+## 9. Scope, risks and production boundary
 
 Remaining non-code acceptance:
 - live compatibility with a deployed Remnawave version and disposable Panel API acceptance;
