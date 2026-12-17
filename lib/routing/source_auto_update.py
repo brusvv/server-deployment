@@ -213,34 +213,53 @@ def initialize_ownership_ledger() -> dict:
     return {"mode": "OWNERSHIP_LEDGER_INITIALIZED", "ownership_changed": True}
 
 
-def recover_existing_units() -> dict:
+def recover_existing_units(enabled: bool) -> dict:
     settings = read_config()
     specs = _systemd_unit_specs(settings["schedule"])
+    target = "ENABLE" if enabled else "DISABLE"
+    confirmation = f"RECOVER server-deployment-routing-sources.timer {target}"
     if not _require_typed_tty_confirmation(
-        "RECOVER server-deployment-routing-sources.timer",
-        "This resumes only the exact recorded service/timer operation. Conflicting or drifted units will be preserved. Type exactly: RECOVER server-deployment-routing-sources.timer",
+        confirmation,
+        f"This explicitly reconciles the recorded service/timer operation to {target.lower()}. Conflicting or drifted units will be preserved. Type exactly: {confirmation}",
     ):
         return {"mode": "CANCELLED", "ownership_changed": False}
-    ownership_dir = STATE / "ownership"
     from ownership.store import OwnershipLedgerStore
-    store = OwnershipLedgerStore(ownership_dir)
+    store = OwnershipLedgerStore(STATE / "ownership")
     lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
-    result = lifecycle.recover(
-        specs,
-        persist_enabled=lambda: atomic(
-            CONFIG,
-            yaml.safe_dump(
-                {
-                    "schema_version": 1,
-                    "enabled": True,
-                    "schedule": settings["schedule"],
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
-                sort_keys=False,
-            ).encode(),
-        ),
-        confirmation="RECOVER server-deployment-routing-sources.timer",
-    )
+    if enabled:
+        result = lifecycle.recover(
+            specs,
+            persist_enabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": True,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            confirmation=confirmation,
+        )
+    else:
+        result = lifecycle.recover_disable(
+            specs,
+            persist_disabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": False,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            confirmation=confirmation,
+        )
     return {"mode": result["status"], "ownership_changed": True, **result}
 
 
@@ -1133,7 +1152,10 @@ def main() -> int:
     sub.add_parser("status")
     sub.add_parser("initialize-ownership-ledger")
     sub.add_parser("adopt-existing-units")
-    sub.add_parser("recover-existing-units")
+    recover_parser = sub.add_parser("recover-existing-units")
+    recover_toggle = recover_parser.add_mutually_exclusive_group(required=True)
+    recover_toggle.add_argument("--enable", action="store_true")
+    recover_toggle.add_argument("--disable", action="store_true")
     configure_parser = sub.add_parser("configure")
     toggle = configure_parser.add_mutually_exclusive_group(required=True)
     toggle.add_argument("--enable", action="store_true")
@@ -1153,7 +1175,7 @@ def main() -> int:
         elif args.action == "adopt-existing-units":
             result = adopt_existing_units()
         elif args.action == "recover-existing-units":
-            result = recover_existing_units()
+            result = recover_existing_units(args.enable)
         elif args.action == "configure":
             result = configure(args.enable, args.schedule)
         elif args.action == "run-now":
