@@ -367,3 +367,39 @@ The GeoIP provider/cache backend and the new descriptor-relative filesystem help
 The next safe vertical slice is the Client Whitelist all-input plan and lock/revalidation boundary, with independent local-artifact and Panel-sync results. Do not migrate its mutation through the dispatcher until this acceptance gate is met. Do not migrate any mutation in bulk, and do not expose mutating CLI routes early.
 
 Exact source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` passed Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881). These are repository CI results only; no live production acceptance is inferred.
+
+
+## Current mutating-action baseline — exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+GeoIP transaction work completed in this interval, but GeoIP is not registered as a management action and the action/menu counts do not change.
+
+| Metric | Current |
+|---|---:|
+| Registered actions | 30 |
+| Read-only registered actions | 25 |
+| Mutating registered actions | 5 |
+| Menu callsites | 60 |
+| Distinct action IDs | 56 |
+| Shared-dispatcher callsites | 32 |
+| Legacy-direct callsites | 28 |
+| Read-only menu callsites | 24 |
+| Mutating menu callsites | 35 |
+| Destructive menu callsites | 1 |
+| Mutating callsites migrated | 8 / 35 |
+| Mutating legacy-direct callsites | 27 / 35 |
+| Destructive legacy-direct callsites | 1 / 1 |
+| Mutating CLI routes | 0 |
+
+The five registered mutation IDs remain backup.create, routing.generation.source.select, routing.sources.edit, routing.dlc.prepare and routing.sources.provider.select. Eight menu rows are migrated because Generation source selection has four callsites. All five are TUI-only.
+
+### GeoIP disposition
+
+lib/routing/geoip_provider.py, lib/routing/geoip_fs.py and lib/routing/geoip_cache.py now implement and test the isolated Xray GeoIP provider/cache transaction, including full descriptor-relative apply/recovery. This is not a migrated management action: it has no registry ID, menu callsite or CLI route, and reports runtime_active=false. Do not change dispatcher metrics because of this backend work.
+
+### Next mutation priorities
+
+1. Client Whitelist all-input plan, ordered lock lease and local artifact/provenance publication.
+2. Separate Panel template synchronization result from local publication; introduce explicit PARTIAL and recovery/retry handling.
+3. Only then migrate Client Whitelist update to the shared dispatcher.
+4. Proceed with Client Protection, source updates, ingress, WARP/Bridge and Remnawave operations one resource lifecycle at a time.
+5. Keep component removal and backup restore fail-closed until ownership and recovery gates pass.
