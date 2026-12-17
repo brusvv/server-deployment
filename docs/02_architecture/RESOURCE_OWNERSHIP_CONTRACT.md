@@ -162,7 +162,7 @@ The lifecycle is:
 5. Enable the timer, persist the enabled scheduler config, then read back the active/enabled timer and exact unit identities again.
 6. Only after all checks pass are both records committed as `ACTIVE`.
 
-The `scheduled-run` entrypoint also performs a read-only ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities must match the current expected fragments, systemd must report the timer active/enabled, and no systemd drop-ins may alter the units. A manual `run-now` remains a separate operator action.
+The `scheduled-run` entrypoint also performs an ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities and stable file evidence (including device/inode, owner, mode and link count) must match, systemd must report the timer active/enabled, and no systemd drop-ins may alter the units. Any mismatch is persisted as `RECOVERY_REQUIRED` and the scheduled refresh is blocked. A manual `run-now` remains a separate operator action.
 
 Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
 
