@@ -1,10 +1,10 @@
 # Client Whitelist writer-path and transaction audit
 
-**Repository:** `brusvv/server-deployment`  
-**Working branch:** `feature/client-whitelist-transaction-lifecycle`  
-**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Audit HEAD:** `4673db38d15d6c140f5759141cb167f51c09439c`  
-**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`  
+**Repository:** `brusvv/server-deployment`
+**Working branch:** `feature/client-whitelist-transaction-lifecycle`
+**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
+**Audit branch:** `feature/client-whitelist-transaction-lifecycle`
+**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
 ## 1. Executive conclusion
