@@ -751,23 +751,32 @@ def enable_or_update(
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
     expected_lifecycle_state_sha256: str | None = None,
+    expected_lifecycle_state_absent: bool = False,
     before_apply_check: Callable[[], None] | None = None,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Enable or update Client Whitelist while retaining the first pre-enable state."""
     if confirmed is not True:
         raise ClientWhitelistLifecycleError("enabling Client Whitelist requires explicit confirmation")
-    if expected_lifecycle_state_sha256 is not None:
+    if type(expected_lifecycle_state_absent) is not bool:
+        raise ClientWhitelistLifecycleError("expected_lifecycle_state_absent must be a boolean")
+    if expected_lifecycle_state_absent or expected_lifecycle_state_sha256 is not None:
         current_lifecycle, _raw_lifecycle = observe_file(
-            "lifecycle.state",
+            "client_whitelist_lifecycle_state",
             state_file,
+            max_bytes=1024 * 1024,
         )
-        if (
-            current_lifecycle.state != "present"
-            or current_lifecycle.sha256 != expected_lifecycle_state_sha256
-        ):
+        state_matches = (
+            current_lifecycle.state == "absent"
+            if expected_lifecycle_state_absent
+            else (
+                current_lifecycle.state == "present"
+                and current_lifecycle.sha256 == expected_lifecycle_state_sha256
+            )
+        )
+        if not state_matches:
             raise ClientWhitelistLifecycleError(
-                "Client Whitelist lifecycle state changed after the confirmed candidate; "
+                "Client Whitelist lifecycle state changed after the confirmed plan; "
                 "no Panel template mutation was attempted"
             )
     client_protection = None
