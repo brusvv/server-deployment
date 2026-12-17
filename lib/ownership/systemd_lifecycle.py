@@ -326,7 +326,7 @@ class SystemdUnitLifecycle:
                 {"kind": "unit_file_inode", "value": str(info.st_ino), "observed_at": utc_now()},
                 {"kind": "systemd_load_state", "value": properties["LoadState"], "observed_at": utc_now()},
                 {"kind": "systemd_fragment_path", "value": properties["FragmentPath"], "observed_at": utc_now()},
-                {"kind": "systemd_dropins", "value": properties.get("DropInPaths", ""), "observed_at": utc_now()},
+                {"kind": "systemd_dropins", "value": properties.get("DropInPaths", "").strip() or "none", "observed_at": utc_now()},
                 {"kind": "systemd_active_state", "value": properties.get("ActiveState", "unknown"), "observed_at": utc_now()},
                 {"kind": "systemd_unit_file_state", "value": properties.get("UnitFileState", "unknown"), "observed_at": utc_now()},
             ]
