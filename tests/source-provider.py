@@ -995,11 +995,18 @@ with tempfile.TemporaryDirectory() as temp:
 
     from routing import client_protection as client_protection_module
     from routing import client_whitelist_lifecycle as client_lifecycle_module
-    with patch.object(
-        client_protection_module,
-        "sync_active_client_whitelist",
-        return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
-    ) as panel_sync:
+    with (
+        patch.object(
+            client_lifecycle_module,
+            "status",
+            return_value={"status": "ACTIVE"},
+        ),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+        ) as panel_sync,
+    ):
         synced = auto.synchronize_active_client_templates(
             expected_artifact_sha256=artifact_sha,
             expected_sidecar_sha256=sidecar_sha,
