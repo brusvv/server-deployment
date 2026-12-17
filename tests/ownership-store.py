@@ -388,7 +388,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 lifecycle.activate(specs, persist_enabled=lambda: None)
             recovered = lifecycle.recover(
                 specs, persist_enabled=lambda: None,
-                confirmation="RECOVER server-deployment-routing-sources.timer",
+                confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
             )
             self.assertEqual(recovered["status"], "ACTIVE")
             self.assertTrue(state["active"])
@@ -532,7 +532,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
             recovered = lifecycle.recover(
                 specs, persist_enabled=lambda: None,
-                confirmation="RECOVER server-deployment-routing-sources.timer",
+                confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
             )
             self.assertEqual(recovered["status"], "ACTIVE")
             self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"ACTIVE"})
