@@ -1570,3 +1570,17 @@ This closes the audited parent-component substitution gap for the active transac
 Scope remains private cache only: runtime_active=false, no registry/menu/dispatcher/CLI action, no Xray Resource Directory publication, no RemnaNode/Config Profile/Panel mutation and no service reload.
 
 The updated weighted estimate is 52% (48–56% uncertainty range). The next task is WL-01, Client Whitelist all-input planning; GeoIP runtime activation remains a separate future workstream.
+
+
+## 47. CI manifest metadata regression and correction — 2026-12-17
+
+The documentation/manifest refresh at `0d428205b37b871e3d1f9123e79a1e9f105a2596` failed Fast/static because the new GeoIP test-manifest evidence value `local_filesystem_and_fault_injection` was not in `tests/validate-test-manifest.py::EVIDENCE_LEVELS`. Integration/filesystem and migration/API passed. The log identified the exact schema rejection; no source or GeoIP test failed.
+
+Corrected only the manifest metadata in `88cfeb5715ee11b492db3ade0251b06ec45017bc` to the existing supported value `local_fixture_and_fault_injection`. The validator and tests were not weakened.
+
+The corrected HEAD push shell, PR shell and migration/API workflows are pending/in progress at report time:
+- Push: [49966563800](https://github.com/brusvv/server-deployment/actions/runs/49966563800).
+- PR: [49966569682](https://github.com/brusvv/server-deployment/actions/runs/49966569682).
+- Migration/API: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
+
+The previous accepted implementation HEAD `762ad4eff77e848574586807f0e0071542355ddf` remains fully green. Do not mark the corrected metadata HEAD accepted until its own exact-HEAD runs pass.
