@@ -331,7 +331,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                         common
                         + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
                         + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
-                        + f"TimersCalendar={{ OnCalendar={self.CALENDAR} ; next_elapse=not-available }}\\nUnit={self.SERVICE}\\n",
+                        + f"TimersCalendar={{ OnCalendar={self.CALENDAR} ; next_elapse=not-available }}\\nUnit={self.SERVICE}\\nDropInPaths=\\n",
                         "",
                     )
                 return subprocess.CompletedProcess(
