@@ -24,18 +24,26 @@ class RegisteredClientWhitelistAction:
     apply: Callable[..., dict[str, Any]]
 
 
-def _manager_preview(**kwargs: Any) -> dict[str, Any]:
+def _manager_module(supplied: Any = None) -> Any:
+    if supplied is not None:
+        return supplied
     # Delayed import avoids a module cycle: protection_manager fingerprints
     # this registry as part of the immutable candidate's implementation set.
     from routing import protection_manager
 
-    return protection_manager.preview_whitelist_candidate(**kwargs)
+    return protection_manager
 
 
-def _manager_apply(**kwargs: Any) -> dict[str, Any]:
-    from routing import protection_manager
+def _manager_preview(*, _manager_module: Any = None, **kwargs: Any) -> dict[str, Any]:
+    return _manager_module_or_import(_manager_module).preview_whitelist_candidate(**kwargs)
 
-    return protection_manager._apply_whitelist_candidate(**kwargs)
+
+def _manager_apply(*, _manager_module: Any = None, **kwargs: Any) -> dict[str, Any]:
+    return _manager_module_or_import(_manager_module)._apply_whitelist_candidate(**kwargs)
+
+
+def _manager_module_or_import(supplied: Any = None) -> Any:
+    return _manager_module(supplied)
 
 
 _REGISTRY = (
@@ -76,12 +84,14 @@ def resolve_action(action_id: str) -> RegisteredClientWhitelistAction:
 def dispatch(
     action_id: str,
     phase: str,
+    *,
+    manager_module: Any = None,
     **arguments: Any,
 ) -> dict[str, Any]:
     """Run one registered action phase and validate its plan/result contract."""
     action = resolve_action(action_id)
     if phase == "preview":
-        result = action.preview(**arguments)
+        result = action.preview(_manager_module=manager_module, **arguments)
         if result.get("status") == "READY":
             raw_plan = result.get("action_plan")
             if not isinstance(raw_plan, dict):
@@ -115,7 +125,7 @@ def dispatch(
             raise ClientWhitelistDispatchError(
                 "Client Whitelist apply requires the confirmed candidate plan digest"
             )
-        result = action.apply(**arguments)
+        result = action.apply(_manager_module=manager_module, **arguments)
         if not isinstance(result, dict):
             raise ClientWhitelistDispatchError(
                 "Client Whitelist apply handler returned an invalid result"
