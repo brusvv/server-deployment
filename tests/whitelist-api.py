@@ -285,7 +285,7 @@ def setup_host_inspector_state(root: Path) -> Path:
     return state
 
 
-def selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
+def _make_selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
     path = root / "state" / "routing" / "template-selectors.json"
     document = {"schema_version": 1, "templates": {fmt: None for fmt in FORMATS}}
     document["templates"].update(overrides)
@@ -353,7 +353,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert stat.S_IMODE(interactive_selector_path.parent.stat().st_mode) == 0o700
     assert load_template_selectors(interactive_selector_path)["xray"] == "Second Xray Template"
 
-    selectors_path = selector_file(root, {"xray": "Second Xray Template"})
+    selectors_path = _make_selector_file(root, {"xray": "Second Xray Template"})
     selected = discover_templates(
         panel,
         selectors=load_template_selectors(selectors_path),
@@ -606,7 +606,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
-    selectors_file=selector_file(root, {"xray": "custom-vless-out"}),
+    selectors_file=_make_selector_file(root, {"xray": "custom-vless-out"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -634,7 +634,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
-    selectors_file=selector_file(root, {"xray": "custom-vless-out"}),
+    selectors_file=_make_selector_file(root, {"xray": "custom-vless-out"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -675,7 +675,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
-            selectors_file=selector_file(root, {"xray": "custom-vless-out"}),
+            selectors_file=_make_selector_file(root, {"xray": "custom-vless-out"}),
             sidecar_file=root / "state" / "routing" / "sidecar.json",
             backup_dir=root / "backups",
             api_call_fn=fake,
@@ -707,7 +707,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
-            selectors_file=selector_file(root, {"xray": "custom-vless-out"}),
+            selectors_file=_make_selector_file(root, {"xray": "custom-vless-out"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
@@ -731,7 +731,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
-            selectors_file=selector_file(root, {"xray": "custom-vless-out"}),
+            selectors_file=_make_selector_file(root, {"xray": "custom-vless-out"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
