@@ -38,6 +38,10 @@ from routing.whitelist.dlc import (  # noqa: E402
     expand_client_whitelist, load_generated_expansion, load_source_manifest,
     verify_dlc_checkout, write_expansion,
 )
+from ownership.systemd_lifecycle import (  # noqa: E402
+    SystemdUnitLifecycle, initialize_empty_ownership_store,
+    open_or_initialize_ownership_store,
+)
 
 STATE = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 ZONE = Path(os.environ.get("SD_RU_ZONE_FILE", str(DEFAULT_ZONE_FILE)))
@@ -120,29 +124,10 @@ def systemctl(*args: str, check: bool = True):
     return result
 
 
-def configure(enabled: bool, schedule: str) -> dict:
-    if os.geteuid() != 0:
-        raise UpdateError("run as root")
-    if schedule not in {"daily", "weekly"}:
-        raise UpdateError("schedule must be daily or weekly")
-
-    disabled_settings = {
-        "schema_version": 1, "enabled": False, "schedule": schedule,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    enabled_settings = {**disabled_settings, "enabled": True}
-    service_path, timer_path = SYSTEMD / SERVICE, SYSTEMD / TIMER
-
-    # Fail closed: scheduled-run must see disabled=true/false before touching
-    # systemd. The enabled state is persisted only after enable --now succeeds.
-    try:
-        atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
-        SYSTEMD.mkdir(parents=True, exist_ok=True)
-        if service_path.is_symlink() or timer_path.is_symlink():
-            raise UpdateError("refusing symlinked systemd unit")
-
-        py = shutil.which("python3") or "/usr/bin/python3"
-        service = f"""[Unit]
+def _systemd_unit_specs(schedule: str) -> list[dict[str, str]]:
+    py = shutil.which("python3") or "/usr/bin/python3"
+    service_exec = f"{py} {Path(__file__).resolve()} scheduled-run"
+    service = f"""[Unit]
 Description=Refresh Server Deployment routing source snapshots
 Wants=network-online.target
 After=network-online.target
@@ -155,7 +140,7 @@ WorkingDirectory={ROOT}
 Environment=STATE_DIR={STATE}
 Environment=SD_RU_ZONE_FILE={ZONE}
 Environment=SD_RU_IPV6_ZONE_FILE={IPV6_ZONE}
-ExecStart={py} {Path(__file__).resolve()} scheduled-run
+ExecStart={service_exec}
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -165,8 +150,8 @@ ProtectControlGroups=yes
 ReadOnlyPaths={ROOT}
 ReadWritePaths={STATE} {ZONE.parent} {IPV6_ZONE.parent}
 """
-        calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
-        timer = f"""[Unit]
+    calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
+    timer = f"""[Unit]
 Description=Scheduled routing source refresh
 
 [Timer]
@@ -178,35 +163,107 @@ Unit={SERVICE}
 [Install]
 WantedBy=timers.target
 """
-        atomic(service_path, service.encode(), 0o644)
-        atomic(timer_path, timer.encode(), 0o644)
-        systemctl("daemon-reload")
-        if enabled:
-            systemctl("enable", "--now", TIMER)
-            atomic(CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode())
-        else:
-            disabled = systemctl("disable", "--now", TIMER, check=False)
-            if disabled.returncode:
-                raise UpdateError((disabled.stderr or disabled.stdout or "could not disable timer").strip())
-    except Exception as exc:
-        # A failed enable/reconfigure must never leave the YAML claiming that
-        # scheduling is enabled. Even if systemd cannot stop the timer, the
-        # scheduled-run guard observes enabled=false and exits without updates.
-        try:
-            systemctl("disable", "--now", TIMER, check=False)
-        except Exception:
-            pass
-        try:
-            atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
-        except Exception as config_exc:
-            raise UpdateError(
-                f"configuration failed ({exc}); failed to persist disabled state ({config_exc})"
-            ) from exc
-        raise UpdateError(f"configuration failed; auto-update remains disabled: {exc}") from exc
+    return [
+        {
+            "name": SERVICE,
+            "content": service,
+            "directive_name": "ExecStart",
+            "directive_value": service_exec,
+        },
+        {
+            "name": TIMER,
+            "content": timer,
+            "directive_name": "OnCalendar",
+            "directive_value": calendar,
+        },
+    ]
 
-    return {"mode": "AUTO_UPDATE_ENABLED" if enabled else "AUTO_UPDATE_DISABLED",
-            "enabled": enabled, "schedule": schedule,
-            "panel_changed": False, "firewall_changed": False}
+
+def _systemd_lifecycle(specs: list[dict[str, str]]) -> SystemdUnitLifecycle:
+    store = open_or_initialize_ownership_store(
+        STATE, SYSTEMD, tuple(spec["name"] for spec in specs)
+    )
+    return SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
+
+
+def _require_typed_tty_confirmation(expected: str, prompt: str) -> bool:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    try:
+        tty = open("/dev/tty", "r+", encoding="utf-8")
+    except OSError as exc:
+        raise UpdateError("this ownership operation requires an interactive controlling TTY") from exc
+    try:
+        tty.write(prompt + "\\n")
+        tty.flush()
+        answer = tty.readline()
+    finally:
+        tty.close()
+    return answer.rstrip("\\r\\n") == expected
+
+
+def initialize_ownership_ledger() -> dict:
+    if not _require_typed_tty_confirmation(
+        "INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+        "This creates an empty ownership ledger only; it does not adopt or modify any resource. Type exactly: INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
+    initialize_empty_ownership_store(STATE)
+    return {"mode": "OWNERSHIP_LEDGER_INITIALIZED", "ownership_changed": True}
+
+
+def adopt_existing_units() -> dict:
+    settings = read_config()
+    specs = _systemd_unit_specs(settings["schedule"])
+    if not _require_typed_tty_confirmation(
+        "ADOPT server-deployment-routing-sources.timer",
+        "Review the exact service/timer pair and their unit files. This records ownership only; it does not start, stop, replace or remove them. Type exactly: ADOPT server-deployment-routing-sources.timer",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
+    store = initialize_empty_ownership_store(STATE)
+    lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
+    result = lifecycle.adopt(specs, attestation_id=str(uuid.uuid4()))
+    return {"mode": result["status"], "ownership_changed": True, **result}
+
+
+def configure(enabled: bool, schedule: str) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    if schedule not in {"daily", "weekly"}:
+        raise UpdateError("schedule must be daily or weekly")
+
+    disabled_settings = {
+        "schema_version": 1, "enabled": False, "schedule": schedule,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    enabled_settings = {**disabled_settings, "enabled": True}
+    specs = _systemd_unit_specs(schedule)
+    lifecycle = _systemd_lifecycle(specs)
+
+    # Disable the scheduler guard before any systemd operation. The resource
+    # manager refuses unmanaged units and never performs implicit adoption.
+    atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+    if enabled:
+        result = lifecycle.activate(
+            specs,
+            persist_enabled=lambda: atomic(
+                CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode()
+            ),
+        )
+        mode = "AUTO_UPDATE_ENABLED"
+    else:
+        result = lifecycle.disable(specs, persist_disabled=lambda: None)
+        mode = "AUTO_UPDATE_DISABLED"
+
+    return {
+        "mode": mode,
+        "enabled": enabled,
+        "schedule": schedule,
+        "ownership_lifecycle": result["status"],
+        "resources": result.get("resources", []),
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
 
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -1032,6 +1089,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status")
+    sub.add_parser("initialize-ownership-ledger")
+    sub.add_parser("adopt-existing-units")
     configure_parser = sub.add_parser("configure")
     toggle = configure_parser.add_mutually_exclusive_group(required=True)
     toggle.add_argument("--enable", action="store_true")
@@ -1046,6 +1105,10 @@ def main() -> int:
     try:
         if args.action == "status":
             result = status()
+        elif args.action == "initialize-ownership-ledger":
+            result = initialize_ownership_ledger()
+        elif args.action == "adopt-existing-units":
+            result = adopt_existing_units()
         elif args.action == "configure":
             result = configure(args.enable, args.schedule)
         elif args.action == "run-now":
