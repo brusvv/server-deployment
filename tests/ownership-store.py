@@ -477,6 +477,53 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                     {"RECOVERY_REQUIRED"},
                 )
 
+    def test_process_crash_at_every_transaction_transition_is_recoverable(self):
+        if not hasattr(os, "fork"):
+            self.skipTest("process crash injection requires POSIX fork")
+        stages = (
+            "after_planned", "after_unit_create_0", "after_unit_create_1",
+            "after_daemon_reload", "after_pre_enable_readback", "after_enable",
+            "after_config_persisted", "after_readback", "after_active_commit",
+        )
+        for stage in stages:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                lifecycle, store, _systemd_dir, _state = self.make_lifecycle(Path(tmp))
+                specs = self.make_specs()
+                pid = os.fork()
+                if pid == 0:
+                    def crash(current, expected=stage):
+                        if current == expected:
+                            os._exit(73)
+                    lifecycle.fault_hook = crash
+                    lifecycle.activate(specs, persist_enabled=lambda: None)
+                    os._exit(0)
+                waited_pid, status = os.waitpid(pid, 0)
+                self.assertEqual(waited_pid, pid)
+                self.assertTrue(os.WIFEXITED(status))
+                self.assertEqual(os.WEXITSTATUS(status), 73)
+
+                lifecycle_states = {r["lifecycle"] for r in store.load()[0]["resources"]}
+                if stage == "after_active_commit":
+                    self.assertEqual(lifecycle_states, {"ACTIVE"})
+                    self.assertEqual(
+                        lifecycle.activate(specs, persist_enabled=lambda: None)["status"],
+                        "ACTIVE",
+                    )
+                else:
+                    self.assertEqual(lifecycle_states, {"PLANNED"})
+                    with self.assertRaises(SystemdLifecycleError):
+                        lifecycle.activate(specs, persist_enabled=lambda: None)
+                    self.assertEqual(
+                        {r["lifecycle"] for r in store.load()[0]["resources"]},
+                        {"RECOVERY_REQUIRED"},
+                    )
+                    recovered = lifecycle.recover(
+                        specs,
+                        persist_enabled=lambda: None,
+                        confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
+                    )
+                    self.assertEqual(recovered["status"], "ACTIVE")
+
     def test_stale_compare_and_swap_prevents_first_side_effect(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             base = Path(tmp)
