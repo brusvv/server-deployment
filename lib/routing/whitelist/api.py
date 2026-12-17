@@ -1310,49 +1310,53 @@ def apply_client_whitelist(
                 / "client-whitelist-lifecycle.json"
             )
 
-    preview = actions.dispatch(
-        "routing.clientwhitelist.enable",
-        "preview",
-        expanded_list_path=expanded_list_path,
-        formats=list(requested_formats),
-        scope_mode="EXPLICIT_API_FORMAT_SCOPE",
-        client_whitelist_state_file=state_file,
-        host_inspector_state_file=host_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        lifecycle_state_file=lifecycle_state_file,
-        template_api_call_fn=api_call_fn,
-        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-        enforce_current_sources=enforce_current_sources,
-    )
-    if preview.get("status") != "READY":
-        raise WhitelistAPIError(
-            "Client Whitelist action preview is not READY: "
-            + str(preview.get("status", "UNKNOWN"))
+    try:
+        preview = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            template_api_call_fn=api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
         )
+        if preview.get("status") != "READY":
+            raise WhitelistAPIError(
+                "Client Whitelist action preview is not READY: "
+                + str(preview.get("status", "UNKNOWN"))
+            )
+    
+        result = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
+            confirmed=True,
+            action_plan=preview["action_plan"],
+            expected_plan_sha256=preview["plan_sha256"],
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            backup_dir=backup_dir,
+            template_api_call_fn=api_call_fn,
+            before_apply_check=before_apply_check,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+        except actions.ClientWhitelistDispatchError as exc:
+        raise WhitelistAPIError(str(exc)) from exc
 
-    result = actions.dispatch(
-        "routing.clientwhitelist.enable",
-        "apply",
-        confirmed=True,
-        action_plan=preview["action_plan"],
-        expected_plan_sha256=preview["plan_sha256"],
-        expanded_list_path=expanded_list_path,
-        formats=list(requested_formats),
-        scope_mode="EXPLICIT_API_FORMAT_SCOPE",
-        client_whitelist_state_file=state_file,
-        host_inspector_state_file=host_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        lifecycle_state_file=lifecycle_state_file,
-        backup_dir=backup_dir,
-        template_api_call_fn=api_call_fn,
-        before_apply_check=before_apply_check,
-        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-        enforce_current_sources=enforce_current_sources,
-    )
     typed = result.get("action_result", {})
     if typed.get("status") != "verified":
         diagnostic = result.get("error") or typed.get("message")
