@@ -358,7 +358,10 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("partial ownership ledger record set; manual recovery required")
             if any(r["lifecycle"] == "RECOVERY_REQUIRED" for r in records):
                 raise SystemdLifecycleError("routing source units require explicit recovery before retry")
-            if any(r["lifecycle"] not in {"PLANNED", "ACTIVE"} for r in records):
+            if any(r["lifecycle"] == "PLANNED" for r in records):
+                self._save_state(records, "RECOVERY_REQUIRED")
+                raise SystemdLifecycleError("an interrupted PLANNED operation was found; run explicit recovery")
+            if any(r["lifecycle"] != "ACTIVE" for r in records):
                 raise SystemdLifecycleError("routing source unit ledger state is not activatable")
             for record in records:
                 spec = next(s for s in specs if s["name"] == record["identity"]["unit_name"])
@@ -439,6 +442,37 @@ class SystemdUnitLifecycle:
             if isinstance(exc, SystemdLifecycleError):
                 raise
             raise SystemdLifecycleError(f"timer disable result is uncertain: {exc}") from exc
+
+    def recover(
+        self,
+        specs: list[dict[str, Any]],
+        *,
+        persist_enabled: Callable[[], None],
+        confirmation: str,
+    ) -> dict[str, Any]:
+        """Resume only the exact previously journaled pilot operation."""
+        if confirmation != "RECOVER server-deployment-routing-sources.timer":
+            raise SystemdLifecycleError("typed recovery confirmation did not match the pilot resource")
+        if self.effective_uid() != self.owner_uid:
+            raise SystemdLifecycleError("recovery must run as the trusted owner")
+        document, revision = self.store.load()
+        records = self._find_records(document, specs)
+        expected_names = {spec["name"] for spec in specs}
+        if {r["identity"]["unit_name"] for r in records} != expected_names:
+            raise SystemdLifecycleError("no complete ownership record set exists for recovery")
+        if any(r["lifecycle"] not in {"PLANNED", "RECOVERY_REQUIRED"} for r in records):
+            raise SystemdLifecycleError("only PLANNED or RECOVERY_REQUIRED pilot records can be recovered")
+        for record in records:
+            spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
+            expected = self._new_record(
+                spec, record["ownership"]["operation_id"],
+                record["ownership"]["method"], record["ownership"]["attestation_id"],
+            )
+            if record["identity"] != expected["identity"]:
+                raise SystemdLifecycleError("recorded resource identity no longer matches the recovery plan")
+            record["lifecycle"] = "PLANNED"
+        self.store.save(document, expected_digest=revision)
+        return self.activate(specs, persist_enabled=persist_enabled)
 
     def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
         """Adopt exact matching fragments only after an exact typed confirmation."""
