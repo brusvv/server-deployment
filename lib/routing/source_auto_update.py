@@ -419,7 +419,7 @@ def copy_private(source: Path, target: Path) -> None:
     if source.is_symlink() or not source.is_file():
         raise UpdateError(f"candidate file is missing or unsafe: {source}")
     fingerprint, raw = observe_file(
-        "source-update-copy:" + source.name,
+        "source-update-copy." + source.name,
         source,
         max_bytes=BUNDLE_MAX_FILE_BYTES,
     )
@@ -459,7 +459,7 @@ def _seal_candidate_bundle(
     files: dict[str, str] = {}
     for name in BUNDLE_PAYLOAD_FILES:
         fingerprint, raw = observe_file(
-            "source-update-candidate:" + name,
+            "source-update-candidate." + name,
             candidate / name,
             max_bytes=BUNDLE_MAX_FILE_BYTES,
         )
@@ -550,7 +550,7 @@ def _read_candidate_bundle(
         if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise UpdateError(f"pending candidate bundle has an invalid fingerprint for {name}")
         fingerprint, raw = observe_file(
-            "source-update-candidate:" + name,
+            "source-update-candidate." + name,
             candidate / name,
             max_bytes=BUNDLE_MAX_FILE_BYTES,
         )
@@ -740,7 +740,7 @@ def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
         if existed[name]:
             snapshot = backup / name
             fingerprint, raw = observe_file(
-                "promotion-recovery-snapshot:" + name,
+                "promotion-recovery-snapshot." + name,
                 snapshot,
                 max_bytes=BUNDLE_MAX_FILE_BYTES,
             )
@@ -958,7 +958,7 @@ def _promote_under_resource_locks(
         ):
             atomic(target, bundle_files[name], mode)
             fingerprint, raw = observe_file(
-                "source-update-published:" + name,
+                "source-update-published." + name,
                 target,
                 max_bytes=BUNDLE_MAX_FILE_BYTES,
             )
