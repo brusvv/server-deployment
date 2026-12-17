@@ -27,6 +27,7 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 
 
 15. [Refactoring execution guide — 2026-12-17](REFACTORING_EXECUTION_GUIDE_2026-12-17.md) — detailed coding-agent handoff with task order, exact source entrypoints, test mapping, acceptance criteria and copy-ready first-task prompt.
+16. [Parallel agent handoff — 2026-12-17](PARALLEL_AGENT_HANDOFF_2026-12-17.md) — updated, non-overlapping instructions for Ownership, Client Whitelist and Backup/Restore agents; exact branch/base SHAs, remaining work, acceptance gates and branch cleanup classification.
 
 14. [GeoIP transaction path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation inventory, parent-component TOCTOU findings, dirfd implementation decision and required substitution tests.
 
@@ -78,3 +79,8 @@ For current continuation, use these documents together:
 - [Routing-control-plane GeoIP hardening](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md) — implementation invariants and required next slice.
 
 The latest estimate is **51% (uncertainty 47–55%)**. Do not treat this as a runtime-readiness percentage: Client Whitelist orchestration, the majority of mutation callsites, GeoIP end-to-end dirfd migration, ownership registration, restore, task-oriented navigation and disposable-VM/live acceptance remain open. No production mutation is authorized by this audit.
+
+
+## Current integration baseline — 2026-12-17
+
+The current integration branch is `feature/mtproxyl-haproxy-nginx-inspector` at `762ad4eff77e848574586807f0e0071542355ddf`. GeoIP descriptor-relative transaction hardening and lifecycle (PRs #30 and #31) are merged. For parallel execution use [PARALLEL_AGENT_HANDOFF_2026-12-17.md](PARALLEL_AGENT_HANDOFF_2026-12-17.md); its branch and agent instructions supersede older starter SHAs above. Do not treat the historical baseline snapshots in this README as current code state.
