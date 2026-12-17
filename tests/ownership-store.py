@@ -6,6 +6,8 @@ import copy
 import os
 import sys
 import tempfile
+import subprocess
+import uuid
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 from ownership.schema import OwnershipError  # noqa: E402
+from ownership.systemd_lifecycle import (  # noqa: E402
+    SystemdLifecycleError,
+    SystemdUnitLifecycle,
+)
 from ownership.store import (  # noqa: E402
     LedgerConflictError,
     LedgerNotFoundError,
@@ -43,7 +49,8 @@ def document() -> dict:
                     "unit_name": "mtproxyl-haproxy.service",
                     "fragment_path": "/etc/systemd/system/mtproxyl-haproxy.service",
                     "fragment_sha256": DIGEST,
-                    "exec_start_sha256": DIGEST,
+                    "directive_name": "ExecStart",
+                    "directive_sha256": DIGEST,
                 },
                 "ownership": {
                     "method": "CREATED",
@@ -264,6 +271,271 @@ class OwnershipLedgerStoreTests(unittest.TestCase):
         store = OwnershipLedgerStore("/definitely/missing/ownership/path")
         with self.assertRaises(OwnershipError):
             store.save({"schema_version": 99}, expected_digest=None)
+
+
+
+class SystemdOwnershipLifecycleTests(unittest.TestCase):
+    SERVICE = "server-deployment-routing-sources.service"
+    TIMER = "server-deployment-routing-sources.timer"
+    EXEC = "/usr/bin/python3 /opt/server-deployment/lib/routing/source_auto_update.py scheduled-run"
+    CALENDAR = "Mon *-*-* 04:23:00 UTC"
+
+    def make_specs(self) -> list[dict]:
+        service = (
+            "[Unit]\\nDescription=Routing source test\\n"
+            "[Service]\\nType=oneshot\\nUser=root\\n"
+            f"ExecStart={self.EXEC}\\n"
+        )
+        timer = (
+            "[Unit]\\nDescription=Routing source timer test\\n"
+            "[Timer]\\n"
+            f"OnCalendar={self.CALENDAR}\\n"
+            f"Unit={self.SERVICE}\\n"
+        )
+        return [
+            {"name": self.SERVICE, "content": service, "directive_name": "ExecStart", "directive_value": self.EXEC},
+            {"name": self.TIMER, "content": timer, "directive_name": "OnCalendar", "directive_value": self.CALENDAR},
+        ]
+
+    def make_lifecycle(self, base: Path, *, fault_hook=None, state=None):
+        store, _ledger_dir = OwnershipLedgerStoreTests().make_store(base)
+        systemd_dir = base / "systemd"
+        systemd_dir.mkdir(mode=0o700)
+        state = state if state is not None else {"loaded": False, "active": False, "commands": []}
+
+        def systemctl(*args):
+            state["commands"].append(args)
+            command = args[0]
+            if command == "daemon-reload":
+                state["loaded"] = True
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if command == "enable":
+                state["active"] = True
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if command == "disable":
+                state["active"] = False
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if command == "show":
+                unit = args[-1]
+                path = systemd_dir / unit
+                if not state["loaded"]:
+                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
+                if not path.is_file():
+                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
+                content = path.read_text(encoding="utf-8")
+                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\n"
+                if unit.endswith(".timer"):
+                    return subprocess.CompletedProcess(
+                        args, 0,
+                        common
+                        + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
+                        + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
+                        + f"OnCalendar={self.CALENDAR}\\nUnit={self.SERVICE}\\n",
+                        "",
+                    )
+                return subprocess.CompletedProcess(
+                    args, 0,
+                    common
+                    + "ActiveState=inactive\\nUnitFileState=static\\n"
+                    + f"ExecStart={{ path=/usr/bin/python3 ; argv[]={self.EXEC} ; ignore_errors=no ; }}\\n",
+                    "",
+                )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        lifecycle = SystemdUnitLifecycle(
+            store,
+            systemd_dir=systemd_dir,
+            systemctl=systemctl,
+            owner_uid=os.geteuid(),
+            effective_uid=lambda: os.geteuid(),
+            fault_hook=fault_hook,
+        )
+        return lifecycle, store, systemd_dir, state
+
+    def test_create_readback_then_active_and_idempotent_retry(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(base)
+            specs = self.make_specs()
+            first = lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertEqual(first["status"], "ACTIVE")
+            self.assertTrue(state["active"])
+            ledger, _ = store.load()
+            self.assertEqual(len(ledger["resources"]), 2)
+            self.assertTrue(all(item["lifecycle"] == "ACTIVE" for item in ledger["resources"]))
+            for spec in specs:
+                path = systemd_dir / spec["name"]
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(path.stat().st_nlink, 1)
+            second = lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertEqual(second["operation_id"], first["operation_id"])
+            self.assertEqual(len(store.load()[0]["resources"]), 2)
+
+    def test_partial_create_is_recovery_required_and_resumes_only_explicitly(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            def fail(stage):
+                if stage == "after_unit_create_0":
+                    raise RuntimeError("simulated interruption")
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(base, fault_hook=fail)
+            specs = self.make_specs()
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertTrue((systemd_dir / self.SERVICE).is_file())
+            self.assertFalse((systemd_dir / self.TIMER).exists())
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            recovered = lifecycle.recover(
+                specs, persist_enabled=lambda: None,
+                confirmation="RECOVER server-deployment-routing-sources.timer",
+            )
+            self.assertEqual(recovered["status"], "ACTIVE")
+            self.assertTrue(state["active"])
+
+    def test_every_transaction_transition_failure_is_recovery_required(self):
+        stages = (
+            "after_planned", "after_unit_create_0", "after_unit_create_1",
+            "after_daemon_reload", "after_pre_enable_readback", "after_enable",
+            "after_config_persisted", "after_readback", "after_active_commit",
+        )
+        for stage in stages:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                base = Path(tmp)
+                def fail(current, expected=stage):
+                    if current == expected:
+                        raise RuntimeError("injected crash boundary")
+                lifecycle, store, _systemd_dir, _state = self.make_lifecycle(base, fault_hook=fail)
+                with self.assertRaises(SystemdLifecycleError):
+                    lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+                self.assertEqual(
+                    {r["lifecycle"] for r in store.load()[0]["resources"]},
+                    {"RECOVERY_REQUIRED"},
+                )
+
+    def test_stale_compare_and_swap_prevents_first_side_effect(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(base)
+            with mock.patch.object(store, "save", side_effect=LedgerConflictError("stale CAS")):
+                with self.assertRaises(LedgerConflictError):
+                    lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+            self.assertEqual(list(systemd_dir.iterdir()), [])
+            self.assertFalse(state["active"])
+
+    def test_symlink_fragment_is_rejected(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(base)
+            outside = base / "outside.service"
+            outside.write_text(self.make_specs()[0]["content"], encoding="utf-8")
+            (systemd_dir / self.SERVICE).symlink_to(outside)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+            self.assertTrue((systemd_dir / self.SERVICE).is_symlink())
+
+    def test_hardlink_fragment_is_rejected(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, _store, systemd_dir, _state = self.make_lifecycle(base)
+            outside = base / "outside.service"
+            outside.write_text(self.make_specs()[0]["content"], encoding="utf-8")
+            os.chmod(outside, 0o644)
+            os.link(outside, systemd_dir / self.SERVICE)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+            self.assertEqual((systemd_dir / self.SERVICE).stat().st_nlink, 2)
+
+    def test_parent_path_symlink_substitution_is_rejected(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            outside = base / "outside"
+            outside.mkdir(mode=0o700)
+            moved = base / "systemd-original"
+            def substitute(stage):
+                if stage == "after_planned":
+                    os.rename(systemd_dir, moved)
+                    systemd_dir.symlink_to(outside, target_is_directory=True)
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(base, fault_hook=substitute)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_mode_and_owner_are_revalidated(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, _store, systemd_dir, _state = self.make_lifecycle(base)
+            spec = self.make_specs()[0]
+            path = systemd_dir / spec["name"]
+            path.write_text(spec["content"], encoding="utf-8")
+            os.chmod(path, 0o640)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+        if os.geteuid() == 0:
+            with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                base = Path(tmp)
+                lifecycle, _store, systemd_dir, _state = self.make_lifecycle(base)
+                spec = self.make_specs()[0]
+                path = systemd_dir / spec["name"]
+                path.write_text(spec["content"], encoding="utf-8")
+                os.chmod(path, 0o644)
+                os.chown(path, 65534, -1)
+                with self.assertRaises(SystemdLifecycleError):
+                    lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+
+    def test_drift_after_creation_blocks_reactivation_and_marks_recovery(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(base)
+            specs = self.make_specs()
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            timer_path = systemd_dir / self.TIMER
+            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\\n", encoding="utf-8")
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_explicit_adoption_requires_typed_confirmation_and_records_attestation(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(base)
+            specs = self.make_specs()
+            for spec in specs:
+                path = systemd_dir / spec["name"]
+                path.write_text(spec["content"], encoding="utf-8")
+                os.chmod(path, 0o644)
+            state["loaded"] = True
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.adopt(specs, attestation_id=str(uuid.uuid4()), confirmation="yes")
+            adopted = lifecycle.adopt(
+                specs,
+                attestation_id=str(uuid.uuid4()),
+                confirmation="ADOPT server-deployment-routing-sources.timer",
+            )
+            self.assertEqual(adopted["status"], "ADOPTED")
+            records = store.load()[0]["resources"]
+            self.assertEqual({r["ownership"]["method"] for r in records}, {"ADOPTED"})
+            self.assertTrue(all(r["ownership"]["attestation_id"] for r in records))
+
+    def test_uncertain_enable_result_recovers_to_verified_active(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            def fail(stage):
+                if stage == "after_enable":
+                    raise RuntimeError("lost response after enable")
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(base, fault_hook=fail)
+            specs = self.make_specs()
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertTrue(state["active"])
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+            recovered = lifecycle.recover(
+                specs, persist_enabled=lambda: None,
+                confirmation="RECOVER server-deployment-routing-sources.timer",
+            )
+            self.assertEqual(recovered["status"], "ACTIVE")
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"ACTIVE"})
 
 
 if __name__ == "__main__":
