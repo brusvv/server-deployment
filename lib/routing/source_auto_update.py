@@ -647,6 +647,28 @@ def _seal_candidate_bundle(
         or panel_binding.get("schema_version") != 1
         or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
         or not isinstance(panel_binding.get("formats"), list)
+        or (
+            panel_binding.get("lifecycle_state_sha256") is not None
+            and not re.fullmatch(r"[0-9a-f]{64}", str(panel_binding["lifecycle_state_sha256"]))
+        )
+        or (
+            panel_binding.get("lifecycle_status") == "OFF"
+            and (
+                panel_binding.get("delivery_fingerprint") is not None
+                or panel_binding.get("plan_sha256") is not None
+                or panel_binding.get("formats") != []
+            )
+        )
+        or (
+            panel_binding.get("lifecycle_status") == "ACTIVE"
+            and (
+                panel_binding.get("lifecycle_state_sha256") is None
+                or not isinstance(panel_binding.get("delivery_fingerprint"), str)
+                or not isinstance(panel_binding.get("plan_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", panel_binding["plan_sha256"])
+                or not panel_binding.get("formats")
+            )
+        )
     ):
         raise UpdateError("candidate Panel binding has an invalid schema")
     payload = {
@@ -704,6 +726,12 @@ def _read_candidate_bundle(
         or document.get("schema_version") != 2
         or document.get("kind") != "server-deployment-routing-source-update-candidate"
         or not isinstance(document.get("panel_binding"), dict)
+        or set(document["panel_binding"]) != {
+            "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+            "delivery_fingerprint", "plan_sha256", "formats",
+        }
+        or document["panel_binding"].get("schema_version") != 1
+        or document["panel_binding"].get("lifecycle_status") not in {"OFF", "ACTIVE"}
         or not isinstance(document.get("files"), dict)
         or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
         or document.get("checkout_clean") is not True
@@ -1190,6 +1218,7 @@ def promote(candidate: Path) -> dict:
     """Promote local source resources under the same ordered lease as Client Whitelist apply."""
     candidate = Path(candidate).expanduser().absolute()
     bundle, bundle_files = _read_candidate_bundle(candidate)
+    _verify_source_candidate_panel_binding(candidate, bundle)
     provider_file = candidate / "provider.yaml"
     proposed = validate_provider_document(
         yaml.safe_load(bundle_files["provider.yaml"].decode("utf-8"))
@@ -1258,9 +1287,6 @@ def synchronize_active_client_templates(
             raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
         lifecycle_status = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
         if panel_binding is not None:
-            current_binding = _preview_source_candidate_panel(
-                Path(GENERATED).parent / ".unused-candidate-binding"
-            ) if False else None
             lifecycle_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
             lifecycle_fp, _ = observe_file(
                 "source-update-lifecycle-state",
@@ -1281,6 +1307,9 @@ def synchronize_active_client_templates(
                 "panel_changed": False,
                 "candidate_artifact_sha256": expected_artifact_sha256,
                 "candidate_sidecar_sha256": expected_sidecar_sha256,
+                "plan_sha256": None,
+                "delivery_fingerprint": None,
+                "lifecycle_state_sha256": panel_binding.get("lifecycle_state_sha256") if panel_binding else None,
             }
         if lifecycle_status != "ACTIVE":
             return {
@@ -1384,6 +1413,7 @@ def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
         ("candidate_bundle_sha256", "candidate_bundle_sha256"),
         ("candidate_artifact_sha256", "candidate_artifact_sha256"),
         ("candidate_sidecar_sha256", "candidate_sidecar_sha256"),
+        ("panel_binding", "panel_binding"),
     ):
         expected = index.get(index_key)
         actual = result.get(result_key)
@@ -1814,6 +1844,7 @@ def _rollback_backup_under_resource_locks(
             != index["candidate_artifact_sha256"]
             or candidate_document.get("files", {}).get("client-whitelist.txt.manifest.json")
             != index["candidate_sidecar_sha256"]
+            or (version == 5 and candidate_document.get("panel_binding") != index.get("panel_binding"))
         ):
             raise UpdateError("source-update backup candidate seal does not match its index")
         if version == 5:
