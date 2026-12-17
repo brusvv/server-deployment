@@ -12,10 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-TEST_ROOT = Path(os.environ.get("OWNERSHIP_TEST_ROOT", str(REPO_ROOT)))
-sys.path.insert(0, str(REPO_ROOT / "lib"))
-ROOT = TEST_ROOT
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
 
 from ownership.schema import OwnershipError  # noqa: E402
 from ownership.systemd_lifecycle import (  # noqa: E402
