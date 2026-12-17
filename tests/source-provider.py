@@ -196,6 +196,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
     os.chmod(auto.STATE, 0o700)
     auto.CONFIG = auto.STATE / "routing" / "auto-update.yaml"
     auto.SYSTEMD = root / "systemd"
+    auto.SYSTEMD.mkdir(mode=0o755)
     real_geteuid = auto.os.geteuid
     real_systemctl = auto.systemctl
     calls = []
