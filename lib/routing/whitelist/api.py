@@ -1289,34 +1289,15 @@ def apply_client_whitelist(
     expected_candidate_sidecar_sha256: str | None = None,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
-    """Apply Client Whitelist only through the serialized lifecycle manager.
-
-    The public compatibility API retains its argument shape, but it no longer
-    calls the low-level Panel PATCH primitive directly. It first captures the
-    template plan and then hands that exact plan fingerprint to Lifecycle.
-    """
+    """Compatibility API routed through the typed Client Whitelist action registry."""
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
-    requested_formats = _normalize_formats(formats)
-    plan = preview_client_whitelist(
-        expanded_list_path,
-        formats=requested_formats,
-        state_file=state_file,
-        host_state_file=host_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        api_call_fn=api_call_fn,
-        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-        enforce_current_sources=enforce_current_sources,
-    )
-    if not isinstance(plan.get("plan_sha256"), str):
-        raise WhitelistAPIError("Client Whitelist preview did not return a valid plan fingerprint")
-
     from routing import client_whitelist_lifecycle
+    from routing import client_whitelist_actions as actions
 
+    requested_formats = _normalize_formats(formats)
     if lifecycle_state_file is None:
         if (
             Path(state_file).expanduser().absolute()
@@ -1329,38 +1310,68 @@ def apply_client_whitelist(
                 / "client-whitelist-lifecycle.json"
             )
 
-    try:
-        lifecycle_result = client_whitelist_lifecycle.enable_or_update(
-            expanded_list_path,
-            confirmed=True,
-            expected_plan_fingerprint=plan["plan_sha256"],
-            formats_override=list(requested_formats),
-            scope_mode_override="EXPLICIT_API_FORMAT_SCOPE",
-            client_whitelist_state_file=state_file,
-            host_inspector_state_file=host_state_file,
-            selectors_file=selectors_file,
-            sidecar_file=sidecar_file,
-            backup_dir=backup_dir,
-            state_file=lifecycle_state_file,
-            template_api_call_fn=api_call_fn,
-            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-            before_apply_check=before_apply_check,
-            enforce_current_sources=enforce_current_sources,
+    preview = actions.dispatch(
+        "routing.clientwhitelist.enable",
+        "preview",
+        expanded_list_path=expanded_list_path,
+        formats=list(requested_formats),
+        scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+        client_whitelist_state_file=state_file,
+        host_inspector_state_file=host_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        template_api_call_fn=api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
+    if preview.get("status") != "READY":
+        raise WhitelistAPIError(
+            "Client Whitelist action preview is not READY: "
+            + str(preview.get("status", "UNKNOWN"))
         )
-    except client_whitelist_lifecycle.ClientWhitelistLifecycleError as exc:
-        raise WhitelistAPIError(str(exc)) from exc
 
-    template_result = lifecycle_result.get("template_apply", {})
+    result = actions.dispatch(
+        "routing.clientwhitelist.enable",
+        "apply",
+        confirmed=True,
+        action_plan=preview["action_plan"],
+        expected_plan_sha256=preview["plan_sha256"],
+        expanded_list_path=expanded_list_path,
+        formats=list(requested_formats),
+        scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+        client_whitelist_state_file=state_file,
+        host_inspector_state_file=host_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        backup_dir=backup_dir,
+        template_api_call_fn=api_call_fn,
+        before_apply_check=before_apply_check,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
+    typed = result.get("action_result", {})
+    if typed.get("status") != "verified":
+        raise WhitelistAPIError(
+            str(typed.get("message") or "Client Whitelist Lifecycle did not verify the apply result")
+        )
+
+    template_result = result.get("template_apply", {})
     return {
         **template_result,
         "applied": bool(template_result.get("applied")),
-        "changed_templates": plan.get("changed_templates", 0),
+        "changed_templates": result.get("changed_templates", template_result.get("changed_templates", 0)),
         "lifecycle": {
-            "status": lifecycle_result.get("status"),
-            "scope_mode": lifecycle_result.get("scope_mode"),
-            "state_file": lifecycle_result.get("state_file"),
+            "status": result.get("status"),
+            "scope_mode": result.get("scope_mode"),
+            "state_file": result.get("state_file"),
         },
+        "action_id": result.get("action_id"),
+        "operation_id": result.get("operation_id"),
+        "action_result": typed,
     }
 
 def main(argv: list[str] | None = None) -> int:
