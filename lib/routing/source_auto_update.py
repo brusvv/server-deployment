@@ -184,7 +184,7 @@ def _systemd_lifecycle(specs: list[dict[str, str]]) -> SystemdUnitLifecycle:
     store = open_or_initialize_ownership_store(
         STATE, SYSTEMD, tuple(spec["name"] for spec in specs)
     )
-    return SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
+    return SystemdUnitLifecycle(store, systemd_dir=SYSTEMD, systemctl=systemctl)
 
 
 def _require_typed_tty_confirmation(expected: str, prompt: str) -> bool:
