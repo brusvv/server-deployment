@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import uuid
 from contextlib import contextmanager
 
 import yaml
@@ -229,7 +230,11 @@ def adopt_existing_units() -> dict:
     else:
         store = initialize_empty_ownership_store(STATE)
     lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
-    result = lifecycle.adopt(specs, attestation_id=str(uuid.uuid4()))
+    result = lifecycle.adopt(
+        specs,
+        attestation_id=str(uuid.uuid4()),
+        confirmation="ADOPT server-deployment-routing-sources.timer",
+    )
     return {"mode": result["status"], "ownership_changed": True, **result}
 
 
