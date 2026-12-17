@@ -340,7 +340,7 @@ with tempfile.TemporaryDirectory() as temp:
     expanded_file.write_text("domain:example.org\n", encoding="utf-8")
     expanded_file.chmod(0o600)
     provenance_file = Path(str(expanded_file) + ".manifest.json")
-    provenance_file.write_text('{"schema_version": 2}'\n', encoding="utf-8")
+    provenance_file.write_text('{"schema_version": 2}\n', encoding="utf-8")
     provenance_file.chmod(0o600)
 
     subscription_state_file = root / "subscription-settings-api.json"
